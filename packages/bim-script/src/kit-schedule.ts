@@ -25,6 +25,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptStageAtRow } from "./slice";
 import { billOfMaterialsRead, longLeadTimelineRead } from "./kit-bill-of-materials";
 import { assetHandoverRead, assetRegisterRead } from "./kit-asset-register";
+import { compareAssetRegistersRead } from "./kit-asset-register-diff";
 import { installStatusKit } from "./kit-install-status";
 import { onWorking, sliceOf, workingSlice } from "./working";
 
@@ -297,6 +298,15 @@ export const schedule = {
    * writes them as an .xlsx workbook.
    */
   assetHandover: assetHandoverRead,
+
+  /**
+   * Compare two `AssetRegister` reads (such as an `as_built` handover baseline against an `operations`
+   * copy), or compare a baseline register against the live model (`current: "model"` or omitted).
+   * Classifies every asset as `added`, `removed`, `changed` (with field-by-field diffs and sources),
+   * `rekeyed` (replaced element matched honestly by unique mark), or unchanged, computes missing-field
+   * gap deltas, and carries copy-role and revision provenance with honest warnings. Strictly read-only.
+   */
+  compareAssetRegisters: compareAssetRegistersRead,
 
   /**
    * Record elements installed or inspected on a day (#2291), or with `replace: true` back to not started. Each step

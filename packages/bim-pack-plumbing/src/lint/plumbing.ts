@@ -27,8 +27,10 @@ import {
 } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { sizeGasSystem, type GasFindingCode } from "../calc/plumbing/gas-system";
-import { analyzeVentLayout, type VentLayoutRule } from "../checks/vent-layout";
-import { checkCircuitVenting, checkIslandVenting, checkStackVenting, checkTrapVenting, checkVentConnections, type VentingFinding } from "../checks/venting";
+import { analyzeVentLayout, type VentLayoutFinding, type VentLayoutRule } from "../checks/vent-layout";
+import { closedVentOf } from "../checks/capped-vents";
+import { checkTrapVenting } from "../checks/trap-venting";
+import { checkCircuitVenting, checkIslandVenting, checkStackVenting, checkVentConnections, type VentingFinding } from "../checks/venting";
 import { wetVentCheck, wetVentStretch } from "../checks/wet-vent";
 import { drainOutletSides, plumbingSourceRole } from "../connections/plumbing/adapter";
 import { missingCleanoutFindings } from "../drainage/cleanouts";
@@ -885,6 +887,15 @@ const ventLayout = (ctx: RuleContext) => ctx.once("plumbing.venting.layout", () 
 const isDrainSystem = (el: BimElement): el is MepSystem => el.kind === "mep_system" && (el.systemKind === "sanitary" || el.systemKind === "grease_waste");
 const isVentSystem = (el: BimElement): el is MepSystem => el.kind === "mep_system" && el.systemKind === "vent";
 
+/** The header is capped, and the trap check says so in this same run for the fixtures that rely on it: one cap, one finding. */
+function isReportedAsCapped(ctx: RuleContext, header: VentLayoutFinding): boolean {
+  const capIds = closedVentOf(ctx.model.elements, header.anchorId)?.capIds;
+  if (capIds === undefined) return false;
+  const saysSo = (f: VentingFinding): boolean => f.code === "fixture_vent_capped" && (f.group?.ids ?? f.elementIds).some((id) => capIds.some((cap) => cap === id));
+  // A fixture's finding is filed under its vent system too, where the trap check says nothing.
+  return elementsOfKind(ctx.model.elements, "mep_system").some((sys) => isDrainSystem(sys) && ctx.runsOnSystem("unvented-fixture-trap", sys.id) && (trapVenting(ctx).bySystem.get(sys.id) ?? []).some(saysSo));
+}
+
 /** One of the venting layout rules (#1128): its findings for this system, from the run's one walk of the piping. */
 function ventLayoutRule(spec: { readonly id: VentLayoutRule; readonly title: string; readonly severity: "error" | "warning"; readonly fixTool: string; readonly version?: number }): RuleDef {
   return {
@@ -909,6 +920,7 @@ function ventLayoutRule(spec: { readonly id: VentLayoutRule; readonly title: str
       if (!isDrainSystem(el) && !isVentSystem(el)) return;
       const els = ctx.model.elements;
       for (const f of ventLayout(ctx).byRule.get(spec.id)?.get(el.id) ?? []) {
+        if (spec.id === "vent-header-review" && isReportedAsCapped(ctx, f)) continue;
         const anchor = els[f.anchorId] ?? el;
         ctx.emit({
           rule: spec.id,
@@ -933,13 +945,13 @@ export const ventLayoutRules: readonly RuleDef[] = [
   ventLayoutRule({ id: "trap-arm-fall", severity: "error", fixTool: "bim_run_script", title: "Fixture drain falls more than its own diameter between the trap and its vent (IPC 909.2)" }),
   ventLayoutRule({ id: "fixture-drain-vertical-before-vent", severity: "error", fixTool: "bim_run_script", title: "Fixture drain drops vertically before any vent connection, so the trap can siphon (IPC 909.2 / 1002.1)" }),
   ventLayoutRule({ id: "wet-vent-order", severity: "error", fixTool: "bim_run_script", title: "More than one wet-vented fixture drain upstream of the dry-vented fixture drain connection on a horizontal wet vent (IPC 912.2.1)" }),
-  ventLayoutRule({ id: "wet-vent-connections", severity: "error", fixTool: "bim_run_script", title: "Horizontal wet vent takes a fixture outside the bathroom group or its floor, or two fixture drains through one connection (IPC 912.1)" }),
+  ventLayoutRule({ id: "wet-vent-connections", version: 2, severity: "error", fixTool: "bim_run_script", title: "Horizontal wet vent takes a fixture outside the bathroom group or its floor, or two fixture drains through one connection (IPC 912.1)" }),
   ventLayoutRule({ id: "dry-vent-rise", version: 2, severity: "error", fixTool: "bim_run_script", title: "Dry vent turns level or joins other vent piping less than 6 in. above the flood level rim of the highest fixture served (IPC 905.4 / 905.5)" }),
   ventLayoutRule({ id: "dry-vent-rise-review", severity: "warning", fixTool: "bim_run_script", title: "Dry vent rise needs review because the fixture gives no flood level rim or height (IPC 905.4 / 905.5)" }),
   ventLayoutRule({ id: "vent-drain-back", severity: "warning", fixTool: "bim_run_script", title: "Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2)" }),
   ventLayoutRule({ id: "air-admittance-valve-check", version: 2, severity: "error", fixTool: "bim_run_script", title: "Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them" }),
   ventLayoutRule({ id: "vent-roof-terminal", version: 3, severity: "error", fixTool: "bim_run_script", title: "Declared vent terminal at or below the modeled or linked roof (IPC 903, vent terminals). Check the required extension and distances from openings separately" }),
-  ventLayoutRule({ id: "vent-roof-review", version: 2, severity: "warning", fixTool: "bim_run_script", title: "Open vent pipe at or below the modeled or linked roof, or no roof over a declared vent terminal or only a linked roof's bounds (IPC 903, vent terminals). Check the intended outlet and roof geometry" }),
+  ventLayoutRule({ id: "vent-roof-review", version: 3, severity: "warning", fixTool: "bim_run_script", title: "Open vent pipe at or below the modeled or linked roof, or below a building level with no roof over it, or no roof over a declared vent terminal or only a linked roof's bounds (IPC 903, vent terminals). Check the intended outlet and roof geometry" }),
   ventLayoutRule({ id: "vent-header-sizing", version: 2, severity: "error", fixTool: "bim_resize_run", title: "Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1)" }),
   ventLayoutRule({ id: "vent-header-review", severity: "warning", fixTool: "bim_run_script", title: "Vent header sizing needs review because the outlet path or table limit is uncertain (IPC 904.5 / Table 906.1)" }),
   ventLayoutRule({ id: "common-vent", severity: "error", fixTool: "bim_run_script", title: "A short-pattern double sanitary tee may not receive pumped discharge, and may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3)" }),
@@ -1589,10 +1601,10 @@ export const plumbingCodeRules: readonly RuleDef[] = [
   },
   {
     id: "unvented-fixture-trap",
-    version: 1,
+    version: 2,
     pack: "systems",
     severity: "error",
-    title: "Connected sanitary/waste plumbing fixture trap has no individual, wet, circuit, or stack vent (IPC 901.2 / 909.1)",
+    title: "Connected sanitary/waste plumbing fixture trap has no individual, wet, circuit, or stack vent, or relies on one that is capped (IPC 901.2 / 909.1)",
     scope: "system",
     run: (ctx, el) => {
       if (!isDrainSystem(el)) return;
@@ -1603,8 +1615,11 @@ export const plumbingCodeRules: readonly RuleDef[] = [
         if (!part) continue;
         ctx.emit({
           rule: "unvented-fixture-trap",
+          // A capped vent is its own diagnosis: accepting a trap with no vent does not accept it.
+          ...(f.code === "fixture_vent_capped" ? { subject: f.code } : {}),
           severity: f.severity,
           elementIds: [...f.elementIds, el.id],
+          ...(f.group ? { group: { lead: f.group.lead, ids: [...f.group.ids, el.id] } } : {}),
           at: atElement(ctx, part),
           message: clip(f.message),
           fix: { tool: "bim_route_run", hint: f.fixHint },

@@ -6,7 +6,7 @@ import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
 import { CIVIL_PACK, SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "@permitzip/bim-pack-civil";
 import { THERMAL_PACK } from "@permitzip/bim-pack-thermal";
 import { SITE_SUMMARY_CONTROLS } from "@permitzip/bim-pack-development";
-import { building, defineScript, documents, drafting, runScript, sliceModel, units } from "../src";
+import { building, checks, defineScript, documents, drafting, runScript, sliceModel, units } from "../src";
 
 it("refuses a site summary that runs off the page before adding the sheet, then prints a shorter retry", async () => {
   const packs = PackSet.create([CIVIL_PACK]);
@@ -243,5 +243,45 @@ describe("site summary carbon, options, metric and in-place refresh", () => {
     expect(allCommands.filter((c) => c.type === "create_sheet")).toHaveLength(1);
     expect(allCommands.some((c) => c.type === "edit_text_note")).toBe(true);
     expect(allCommands.some((c) => c.type === "delete_text_note")).toBe(true);
+  });
+
+  it("prints the A1 to A3 carbon that the option comparison itself worked out, and no other stage's", async () => {
+    const packs = PackSet.create([ARCHITECTURE_PACK, CIVIL_PACK, THERMAL_PACK]);
+    const model: ModelState = { modelId: "site-summary-option-carbon", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    bindModelPacks(model.modelId, packs);
+    const option: ScenarioOverlay = { scenario: { id: "opt", label: "Other glass", kind: "alternative" }, selectors: [{ where: { classId: "arch.window" }, values: { "architecture.shgc": 0.25 } }] };
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const levelId = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });
+        const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+        ctx.edit({ type: "create_zone", zoneId: "lot", name: "Lot 1", purpose: SITE_LAYOUT_CLASS.parcel, outline: { levelId, outline: [{ x: 0, y: 0 }, { x: 40000, y: 0 }, { x: 40000, y: 30000 }, { x: 0, y: 30000 }] } });
+        building.floor(ctx, { id: "floor-1", level: levelId, points: [at(5000, 5000), at(25000, 5000), at(25000, 20000), at(5000, 20000)], thickness: units.mm(216) });
+        ctx.edit({ type: "set_element_values", elementIds: ["floor-1"], values: { "material.layer_set": "architecture.floor_terrazzo_on_concrete" } } as never);
+        const spec = (module?: string) => ({
+          options: [option], metrics: ["carbon" as const],
+          // 300 m² of floor at 10 kg each.
+          carbon: { source: { id: "Made-up table", ...(module ? { module } : {}), factors: [{ materialId: "architecture.concrete_slab", kgCo2ePerUnit: 10, per: "m2", source: "Made up" }] } },
+        });
+        const carbonRow = (number: string, options: Parameters<typeof documents.siteSummarySheet>[1]["options"]) => documents.siteSummarySheet(ctx, { id: number, number, parcelId: "lot", ...(options ? { options } : {}) })
+          .blocks.find((b) => b.name === "options")?.rows.find((r) => r.key.includes("carbon"));
+        ctx.report("asked", carbonRow("G-021", spec()) ?? null);
+        ctx.report("given", carbonRow("G-022", checks.compareOptions(ctx, spec())) ?? null);
+        // A site factor source still owns the raw overlay columns when both inputs are present (#4639).
+        const own = documents.siteSummarySheet(ctx, {
+          id: "G-024", number: "G-024", parcelId: "lot", options: spec(),
+          carbon: { source: "Site table", factors: { "architecture.concrete_slab": { kgCO2ePerUnit: 2, declaredUnit: "m2" } } },
+        });
+        ctx.report("site override", own.blocks.find((b) => b.name === "options")?.rows.find((r) => r.key === "embodied_carbon") ?? null);
+        ctx.report("whole life", carbonRow("G-023", spec("A1-C4")) ?? null);
+      },
+    });
+    const result = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], serverProtocol().features), scriptHash: "sha256:site-summary-option-carbon", values: {}, packs });
+    if (result.kind !== "edits") throw new Error(JSON.stringify(result));
+    const row = (label: string) => result.report?.find((r) => r.label === label)?.value as { value: string; state: string; source: string };
+    // The other layers have no factor, so the total is there and not called complete.
+    for (const label of ["asked", "given"]) expect(row(label)).toMatchObject({ value: expect.stringMatching(/^Baseline: 3(,000|\.0+)? ?\w*CO2e.* \| Other glass: 3/i), state: "unverified", source: "Made-up table" });
+    expect(row("site override")).toMatchObject({ values: ["600 kgCO2e", "600 kgCO2e"], source: "Site table", state: "unverified" });
+    expect(row("whole life")).toMatchObject({ value: "Baseline: Not estimated | Other glass: Not estimated", state: "not_estimated" });
   });
 });

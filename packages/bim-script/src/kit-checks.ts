@@ -1212,6 +1212,7 @@ function* scopedClashSteps(
       readIssue: (el: BimElement, end?: string) => arrivalReadIssue(slice, model, el, end),
       // A script may have created and then deleted a note target in the same run.
       readOrEdited: (id: string) => Object.hasOwn(slice.elements, id) || (edited ??= new Set(scoped)).has(id),
+      ...(!slice.areaOnly ? { holdsAllKinds: (kind: string) => sliceHoldsAll(slice, kind) } : {}),
     } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
     ...(running ? { onlyRules: running } : {}),

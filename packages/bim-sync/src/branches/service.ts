@@ -1,4 +1,5 @@
 import {
+  DEFAULT_BRANCH_REVIEW_RULES,
   DISCARD_ON_MAIN,
   ForkHistoryError,
   HISTORY_MAIN_LINEAGE_ID,
@@ -17,6 +18,7 @@ import {
   asElementId,
   branchAcceptsEdits,
   branchApprovalsOf,
+  branchReviewRulesOf,
   branchClosedMessage,
   branchModelId,
   captureElementBaseline,
@@ -34,6 +36,7 @@ import {
   type BranchApprovals,
   type BranchBase,
   type BranchRef,
+  type BranchReviewRules,
   type CoordinationPolicy,
   type HistoryCommitSummary,
   type MergeResolution,
@@ -244,8 +247,14 @@ export class BranchService {
     const registry = this.opts.registry;
     switch (msg.type) {
       case "branch_list": {
-        const approvals = await this.approvalRule(who);
-        return { type: "branches", requestId, ...(approvals ? { approvals } : {}), branches: await this.withParents(who.lineage && isLineageStore(registry) ? await this.readableBranches(registry, who.lineage, msg.includeNested === true && this.servesMergeInto()) : await registry.list(this.baseModelId)) };
+        const policy = await this.branchPolicyRules(who);
+        return {
+          type: "branches",
+          requestId,
+          ...(policy.approvals ? { approvals: policy.approvals } : {}),
+          ...(policy.reviewRules ? { reviewRules: policy.reviewRules } : {}),
+          branches: await this.withParents(who.lineage && isLineageStore(registry) ? await this.readableBranches(registry, who.lineage, msg.includeNested === true && this.servesMergeInto()) : await registry.list(this.baseModelId)),
+        };
       }
       case "branch_create": {
         if (!who.canWrite) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
@@ -862,26 +871,30 @@ export class BranchService {
     };
   }
 
-  /** The rule as it holds where this caller is. Undefined when it can't be read, or isn't theirs to read: never a guess. */
-  private async approvalRule(who: BranchCaller): Promise<BranchApprovals | undefined> {
+  /** The branch approval and review-submission rules as they hold where this caller is. Empty when unreadable or unauthorized: never a guess. */
+  private async branchPolicyRules(who: BranchCaller): Promise<{ readonly approvals?: BranchApprovals; readonly reviewRules?: BranchReviewRules }> {
     const { registry, mainHead, head } = this.opts;
     const branch = this.branch;
     const read = branch ? mainHead : head;
-    if (!read) return undefined;
+    if (!read) return {};
     try {
       if (branch && isLineageStore(registry)) {
         const rows = await registry.rows(this.baseModelId);
         const row = rows.find((r) => r.lineage.id === branch.branchId);
         const root = rows.find((r) => r.lineage.parent === null);
-        if (!row || !root) return undefined;
-        // Private, shop and submittal copies ask whatever Main's rule says, so their readers hear only that.
-        if (row.lineage.role !== "proposal") return "each_step";
-        if (who.lineage && !rightsOn(who.lineage.rightsOf([root]), root.lineage.id).has("read")) return undefined;
+        if (!row || !root) return {};
+        // Private, shop and submittal copies ask whatever Main's rules say, so their readers hear only that.
+        if (row.lineage.role !== "proposal") return { approvals: "each_step", reviewRules: DEFAULT_BRANCH_REVIEW_RULES };
+        if (who.lineage && !rightsOn(who.lineage.rightsOf([root]), root.lineage.id).has("read")) return {};
       }
-      return branchApprovalsOf((await read()).settings);
+      const settings = (await read()).settings;
+      return {
+        approvals: branchApprovalsOf(settings),
+        reviewRules: branchReviewRulesOf(settings),
+      };
     } catch (err) {
       console.error("[bim-sync] reading the branch approval rule failed", { modelId: this.opts.modelId, err });
-      return undefined;
+      return {};
     }
   }
 

@@ -8464,7 +8464,7 @@ export default defineScript({
 
 ## Plumbing venting check
 
-Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses.
+Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses. Set capVent to see a capped vent reported: no air reaches the three traps that rely on it.
 
 Run it: `npm run example -- plumbing-venting-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plumbing-venting-check.ts`](../../packages/bim-script/examples/plumbing-venting-check.ts).
 
@@ -8480,6 +8480,11 @@ Run it: `npm run example -- plumbing-venting-check`, or paste it to an assistant
 // reports a vent pipe that ends open below the roof modeled over it. A linked model's roof counts too:
 // the check takes the highest roof over the vent. Where only the linked roof's bounds were read, it asks
 // for a look by hand, and it says when linked models were not fully read.
+//
+// With no roof modeled there, a building level above the open end is enough for the same rule to report it.
+//
+// Set `capVent` and the vent ends in a cap: no air reaches the lavatory, nor the two fixtures its drain
+// wet vents, and `unvented-fixture-trap` reports that one vent as an error that names all three.
 //
 // `checks.rules` lists the rule ids; `onlyRules` runs those rules and no others, so the check
 // costs what the venting rules cost, on a model of any size.
@@ -8497,8 +8502,9 @@ export default defineScript({
   parameters: {
     floorDrainArm: { type: "quantity", kind: "length", unit: "ft", label: "Floor drain to the wet-vented branch", default: ft(6), min: ft(2), max: ft(20) },
     ventTop: { type: "quantity", kind: "length", unit: "ft", label: "Top of the lavatory's vent above the floor", default: ft(12), min: ft(8), max: ft(14) },
+    capVent: { type: "boolean", label: "Cap the lavatory's vent (the check then reports it)", default: false },
   },
-  run(ctx, { floorDrainArm, ventTop }) {
+  run(ctx, { floorDrainArm, ventTop, capVent }) {
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
     // Well clear of the Showcase building, on its own systems.
     const X = 200000;
@@ -8522,7 +8528,7 @@ export default defineScript({
     // well over 6 in. above its rim (IPC 905.4), then across and up to an open end above the roof over it. No roof terminal is specified.
     building.roof(ctx, { id: "venting-check-roof", level, points: [at(2, -8), at(7, -8), at(7, -3), at(2, -3)], form: "flat", baseOffset: ft(10) });
     const riser = (yMm: number, height: number) => ({ x: units.mm(units.in_(at(4, -3).x, "mm") - 55), y: units.mm(units.in_(at(4, -3).y, "mm") + yMm), height: ft(height) });
-    routes.along(ctx, { id: "venting-check-lav-vent", level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"), system: vent, height: ft(7), from: routes.atConnector(lav.id, "v"), points: [riser(205, 7), riser(205 - 914, 7), riser(205 - 914, units.in_(ventTop, "ft"))] });
+    routes.along(ctx, { id: "venting-check-lav-vent", level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"), system: vent, height: ft(7), from: routes.atConnector(lav.id, "v"), capEnd: capVent, points: [riser(205, 7), riser(205 - 914, 7), riser(205 - 914, units.in_(ventTop, "ft"))] });
 
     // The venting rules by name, and what each one checks.
     const rules = checks.rules(ctx, { search: "IPC 9" }).filter((rule) => rule.pack === "systems" && rule.scope === "system");
@@ -8873,6 +8879,566 @@ export default defineScript({
     const done = s.finish();
     ctx.report("Rules", done.rules.map((r) => ({ rule: r.id, from: r.source, value: r.text, set: r.set, ...(r.overridden ? { overridden: true } : {}) })));
     ctx.report("Rule trace", done.trace.map((t) => ({ element: t.elementId, field: t.field, value: t.text, from: t.from, basis: t.basis.maturity })));
+  },
+});
+```
+
+## Housing unit starter with a rule trace
+
+Builds a repeatable 1-bedroom housing unit (entry foyer, living/kitchen, bedroom, and bath) with perimeter and partition walls, doors, exterior windows, floor slab, ceiling, and rooms traced from walls using building.spaceUses citations and a sourced rule table (firm, code, rule_of_thumb, or person-given overrides). Auto-clears existing geometry when run on a populated model. Stamps every traced field under architecture.starter_trace so starters.read, starters.unconfirmedValues, and the opt-in starter-assumed-values lint rule audit defaults before issue.
+
+Run it: `npm run example -- housing-unit-starter`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/housing-unit-starter.ts`](../../packages/bim-script/examples/housing-unit-starter.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A housing unit starter: a repeatable one-bedroom apartment (entry foyer,
+ * living/kitchen, bedroom, and bath) built from a rule table and the values
+ * the person gives, with a trace of which one set each value it wrote.
+ *
+ * Each rule has an id, a value and a source: the firm's standard (`firm`), a
+ * code (`code`, with a citation from `building.spaceUses`) or a rule of thumb
+ * (`rule_of_thumb`). A value the person gives for a rule's id always wins over
+ * the rule; leave a quantity at 0 to use the rule. The firm values and rules of
+ * thumb below are illustrative demo values, not any firm's standard, and
+ * nothing here claims code compliance or professional design review.
+ *
+ * Every traced dimension and space use (wall lengths, heights and thicknesses,
+ * floor slab thickness, ceiling height, door and window sizes, entry space use)
+ * is recorded with `s.set`. `s.finish()` verifies each value against the model
+ * and stamps each element under `architecture.starter_trace`, so
+ * `starters.read`, `starters.unconfirmedValues`, the opt-in
+ * `starter-assumed-values` lint rule, and the live rule trace schedule read it
+ * back and track later edits.
+ *
+ * Ids are stable (`<prefix>-…`), so running twice with the same inputs on an
+ * empty model produces the same model. When run on an existing model such as
+ * Showcase with origin left at (0, 0), the unit places clear of existing
+ * geometry.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- housing-unit-starter`.
+ */
+import { building, defineScript, starters, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+type Length = ReturnType<typeof ft>;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "space"] },
+  parameters: {
+    livingWidth: { type: "quantity", kind: "length", unit: "ft", label: "Living/entry bay width (0 uses the firm's rule)", min: 0, default: 0 },
+    bedroomWidth: { type: "quantity", kind: "length", unit: "ft", label: "Bedroom/bath bay width (0 uses the firm's rule)", min: 0, default: 0 },
+    livingDepth: { type: "quantity", kind: "length", unit: "ft", label: "Living/bedroom depth (0 uses the firm's rule)", min: 0, default: 0 },
+    entryDepth: { type: "quantity", kind: "length", unit: "ft", label: "Entry/bath band depth (0 uses the firm's rule)", min: 0, default: 0 },
+    ceilingHeight: { type: "quantity", kind: "length", unit: "ft", label: "Ceiling height (0 uses the firm's rule)", min: 0, default: 0 },
+    originX: { type: "quantity", kind: "length", unit: "ft", label: "Corner east (0 auto-clears existing geometry)", default: 0 },
+    originY: { type: "quantity", kind: "length", unit: "ft", label: "Corner north (0 auto-clears existing geometry)", default: 0 },
+    prefix: { type: "text", label: "Id prefix", maxLength: 40, default: "hu" },
+    rooms: { type: "boolean", label: "Trace living/kitchen, bedroom, bath, and entry rooms from walls", default: true },
+  },
+  run(ctx, p) {
+    ctx.label("Housing unit starter: repeatable 1-bedroom unit with walls, openings, floor, ceiling, rooms, and rule trace");
+    ctx.note({ publicNote: "Lay out a repeatable 1-bedroom housing unit from a sourced rule table with person overrides and stamp every traced field." });
+
+    const spaceUses = building.spaceUses(ctx);
+    const corridorUse = spaceUses.find((u) => u.id === "corridor");
+    const corridorCite = corridorUse?.ventilationCite ?? "IMC 2021 Table 403.3.1.1 (not verified)";
+    const dwellingUse = spaceUses.find((u) => u.id === "dwelling_unit");
+
+    const rules = starters.rules([
+      { id: "bedroom.width", value: ft(12), source: "firm", label: "Bedroom and bath bay width" },
+      { id: "living.width", value: ft(16), source: "firm", label: "Living/kitchen and entry bay width" },
+      { id: "living.depth", value: ft(16), source: "firm", label: "Living/kitchen and bedroom depth" },
+      { id: "entry.depth", value: ft(8), source: "firm", label: "Entry and bath band depth" },
+      { id: "unit.wall_height", value: ft(10), source: "firm", label: "Floor-to-deck wall height" },
+      { id: "unit.ceiling_height", value: ft(9), source: "firm", label: "Finished ceiling height" },
+      { id: "wall.thickness", value: inch(8), source: "firm", label: "Exterior and demising wall thickness" },
+      { id: "partition.thickness", value: inch(5), source: "rule_of_thumb", label: "Interior partition thickness" },
+      { id: "slab.thickness", value: inch(6), source: "rule_of_thumb", label: "Floor slab thickness" },
+      { id: "entry.door_width", value: ft(3), source: "firm", label: "Unit entry door width" },
+      { id: "entry.door_height", value: ft(7), source: "rule_of_thumb", label: "Unit entry door height" },
+      { id: "interior.door_width", value: inch(32), source: "rule_of_thumb", label: "Interior door width" },
+      { id: "interior.door_height", value: inch(80), source: "rule_of_thumb", label: "Interior door height" },
+      { id: "window.width", value: ft(4), source: "rule_of_thumb", label: "Exterior daylight window width" },
+      { id: "window.height", value: ft(5), source: "rule_of_thumb", label: "Exterior daylight window height" },
+      { id: "window.sill", value: ft(3), source: "rule_of_thumb", label: "Exterior window sill height" },
+      { id: "entry.use", value: "corridor", source: "code", cite: corridorCite, label: "Entry circulation use from building.spaceUses" },
+    ]);
+
+    const givenLength = (m: Length) => (m.value > 0 ? m : undefined);
+    const s = starters.begin(ctx, {
+      starter: "housing_unit",
+      rules,
+      given: {
+        "living.width": givenLength(p.livingWidth),
+        "bedroom.width": givenLength(p.bedroomWidth),
+        "living.depth": givenLength(p.livingDepth),
+        "entry.depth": givenLength(p.entryDepth),
+        "unit.ceiling_height": givenLength(p.ceilingHeight),
+      },
+    });
+
+    const len = (key: string) => s.value(key) as Length;
+    const mm = (key: string) => units.in_(len(key), "mm");
+    const hasExisting = ctx.model.ofKind("wall").length > 0 || ctx.model.ofKind("space").length > 0;
+    const autoClear = hasExisting && p.originX.value === 0 && p.originY.value === 0;
+    const x0 = units.in_(autoClear ? ft(-1600) : p.originX, "mm");
+    const y0 = units.in_(autoClear ? ft(-1600) : p.originY, "mm");
+    const at = (x: number, y: number) => ({ x: units.mm(x0 + x), y: units.mm(y0 + y) });
+    const id = (what: string) => `${p.prefix}-${what}`;
+    const tag = p.prefix.toUpperCase();
+
+    const wBed = mm("bedroom.width");
+    const wLiv = mm("living.width");
+    const dLiv = mm("living.depth");
+    const dEnt = mm("entry.depth");
+    const W = wBed + wLiv;
+    const D = dEnt + dLiv;
+
+    const minBedW = Math.max(mm("window.width") + 1200, units.in_(ft(8), "mm"));
+    if (wBed < minBedW) throw new Error(`Increase bedroomWidth to at least ${minBedW.toFixed(0)} mm to fit the bedroom window and bath.`);
+    const minLivW = Math.max(2 * mm("window.width") + 1800, mm("entry.door_width") + 1200, units.in_(ft(10), "mm"));
+    if (wLiv < minLivW) throw new Error(`Increase livingWidth to at least ${minLivW.toFixed(0)} mm to fit the living windows and entry door.`);
+    const minLivD = Math.max(mm("interior.door_width") + 1200, units.in_(ft(10), "mm"));
+    if (dLiv < minLivD) throw new Error(`Increase livingDepth to at least ${minLivD.toFixed(0)} mm to fit the bedroom and living rooms.`);
+    const minEntD = Math.max(mm("interior.door_width") + 900, units.in_(ft(6), "mm"));
+    if (dEnt < minEntD) throw new Error(`Increase entryDepth to at least ${minEntD.toFixed(0)} mm to fit the bath and entry doors.`);
+    const minWallH = Math.max(mm("unit.ceiling_height"), mm("entry.door_height"), mm("window.sill") + mm("window.height"));
+    if (mm("unit.wall_height") < minWallH) {
+      throw new Error(`unit.wall_height (${mm("unit.wall_height").toFixed(0)} mm) is lower than the ceiling or openings (${minWallH.toFixed(0)} mm). Lower ceilingHeight or raise the wall height rule.`);
+    }
+
+    const levels = ctx.model.levels();
+    const level = (levels.find((l) => l.name === "Level 1") ?? levels[0])?.id ?? building.level(ctx, { id: id("level-1"), name: "Level 1", elevation: ft(0) });
+
+    // Column/bay grids carrying the prefix so labels remain unique across models.
+    for (const [n, x] of [["1", 0], ["2", wBed], ["3", W]] as const) {
+      building.grid(ctx, { level, from: at(x, -1800), to: at(x, D + 1800), label: `${tag}-${n}`, id: id(`grid-${n}`) });
+    }
+    for (const [n, y] of [["A", 0], ["B", dEnt], ["C", D]] as const) {
+      building.grid(ctx, { level, from: at(-1800, y), to: at(W + 1800, y), label: `${tag}-${n}`, id: id(`grid-${n}`) });
+    }
+
+    // Floor slab covering the unit footprint.
+    const floorId = building.floor(ctx, {
+      level,
+      points: [at(0, 0), at(W, 0), at(W, D), at(0, D)],
+      thickness: len("slab.thickness"),
+      id: id("floor"),
+    });
+    s.set(floorId, "thickness", "slab.thickness");
+
+    const wall = (what: string, from: [number, number], to: [number, number], lengthId: string, thicknessId: string) => {
+      const wallId = building.wall(ctx, { level, from: at(...from), to: at(...to), height: len("unit.wall_height"), thickness: len(thicknessId), id: id(what) });
+      s.set(wallId, "length", lengthId);
+      s.set(wallId, "height", "unit.wall_height");
+      s.set(wallId, "thickness", thicknessId);
+      return wallId;
+    };
+
+    // Perimeter corridor, demising, and exterior daylight walls.
+    wall("corridor-wall-west", [0, 0], [wBed, 0], "bedroom.width", "wall.thickness");
+    const entryWall = wall("corridor-wall-east", [wBed, 0], [W, 0], "living.width", "wall.thickness");
+    const northLiving = wall("exterior-wall-east", [W, D], [wBed, D], "living.width", "wall.thickness");
+    const northBedroom = wall("exterior-wall-west", [wBed, D], [0, D], "bedroom.width", "wall.thickness");
+    wall("demising-wall-west-south", [0, dEnt], [0, 0], "entry.depth", "wall.thickness");
+    wall("demising-wall-west-north", [0, D], [0, dEnt], "living.depth", "wall.thickness");
+    wall("demising-wall-east-south", [W, 0], [W, dEnt], "entry.depth", "wall.thickness");
+    wall("demising-wall-east-north", [W, dEnt], [W, D], "living.depth", "wall.thickness");
+
+    // Interior partitions dividing Entry, Bath, Living/Kitchen, and Bedroom.
+    wall("partition-bath-north", [0, dEnt], [wBed, dEnt], "bedroom.width", "partition.thickness");
+    const entryToLiving = wall("partition-entry-north", [wBed, dEnt], [W, dEnt], "living.width", "partition.thickness");
+    const bathWall = wall("partition-bath-east", [wBed, 0], [wBed, dEnt], "entry.depth", "partition.thickness");
+    const bedroomWall = wall("partition-bedroom-east", [wBed, dEnt], [wBed, D], "living.depth", "partition.thickness");
+
+    // Doors: unit entry, living passage, bath, and bedroom.
+    const placeDoor = (what: string, host: string, alongMm: number, wKey: string, hKey: string, mark: string) => {
+      const doorId = building.door(ctx, { wall: host, along: units.mm(alongMm), width: len(wKey), height: len(hKey), mark, id: id(what) });
+      s.set(doorId, "width", wKey);
+      s.set(doorId, "height", hKey);
+      return doorId;
+    };
+    placeDoor("entry-door", entryWall, wLiv / 2 - mm("entry.door_width") / 2, "entry.door_width", "entry.door_height", `${tag}-D1`);
+    placeDoor("living-door", entryToLiving, wLiv / 2 - mm("interior.door_width") / 2, "interior.door_width", "interior.door_height", `${tag}-D2`);
+    placeDoor("bath-door", bathWall, dEnt / 2 - mm("interior.door_width") / 2, "interior.door_width", "interior.door_height", `${tag}-D3`);
+    placeDoor("bedroom-door", bedroomWall, dLiv / 2 - mm("interior.door_width") / 2, "interior.door_width", "interior.door_height", `${tag}-D4`);
+
+    // Exterior daylight windows on the north facade.
+    const placeWindow = (what: string, host: string, alongMm: number, mark: string) => {
+      const winId = building.window(ctx, {
+        wall: host,
+        along: units.mm(alongMm),
+        width: len("window.width"),
+        height: len("window.height"),
+        sill: len("window.sill"),
+        mark,
+        id: id(what),
+      });
+      s.set(winId, "width", "window.width");
+      s.set(winId, "height", "window.height");
+      return winId;
+    };
+    const winW = mm("window.width");
+    placeWindow("window-bedroom", northBedroom, wBed / 2 - winW / 2, `${tag}-W1`);
+    placeWindow("window-living-east", northLiving, wLiv / 3 - winW / 2, `${tag}-W2`);
+    placeWindow("window-living-west", northLiving, (2 * wLiv) / 3 - winW / 2, `${tag}-W3`);
+
+    // Unit ceiling at the traced finished ceiling height.
+    const ceilingId = building.ceiling(ctx, {
+      level,
+      outline: [at(0, 0), at(W, 0), at(W, D), at(0, D)],
+      height: len("unit.ceiling_height"),
+      id: id("ceiling"),
+    });
+    s.set(ceilingId, "height", "unit.ceiling_height");
+
+    // Rooms traced from walls.
+    if (p.rooms) {
+      const entryRoom = building.spaceInWalls(ctx, {
+        level,
+        inside: at(wBed + wLiv / 2, dEnt / 2),
+        number: `${tag}-101`,
+        name: "Entry",
+        use: s.value("entry.use") as string,
+        id: id("entry"),
+      });
+      s.set(entryRoom, "use", "entry.use");
+      building.spaceInWalls(ctx, {
+        level,
+        inside: at(wBed + wLiv / 2, dEnt + dLiv / 2),
+        number: `${tag}-102`,
+        name: "Living / Kitchen",
+        ...(dwellingUse ? { use: dwellingUse.id } : {}),
+        id: id("living"),
+      });
+      building.spaceInWalls(ctx, {
+        level,
+        inside: at(wBed / 2, dEnt + dLiv / 2),
+        number: `${tag}-103`,
+        name: "Bedroom",
+        ...(dwellingUse ? { use: dwellingUse.id } : {}),
+        id: id("bedroom"),
+      });
+      building.spaceInWalls(ctx, {
+        level,
+        inside: at(wBed / 2, dEnt / 2),
+        number: `${tag}-104`,
+        name: "Bath",
+        id: id("bath"),
+      });
+    }
+
+    const done = s.finish();
+    const unconfirmed = done.trace.filter((t) => t.source === "rule_of_thumb");
+    ctx.report("Rules", done.rules.map((r) => ({ rule: r.id, from: r.source, ...(r.cite ? { cite: r.cite } : {}), value: r.text, set: r.set, ...(r.overridden ? { overridden: true } : {}) })));
+    ctx.report("Rule trace", done.trace.map((t) => ({ element: t.elementId, field: t.field, value: t.text, from: t.from, source: t.source, basis: t.basis.maturity })));
+    ctx.report("Space uses", {
+      entry: corridorUse ? { id: corridorUse.id, name: corridorUse.name, outdoorAirCfmPerFt2: corridorUse.outdoorAirCfmPerFt2 ?? null, cite: corridorUse.ventilationCite ?? null } : null,
+      residentialNote: dwellingUse
+        ? `Using firm space use "${dwellingUse.id}" for Living / Kitchen and Bedroom.`
+        : "Built-in building.spaceUses carries no residential dwelling-unit row yet; Living / Kitchen, Bedroom, and Bath are placed without an invented code use.",
+    });
+    ctx.report("Unconfirmed rule-of-thumb count", {
+      count: unconfirmed.length,
+      note: "Run starters.unconfirmedValues(ctx) with reads: { all: true } before issue to audit every remaining assumed or rule_of_thumb value.",
+    });
+  },
+});
+```
+
+## Classroom starter with a rule trace
+
+Builds a repeatable instruction classroom bay with an optional coat/storage alcove, corridor wall with entry door, exterior daylight wall with windows, floor slab, 2x4 ACT ceiling, and rooms using building.spaceUses education and storage citations (classroom_9_plus or classroom_5_8 and storage) from a sourced rule table (firm, code, rule_of_thumb, or person-given overrides). Auto-clears existing geometry on a populated model. Stamps every traced field under architecture.starter_trace so starters.read, starters.unconfirmedValues, and starter-assumed-values audit defaults before issue.
+
+Run it: `npm run example -- classroom-starter`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/classroom-starter.ts`](../../packages/bim-script/examples/classroom-starter.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A classroom starter: a repeatable instruction classroom bay with an optional
+ * coat/storage alcove, corridor wall and entry door, exterior daylight wall
+ * with windows, floor slab, ACT ceiling, and rooms using `building.spaceUses`
+ * education and storage citations, built from a sourced rule table and the
+ * values the person gives.
+ *
+ * Each rule has an id, a value and a source: the firm's standard (`firm`), a
+ * code (`code`, with a citation read directly from `building.spaceUses`) or a
+ * rule of thumb (`rule_of_thumb`). A value the person gives for a rule's id
+ * always wins over the rule; leave a quantity at 0 to use the rule. The firm
+ * values and rules of thumb below are illustrative demo values, not any firm's
+ * standard, and nothing here claims code compliance or professional design
+ * review.
+ *
+ * Every traced dimension and space use is recorded with `s.set`. `s.finish()`
+ * checks each value against the model and stamps each element under
+ * `architecture.starter_trace`, so `starters.read`,
+ * `starters.unconfirmedValues`, the opt-in `starter-assumed-values` lint rule,
+ * and the live rule trace schedule read it back and track later edits.
+ *
+ * Ids are stable (`<prefix>-…`), so running twice with the same inputs on an
+ * empty model produces the same model. When run on an existing model such as
+ * Showcase with origin left at (0, 0), the classroom places clear of existing
+ * geometry.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- classroom-starter`.
+ */
+import { building, defineScript, starters, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+type Length = ReturnType<typeof ft>;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "space"] },
+  parameters: {
+    classroomWidth: { type: "quantity", kind: "length", unit: "ft", label: "Classroom width (0 uses the firm's rule)", min: 0, default: 0 },
+    classroomDepth: { type: "quantity", kind: "length", unit: "ft", label: "Classroom depth (0 uses the firm's rule)", min: 0, default: 0 },
+    ceilingHeight: { type: "quantity", kind: "length", unit: "ft", label: "Classroom ceiling height (0 uses the firm's rule)", min: 0, default: 0 },
+    ageGroup: {
+      type: "choice",
+      label: "Classroom space use row",
+      choices: [
+        { value: "age_9_plus", label: "Classrooms (age 9 and over)" },
+        { value: "ages_5_8", label: "Classrooms (ages 5 to 8)" },
+      ],
+      default: "age_9_plus",
+    },
+    includeAlcove: { type: "boolean", label: "Include coat/storage alcove beside the corridor", default: true },
+    originX: { type: "quantity", kind: "length", unit: "ft", label: "Corner east (0 auto-clears existing geometry)", default: 0 },
+    originY: { type: "quantity", kind: "length", unit: "ft", label: "Corner north (0 auto-clears existing geometry)", default: 0 },
+    prefix: { type: "text", label: "Id prefix", maxLength: 40, default: "cr" },
+    rooms: { type: "boolean", label: "Trace classroom (and alcove) rooms from walls with building.spaceUses", default: true },
+  },
+  run(ctx, p) {
+    ctx.label(`Classroom starter: repeatable instruction bay${p.includeAlcove ? " with coat/storage alcove" : ""} and rule trace`);
+    ctx.note({ publicNote: "Lay out a repeatable classroom bay from a sourced rule table using building.spaceUses citations and stamp every traced field." });
+
+    const spaceUses = building.spaceUses(ctx);
+    const classroomUseId = p.ageGroup === "ages_5_8" ? "classroom_5_8" : "classroom_9_plus";
+    const classroomUse = spaceUses.find((u) => u.id === classroomUseId);
+    const storageUse = spaceUses.find((u) => u.id === "storage");
+    const classCite = classroomUse?.ventilationCite ?? "IMC 2021 Table 403.3.1.1 (not verified)";
+    const storageCite = storageUse?.ventilationCite ?? "IMC 2021 Table 403.3.1.1 (not verified)";
+
+    const rules = starters.rules([
+      { id: "classroom.width", value: ft(30), source: "firm", label: "Classroom bay width" },
+      { id: "classroom.depth", value: ft(30), source: "firm", label: "Classroom depth from corridor to exterior wall" },
+      { id: "classroom.wall_height", value: ft(12), source: "firm", label: "Floor-to-deck wall height" },
+      { id: "classroom.ceiling_height", value: ft(10), source: "firm", label: "Acoustic ceiling tile height" },
+      { id: "corridor.wall_thickness", value: inch(6), source: "firm", label: "Corridor wall thickness" },
+      { id: "exterior.wall_thickness", value: inch(10), source: "firm", label: "Exterior daylight wall thickness" },
+      { id: "partition.thickness", value: inch(5), source: "rule_of_thumb", label: "Demising partition thickness" },
+      { id: "slab.thickness", value: inch(6), source: "rule_of_thumb", label: "Floor slab thickness" },
+      { id: "entry.door_width", value: ft(3), source: "firm", label: "Corridor entry door width" },
+      { id: "entry.door_height", value: ft(7), source: "rule_of_thumb", label: "Corridor entry door height" },
+      { id: "window.width", value: ft(5), source: "rule_of_thumb", label: "Exterior daylight window width" },
+      { id: "window.height", value: ft(5), source: "rule_of_thumb", label: "Exterior daylight window height" },
+      { id: "window.sill", value: ft(3), source: "rule_of_thumb", label: "Exterior daylight window sill height" },
+      { id: "alcove.width", value: ft(8), source: "firm", label: "Coat/storage alcove width" },
+      { id: "alcove.depth", value: ft(12), source: "firm", label: "Coat/storage alcove depth" },
+      { id: "alcove.ceiling_height", value: ft(9), source: "rule_of_thumb", label: "Coat/storage alcove ceiling height" },
+      { id: "alcove.door_width", value: ft(3), source: "rule_of_thumb", label: "Coat/storage alcove door width" },
+      { id: "alcove.door_height", value: ft(7), source: "rule_of_thumb", label: "Coat/storage alcove door height" },
+      { id: "classroom.use", value: classroomUseId, source: "code", cite: classCite, label: "Classroom space use from building.spaceUses" },
+      { id: "alcove.use", value: "storage", source: "code", cite: storageCite, label: "Storage alcove space use from building.spaceUses" },
+    ]);
+
+    const givenLength = (m: Length) => (m.value > 0 ? m : undefined);
+    const s = starters.begin(ctx, {
+      starter: "classroom",
+      rules,
+      given: {
+        "classroom.width": givenLength(p.classroomWidth),
+        "classroom.depth": givenLength(p.classroomDepth),
+        "classroom.ceiling_height": givenLength(p.ceilingHeight),
+      },
+    });
+
+    const len = (key: string) => s.value(key) as Length;
+    const mm = (key: string) => units.in_(len(key), "mm");
+    const hasExisting = ctx.model.ofKind("wall").length > 0 || ctx.model.ofKind("space").length > 0;
+    const autoClear = hasExisting && p.originX.value === 0 && p.originY.value === 0;
+    const x0 = units.in_(autoClear ? ft(-1600) : p.originX, "mm");
+    const y0 = units.in_(autoClear ? ft(-1400) : p.originY, "mm");
+    const at = (x: number, y: number) => ({ x: units.mm(x0 + x), y: units.mm(y0 + y) });
+    const id = (what: string) => `${p.prefix}-${what}`;
+    const tag = p.prefix.toUpperCase();
+
+    const W = mm("classroom.width");
+    const D = mm("classroom.depth");
+    const wAlc = mm("alcove.width");
+    const dAlc = mm("alcove.depth");
+
+    const minW = Math.max(3 * mm("window.width") + 2400, units.in_(ft(20), "mm"));
+    if (W < minW) throw new Error(`Increase classroomWidth to at least ${minW.toFixed(0)} mm to fit the three exterior daylight windows.`);
+    const minD = Math.max(p.includeAlcove ? dAlc + 1200 : 0, units.in_(ft(16), "mm"));
+    if (D < minD) throw new Error(`Increase classroomDepth to at least ${minD.toFixed(0)} mm${p.includeAlcove ? " to accommodate the coat/storage alcove" : ""}.`);
+    const minWallH = Math.max(
+      mm("classroom.ceiling_height"),
+      p.includeAlcove ? mm("alcove.ceiling_height") : 0,
+      mm("entry.door_height"),
+      mm("window.sill") + mm("window.height"),
+    );
+    if (mm("classroom.wall_height") < minWallH) {
+      throw new Error(`classroom.wall_height (${mm("classroom.wall_height").toFixed(0)} mm) is lower than the ceiling or openings (${minWallH.toFixed(0)} mm). Lower ceilingHeight or raise the wall height rule.`);
+    }
+
+    const levels = ctx.model.levels();
+    const level = (levels.find((l) => l.name === "Level 1") ?? levels[0])?.id ?? building.level(ctx, { id: id("level-1"), name: "Level 1", elevation: ft(0) });
+
+    // Column/bay grids carrying the prefix so labels remain unique across models.
+    building.grid(ctx, { level, from: at(0, -1800), to: at(0, D + 1800), label: `${tag}-1`, id: id("grid-1") });
+    building.grid(ctx, { level, from: at(W, -1800), to: at(W, D + 1800), label: `${tag}-2`, id: id("grid-2") });
+    if (p.includeAlcove) {
+      building.grid(ctx, { level, from: at(W + wAlc, -1800), to: at(W + wAlc, D + 1800), label: `${tag}-3`, id: id("grid-3") });
+    }
+    building.grid(ctx, { level, from: at(-1800, 0), to: at(W + (p.includeAlcove ? wAlc : 0) + 1800, 0), label: `${tag}-A`, id: id("grid-A") });
+    building.grid(ctx, { level, from: at(-1800, D), to: at(W + (p.includeAlcove ? wAlc : 0) + 1800, D), label: `${tag}-B`, id: id("grid-B") });
+
+    // Floor slab covering the classroom (and alcove when included).
+    const floorOutline = p.includeAlcove
+      ? [at(0, 0), at(W + wAlc, 0), at(W + wAlc, dAlc), at(W, dAlc), at(W, D), at(0, D)]
+      : [at(0, 0), at(W, 0), at(W, D), at(0, D)];
+    const floorId = building.floor(ctx, {
+      level,
+      points: floorOutline,
+      thickness: len("slab.thickness"),
+      id: id("floor"),
+    });
+    s.set(floorId, "thickness", "slab.thickness");
+
+    const wall = (what: string, from: [number, number], to: [number, number], lengthId: string, thicknessId: string) => {
+      const wallId = building.wall(ctx, { level, from: at(...from), to: at(...to), height: len("classroom.wall_height"), thickness: len(thicknessId), id: id(what) });
+      s.set(wallId, "length", lengthId);
+      s.set(wallId, "height", "classroom.wall_height");
+      s.set(wallId, "thickness", thicknessId);
+      return wallId;
+    };
+
+    // Main instruction room walls: corridor south, exterior daylight north, west and east demising partitions.
+    const corridorWall = wall("corridor-wall", [0, 0], [W, 0], "classroom.width", "corridor.wall_thickness");
+    const exteriorWall = wall("exterior-wall", [W, D], [0, D], "classroom.width", "exterior.wall_thickness");
+    wall("west-wall", [0, D], [0, 0], "classroom.depth", "partition.thickness");
+    const eastWall = wall("east-wall", [W, 0], [W, D], "classroom.depth", "partition.thickness");
+
+    // Corridor entry door near the west side of the corridor wall.
+    const entryDoor = building.door(ctx, {
+      wall: corridorWall,
+      along: units.mm(Math.max(900, W * 0.15)),
+      width: len("entry.door_width"),
+      height: len("entry.door_height"),
+      mark: `${tag}-D1`,
+      id: id("entry-door"),
+    });
+    s.set(entryDoor, "width", "entry.door_width");
+    s.set(entryDoor, "height", "entry.door_height");
+
+    // Three evenly distributed exterior daylight windows along the north wall.
+    const winW = mm("window.width");
+    for (let i = 0; i < 3; i++) {
+      const center = ((i + 1) * W) / 4;
+      const winId = building.window(ctx, {
+        wall: exteriorWall,
+        along: units.mm(center - winW / 2),
+        width: len("window.width"),
+        height: len("window.height"),
+        sill: len("window.sill"),
+        mark: `${tag}-W${i + 1}`,
+        id: id(`daylight-window-${i + 1}`),
+      });
+      s.set(winId, "width", "window.width");
+      s.set(winId, "height", "window.height");
+    }
+
+    // Main instruction room ACT ceiling (2x4 tile grid).
+    const mainCeiling = building.ceiling(ctx, {
+      level,
+      outline: [at(0, 0), at(W, 0), at(W, D), at(0, D)],
+      height: len("classroom.ceiling_height"),
+      grid: { preset: "2x4" },
+      id: id("ceiling"),
+    });
+    s.set(mainCeiling, "height", "classroom.ceiling_height");
+
+    // Optional coat/storage alcove on the east corridor side.
+    if (p.includeAlcove) {
+      wall("alcove-corridor-wall", [W, 0], [W + wAlc, 0], "alcove.width", "corridor.wall_thickness");
+      wall("alcove-east-wall", [W + wAlc, 0], [W + wAlc, dAlc], "alcove.depth", "partition.thickness");
+      wall("alcove-north-wall", [W + wAlc, dAlc], [W, dAlc], "alcove.width", "partition.thickness");
+      const alcoveDoor = building.door(ctx, {
+        wall: eastWall,
+        along: units.mm(dAlc / 2 - mm("alcove.door_width") / 2),
+        width: len("alcove.door_width"),
+        height: len("alcove.door_height"),
+        mark: `${tag}-D2`,
+        id: id("alcove-door"),
+      });
+      s.set(alcoveDoor, "width", "alcove.door_width");
+      s.set(alcoveDoor, "height", "alcove.door_height");
+
+      const alcoveCeiling = building.ceiling(ctx, {
+        level,
+        outline: [at(W, 0), at(W + wAlc, 0), at(W + wAlc, dAlc), at(W, dAlc)],
+        height: len("alcove.ceiling_height"),
+        id: id("alcove-ceiling"),
+      });
+      s.set(alcoveCeiling, "height", "alcove.ceiling_height");
+    }
+
+    // Rooms traced from walls with cited space uses from building.spaceUses.
+    if (p.rooms) {
+      const classroomRoom = building.spaceInWalls(ctx, {
+        level,
+        inside: at(W / 2, D / 2),
+        number: `${tag}-101`,
+        name: p.ageGroup === "ages_5_8" ? "Classroom (Ages 5-8)" : "Classroom (Age 9+)",
+        use: s.value("classroom.use") as string,
+        id: id("classroom"),
+      });
+      s.set(classroomRoom, "use", "classroom.use");
+
+      if (p.includeAlcove) {
+        const alcoveRoom = building.spaceInWalls(ctx, {
+          level,
+          inside: at(W + wAlc / 2, dAlc / 2),
+          number: `${tag}-102`,
+          name: "Coat / Storage Alcove",
+          use: s.value("alcove.use") as string,
+          id: id("alcove"),
+        });
+        s.set(alcoveRoom, "use", "alcove.use");
+      }
+    }
+
+    const done = s.finish();
+    const unconfirmed = done.trace.filter((t) => t.source === "rule_of_thumb");
+    ctx.report("Rules", done.rules.map((r) => ({ rule: r.id, from: r.source, ...(r.cite ? { cite: r.cite } : {}), value: r.text, set: r.set, ...(r.overridden ? { overridden: true } : {}) })));
+    ctx.report("Rule trace", done.trace.map((t) => ({ element: t.elementId, field: t.field, value: t.text, from: t.from, source: t.source, basis: t.basis.maturity })));
+    ctx.report("Space uses", {
+      classroom: classroomUse
+        ? {
+            id: classroomUse.id,
+            name: classroomUse.name,
+            occupantsPer1000Ft2: classroomUse.occupantsPer1000Ft2 ?? null,
+            outdoorAirCfmPerPerson: classroomUse.outdoorAirCfmPerPerson ?? null,
+            outdoorAirCfmPerFt2: classroomUse.outdoorAirCfmPerFt2 ?? null,
+            cite: classroomUse.ventilationCite ?? null,
+          }
+        : null,
+      alcove: p.includeAlcove && storageUse
+        ? { id: storageUse.id, name: storageUse.name, outdoorAirCfmPerFt2: storageUse.outdoorAirCfmPerFt2 ?? null, cite: storageUse.ventilationCite ?? null }
+        : null,
+    });
+    ctx.report("Unconfirmed rule-of-thumb count", {
+      count: unconfirmed.length,
+      note: "Run starters.unconfirmedValues(ctx) with reads: { all: true } before issue to audit every remaining assumed or rule_of_thumb value.",
+    });
   },
 });
 ```
@@ -24672,14 +25238,16 @@ Run it: `npm run example -- site-summary-sheet --showcase`, or paste it to an as
  * Showcase sheet G-011. Every zoning control is stated with its source. Floors outside the
  * parcel prevent a parcel FAR comparison. The pro forma and carbon assumptions are
  * PLACEHOLDERS and stay in the script (never stored in the model). Amounts print as
- * "withheld" unless you turn showAmounts on. When includeCarbon is false, carbon reads
- * "not estimated" (never zero). Turn metric on for m²/m/kgCO2e/m² display, or refresh on to
+ * "withheld" unless you turn showAmounts on. When includeCarbon is false, site carbon reads
+ * "not estimated". Turn includeOptions on to print a separate unverified A1–A3 comparison.
+ * It counts slab area only, so changing the glass leaves that estimate unchanged.
+ * Turn metric on for m²/m/kgCO2e/m² display, or refresh on to
  * update an existing sheet in place. The page gives no verdict. Print Proof checks the page
  * and gives its print hash; issue for decision via the drawing-set flow (purpose: "decision").
  *
- * npm run example -- site-summary-sheet
+ * npm run example -- site-summary-sheet --showcase
  */
-import { defineScript, documents, type ProFormaInput, type SiteSummaryCarbonSpec, type SiteSummarySheetSpec } from "@permitzip/bim-script";
+import { checks, defineScript, documents, type ProFormaInput, type SiteSummaryCarbonSpec, type SiteSummarySheetSpec } from "@permitzip/bim-script";
 
 const TABLE = "Synthetic C-2 zoning table (made-up figures)";
 const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
@@ -24730,13 +25298,26 @@ export default defineScript({
   parameters: {
     showAmounts: { type: "boolean", label: "Print the cost amounts", default: false },
     metric: { type: "boolean", label: "Metric display (m², m, kgCO2e/m²)", default: false },
+    includeOptions: { type: "boolean", label: "Compare glazing options using an illustrative slab factor", default: false },
     includeCarbon: { type: "boolean", label: "Include illustrative A1–A3 embodied carbon", default: false },
     refresh: { type: "boolean", label: "Refresh existing sheet in place", default: false },
   },
-  run(ctx, { showAmounts, metric, includeCarbon, refresh }) {
+  run(ctx, { showAmounts, metric, includeCarbon, includeOptions, refresh }) {
     ctx.label("One-page site summary for Parcel B-1");
     ctx.note({ publicNote: "Print zoning fit, yield, cost and carbon for Parcel B-1 on one sheet, each figure with its source and state, and proof the page." });
+    const options = includeOptions ? checks.compareOptions(ctx, {
+      options: [{
+        scenario: { id: "triple-glazing", label: "Triple glazing", kind: "alternative" },
+        selectors: [{ where: { classId: "arch.window" }, values: { "architecture.thermal_transmittance": 1.0, "architecture.shgc": 0.25 } }],
+      }],
+      metrics: ["carbon"],
+      carbon: { source: {
+        id: "Illustrative slab area only",
+        factors: [{ materialId: "architecture.concrete_slab", kgCo2ePerUnit: 10, per: "m2", source: "Made up" }],
+      } },
+    }) : undefined;
     const page = documents.siteSummarySheet(ctx, {
+      ...(options ? { options } : {}),
       number: "G-011A",
       name: "SITE SUMMARY (SCRIPT)",
       sources,
@@ -32552,6 +33133,190 @@ export default defineScript({
 });
 ```
 
+## Cross-sheet duplicate detection and decisions across registered PDFs
+
+Links an overall floor plan PDF and a 4x enlarged plan PDF registered to the same level, records overlapping room areas (with shaft deductions) and wall lengths, flags the cross-sheet duplicates with documents.referenceMeasurementDuplicates, records explicit human decisions with documents.decideReferenceDuplicate (count_primary for area, keep_both for distinct linear scopes), and reads the updated documents.quantityHandoff totals without changing native model quantities.
+
+Run it: `npm run example -- reference-cross-sheet-duplicates`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/reference-cross-sheet-duplicates.ts`](../../packages/bim-script/examples/reference-cross-sheet-duplicates.ts).
+
+```ts
+/**
+ * Cross-sheet duplicate detection across two registered PDFs on the same level: an overall floor plan at 100 mm/pt
+ * and a 4x enlarged plan at 25 mm/pt registered over the same room and partition. Both sheets measure the same room
+ * area (with a shaft deduction) and the same partition length. `documents.referenceMeasurementDuplicates` flags both
+ * overlapping pairs without silently dropping either measurement. The script then records the reviewer's explicit
+ * decision (`documents.decideReferenceDuplicate`) to keep the enlarged plan's room area and keep both linear runs as
+ * distinct scopes, and reads the updated `documents.quantityHandoff` totals. Native model quantities never change.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const overallDigest = "sha256:" + "1b2c".repeat(16);
+    const enlargedDigest = "sha256:" + "3d4e".repeat(16);
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const overallId = ctx.id("overall-plan");
+    const enlargedId = ctx.id("enlarged-plan");
+
+    ctx.label("Detect and decide overlapping PDF takeoff measurements across overall and enlarged plans");
+    ctx.note({
+      publicNote:
+        "Linked synthetic overall and enlarged PDF plans on the same level, flagged overlapping room area and partition length measurements, and recorded reviewed duplicate decisions for quantity handoff.",
+    });
+
+    // Place and register the overall plan (100 mm/pt, origin at model (0, 0))
+    ctx.edit({
+      type: "place_underlay",
+      underlayId: overallId,
+      levelId,
+      opacityPct: 0,
+      source: {
+        format: "pdf",
+        provider: "example.synthetic",
+        ref: "overall-plan-l1",
+        name: "A-101 Overall Floor Plan",
+        page: 1,
+        sourceDigest: overallDigest,
+      },
+    });
+    documents.calibrateUnderlay(ctx, {
+      underlayId: overallId,
+      expectedDigest: overallDigest,
+      calibration: { method: "two_points", a: { x: 0, y: 0 }, b: { x: 100, y: 0 }, distanceMm: 10_000 },
+      modelAt: { x: 0, y: 0 },
+    });
+
+    // Place and register the enlarged plan (25 mm/pt = 4x larger, origin at model (2000, 1000))
+    ctx.edit({
+      type: "place_underlay",
+      underlayId: enlargedId,
+      levelId,
+      opacityPct: 0,
+      source: {
+        format: "pdf",
+        provider: "example.synthetic",
+        ref: "enlarged-plan-l1",
+        name: "A-401 Enlarged Room Plan",
+        page: 1,
+        sourceDigest: enlargedDigest,
+      },
+    });
+    documents.calibrateUnderlay(ctx, {
+      underlayId: enlargedId,
+      expectedDigest: enlargedDigest,
+      calibration: { method: "two_points", a: { x: 0, y: 0 }, b: { x: 100, y: 0 }, distanceMm: 2_500 },
+      modelAt: { x: 2_000, y: 1_000 },
+    });
+
+    const rect = (x0: number, y0: number, x1: number, y1: number) => [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ];
+
+    // Measure the same 5m x 4m room minus a 1m x 1m shaft (19 m² net) on both sheets
+    const overallRoomId = documents.recordReferenceMeasurement(ctx, {
+      underlayId: overallId,
+      expectedDigest: overallDigest,
+      expectedMmPerUnit: 100,
+      pageSize: { x: 400, y: 300 },
+      kind: "area",
+      label: "Room 101 floor less shaft (A-101)",
+      outlines: [rect(20, 10, 70, 50)],
+      deductions: [rect(30, 20, 40, 30)],
+    });
+    const enlargedRoomId = documents.recordReferenceMeasurement(ctx, {
+      underlayId: enlargedId,
+      expectedDigest: enlargedDigest,
+      expectedMmPerUnit: 25,
+      pageSize: { x: 400, y: 300 },
+      kind: "area",
+      label: "Room 101 floor less shaft (A-401)",
+      outlines: [rect(0, 0, 200, 160)],
+      deductions: [rect(40, 40, 80, 80)],
+    });
+
+    // Measure the same 5m north partition wall on both sheets
+    const overallWallId = documents.recordReferenceMeasurement(ctx, {
+      underlayId: overallId,
+      expectedDigest: overallDigest,
+      expectedMmPerUnit: 100,
+      pageSize: { x: 400, y: 300 },
+      kind: "length",
+      label: "Room 101 north wall (A-101)",
+      points: [{ x: 20, y: 50 }, { x: 70, y: 50 }],
+    });
+    const enlargedWallId = documents.recordReferenceMeasurement(ctx, {
+      underlayId: enlargedId,
+      expectedDigest: enlargedDigest,
+      expectedMmPerUnit: 25,
+      pageSize: { x: 400, y: 300 },
+      kind: "length",
+      label: "Room 101 north wall base trim (A-401)",
+      points: [{ x: 0, y: 160 }, { x: 200, y: 160 }],
+    });
+
+    // Step 1: Detect cross-sheet overlaps before deciding (neither measurement is auto-dropped)
+    const before = documents.referenceMeasurementDuplicates(ctx, {
+      lengthLateralTolerance: units.mm(150),
+    });
+    const handoffBefore = documents.quantityHandoff(ctx);
+    ctx.report("Duplicates before decision", {
+      unresolvedCount: before.unresolvedCount,
+      complete: before.complete,
+      activeAreaM2: Math.round(handoffBefore.referenceSummary.active.areaM2 * 100) / 100,
+      activeLengthM: Math.round(handoffBefore.referenceSummary.active.lengthM * 100) / 100,
+      pairs: before.pairs.map((p) => ({
+        kind: p.kind,
+        overlap: Math.round(p.overlap.value * 100) / 100,
+        overlapRatio: Math.round(p.overlapRatio * 100) / 100,
+        status: p.status,
+      })),
+    });
+
+    // Step 2: Record explicit human decisions for both overlapping pairs
+    const areaPair = before.pairs.find((p) => p.kind === "area");
+    const lengthPair = before.pairs.find((p) => p.kind === "length");
+    if (!areaPair || !lengthPair) throw new Error("Expected overlapping area and length pairs.");
+
+    documents.decideReferenceDuplicate(ctx, {
+      first: { underlayId: overallId, measurementId: overallRoomId },
+      second: { underlayId: enlargedId, measurementId: enlargedRoomId },
+      decision: "count_primary",
+      primary: { underlayId: enlargedId, measurementId: enlargedRoomId },
+      reason: "A-401 enlarged plan supersedes A-101 overall plan for Room 101 floor area.",
+      decidedBy: "Lead Estimator",
+      citation: "Sheet A-401 callout 1/A-101",
+      expectedBasisDigest: areaPair.basisDigest,
+    });
+
+    documents.decideReferenceDuplicate(ctx, {
+      first: { underlayId: overallId, measurementId: overallWallId },
+      second: { underlayId: enlargedId, measurementId: enlargedWallId },
+      decision: "keep_both",
+      reason: "A-101 measures partition framing length while A-401 measures finish base trim on the same line.",
+      decidedBy: "Lead Estimator",
+      expectedBasisDigest: lengthPair.basisDigest,
+    });
+
+    // Step 3: Read updated quantity handoff — excluded area is omitted from active totals with full audit trail
+    const handoffAfter = documents.quantityHandoff(ctx);
+    ctx.report("Quantity handoff after decisions", {
+      unresolvedCount: handoffAfter.referenceDuplicates.unresolvedCount,
+      resolvedCount: handoffAfter.referenceDuplicates.resolvedCount,
+      activeAreaM2: Math.round(handoffAfter.referenceSummary.active.areaM2 * 100) / 100,
+      activeLengthM: Math.round(handoffAfter.referenceSummary.active.lengthM * 100) / 100,
+      excludedCount: handoffAfter.referenceSummary.excludedByDuplicateDecision.count,
+      excludedAreaM2: Math.round(handoffAfter.referenceSummary.excludedByDuplicateDecision.areaM2 * 100) / 100,
+    });
+  },
+});
+```
+
 ## Align PDF sheet revisions and check adjacent sheet match lines
 
 Aligns two revisions of a linked PDF sheet from landmark pairs via documents.alignReferenceRevision (detecting shift and 2% vertical stretch while projecting an existing Rev A measurement outline onto Rev B without mutating it), then verifies both a flush and a shifted match line between adjacent calibrated plan sheets via documents.checkReferenceMatchLine.
@@ -35893,6 +36658,86 @@ export default defineScript({
       meaning: current === "none"
         ? "Unattended agent work is enabled on eligible development branches, including deletes, merges and rebases. Main always asks."
         : "Every agent result on a branch asks a person, as on Main.",
+    });
+  },
+});
+```
+
+## Automatic branch review submissions and updates
+
+Reports Main's independent branch review rule (step "inspect"), or for a model manager on Main configures source branch names or glob patterns (step "set") allowed to submit and update merge reviews automatically without a separate confirmation while keeping the same discussion, expiring outdated decisions, refreshing checks, and requiring a separate decision to approve or land a merge.
+
+Run it: `npm run example -- branch-review-rules`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-review-rules.ts`](../../packages/bim-script/examples/branch-review-rules.ts).
+
+```ts
+/**
+ * Automatic branch review submissions and updates (#4417).
+ *
+ * By default every `branches.proposeMerge` asks a person for confirmation,
+ * even if unattended edits were enabled via `branches.setApprovals`. On Main
+ * a model manager can set an independent rule listing source branch names or
+ * glob patterns (`*` and `?`) that may submit and update merge reviews
+ * automatically.
+ *
+ * Matching open development branches can submit a review without a separate
+ * confirmation and keep their open review fresh when later source commits
+ * land — preserving the same discussion, expiring outdated decisions, and
+ * refreshing automated checks. Private copies, access to both source and
+ * target branches, explicit confirmation requests (`confirm: true` or
+ * `ask_first: true`), and the separate decision to approve or land a merge on
+ * Main all stay strictly enforced.
+ *
+ * Step "inspect" (the default) reports Main's rule. Step "set" configures
+ * `patterns` (comma-separated, or blank to restore asking every time) on Main.
+ *
+ * Read-only start: npm run example -- branch-review-rules
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Inspect or configure which model branches may submit and update reviews automatically." },
+  parameters: {
+    step: {
+      type: "choice",
+      label: "Step",
+      default: "inspect",
+      choices: [
+        { value: "inspect", label: "Report the branch review submission rule" },
+        { value: "set", label: "Set automatic review branch patterns (manager on Main)" },
+      ],
+    },
+    patterns: {
+      type: "text",
+      label: "Branch names or patterns (comma-separated; blank asks every time)",
+      default: "agent/*, option-*",
+    },
+  },
+  run(ctx, { step, patterns }) {
+    const parsed = String(patterns ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (step === "set") {
+      branches.setReviewRules(ctx, { autoSubmitBranches: parsed });
+      ctx.label(
+        parsed.length > 0
+          ? `Allow automatic review submissions for ${parsed.join(", ")}`
+          : "Require confirmation for every branch review submission",
+      );
+      return;
+    }
+    const rules = branches.reviewRules(ctx);
+    ctx.report("Branch review submission rules", {
+      autoSubmitBranches: rules.autoSubmitBranches,
+      on: branches.current(ctx)?.name ?? "Main",
+      scope: branches.current(ctx) ? "Branch snapshot only. Inspect Main for the current rule." : "Current model policy",
+      independentOfUnattendedEdits: true,
+      editApprovals: branches.approvals(ctx),
+      meaning: rules.autoSubmitBranches.length > 0
+        ? `Matching open development branches (${rules.autoSubmitBranches.join(", ")}) may submit and update reviews automatically. Approving or landing a merge still requires a separate decision.`
+        : "Every review submission asks for confirmation (default).",
     });
   },
 });
@@ -58594,6 +59439,130 @@ export default defineScript({
 });
 ```
 
+## Themed architectural presentation templates
+
+Generates two editable presentation storyboards from Showcase's actual native model bounds, entrance and rooms without modifying any building elements: an Arrival storyboard with the editorial_dark theme and a Plan-to-Room storyboard into Reception with the blueprint_minimal theme, then reads both back alongside the existing classic Showcase flythrough.
+
+Run it: `npm run example -- presentation-template --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/presentation-template.ts`](../../packages/bim-script/examples/presentation-template.ts).
+
+```ts
+/**
+ * Presentation templates: reusable, editable storyboards generated from the
+ * native model with restrained typography, colour and safe-margin themes.
+ *
+ * On an existing model (such as Showcase), generates two saved presentation
+ * storyboards without modifying a single native building element:
+ *   1. "arrival": exterior establishing shot -> calm eye-level approach ->
+ *      interior arrival, styled with the `editorial_dark` presentation theme.
+ *   2. "plan_to_room": overhead plan perspective -> descending focus ->
+ *      eye-level interior view of a real space, styled with `blueprint_minimal`.
+ *
+ * On an empty starter model with no walls or rooms yet, builds a small
+ * synthetic residence first so the example also runs standalone.
+ *
+ * Existing saved storyboards without `presentationTheme` (such as Showcase's
+ * campus flythrough) remain untouched and preserve classic paper-and-ink
+ * styling.
+ *
+ * Run it: `npm run example -- presentation-template`, or paste it to an
+ * assistant connected to the MutinyBIM MCP server.
+ */
+import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const m = units.m;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Saved themed Arrival and Plan-to-Room presentation storyboards without modifying existing native building elements." });
+    ctx.label("Presentation templates: Arrival (editorial_dark) and Plan-to-Room (blueprint_minimal)");
+
+    const hasExistingBuilding =
+      ctx.model.ofKind("wall").length > 0 ||
+      ctx.model.ofKind("room").length > 0 ||
+      ctx.model.ofKind("space").length > 0;
+    if (!hasExistingBuilding) {
+      const ground = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+      const footprint = [
+        { x: m(0), y: m(0) },
+        { x: m(12), y: m(0) },
+        { x: m(12), y: m(8) },
+        { x: m(0), y: m(8) },
+      ];
+      building.walls(ctx, { level: ground, points: footprint, closed: true, thickness: units.mm(250), height: m(3.2) });
+      building.room(ctx, {
+        level: ground,
+        number: "101",
+        name: "Living Room",
+        outline: [
+          { x: m(0.25), y: m(0.25) },
+          { x: m(11.75), y: m(0.25) },
+          { x: m(11.75), y: m(7.75) },
+          { x: m(0.25), y: m(7.75) },
+        ],
+      });
+    }
+
+    const arrival = rendering.presentationTemplate(ctx, {
+      id: "view-3d-template-arrival",
+      template: "arrival",
+      name: "Presentation — Arrival (Editorial Dark)",
+      title: hasExistingBuilding ? "Showcase Campus" : "Courtyard House",
+      subtitle: "Exterior approach and ground-floor arrival",
+      closingTitle: hasExistingBuilding ? "Showcase Campus" : "Courtyard House",
+      closingSubtitle: "Native model presentation · Arrival template",
+      presentationTheme: {
+        preset: "editorial_dark",
+        titlePlacement: "bottom_left",
+        captionPlacement: "bottom_left",
+        safeMarginRatio: 0.07,
+        reducedMotion: "auto",
+      },
+      atmosphere: { lightingPreset: "afternoon" },
+    });
+
+    const planToRoom = rendering.presentationTemplate(ctx, {
+      id: "view-3d-template-plan-to-room",
+      template: "plan_to_room",
+      name: "Presentation — Plan to Room (Blueprint Minimal)",
+      title: "Plan to Interior",
+      presentationTheme: {
+        preset: "blueprint_minimal",
+        titlePlacement: "center",
+        captionPlacement: "bottom_center",
+        safeMarginRatio: 0.06,
+        reducedMotion: "auto",
+      },
+      atmosphere: { lightingPreset: "noon" },
+    });
+
+    const saved = rendering.flythroughs(ctx);
+    ctx.report("Presentation templates", {
+      arrival: {
+        id: arrival.id,
+        name: arrival.name,
+        durationSec: arrival.durationSec,
+        theme: arrival.presentationTheme?.preset,
+        targetRoom: arrival.targetRoom?.name ?? null,
+        shots: arrival.shots.map((s) => s.label),
+      },
+      planToRoom: {
+        id: planToRoom.id,
+        name: planToRoom.name,
+        durationSec: planToRoom.durationSec,
+        theme: planToRoom.presentationTheme?.preset,
+        targetRoom: planToRoom.targetRoom?.name ?? null,
+        shots: planToRoom.shots.map((s) => s.label),
+      },
+      totalSavedFlythroughs: saved.length,
+      preservedClassicCount: saved.filter((f) => !f.presentationTheme).length,
+    });
+  },
+});
+```
+
 ## Rendered still and flythrough files
 
 A synthetic pavilion on a site pad with dusk lights at its entry (uplights, string lights, a fire pit) and a saved entry view, then two server renders of the saved model: a path-traced PNG still from the view at dusk, lit by the lights' glowing emissive materials, and a 2-second approach in late-afternoon sun as a ZIP of PNG frames. Each arrives as an export row with a download link or file path.
@@ -59397,6 +60366,80 @@ export default defineScript({
       ? { metric: v.id, value: v.value, unit: v.unit, source: v.source }
       : { metric: v.id, notAvailable: v.reason, source: v.source })));
     documents.exportModel(ctx, { format: "metrics-json", metrics: set, fileName: "starter-metrics.json", label: "Metrics package (JSON)" });
+  },
+});
+```
+
+## Metrics milestone series across saved versions
+
+Evaluates an agreed metric set across ordered saved versions named Issue 1 and Issue 2 with documents.metricsSeries, computing consecutive deltas and percentChange without filling gaps for unavailable values, and exports the verified series as metrics-series-json. Reports why when the model server keeps no saved versions.
+
+Run it: `npm run example -- metrics-series --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/metrics-series.ts`](../../packages/bim-script/examples/metrics-series.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Performance metrics milestone series across saved versions (#2298).
+ *
+ * Save versions in the Versions panel (for example "Issue 1" and "Issue 2").
+ * This script declares `reads.metricsSeries` with the agreed metric set and
+ * the ordered milestones: the host resolves each saved version on the model
+ * server, evaluates the metric set at every milestone, computes consecutive
+ * deltas (never filling gaps or treating unavailable values as zero), and
+ * returns a canonical sha512 digest. Export the verified JSON series with
+ * `documents.exportModel(ctx, { format: "metrics-series-json", series })`.
+ *
+ * On a model server without saved versions (or before both milestones are
+ * saved), the script reports why in plain words.
+ *
+ * Run it: `npm run example -- metrics-series --showcase`
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    metricsSeries: {
+      set: {
+        id: "starter-metrics",
+        label: "Starter metrics",
+        metrics: [
+          { id: "slab_area", read: "quantity.total", label: "Slab plan area", kinds: ["slab"], measure: "qto.area" },
+          { id: "rooms", read: "elements.count", label: "Rooms", kinds: ["room"] },
+          { id: "open_questions", read: "questions.count", label: "Open questions", statuses: ["open"] },
+          { id: "questions", read: "questions.count", label: "All questions" },
+          { id: "site_eui", read: "analysis.value", label: "Site energy use intensity", subject: "site", analysis: "energy.annual", quantity: "site_eui" },
+        ],
+      },
+      milestones: ["Issue 1", "Issue 2"],
+    },
+  },
+  parameters: {},
+  run(ctx) {
+    let series;
+    try {
+      series = documents.metricsSeries(ctx);
+    } catch (err) {
+      ctx.report("Metrics series", { evaluated: false, reason: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    ctx.report("Metrics series", {
+      evaluated: true,
+      set: series.set.id,
+      modelId: series.modelId,
+      digest: series.digest,
+      milestones: series.milestones.map((m) => ({ label: m.label, revision: m.revision, digest: m.package.digest })),
+      steps: series.steps.map((s) => ({
+        from: `${s.fromLabel} (Rev ${s.fromRevision})`,
+        to: `${s.toLabel} (Rev ${s.toRevision})`,
+        deltas: s.deltas.map((d) =>
+          d.state === "computed"
+            ? { metric: d.id, from: d.from, to: d.to, delta: d.delta, percentChange: d.percentChange, unit: d.unit }
+            : { metric: d.id, notAvailable: d.reason },
+        ),
+      })),
+    });
+    documents.exportModel(ctx, { format: "metrics-series-json", series, fileName: "starter-metrics-series.json", label: "Metrics milestone series (JSON)" });
   },
 });
 ```

@@ -1,12 +1,16 @@
 import { ACadVersion } from "@node-projects/acad-ts";
 import { organizationOf, withDrawingCapitals, buildSheetSceneFor, buildViewScene, paperToModel, projectModelForAudience, sheetExportFileStem, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import {
+  ExportTargetError,
   registerBuiltinExportTarget,
+  type ExportApproximation,
   type ExportDetail,
   type ExportScope,
+  type ExportSkippedKind,
   type ExportTargetDef,
   type ExportTargetInput,
   type ExportTargetOutput,
+  type ExportTargetReportOutput,
   type ExportUnit,
 } from "@permitzip/bim-kernel/formats";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
@@ -122,11 +126,44 @@ function defaultCadFileName(input: ExportTargetInput, ext: ".dwg" | ".dxf"): str
   return `${base}${ext}`;
 }
 
-function writeCadTarget(format: "dwg" | "dxf", input: ExportTargetInput, files?: CadReference[]): CadTargetOutput {
-  return withDrawingCapitals(organizationOf(input.model).printCapitals, () => writeCadInScope(format, input, files));
+function unembeddedImageSkipped(images: number): readonly ExportSkippedKind[] {
+  return images === 0
+    ? []
+    : [{
+        kind: "drawing_underlay",
+        label: "Image or linked PDF",
+        count: images,
+        reason: "Pictures and linked PDFs are not embedded inside standalone DWG/DXF files; attach them in your CAD program or export a CAD ZIP.",
+      }];
 }
 
-function writeCadInScope(format: "dwg" | "dxf", input: ExportTargetInput, files?: CadReference[]): CadTargetOutput {
+interface PreparedCadExport {
+  readonly drawing: CadDrawing;
+  readonly fileName: string;
+  readonly cadVersion: CadDwgVersion;
+  readonly unit: ExportUnit;
+  readonly layerNames: readonly string[];
+  readonly report: ExportTargetReportOutput;
+}
+
+function prepareCadTarget(format: "dwg" | "dxf", input: ExportTargetInput, files?: CadReference[], reportOnly = false): PreparedCadExport {
+  return withDrawingCapitals(organizationOf(input.model).printCapitals, () => prepareCadInScope(format, input, files, reportOnly));
+}
+
+function writeCadTarget(format: "dwg" | "dxf", input: ExportTargetInput, files?: CadReference[]): CadTargetOutput {
+  const prepared = prepareCadTarget(format, input, files, false);
+  const bytes = format === "dwg" ? writeDwgBytes(prepared.drawing.doc) : writeDxfBytes(prepared.drawing.doc);
+  return {
+    bytes,
+    fileName: prepared.fileName,
+    ...prepared.report,
+    cadVersion: prepared.cadVersion,
+    unit: prepared.unit,
+    layerNames: prepared.layerNames,
+  };
+}
+
+function prepareCadInScope(format: "dwg" | "dxf", input: ExportTargetInput, files?: CadReference[], reportOnly = false): PreparedCadExport {
   const opts = parseCadOptions(input.options);
   const ext = format === "dwg" ? ".dwg" : ".dxf";
   const label = format === "dwg" ? `DWG (${opts.version})` : `DXF (${opts.version})`;
@@ -139,25 +176,52 @@ function writeCadInScope(format: "dwg" | "dxf", input: ExportTargetInput, files?
   let summary = "";
   let warnings: readonly string[] = [];
   let counts: Readonly<Record<string, number>> = {};
+  let skipped: readonly ExportSkippedKind[] = [];
+  let approximated: readonly ExportApproximation[] = [];
+  let notes: readonly string[] = [];
 
   if (input.scope.kind === "view") {
+    const viewEl = input.model.elements[input.scope.viewId];
+    if (!viewEl || viewEl.kind !== "view" || viewEl.deleted) {
+      throw new ExportTargetError(`View "${input.scope.viewId}" was not found in the model. Nothing was written.`);
+    }
     const view = writeView(input.model, input.scope.viewId, opts.unit, drawing, references);
     counts = { ...view.counts };
     warnings = references?.warnings ?? imageWarnings(view.images);
+    skipped = references ? [] : unembeddedImageSkipped(view.images);
+    notes = [`2D projected view linework in ${opts.unit} at full model scale; parametric BIM records and 3D solids are not included.`];
     summary = `${label} view export (${opts.unit}): ${drawnSummary(view.counts)}`;
   } else if (input.scope.kind === "sheet") {
-    const scene = buildSheetSceneFor(input.model, input.scope.sheetId, { projectName: input.project.name, traceSources: true });
     const sheet = input.model.elements[input.scope.sheetId];
-    if (sheet?.kind !== "sheet") throw new Error(`Sheet ${input.scope.sheetId} does not exist`);
+    if (sheet?.kind !== "sheet" || sheet.deleted) {
+      throw new ExportTargetError(`Sheet "${input.scope.sheetId}" was not found in the model. Nothing was written.`);
+    }
+    const scene = buildSheetSceneFor(input.model, input.scope.sheetId, { projectName: input.project.name, traceSources: true });
     // An AC1015 DWG keeps its viewports in a table acad-ts doesn't write, so they open switched off and blank.
-    const written = writeSheet(input.model, sheet, scene, opts.unit, drawing, { viewports: format !== "dwg" || opts.version !== "AC1015", references });
+    const viewportsEnabled = format !== "dwg" || opts.version !== "AC1015";
+    const written = writeSheet(input.model, sheet, scene, opts.unit, drawing, { viewports: viewportsEnabled, references });
     counts = { ...written.counts };
     warnings = [...written.warnings, ...(references?.warnings ?? imageWarnings(scene.images?.length ?? 0))];
+    skipped = references ? [] : unembeddedImageSkipped(scene.images?.length ?? 0);
+    if (!viewportsEnabled) {
+      approximated = [{
+        elementId: sheet.id,
+        entity: "LAYOUT",
+        kind: "flattened_viewports",
+        why: `${sheet.id}: AC1015 DWG cannot save sheet viewports, so its views are drawn in paper space at printed size instead of model space.`,
+      }];
+    }
+    notes = [`CAD sheet layout in ${opts.unit} with paper-space title block and model-space viewports; parametric BIM records and 3D solids are not included.`];
     summary = `${label} sheet export (${opts.unit}): ${drawnSummary(written.counts)}${written.counts.viewports === 0 ? "" : ` in ${plural(written.counts.viewports, "viewport")}`}`;
   } else {
-    const stats = writeModel(input.model, input.scope, opts, drawing);
+    const stats = writeModel(input.model, input.scope, opts, drawing, reportOnly);
     warnings = stats.warnings;
     counts = { entities: stats.faces + stats.edges, objects: stats.objects, faces: stats.faces, edges: stats.edges };
+    skipped = stats.skipped;
+    approximated = stats.approximated;
+    notes = opts.mode === "2d"
+      ? [`2D plan projection in ${opts.unit}: 3D geometry is flattened to XY edges at Z = 0; materials, fills, and non-geometric records are not included.`]
+      : [`3D CAD mesh faces and edges in ${opts.unit} on per-kind layers; materials, textures, views, sheets, and non-geometric records are not included.`];
     summary = `${label} ${opts.mode.toUpperCase()} export (${opts.unit}): ${plural(stats.objects, "object")}, ${(stats.faces + stats.edges).toLocaleString("en-US")} entities`;
   }
 
@@ -165,18 +229,23 @@ function writeCadInScope(format: "dwg" | "dxf", input: ExportTargetInput, files?
     if (references.files.some(file => "data" in file)) doc.updateImageReactors();
     files.push(...references.files);
   }
-  const bytes = format === "dwg" ? writeDwgBytes(doc) : writeDxfBytes(doc);
   const { layerNames } = drawing;
 
   return {
-    bytes,
+    drawing,
     fileName: references ? references.stem + ext : fileName,
-    summary,
-    warnings,
-    counts: { ...counts, layers: layerNames.length },
     cadVersion: opts.version,
     unit: opts.unit,
     layerNames,
+    report: {
+      summary,
+      warnings,
+      counts: { ...counts, layers: layerNames.length },
+      skipped,
+      schema: `${format.toUpperCase()} ${opts.version}`,
+      notes,
+      approximated,
+    },
   };
 }
 
@@ -198,6 +267,7 @@ export const DWG_EXPORT_TARGET: ExportTargetDef<CadTargetOutput> = {
   mediaType: "image/vnd.dwg",
   scopes: ["model", "level", "elements", "view", "sheet"],
   write: (input) => writeCadTarget("dwg", input),
+  report: (input) => prepareCadTarget("dwg", input, undefined, true).report,
 };
 
 export const DXF_EXPORT_TARGET: ExportTargetDef<CadTargetOutput> = {
@@ -207,6 +277,7 @@ export const DXF_EXPORT_TARGET: ExportTargetDef<CadTargetOutput> = {
   mediaType: "image/vnd.dxf",
   scopes: ["model", "level", "elements", "view", "sheet"],
   write: (input) => writeCadTarget("dxf", input),
+  report: (input) => prepareCadTarget("dxf", input, undefined, true).report,
 };
 
 /** Direct helper: export any scope (model, level, elements, view, or sheet) as a binary `.dwg` buffer. */

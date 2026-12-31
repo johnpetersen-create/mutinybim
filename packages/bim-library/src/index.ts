@@ -33,6 +33,7 @@ export * from "./items/visual-asset";
 export * from "./items/material";
 export * from "./items/performance";
 export * from "./items/demand-profile";
+export * from "./items/starter-rule-table";
 export * from "./items/checks";
 export * from "./package";
 export * from "./registry";

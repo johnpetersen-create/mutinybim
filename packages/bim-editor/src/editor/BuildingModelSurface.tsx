@@ -25,6 +25,7 @@ import { siteContextImportCommand } from './lighting/site-context-import-command
 import { useModelLamps } from './lighting/use-model-lamps'
 import { useViewLight } from './lighting/use-view-light'
 import { viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
+import { FlythroughPreviewOverlay } from './lighting/FlythroughPreviewOverlay'
 import { useRenderExportController } from './lighting/useRenderExportController'
 import { CameraPosePublisher, type ConnectionStatus, type Presence, type SaveState } from '@permitzip/bim-sync'
 import { editAccess } from './edit-access'
@@ -1018,7 +1019,6 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   shownRef.current = open
   const openView = vanished ? null : requestedView
   openViewTypeRef.current = openView?.viewType ?? null
-  const renderExport = useRenderExportController(viewer, model, openView?.name, pageBranch ? undefined : host.data.saveRender)
   const openSheet = vanished ? null : requestedSheet
   const openViewAtmosphere = useMemo(() => {
     if (!model || !openView || openView.viewType !== 'three_d') return undefined
@@ -1990,6 +1990,14 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       return null
     },
     [submit],
+  )
+
+  const renderExport = useRenderExportController(
+    viewer,
+    model,
+    openView?.name,
+    pageBranch ? undefined : host.data.saveRender,
+    { canEdit, submitWithUndo },
   )
 
   // Sync 3D Focus / X-Ray isolation to ModelViewer3D and allow Escape to exit focus cleanly.
@@ -4821,7 +4829,13 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               onApprovalsOnMain={setApprovalsOnMain}
               revision={shown?.revision ?? null}
               {...(live && main && main.modelId === authorityModelId && shown?.modelId === main.modelId ? {
-                approvals: { main, pending: save.pending > 0, submit: rule => live.setBranchApprovals(main, rule), submitCoordinationPolicy: policy => live.setCoordinationPolicy(main, policy) },
+                approvals: {
+                  main,
+                  pending: save.pending > 0,
+                  submit: rule => live.setBranchApprovals(main, rule),
+                  submitReviewRules: rules => live.setBranchReviewRules(main, rules),
+                  submitCoordinationPolicy: policy => live.setCoordinationPolicy(main, policy),
+                },
               } : {})}
               versions={versionEntries}
               versionError={versions.state.status === 'error' ? versions.state.message : undefined}
@@ -5260,6 +5274,13 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
             data-tool={tool}
             data-plan-up={planUpDeg}
           />
+          {!showDrawing && renderExport.previewingFlythrough && renderExport.livePreviewOverlay ? (
+            <FlythroughPreviewOverlay
+              overlay={renderExport.livePreviewOverlay}
+              aspect={renderExport.aspectPreset}
+              onStop={renderExport.onStopPreviewFlythrough}
+            />
+          ) : null}
           {viewer && openView && !showDrawing && !drawingSection && openView.viewType !== 'detail' && openView.viewType !== 'three_d' && openView.props?.cropView !== false && openView.props?.showCropBox !== false && (
             <CropBoxOverlay
               key={openView.id}
@@ -6672,7 +6693,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                     decalCount={site.visualContext?.decals?.length ?? 0}
                   />
                   <RenderExportDialog
-                    {...renderExport}
+                    {...(({ livePreviewOverlay: _overlay, ...dialogProps }) => dialogProps)(renderExport)}
                     open={renderExportOpen}
                     onOpenChange={setRenderExportOpen}
                     hideTrigger

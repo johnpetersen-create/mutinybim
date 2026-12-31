@@ -112,6 +112,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 exact sheet/schedule pairs from one saved revision
   export asset-register <file> --out <new.xlsx> [--categories a,b] [--families a,b] [--spaces id,id]
                                                 the asset register as a COBie-shaped handover workbook; MISSING where the model holds no value
+  export bom <file> --out <new.xlsx> [--long-lead-over <weeks>] [--families a,b] [--runs] [--run-system-kinds a,b] [--on YYYY-MM-DD] [--at-risk-days <n>]
+                                                the bill of materials and long-lead timeline as a three-sheet workbook
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   source <health | preview | apply | history | verify | undo-preview | undo> <manifest.json>
                                                 review exact local source mounts and reversible aliases
@@ -552,7 +554,32 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     );
     return 0;
   }
-  if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, mutiny export quantities, or mutiny export asset-register.");
+  if (format === "bom") {
+    checkLocalExport(p, ["long-lead-over", "families", "runs", "run-system-kinds", "on", "at-risk-days"]);
+    const target = p.named.get("out");
+    if (!file || !target || !/\.xlsx$/i.test(target)) {
+      throw new UsageError("mutiny export bom <file> --out <new.xlsx> [--long-lead-over <weeks>] [--families a,b] [--runs] [--run-system-kinds a,b] [--on YYYY-MM-DD] [--at-risk-days <n>]");
+    }
+    if (!io.writeNewFile) throw new Refusal("This host cannot write a new workbook without replacing an existing file.");
+    if (await io.readFileIfExists(target)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    const model = await readModel(io, file);
+    const { BomExportError, bomExportOptions, bomWorkbookXlsx } = await import("./bom-export");
+    let artifact: ReturnType<typeof bomWorkbookXlsx>;
+    try {
+      artifact = bomWorkbookXlsx(model, bomExportOptions(p.named, p.on), target);
+    } catch (error) {
+      if (error instanceof BomExportError) throw new UsageError(error.message);
+      throw error;
+    }
+    if (!await io.writeNewFile(target, artifact.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    for (const warning of artifact.row.warnings) io.stderr(warning);
+    out(
+      { status: "written", file: target, revision: model.revision, digest: artifact.row.digest, counts: artifact.row.counts, warnings: artifact.row.warnings },
+      `Wrote ${target}: ${artifact.row.summary}`,
+    );
+    return 0;
+  }
+  if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, mutiny export quantities, mutiny export asset-register, or mutiny export bom.");
   if (!remote) checkLocalExport(p, ["schema", "name", "time", "base", "base-placement", "keep-original"]);
   if (p.named.has("base") || p.named.has("base-placement") || p.on.has("keep-original")) {
     const { BaseExportRefusal, BaseExportUsage, exportOntoBase } = await import("./base-export");

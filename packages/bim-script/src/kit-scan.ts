@@ -2,25 +2,31 @@ import {
   ceilingReference,
   ceilingSlope,
   compareScanToSurfaces,
+  constructionStages,
   fitHorizontalPlaneCandidates,
   fitWallCandidates,
   fitWallOpeningCandidates,
+  installStatusOn,
   isLiveElement,
   isOpenToStructure,
+  isPlannedDate,
   lengthText,
   levelOf as levelOfElement,
   NO_RECORDED_REASON,
   readableSlab,
+  readInstallRecord,
   recordedReasonsForElements,
   scanCut,
   scanWallDeviation,
   slabTop,
+  stageMembersOf,
   unitSystemOf,
   wallBodyProfile,
   type AsBuiltReason,
   type BimElement,
   type Ceiling,
   type HorizontalPlaneRole,
+  type InstallStatus,
   type OpeningFitWall,
   type ScanBasis,
   type ScanCloud,
@@ -164,6 +170,33 @@ function cloudOf(ctx: ScriptContext, link: string): ScanCloud {
   throw new ScriptRunError(all.length
     ? `No linked point cloud ${JSON.stringify(link)}. This run has ${all.map((c) => c.linkId).join(", ")}.`
     : "This run has no linked point clouds: the host links none to this model, or couldn't read them (the preview's notes say why).");
+}
+
+function resolveScanCloud(ctx: ScriptContext, ref: string, role: string, helper: string): ScanCloud {
+  const all = clouds(ctx);
+  const byId = all.find((c) => c.linkId === ref);
+  if (byId) return byId;
+  const byLabel = all.filter((c) => c.label === ref);
+  if (byLabel.length === 1 && byLabel[0]) return byLabel[0];
+  if (byLabel.length > 1) {
+    throw new ScriptRunError(`${helper}: ${role} ${JSON.stringify(ref)} matches multiple linked point clouds (${byLabel.map((c) => c.linkId).join(", ")}); pass the link id instead.`);
+  }
+  throw new ScriptRunError(all.length
+    ? `${helper}: no linked point cloud ${JSON.stringify(ref)} for ${role}. This run has ${all.map((c) => c.linkId).join(", ")}.`
+    : `${helper}: this run has no linked point clouds: the host links none to this model, or couldn't read them (the preview's notes say why).`);
+}
+
+function extractIsoDateFromLabel(label: string): string | null {
+  for (const match of label.matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g)) {
+    const candidate = match[1];
+    if (candidate && isPlannedDate(candidate)) return candidate;
+  }
+  return null;
+}
+
+function round1(n: number): number {
+  const r = Math.round(n * 10) / 10;
+  return Object.is(r, -0) ? 0 : r;
 }
 
 /** The linked point clouds this run has, without their points. */
@@ -1000,5 +1033,835 @@ export function compareScanToModel(ctx: ScriptContext, spec: CompareScanToModelS
     elements,
     unmodeledPlanes,
     notes,
+  };
+}
+
+export type ScanProgressClassification =
+  | "newly_present"
+  | "newly_present_out_of_tolerance"
+  | "already_present"
+  | "still_absent"
+  | "removed_or_occluded";
+
+export type ScanProgressProposedStatus = "installed" | "inspected";
+
+export interface CompareScanProgressSpec {
+  /** Earlier linked point cloud id or unique label. */
+  readonly beforeScan: string;
+  /** Later linked point cloud id or unique label (must differ from `beforeScan`). */
+  readonly afterScan: string;
+  /** Optional explicit date or label for `beforeScan` (e.g. `"2026-05-01"`). Defaults to an ISO date embedded in the scan's label, if any. */
+  readonly beforeDate?: string;
+  /** Optional explicit date or label for `afterScan` (e.g. `"2026-06-01"`). Defaults to an ISO date embedded in the scan's label, if any. */
+  readonly afterDate?: string;
+  /** Optional explicit wall, slab, or ceiling element ids to compare. */
+  readonly elementIds?: readonly string[];
+  /** Optional level id or name filter. */
+  readonly level?: string;
+  /** Element kinds to compare (default `["wall", "slab", "ceiling"]`). */
+  readonly kinds?: readonly ScanCompareElementKind[];
+  /** Allowed face/surface deviation (default `15 mm`). */
+  readonly tolerance?: Measure;
+  /** Optional hard cap on largest single-point deviation for within-tolerance matches (must be `>= tolerance`). */
+  readonly maxTolerance?: Measure;
+  /** Distance from modeled faces/surfaces within which scan points associate (default `250 mm`, must be `>= tolerance`). */
+  readonly searchBand?: Measure;
+  /** Minimum associated scan points required to consider an element supported in a scan (default `10`). */
+  readonly minPoints?: number;
+  /** Minimum fraction (0 to 1) of an element's face/surface covered by scan points to treat it as present (default `0.1`). */
+  readonly minCoverageRatio?: number;
+  /** Status to propose for `newly_present` elements within tolerance (default `"installed"` — never auto-applied). */
+  readonly proposedStatus?: ScanProgressProposedStatus;
+  /** Carry through #2261 recorded reasons (questions, field-verify records, divergences, finding decisions, determinations) on compared elements (default `true`). */
+  readonly includeReasons?: boolean;
+}
+
+export interface CompareScanProgressElement {
+  readonly elementId: string;
+  readonly kind: ScanCompareElementKind;
+  readonly label: string;
+  readonly levelId: string | null;
+  readonly stageId: string | null;
+  readonly stageName: string | null;
+  readonly classification: ScanProgressClassification;
+  /** Effective comparison status in `beforeScan` after applying `minPoints` and `minCoverageRatio`. */
+  readonly beforeStatus: ScanCompareStatus;
+  /** Effective comparison status in `afterScan` after applying `minPoints` and `minCoverageRatio`. */
+  readonly afterStatus: ScanCompareStatus;
+  readonly beforeSupportCount: number;
+  readonly afterSupportCount: number;
+  readonly beforeCoverage: number;
+  readonly afterCoverage: number;
+  readonly beforeRmsMm: number | null;
+  readonly afterRmsMm: number | null;
+  readonly beforeMaxDeviationMm: number | null;
+  readonly afterMaxDeviationMm: number | null;
+  readonly beforeSignedOffsetMm: number | null;
+  readonly afterSignedOffsetMm: number | null;
+  /** `afterRmsMm - beforeRmsMm` when supported in both scans; null otherwise. */
+  readonly deviationDeltaMm: number | null;
+  /** `afterSignedOffsetMm - beforeSignedOffsetMm` when supported in both scans (captures surface shift/settlement); null otherwise. */
+  readonly signedOffsetDeltaMm: number | null;
+  /** True for `already_present` elements whose tolerance status flipped or whose offset/RMS shifted beyond `tolerance`. */
+  readonly deviationChanged: boolean;
+  /** Current recorded install status in the model (`not_started`, `installed`, `inspected`). Never modified by this helper. */
+  readonly installStatus: InstallStatus;
+  /** Non-null if the element's stored install-status record could not be read. */
+  readonly installStatusProblem: string | null;
+  /** Linked #2261 recorded reasons (questions, field-verify records, divergences, finding decisions, determinations). */
+  readonly reasons: readonly AsBuiltReason[];
+  readonly hasRecordedReason: boolean;
+  readonly reasonStatus: ScanCompareReasonStatus;
+  readonly reasonSummary: string | null;
+}
+
+export interface ScanProgressUpdateEvidence {
+  readonly beforeScanId: string;
+  readonly afterScanId: string;
+  readonly beforeDate: string | null;
+  readonly afterDate: string | null;
+  readonly beforeSupportCount: number;
+  readonly afterSupportCount: number;
+  readonly beforeCoverage: number;
+  readonly afterCoverage: number;
+  readonly afterRmsMm: number;
+  readonly afterMaxDeviationMm: number;
+  readonly toleranceMm: number;
+}
+
+export interface ScanProgressProposedUpdate {
+  readonly elementId: string;
+  readonly kind: ScanCompareElementKind;
+  readonly label: string;
+  readonly stageId: string | null;
+  readonly stageName: string | null;
+  readonly currentStatus: InstallStatus;
+  readonly proposedStatus: ScanProgressProposedStatus;
+  /** ISO `YYYY-MM-DD` derived from `afterDate` when valid (ready for `schedule.setInstallStatus`), else null. */
+  readonly suggestedOn: string | null;
+  readonly reason: string;
+  readonly evidence: ScanProgressUpdateEvidence;
+}
+
+export interface ScanProgressSkippedUpdate {
+  readonly elementId: string;
+  readonly kind: ScanCompareElementKind;
+  readonly label: string;
+  readonly stageId: string | null;
+  readonly stageName: string | null;
+  readonly classification: ScanProgressClassification;
+  readonly currentStatus: InstallStatus;
+  readonly reason: string;
+}
+
+export interface ScanProgressCounts {
+  readonly total: number;
+  readonly newlyPresent: number;
+  readonly newlyPresentOutOfTolerance: number;
+  readonly alreadyPresent: number;
+  readonly stillAbsent: number;
+  readonly removedOrOccluded: number;
+  readonly deviationChanged: number;
+  readonly proposedUpdatesCount: number;
+  readonly skippedUpdatesCount: number;
+}
+
+export interface ScanProgressStageRollup {
+  readonly stageId: string;
+  readonly stageName: string | null;
+  readonly order: number | null;
+  readonly plannedStart: string | null;
+  readonly plannedFinish: string | null;
+  readonly counts: ScanProgressCounts;
+  readonly elementIds: readonly string[];
+  readonly proposedElementIds: readonly string[];
+}
+
+export interface CompareScanProgressReport {
+  readonly beforeScan: string;
+  readonly afterScan: string;
+  readonly beforeLabel: string;
+  readonly afterLabel: string;
+  readonly beforeDate: string | null;
+  readonly afterDate: string | null;
+  readonly kinds: readonly ScanCompareElementKind[];
+  readonly tolerance: Measure;
+  readonly toleranceMm: number;
+  readonly maxTolerance: Measure | null;
+  readonly maxToleranceMm: number | null;
+  readonly searchBand: Measure;
+  readonly searchBandMm: number;
+  readonly minPoints: number;
+  readonly minCoverageRatio: number;
+  readonly proposedStatus: ScanProgressProposedStatus;
+  readonly counts: ScanProgressCounts;
+  readonly byStage: readonly ScanProgressStageRollup[];
+  readonly elements: readonly CompareScanProgressElement[];
+  readonly proposedStatusUpdates: readonly ScanProgressProposedUpdate[];
+  readonly skippedForStatusUpdate: readonly ScanProgressSkippedUpdate[];
+  readonly scope: string;
+  readonly caveats: readonly string[];
+}
+
+const COMPARE_SCAN_PROGRESS_OPTIONS = knownOptionKeys<CompareScanProgressSpec>({
+  beforeScan: true,
+  afterScan: true,
+  beforeDate: true,
+  afterDate: true,
+  elementIds: true,
+  level: true,
+  kinds: true,
+  tolerance: true,
+  maxTolerance: true,
+  searchBand: true,
+  minPoints: true,
+  minCoverageRatio: true,
+  proposedStatus: true,
+  includeReasons: true,
+});
+
+function summarizeProgressCounts(
+  rows: readonly CompareScanProgressElement[],
+  proposedIds: ReadonlySet<string>,
+): ScanProgressCounts {
+  let newlyPresent = 0;
+  let newlyPresentOutOfTolerance = 0;
+  let alreadyPresent = 0;
+  let stillAbsent = 0;
+  let removedOrOccluded = 0;
+  let deviationChanged = 0;
+  let proposedUpdatesCount = 0;
+  for (const r of rows) {
+    if (r.classification === "newly_present") newlyPresent++;
+    else if (r.classification === "newly_present_out_of_tolerance") newlyPresentOutOfTolerance++;
+    else if (r.classification === "already_present") alreadyPresent++;
+    else if (r.classification === "still_absent") stillAbsent++;
+    else removedOrOccluded++;
+    if (r.deviationChanged) deviationChanged++;
+    if (proposedIds.has(r.elementId)) proposedUpdatesCount++;
+  }
+  return {
+    total: rows.length,
+    newlyPresent,
+    newlyPresentOutOfTolerance,
+    alreadyPresent,
+    stillAbsent,
+    removedOrOccluded,
+    deviationChanged,
+    proposedUpdatesCount,
+    skippedUpdatesCount: rows.length - proposedUpdatesCount,
+  };
+}
+
+/**
+ * Compare two dated point-cloud scans (`beforeScan` and `afterScan`) over the same modeled walls, slabs, and ceilings
+ * by reusing `compareScanToSurfaces` (#4670). Classifies each element honestly (`newly_present`,
+ * `newly_present_out_of_tolerance`, `already_present`, `still_absent`, `removed_or_occluded`), preserves #2261
+ * recorded reasons, rolls up by construction stage, and returns reviewable `proposedStatusUpdates` without ever
+ * mutating `installStatus`. Apply selected updates explicitly via `schedule.setInstallStatus(ctx, ...)`.
+ */
+export function compareScanProgress(ctx: ScriptContext, spec: CompareScanProgressSpec): CompareScanProgressReport {
+  const helper = "building.compareScanProgress";
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new ScriptRunError(`${helper} takes an options object.`);
+  }
+  assertKnownOptions(spec, COMPARE_SCAN_PROGRESS_OPTIONS, helper);
+
+  if (typeof spec.beforeScan !== "string" || spec.beforeScan.trim() === "") {
+    throw new ScriptRunError(`${helper}: beforeScan must be the non-empty id or unique label of the earlier linked point cloud.`);
+  }
+  if (typeof spec.afterScan !== "string" || spec.afterScan.trim() === "") {
+    throw new ScriptRunError(`${helper}: afterScan must be the non-empty id or unique label of the later linked point cloud.`);
+  }
+  if (spec.beforeDate !== undefined && (typeof spec.beforeDate !== "string" || spec.beforeDate.trim() === "")) {
+    throw new ScriptRunError(`${helper}: beforeDate must be a non-empty date or label string.`);
+  }
+  if (spec.afterDate !== undefined && (typeof spec.afterDate !== "string" || spec.afterDate.trim() === "")) {
+    throw new ScriptRunError(`${helper}: afterDate must be a non-empty date or label string.`);
+  }
+
+  const toleranceMm = spec.tolerance === undefined ? 15 : lengthMm(spec.tolerance, "tolerance");
+  if (!(toleranceMm > 0)) throw new ScriptRunError(`${helper}: tolerance must be greater than 0.`);
+
+  const maxToleranceMm = spec.maxTolerance === undefined ? undefined : lengthMm(spec.maxTolerance, "maxTolerance");
+  if (maxToleranceMm !== undefined && maxToleranceMm < toleranceMm) {
+    throw new ScriptRunError(`${helper}: maxTolerance cannot be less than tolerance.`);
+  }
+
+  const searchBandMm = spec.searchBand === undefined ? 250 : lengthMm(spec.searchBand, "searchBand");
+  if (!(searchBandMm > 0) || searchBandMm > 5000) {
+    throw new ScriptRunError(`${helper}: searchBand must be greater than 0 and at most 5 m.`);
+  }
+  if (searchBandMm < toleranceMm) {
+    throw new ScriptRunError(`${helper}: searchBand cannot be less than tolerance.`);
+  }
+
+  const minPoints = spec.minPoints === undefined ? 10 : spec.minPoints;
+  if (!Number.isInteger(minPoints) || minPoints < 1) {
+    throw new ScriptRunError(`${helper}: minPoints must be a positive integer.`);
+  }
+
+  const minCoverageRatio = spec.minCoverageRatio === undefined ? 0.1 : spec.minCoverageRatio;
+  if (typeof minCoverageRatio !== "number" || !Number.isFinite(minCoverageRatio) || minCoverageRatio < 0 || minCoverageRatio > 1) {
+    throw new ScriptRunError(`${helper}: minCoverageRatio must be a finite number between 0 and 1.`);
+  }
+
+  const proposedStatus: ScanProgressProposedStatus = spec.proposedStatus === undefined ? "installed" : spec.proposedStatus;
+  if (proposedStatus !== "installed" && proposedStatus !== "inspected") {
+    throw new ScriptRunError(`${helper}: proposedStatus must be "installed" or "inspected".`);
+  }
+
+  const includeReasons = spec.includeReasons === undefined ? true : spec.includeReasons;
+  if (typeof includeReasons !== "boolean") {
+    throw new ScriptRunError(`${helper}: includeReasons must be a boolean.`);
+  }
+
+  let kinds: ScanCompareElementKind[];
+  if (spec.kinds === undefined) {
+    kinds = ["wall", "slab", "ceiling"];
+  } else {
+    if (!Array.isArray(spec.kinds) || spec.kinds.length === 0) {
+      throw new ScriptRunError(`${helper}: kinds must be a non-empty list of "wall", "slab", or "ceiling".`);
+    }
+    const seen = new Set<ScanCompareElementKind>();
+    for (const k of spec.kinds) {
+      if (typeof k !== "string" || !VALID_COMPARE_KINDS.has(k)) {
+        throw new ScriptRunError(`${helper}: unknown kind ${JSON.stringify(k)}; use "wall", "slab", or "ceiling".`);
+      }
+      seen.add(k as ScanCompareElementKind);
+    }
+    kinds = [...seen];
+  }
+  const kindSet = new Set<ScanCompareElementKind>(kinds);
+
+  let explicitIds: readonly string[] | undefined;
+  if (spec.elementIds !== undefined) {
+    if (!Array.isArray(spec.elementIds) || spec.elementIds.length === 0) {
+      throw new ScriptRunError(`${helper}: elementIds must be a non-empty list of element ids.`);
+    }
+    for (const id of spec.elementIds) {
+      if (typeof id !== "string" || id.trim() === "") {
+        throw new ScriptRunError(`${helper}: every entry in elementIds must be a non-empty string.`);
+      }
+    }
+    explicitIds = [...new Set(spec.elementIds)];
+  }
+
+  if (spec.level !== undefined && (typeof spec.level !== "string" || spec.level.trim() === "")) {
+    throw new ScriptRunError(`${helper}: level must be a non-empty level id or name.`);
+  }
+
+  const beforeCloud = resolveScanCloud(ctx, spec.beforeScan.trim(), "beforeScan", helper);
+  const afterCloud = resolveScanCloud(ctx, spec.afterScan.trim(), "afterScan", helper);
+  if (beforeCloud.linkId === afterCloud.linkId) {
+    throw new ScriptRunError(
+      `${helper}: beforeScan and afterScan resolve to the same linked point cloud (${JSON.stringify(beforeCloud.linkId)}); pass two distinct dated scans.`,
+    );
+  }
+
+  const beforeDate = spec.beforeDate !== undefined ? spec.beforeDate.trim() : extractIsoDateFromLabel(beforeCloud.label);
+  const afterDate = spec.afterDate !== undefined ? spec.afterDate.trim() : extractIsoDateFromLabel(afterCloud.label);
+  if (beforeDate !== null && afterDate !== null && isPlannedDate(beforeDate) && isPlannedDate(afterDate) && afterDate < beforeDate) {
+    throw new ScriptRunError(
+      `${helper}: afterDate (${afterDate}) precedes beforeDate (${beforeDate}); pass the earlier scan as beforeScan and the later scan as afterScan.`,
+    );
+  }
+
+  const extracted = onWorking(ctx, helper, (model) => {
+    let filterLevelId: string | null = null;
+    if (spec.level !== undefined) {
+      const lvl = levelOf(ctx, spec.level, `${helper}: level`);
+      const el = model.elements[lvl];
+      if (!isLiveElement(el) || el.kind !== "level") {
+        throw new ScriptRunError(`${helper}: no level ${JSON.stringify(spec.level)} in this model.`);
+      }
+      filterLevelId = String(el.id);
+    }
+
+    const targets: BimElement[] = [];
+    let skippedOpenCeilings = 0;
+
+    if (explicitIds) {
+      for (const id of explicitIds) {
+        const el = model.elements[id];
+        if (!isLiveElement(el)) throw new ScriptRunError(`${helper}: no live element ${JSON.stringify(id)} in this model.`);
+        if (!VALID_COMPARE_KINDS.has(el.kind)) {
+          throw new ScriptRunError(`${helper}: element ${JSON.stringify(id)} has kind ${JSON.stringify(el.kind)}; only wall, slab, and ceiling are supported.`);
+        }
+        if (!kindSet.has(el.kind as ScanCompareElementKind)) continue;
+        if (filterLevelId !== null) {
+          const elLevel = levelOfElement(model.elements, el);
+          if (elLevel?.id !== filterLevelId) continue;
+        }
+        targets.push(el);
+      }
+    } else {
+      for (const raw of Object.values(model.elements)) {
+        if (!isLiveElement(raw)) continue;
+        if (!kindSet.has(raw.kind as ScanCompareElementKind)) continue;
+        if (raw.kind === "ceiling" && isOpenToStructure(raw as Ceiling)) {
+          skippedOpenCeilings++;
+          continue;
+        }
+        if (filterLevelId !== null) {
+          const elLevel = levelOfElement(model.elements, raw);
+          if (elLevel?.id !== filterLevelId) continue;
+        }
+        targets.push(raw);
+      }
+    }
+
+    const walls: ScanCompareWallInput[] = [];
+    const surfaces: ScanCompareSurfaceInput[] = [];
+    const installById = new Map<string, { readonly status: InstallStatus; readonly problem: string | null }>();
+
+    for (const el of targets) {
+      const id = String(el.id);
+      const level = levelOfElement(model.elements, el);
+      const levelId = level ? String(level.id) : null;
+      const z = level?.elevationMm ?? 0;
+      const label = scanElementLabel(el);
+
+      const installRead = readInstallRecord(el);
+      installById.set(id, {
+        status: "record" in installRead ? installStatusOn(installRead.record) : "not_started",
+        problem: "problem" in installRead ? installRead.problem : null,
+      });
+
+      if (el.kind === "wall") {
+        const w = el as Wall;
+        const profile = wallBodyProfile(w);
+        const path = w.placement?.kind === "path" ? w.placement : undefined;
+        const base = profile ? Math.min(...profile.map((p) => p.baseMm)) : (path?.offsetMm ?? 0);
+        const top = profile ? Math.max(...profile.map((p) => p.topMm)) : base + w.height;
+        walls.push({
+          id,
+          label,
+          levelId,
+          start: w.start,
+          end: w.end,
+          thicknessMm: w.thickness,
+          baseMm: z + base,
+          topMm: z + top,
+          ...(path ? { path } : {}),
+          ...(profile ? { profile: profile.map((p) => ({ ...p, baseMm: z + p.baseMm, topMm: z + p.topMm })) } : {}),
+        });
+      } else if (el.kind === "slab") {
+        const slab = readableSlab(el as Slab, "drawing");
+        if (!slab || slab.outline.length < 3) continue;
+        const top = slabTop(slab);
+        const holes = slab.placement?.kind === "area" ? slab.placement.holes : undefined;
+        surfaces.push({
+          id,
+          kind: "slab",
+          label,
+          levelId,
+          outline: slab.outline,
+          ...(holes?.length ? { holes } : {}),
+          elevationMm: z + top.topMm,
+          ...(top.tilt ? { tilt: top.tilt } : {}),
+          thicknessMm: slab.thickness,
+        });
+      } else if (el.kind === "ceiling") {
+        const c = el as Ceiling;
+        if (c.outline.length < 3) continue;
+        const slope = ceilingSlope(c);
+        let tilt: Tilt | undefined;
+        if (slope) {
+          const rad = (slope.directionDeg * Math.PI) / 180;
+          tilt = {
+            at: ceilingReference(c),
+            rise: { x: Math.cos(rad) * slope.pitch, y: Math.sin(rad) * slope.pitch },
+          };
+        }
+        surfaces.push({
+          id,
+          kind: "ceiling",
+          label,
+          levelId,
+          outline: c.outline,
+          ...(c.holes?.length ? { holes: c.holes } : {}),
+          elevationMm: z + c.heightMm,
+          ...(tilt ? { tilt } : {}),
+          ...(c.thicknessMm !== undefined ? { thicknessMm: c.thicknessMm } : {}),
+        });
+      }
+    }
+
+    const stages = constructionStages(model.elements);
+    const stageMetaById = new Map(
+      stages.map((s) => [
+        String(s.id),
+        {
+          stageId: String(s.id),
+          stageName: s.stage.name,
+          order: s.stage.order,
+          plannedStart: s.stage.plannedStart ?? null,
+          plannedFinish: s.stage.plannedFinish ?? null,
+        },
+      ]),
+    );
+    const members = stageMembersOf(model.elements);
+    const stageIdByElement = new Map<string, string>();
+    for (const [sid, elIds] of members.byStage.entries()) {
+      for (const elId of elIds) {
+        stageIdByElement.set(elId, sid);
+      }
+    }
+
+    const targetIds = [...walls.map((w) => w.id), ...surfaces.map((s) => s.id)];
+    const reasonsByElement: ReadonlyMap<string, readonly AsBuiltReason[]> =
+      includeReasons && targetIds.length > 0
+        ? recordedReasonsForElements(model, targetIds)
+        : new Map();
+
+    return {
+      walls,
+      surfaces,
+      skippedOpenCeilings,
+      unitSystem: unitSystemOf(model),
+      installById,
+      stageMetaById,
+      stageIdByElement,
+      reasonsByElement,
+    };
+  });
+
+  const sharedCompareOpts = {
+    toleranceMm,
+    ...(maxToleranceMm !== undefined ? { maxToleranceMm } : {}),
+    searchBandMm,
+    minPoints,
+    includeUnmodeled: false,
+    detectUnmodeledVertical: false,
+    detectUnmodeledHorizontal: false,
+  } as const;
+
+  const beforeGeom = compareScanToSurfaces(beforeCloud.points, extracted.walls, extracted.surfaces, {
+    ...sharedCompareOpts,
+    gapMm: Math.max(250, 2 * beforeCloud.voxelMm),
+  });
+  const afterGeom = compareScanToSurfaces(afterCloud.points, extracted.walls, extracted.surfaces, {
+    ...sharedCompareOpts,
+    gapMm: Math.max(250, 2 * afterCloud.voxelMm),
+  });
+
+  const afterById = new Map(afterGeom.elements.map((e) => [e.elementId, e] as const));
+  const suggestedOn = afterDate !== null && isPlannedDate(afterDate) ? afterDate : null;
+  const fmtLen = (v: number): string => lengthText(v, extracted.unitSystem);
+  const tolText = fmtLen(toleranceMm);
+
+  const elements: CompareScanProgressElement[] = [];
+  const proposedStatusUpdates: ScanProgressProposedUpdate[] = [];
+  const skippedForStatusUpdate: ScanProgressSkippedUpdate[] = [];
+  const proposedIdSet = new Set<string>();
+
+  for (const b of beforeGeom.elements) {
+    const a = afterById.get(b.elementId);
+    if (!a) continue;
+
+    const beforeSupported = b.status !== "unverified" && b.coverage >= minCoverageRatio;
+    const afterSupported = a.status !== "unverified" && a.coverage >= minCoverageRatio;
+    const beforeStatus: ScanCompareStatus = beforeSupported ? b.status : "unverified";
+    const afterStatus: ScanCompareStatus = afterSupported ? a.status : "unverified";
+
+    let classification: ScanProgressClassification;
+    if (!beforeSupported && afterSupported) {
+      classification = afterStatus === "matches" ? "newly_present" : "newly_present_out_of_tolerance";
+    } else if (beforeSupported && afterSupported) {
+      classification = "already_present";
+    } else if (beforeSupported && !afterSupported) {
+      classification = "removed_or_occluded";
+    } else {
+      classification = "still_absent";
+    }
+
+    let deviationDeltaMm: number | null = null;
+    let signedOffsetDeltaMm: number | null = null;
+    let deviationChanged = false;
+    if (
+      beforeSupported &&
+      afterSupported &&
+      b.rmsDeviationMm !== null &&
+      a.rmsDeviationMm !== null &&
+      b.signedOffsetMm !== null &&
+      a.signedOffsetMm !== null
+    ) {
+      deviationDeltaMm = round1(a.rmsDeviationMm - b.rmsDeviationMm);
+      signedOffsetDeltaMm = round1(a.signedOffsetMm - b.signedOffsetMm);
+      deviationChanged =
+        beforeStatus !== afterStatus ||
+        Math.abs(signedOffsetDeltaMm) > toleranceMm ||
+        Math.abs(deviationDeltaMm) > toleranceMm;
+    }
+
+    const installInfo = extracted.installById.get(b.elementId) ?? { status: "not_started" as InstallStatus, problem: null };
+    const stageId = extracted.stageIdByElement.get(b.elementId) ?? null;
+    const stageMeta = stageId !== null ? extracted.stageMetaById.get(stageId) : undefined;
+    const stageName = stageMeta?.stageName ?? null;
+
+    let reasons: readonly AsBuiltReason[] = [];
+    let hasRecordedReason = false;
+    let reasonStatus: ScanCompareReasonStatus = includeReasons ? "not_applicable" : "not_checked";
+    let reasonSummary: string | null = null;
+
+    if (includeReasons) {
+      reasons = extracted.reasonsByElement.get(b.elementId) ?? [];
+      hasRecordedReason = reasons.length > 0;
+      const needsReason =
+        classification === "newly_present_out_of_tolerance" ||
+        (classification === "already_present" && (afterStatus === "out_of_tolerance" || deviationChanged));
+      if (hasRecordedReason) {
+        reasonStatus = "recorded";
+        reasonSummary = reasons.map((r) => `${r.label} (${r.status}): ${r.summary}`).join("; ");
+      } else if (needsReason) {
+        reasonStatus = NO_RECORDED_REASON;
+        reasonSummary = NO_RECORDED_REASON;
+      }
+    }
+
+    const row: CompareScanProgressElement = {
+      elementId: b.elementId,
+      kind: b.kind,
+      label: b.label,
+      levelId: b.levelId,
+      stageId,
+      stageName,
+      classification,
+      beforeStatus,
+      afterStatus,
+      beforeSupportCount: b.pointCount,
+      afterSupportCount: a.pointCount,
+      beforeCoverage: b.coverage,
+      afterCoverage: a.coverage,
+      beforeRmsMm: b.rmsDeviationMm,
+      afterRmsMm: a.rmsDeviationMm,
+      beforeMaxDeviationMm: b.maxDeviationMm,
+      afterMaxDeviationMm: a.maxDeviationMm,
+      beforeSignedOffsetMm: b.signedOffsetMm,
+      afterSignedOffsetMm: a.signedOffsetMm,
+      deviationDeltaMm,
+      signedOffsetDeltaMm,
+      deviationChanged,
+      installStatus: installInfo.status,
+      installStatusProblem: installInfo.problem,
+      reasons,
+      hasRecordedReason,
+      reasonStatus,
+      reasonSummary,
+    };
+    elements.push(row);
+
+    if (classification === "newly_present") {
+      if (installInfo.problem !== null) {
+        skippedForStatusUpdate.push({
+          elementId: b.elementId,
+          kind: b.kind,
+          label: b.label,
+          stageId,
+          stageName,
+          classification,
+          currentStatus: installInfo.status,
+          reason: `Existing install-status record cannot be read (${installInfo.problem}); inspect and repair before updating.`,
+        });
+      } else if (installInfo.status === "inspected") {
+        skippedForStatusUpdate.push({
+          elementId: b.elementId,
+          kind: b.kind,
+          label: b.label,
+          stageId,
+          stageName,
+          classification,
+          currentStatus: installInfo.status,
+          reason: "Already recorded as inspected; scan comparison will not overwrite or downgrade existing status.",
+        });
+      } else if (installInfo.status === proposedStatus) {
+        skippedForStatusUpdate.push({
+          elementId: b.elementId,
+          kind: b.kind,
+          label: b.label,
+          stageId,
+          stageName,
+          classification,
+          currentStatus: installInfo.status,
+          reason: `Already recorded as ${installInfo.status}; no status update needed.`,
+        });
+      } else {
+        proposedIdSet.add(b.elementId);
+        proposedStatusUpdates.push({
+          elementId: b.elementId,
+          kind: b.kind,
+          label: b.label,
+          stageId,
+          stageName,
+          currentStatus: installInfo.status,
+          proposedStatus,
+          suggestedOn,
+          reason: `Newly matched within ${tolText} tolerance in ${afterCloud.linkId} (${a.pointCount} pts, coverage ${a.coverage}, RMS ${fmtLen(a.rmsDeviationMm ?? 0)}, max ${fmtLen(a.maxDeviationMm ?? 0)}); unobserved in ${beforeCloud.linkId} (${b.pointCount} pts, coverage ${b.coverage}). Review and apply explicitly via schedule.setInstallStatus.`,
+          evidence: {
+            beforeScanId: beforeCloud.linkId,
+            afterScanId: afterCloud.linkId,
+            beforeDate,
+            afterDate,
+            beforeSupportCount: b.pointCount,
+            afterSupportCount: a.pointCount,
+            beforeCoverage: b.coverage,
+            afterCoverage: a.coverage,
+            afterRmsMm: a.rmsDeviationMm ?? 0,
+            afterMaxDeviationMm: a.maxDeviationMm ?? 0,
+            toleranceMm,
+          },
+        });
+      }
+    } else if (classification === "newly_present_out_of_tolerance") {
+      skippedForStatusUpdate.push({
+        elementId: b.elementId,
+        kind: b.kind,
+        label: b.label,
+        stageId,
+        stageName,
+        classification,
+        currentStatus: installInfo.status,
+        reason: `Newly present in ${afterCloud.linkId} (${a.pointCount} pts), but exceeds ${tolText} tolerance (RMS ${a.rmsDeviationMm === null ? "?" : fmtLen(a.rmsDeviationMm)}, max ${a.maxDeviationMm === null ? "?" : fmtLen(a.maxDeviationMm)}); requires review before recording ${proposedStatus}.`,
+      });
+    } else if (classification === "removed_or_occluded") {
+      skippedForStatusUpdate.push({
+        elementId: b.elementId,
+        kind: b.kind,
+        label: b.label,
+        stageId,
+        stageName,
+        classification,
+        currentStatus: installInfo.status,
+        reason: `Matched in ${beforeCloud.linkId} (${b.pointCount} pts) but unobserved in ${afterCloud.linkId} (${a.pointCount} pts); a scan alone cannot distinguish demolition/removal from occlusion or scaffolding.`,
+      });
+    } else if (classification === "already_present") {
+      const reason =
+        installInfo.status === "installed" || installInfo.status === "inspected"
+          ? `Already present in both scans and already recorded as ${installInfo.status}.`
+          : afterStatus === "out_of_tolerance"
+            ? `Already present in both scans and exceeds ${tolText} tolerance in ${afterCloud.linkId} (RMS ${a.rmsDeviationMm === null ? "?" : fmtLen(a.rmsDeviationMm)}); requires review before updating install status.`
+            : `Already present in both scans (not newly added between ${beforeCloud.linkId} and ${afterCloud.linkId}); review existing progress before recording ${proposedStatus}.`;
+      skippedForStatusUpdate.push({
+        elementId: b.elementId,
+        kind: b.kind,
+        label: b.label,
+        stageId,
+        stageName,
+        classification,
+        currentStatus: installInfo.status,
+        reason,
+      });
+    } else {
+      skippedForStatusUpdate.push({
+        elementId: b.elementId,
+        kind: b.kind,
+        label: b.label,
+        stageId,
+        stageName,
+        classification,
+        currentStatus: installInfo.status,
+        reason: `Insufficient scan support in both ${beforeCloud.linkId} (${b.pointCount} pts, coverage ${b.coverage}) and ${afterCloud.linkId} (${a.pointCount} pts, coverage ${a.coverage}); element may not be built yet or may be occluded in both scans.`,
+      });
+    }
+  }
+
+  const counts = summarizeProgressCounts(elements, proposedIdSet);
+
+  const byStageMap = new Map<string, CompareScanProgressElement[]>();
+  for (const row of elements) {
+    if (row.stageId === null) continue;
+    let bucket = byStageMap.get(row.stageId);
+    if (!bucket) {
+      bucket = [];
+      byStageMap.set(row.stageId, bucket);
+    }
+    bucket.push(row);
+  }
+
+  const byStage: ScanProgressStageRollup[] = [...byStageMap.entries()]
+    .map(([stageId, rows]) => {
+      const meta = extracted.stageMetaById.get(stageId);
+      return {
+        stageId,
+        stageName: meta?.stageName ?? null,
+        order: meta?.order ?? null,
+        plannedStart: meta?.plannedStart ?? null,
+        plannedFinish: meta?.plannedFinish ?? null,
+        counts: summarizeProgressCounts(rows, proposedIdSet),
+        elementIds: rows.map((r) => r.elementId),
+        proposedElementIds: rows.filter((r) => proposedIdSet.has(r.elementId)).map((r) => r.elementId),
+      };
+    })
+    .sort((x, y) => {
+      const ox = x.order ?? Number.MAX_SAFE_INTEGER;
+      const oy = y.order ?? Number.MAX_SAFE_INTEGER;
+      return ox - oy || x.stageId.localeCompare(y.stageId);
+    });
+
+  const beforeTag = beforeDate ? `${beforeCloud.linkId} (${beforeDate})` : beforeCloud.linkId;
+  const afterTag = afterDate ? `${afterCloud.linkId} (${afterDate})` : afterCloud.linkId;
+  const scope = `Read-only progress comparison of ${counts.total} modeled element(s) (${kinds.join(", ")}) between beforeScan ${beforeTag} and afterScan ${afterTag} at ${tolText} tolerance (minPoints=${minPoints}, minCoverageRatio=${minCoverageRatio}). Never writes installStatus; apply selected proposedStatusUpdates explicitly via schedule.setInstallStatus(ctx, ...).`;
+
+  const caveats: string[] = [
+    "Read-only proposal: building.compareScanProgress never writes installStatus. Review proposedStatusUpdates and apply selected elements explicitly through schedule.setInstallStatus(ctx, ids, { status, on, by }) under normal preview-before-apply.",
+    "Point clouds capture visible line-of-sight surfaces only: elements classified as still_absent or removed_or_occluded may be hidden behind scaffolding, formwork, equipment, or finishes rather than unbuilt or demolished.",
+  ];
+  if (beforeCloud.synthetic || afterCloud.synthetic) {
+    const syn = [beforeCloud, afterCloud].filter((c) => c.synthetic).map((c) => c.linkId);
+    caveats.push(`Synthetic point cloud(s) (${syn.join(", ")}) are demo data, not a survey of a real building.`);
+  }
+  if (proposedStatus === "inspected") {
+    caveats.push("proposedStatus is \"inspected\": point-cloud geometry shows physical presence only and never substitutes for formal inspection sign-off.");
+  }
+  if (counts.newlyPresentOutOfTolerance > 0) {
+    caveats.push(`${counts.newlyPresentOutOfTolerance} newly present element(s) exceeded tolerance and were withheld from proposedStatusUpdates for field review.`);
+  }
+  if (counts.removedOrOccluded > 0) {
+    caveats.push(`${counts.removedOrOccluded} element(s) matched in ${beforeCloud.linkId} but were unobserved in ${afterCloud.linkId} (classified removed_or_occluded; cannot distinguish removal from occlusion).`);
+  }
+  if (counts.deviationChanged > 0) {
+    caveats.push(`${counts.deviationChanged} already-present element(s) shifted or changed tolerance status between scans (see deviationDeltaMm and signedOffsetDeltaMm).`);
+  }
+  if (beforeDate === null || afterDate === null) {
+    caveats.push("One or both scan dates were not supplied or embedded in link labels; pass beforeDate and afterDate (YYYY-MM-DD) to carry suggestedOn into status proposals.");
+  }
+  const slice = sliceOf(ctx);
+  if (slice && slice.complete !== true) {
+    const loadedKinds = slice.reads.kinds ?? [];
+    const hasStages = loadedKinds.includes("construction_stage");
+    const hasReasons = loadedKinds.includes("question") && loadedKinds.includes("determination");
+    if (!hasStages || (includeReasons && !hasReasons)) {
+      caveats.push("Run loaded a partial model slice; stage names and #2261 recorded reasons reflect only records present in this run (declare reads: { all: true, pointClouds: true } for full context).");
+    }
+  }
+  if (extracted.skippedOpenCeilings > 0) {
+    caveats.push(`Skipped ${extracted.skippedOpenCeilings} open-to-structure ceiling(s).`);
+  }
+
+  return {
+    beforeScan: beforeCloud.linkId,
+    afterScan: afterCloud.linkId,
+    beforeLabel: beforeCloud.label,
+    afterLabel: afterCloud.label,
+    beforeDate,
+    afterDate,
+    kinds,
+    tolerance: mmLength(toleranceMm),
+    toleranceMm,
+    maxTolerance: maxToleranceMm === undefined ? null : mmLength(maxToleranceMm),
+    maxToleranceMm: maxToleranceMm ?? null,
+    searchBand: mmLength(searchBandMm),
+    searchBandMm,
+    minPoints,
+    minCoverageRatio,
+    proposedStatus,
+    counts,
+    byStage,
+    elements,
+    proposedStatusUpdates,
+    skippedForStatusUpdate,
+    scope,
+    caveats,
   };
 }

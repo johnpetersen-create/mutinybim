@@ -36,6 +36,22 @@ export type {
 } from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { padFooting } from "./kit-pad-footing";
+import { rcBeam } from "./kit-rc-beam";
+export type {
+  RcBeamAsMinStatus,
+  RcBeamBarSize,
+  RcBeamBlockResult,
+  RcBeamCheckResult,
+  RcBeamCheckSpec,
+  RcBeamDuctilityClass,
+  RcBeamOutputItem,
+  RcBeamResult,
+  RcBeamSectionBehavior,
+  RcBeamSourcedValue,
+  RcBeamStatus,
+  RcBeamStirrupsSpec,
+  RcBeamTensionBarsSpec,
+} from "./kit-rc-beam";
 import { wallFraming } from "./kit-wall-framing";
 import { floorFraming } from "./kit-floor-framing";
 import { houseFraming } from "./kit-house-framing";
@@ -466,4 +482,4 @@ function seismicDriftBlock(spec: SeismicDriftBlockSpec): SeismicDriftBlockOption
 }
 
 /** Structural script kit. Reads are subject to the script's declared model slice. */
-export const structural = Object.freeze({ loadCriteria, serviceability, simpleBeamFromCriteria, simpleBeamReactionBounds, seismicDriftCheck, seismicDriftBlock, equipmentMass, equipmentWeight, metalDeckChecks, steelJoist, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });
+export const structural = Object.freeze({ loadCriteria, serviceability, simpleBeamFromCriteria, simpleBeamReactionBounds, seismicDriftCheck, seismicDriftBlock, equipmentMass, equipmentWeight, metalDeckChecks, steelJoist, ...padFooting, ...rcBeam, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });

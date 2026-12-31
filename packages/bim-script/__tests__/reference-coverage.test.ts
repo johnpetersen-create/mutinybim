@@ -99,7 +99,14 @@ describe("bim-script reference auto-discovery coverage", () => {
   it("keeps long descriptions discoverable when a namespace shows a shorter preview", () => {
     const name = "documents.proofSheet";
     const entry = KIT_ENTRIES.find((row) => row.name === name)!;
-    const preview = queryKitNamespace("documents")?.functions.find((row) => row.name === name)?.summary;
+    // The documents namespace paginates once it exceeds the single-page byte cap; walk pages via next_offset.
+    let preview: string | undefined;
+    for (let offset: number | undefined = 0; offset !== undefined; ) {
+      const page = queryKitNamespace("documents", undefined, offset === 0 ? undefined : { offset });
+      preview = page?.functions.find((row) => row.name === name)?.summary;
+      if (preview !== undefined) break;
+      offset = page?.next_offset;
+    }
     expect(preview).toMatch(/[.!?] …$/);
     expect(entry.summary.startsWith(preview!.slice(0, -2))).toBe(true);
     expect(sdk.referenceTopic(name)?.summary).toBe(entry.summary);

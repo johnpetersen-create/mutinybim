@@ -8,6 +8,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`structural.steelJoist`](#structuralsteeljoist): Place one open-web steel joist or joist girder for coordination.
 - [`structural.metalDeckChecks`](#structuralmetaldeckchecks): Each metal deck (or those named) against the values entered on it: its self-weight, superimposed dead and live load against the allowable load, and its greatest span between supports against the maximum span.
+- [`structural.rcBeamCheck`](#structuralrcbeamcheck): Check a reinforced concrete rectangular or flanged (T-beam) section per ACI 318-19 (`struct.rc_beam`): Whitney stress block (auto-detecting rectangular vs true T-beam flange+web split), optional compression steel by exact strain compatibility, Table 22.2.2.4.3 β1, Table 21.2.2 φ_flexure, §9.3.3.1 minimum net tensile strain (εt >= εty + 0.003), §9.6.1.2 As,min with §9.6.1.3 4/3 relief, one-way shear Table 22.5.5.1 Vc (with λs size effect when Av < Av,min and √f'c capped at 100 psi), Vs, §22.5.1.2 Vs,max, and Table 9.7.6.2.2 stirrup spacing smax.
+- [`structural.rcBeamBlock`](#structuralrcbeamblock): Build a live `struct.rc_beam` ACI 318-19 RC beam calculation sheet block (`{ template, options }`) ready for `documents.placeCalcBlock`.
 - [`structural.loadCriteria`](#structuralloadcriteria): Read the Structural pack's saved Project gravity criteria by stable model level ID.
 - [`structural.serviceability`](#structuralserviceability): Evaluate structural beam serviceability deflections against the host's shared firm/project policy context (`struct.deflection_limits` lookup table, `design_limit` records, confirmed `code_of_record.structural`, and explicit member criteria such as `struct.serviceability.member_application` and `struct.serviceability.creep_factor`).
 - [`structural.sheetSet`](#structuralsheetset): Lay out the structural drawing set in its reading order: general notes (S-001), a structure-only 3D view, plans (foundation S-100, next level S-110, up past the roof), frame elevations (S-201), foundation and concrete details (S-3xx), CMU then cold-formed steel (S-4xx), steel columns and base plates, connections, then framing sections from the lowest level up (S-5xx) and wood (S-601).
@@ -250,6 +252,83 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.report("Deck checks", structural.metalDeckChecks(ctx));
+  },
+});
+```
+
+</details>
+
+## structural.rcBeamCheck
+
+Check a reinforced concrete rectangular or flanged (T-beam) section per ACI 318-19 (`struct.rc_beam`): Whitney stress block (auto-detecting rectangular vs true T-beam flange+web split), optional compression steel by exact strain compatibility, Table 22.2.2.4.3 β1, Table 21.2.2 φ_flexure, §9.3.3.1 minimum net tensile strain (εt >= εty + 0.003), §9.6.1.2 As,min with §9.6.1.3 4/3 relief, one-way shear Table 22.5.5.1 Vc (with λs size effect when Av < Av,min and √f'c capped at 100 psi), Vs, §22.5.1.2 Vs,max, and Table 9.7.6.2.2 stirrup spacing smax. Requires `{ value, source }` provenance on fc_psi and fy_psi (and optional stirrups.fyt_psi). Read-only.
+
+```ts
+rcBeamCheck(ctx: ScriptContext, spec: RcBeamCheckSpec): RcBeamCheckResult
+```
+
+Topics: structural, concrete, reinforced concrete, rc beam, t-beam, flanged beam, ACI 318, ACI 318-19, flexure, one-way shear, stirrups, whitney stress block, ductility, beta1, size effect, struct.rc_beam
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, structural } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const res = structural.rcBeamCheck(ctx, {
+      mark: "B-101",
+      bw_in: 14,
+      h_in: 24,
+      d_in: 21.5,
+      fc_psi: { value: 4000, source: "Synthetic structural notes" },
+      fy_psi: { value: 60000, source: "ASTM A615 Grade 60" },
+      tension_bars: { count: 4, bar_size: "#8" },
+      stirrups: { legs: 2, bar_size: "#3", spacing_in: 8 },
+      mu_kip_ft: 240,
+      vu_kip: 45,
+    });
+    ctx.report("RC beam check", { status: res.status, phiMnKipFt: res.detail.phiMnKipFt, phiVnKip: res.detail.phiVnKip });
+  },
+});
+```
+
+</details>
+
+## structural.rcBeamBlock
+
+Build a live `struct.rc_beam` ACI 318-19 RC beam calculation sheet block (`{ template, options }`) ready for `documents.placeCalcBlock`. Validates all geometry, sourced material strengths (fc_psi, fy_psi), reinforcement, optional T-beam flange, compression steel, and stirrups upfront before placing on a sheet.
+
+```ts
+rcBeamBlock(spec: RcBeamCheckSpec): RcBeamBlockResult
+```
+
+Topics: structural, concrete, rc beam, t-beam, ACI 318-19, calc block, live block, sheet, placeCalcBlock, struct.rc_beam
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, documents, structural, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const block = structural.rcBeamBlock({
+      mark: "B-101",
+      bw_in: 14,
+      h_in: 24,
+      d_in: 21.5,
+      fc_psi: { value: 4000, source: "Synthetic structural notes" },
+      fy_psi: { value: 60000, source: "ASTM A615 Grade 60" },
+      tension_bars: { count: 4, bar_size: "#8" },
+      stirrups: { legs: 2, bar_size: "#3", spacing_in: 8 },
+      mu_kip_ft: 240,
+      vu_kip: 45,
+    });
+    const sheet = documents.sheet(ctx, { number: "S-710", name: "RC BEAM CALCULATION" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(30), y: units.mm(30) }, { title: "RC BEAM B-101 (ACI 318-19)", options: block.options });
   },
 });
 ```

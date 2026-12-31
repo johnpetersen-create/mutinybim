@@ -36,6 +36,8 @@ export interface RuleContext {
   readonly readIssue?: (element: BimElement, end?: string) => string | undefined;
   /** An absent record can be outside a partial read rather than deleted. */
   readonly mayBeUnread?: (id: string) => boolean;
+  /** On a partial script read, whether every element of `kind` is loaded in scope. */
+  readonly holdsAllKinds?: (kind: string) => boolean;
   /** True when the run is over an incomplete/partial model slice. */
   readonly partial?: boolean;
   /** Elements whose solid bodies could not be read when indexing this model. */
@@ -86,6 +88,11 @@ export interface RuleContext {
   surfacesNear(box: Aabb): Surface[];
   /** Run elements (segments, fittings) of a system, and the parts they connect. */
   systemMembers(systemId: string): readonly string[];
+  /**
+   * True when this run calls that system rule on that system: the rule is on and asked for, and the system is in
+   * scope. A rule that leaves a finding to another rule asks first, so neither stays silent when only one runs.
+   */
+  runsOnSystem(ruleId: string, systemId: string): boolean;
   /** Clash measurements already made for this pair (to this far distance), kept until either element changes. */
   measured(a: string, b: string, far: number): PairMeasure | undefined;
   remember(a: string, b: string, far: number, m: PairMeasure): void;
@@ -556,7 +563,7 @@ export function resolveRuleConfig(
   const inRuleset = !rule.offByDefault && includedInRuleset(rule, membershipOf(config.ruleset));
   const override = config.rule_overrides?.[rule.id];
   const enabled =
-    override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(rule.id);
+    override?.enabled !== undefined ? override.enabled : !rule.offByDefault && inRuleset && !off.has(rule.id);
   const stageFloor = config.stage ? override?.stages?.[config.stage] : undefined;
   const severity = raiseSeverity(override?.severity ?? rule.severity, stageFloor);
   const params = effectiveRuleParams(rule, override?.params);
@@ -605,15 +612,16 @@ export function inspectLintRules(
   return rules.map((r) => resolveRuleConfig(r, config, builtinIds, setBy?.[r.id]));
 }
 
-export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig): RuleDef[] {
+export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig, onlyRules?: ReadonlySet<string>): RuleDef[] {
   const membership = membershipOf(config.ruleset);
   const off = new Set(config.disabled_rules);
   const overrides = config.rule_overrides;
   const out: RuleDef[] = [];
   for (const r of rules) {
     const override = overrides?.[r.id];
-    const inRuleset = !r.offByDefault && includedInRuleset(r, membership);
-    const enabled = override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(r.id);
+    const inRuleset = includedInRuleset(r, membership);
+    const optedIn = !r.offByDefault || Boolean(onlyRules?.has(r.id));
+    const enabled = override?.enabled !== undefined ? override.enabled : optedIn && inRuleset && !off.has(r.id);
     if (!enabled) continue;
     // A rule can escalate a finding above its declared severity. An explicit setting covers those findings;
     // a stage floor only raises severity (never lowers a natural or configured severity).

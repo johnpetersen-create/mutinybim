@@ -506,15 +506,15 @@ Uses: `parts.pieceAlong`, `equipment.place`, `checks.clashes`
 
 Task: building type starter
 
-Build a repeated building type (a single-storey warehouse of bays with a dock door each and an office) from a rule table whose every default says where it came from, take the person's values over the rules, and report and stamp which one set each value written.
+Build a repeated building type (warehouse bay, housing unit, or classroom) from a rule table whose every default says where it came from, take the person's values over the rules, report and stamp which one set each value written, and check remaining unconfirmed rule-of-thumb values before issue.
 
 1. starters.rules([{ id, value, source, cite? }]): firm, code (with the citation building.spaceUses gives) or rule_of_thumb.
 2. starters.begin(ctx, { starter, rules, given }): given values by rule id win; a quantity parameter left at 0 maps to undefined, so the rule answers.
 3. Build with s.value(id) and record each written field with s.set(elementId, field, id). Give stable ids so the same values build the same model.
 4. s.finish() checks each value against the model, stamps each element (architecture.starter_trace) and returns the trace and each rule's use for ctx.report.
-5. Later: starters.read(ctx) (reads: { all: true }) says which traced values someone has changed since; a schedule view with formSchedule kind architecture.starter_trace prints the same live.
+5. Before issue: starters.read(ctx) (reads: { all: true }) says which traced values someone changed since, and starters.unconfirmedValues(ctx) lists every value still at rule_of_thumb/assumed; the opt-in starter-assumed-values lint rule and architecture.starter_trace schedule read the same stamps.
 
-Uses: `starters.rules`, `starters.begin`, `building.spaceUses`, `building.wall`, `building.door`, `building.column`, `building.spaceInWalls`, `starters.read`
+Uses: `starters.rules`, `starters.begin`, `building.spaceUses`, `building.wall`, `building.door`, `building.window`, `building.floor`, `building.ceiling`, `building.column`, `building.spaceInWalls`, `starters.read`, `starters.unconfirmedValues`
 
 ## Precast concrete framing and its concrete volume
 
@@ -1022,7 +1022,7 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 12. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
 13. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.questions`, `branches.coordination`, `branches.coordinationPolicy`, `branches.setCoordinationPolicy`, `branches.claimWork`, `branches.releaseWork`, `branches.dependOn`, `branches.removeDependency`, `branches.acknowledgeNotices`, `branches.proposeQuestionResolution`, `branches.confirmQuestionResolution`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.approveMerge`, `branches.reverseMerge`, `branches.close`, `branches.reopen`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
+Uses: `branches.current`, `branches.list`, `branches.questions`, `branches.coordination`, `branches.coordinationPolicy`, `branches.setCoordinationPolicy`, `branches.claimWork`, `branches.releaseWork`, `branches.dependOn`, `branches.removeDependency`, `branches.acknowledgeNotices`, `branches.proposeQuestionResolution`, `branches.confirmQuestionResolution`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.approveMerge`, `branches.reverseMerge`, `branches.close`, `branches.reopen`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`, `branches.setReviewRules`, `branches.reviewRules`
 
 ## Path of travel past furniture
 

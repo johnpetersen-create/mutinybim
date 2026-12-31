@@ -33,6 +33,7 @@
     "build": "node --import tsx src/build.ts dist"
   },
   "peerDependencies": {
+    "@permitzip/bim-cad": "*",
     "@permitzip/bim-first-party": "*",
     "@permitzip/bim-geometry": "*",
     "@permitzip/bim-ifc": "*",

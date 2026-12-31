@@ -3337,7 +3337,7 @@ export interface SiteSummaryOptionRow {
   readonly energy?: { readonly siteEuiKbtuPerFt2Yr: number; readonly siteEuiKwhPerM2Yr: number; readonly annualSiteKwh: number; readonly peakCoolingW: number; readonly source: string };
   readonly quantities?: readonly { readonly label: string }[];
   readonly cost?: { readonly sourceId: string; readonly currency: string; readonly totalMinor: number; readonly deltaMinor: number; readonly unpriced: readonly string[] };
-  readonly carbon?: SiteSummaryCarbonRead;
+  readonly carbon?: Omit<SiteSummaryCarbonRead, "factoredAreaM2" | "totalAreaM2">;
   readonly notCompared: readonly { readonly metric: string; readonly reason: string }[];
 }
 export interface SiteSummaryOptionsRead {
@@ -3800,6 +3800,45 @@ export interface PadFootingAssemblyDetail {
   readonly input: PadFootingAssemblyInputSpec;
 }
 export interface PadFootingAssemblyResult { readonly calc: "struct.pad_footing_assembly"; readonly status: PadFootingStatus; readonly detail: PadFootingAssemblyDetail; readonly calculation: RunResult }
+export type RcBeamBarSize = "#3" | "#4" | "#5" | "#6" | "#7" | "#8" | "#9" | "#10" | "#11" | "#14" | "#18";
+export type RcBeamSectionBehavior = "rectangular" | "rectangular_in_flange" | "t_beam";
+export type RcBeamDuctilityClass = "tension_controlled" | "transition" | "compression_controlled";
+export type RcBeamAsMinStatus = "PASS" | "RELIEVED_9_6_1_3" | "FAIL";
+export type RcBeamStatus = "PASS" | "FAIL";
+export interface RcBeamSourcedValue { readonly value: number; readonly source: string }
+export interface RcBeamTensionBarsSpec { readonly count: number; readonly bar_size: RcBeamBarSize }
+export interface RcBeamStirrupsSpec { readonly legs: number; readonly bar_size: RcBeamBarSize; readonly spacing_in: number; readonly fyt_psi?: RcBeamSourcedValue }
+export interface RcBeamCheckSpec {
+  readonly mark?: string; readonly bw_in: number; readonly h_in: number; readonly d_in: number; readonly dt_in?: number;
+  readonly b_eff_in?: number; readonly hf_in?: number; readonly fc_psi: RcBeamSourcedValue; readonly fy_psi: RcBeamSourcedValue;
+  readonly lambda?: number; readonly as_in2?: number; readonly tension_bars?: RcBeamTensionBarsSpec;
+  readonly as_prime_in2?: number; readonly d_prime_in?: number; readonly stirrups?: RcBeamStirrupsSpec;
+  readonly mu_kip_ft: number; readonly vu_kip: number;
+}
+export interface RcBeamOutputItem<T extends number | string | boolean | null = number | string | boolean | null> { readonly value: T; readonly unit: string | null; readonly basis: string }
+export interface RcBeamResult {
+  readonly status: RcBeamStatus; readonly failedChecks: readonly string[]; readonly sectionBehavior: RcBeamSectionBehavior;
+  readonly hasFlange: boolean; readonly hasCompressionSteel: boolean; readonly beta1: number;
+  readonly bwIn: number; readonly hIn: number; readonly dIn: number; readonly dtIn: number; readonly bEffIn: number; readonly hfIn: number | null;
+  readonly fcPsi: number; readonly fyPsi: number; readonly lambda: number;
+  readonly asIn2: number; readonly tensionBarsLabel: string | null; readonly asPrimeIn2: number; readonly dPrimeIn: number | null;
+  readonly compressionSteelYielded: boolean | null; readonly fsPrimePsi: number | null; readonly tensionSteelYielded: boolean; readonly fsPsi: number;
+  readonly aIn: number; readonly cIn: number; readonly cfKip: number; readonly cwKip: number; readonly csKip: number;
+  readonly epsT: number; readonly epsTy: number; readonly epsTensionControlledLimit: number;
+  readonly ductilityClass: RcBeamDuctilityClass; readonly ductilityOk: boolean; readonly phiFlexure: number;
+  readonly mnKipFt: number; readonly phiMnKipFt: number; readonly muKipFt: number; readonly flexureUtilization: number; readonly flexureOk: boolean;
+  readonly asMinIn2: number; readonly asReqIn2: number | null; readonly fourThirdsAsReqIn2: number | null; readonly asMinStatus: RcBeamAsMinStatus; readonly asMinOk: boolean;
+  readonly rootFcShearPsi: number; readonly hasStirrups: boolean; readonly stirrupsLabel: string | null;
+  readonly avIn2: number; readonly fytPsi: number | null; readonly spacingIn: number | null; readonly avMinIn2: number | null; readonly hasMinShearReinf: boolean;
+  readonly vcEquation: "Table 22.5.5.1(a)" | "Table 22.5.5.1(c)"; readonly lambdaS: number; readonly lambdaSApplied: boolean; readonly rhoW: number;
+  readonly vcKip: number; readonly vsKip: number; readonly vsMaxKip: number; readonly vsLimitOk: boolean;
+  readonly vnKip: number; readonly phiShear: number; readonly phiVcKip: number; readonly phiVnKip: number;
+  readonly vuKip: number; readonly shearUtilization: number; readonly shearOk: boolean;
+  readonly sMaxIn: number; readonly shearExceedsHalfPhiVc: boolean; readonly spacingChecked: boolean; readonly spacingOk: boolean;
+  readonly outputs: Readonly<Record<string, RcBeamOutputItem>>;
+}
+export interface RcBeamCheckResult { readonly calc: "struct.rc_beam"; readonly status: RcBeamStatus; readonly detail: RcBeamResult; readonly calculation: RunResult }
+export interface RcBeamBlockResult { readonly template: "struct.rc_beam"; readonly options: Readonly<Record<string, string | number>> }
 export interface PadFootingFromModelSpec { readonly column: string; readonly footing?: string; readonly anchorAssembly?: string; readonly base: PadFootingAssemblyInputSpec; readonly mode?: "auto" | "check" }
 export interface PadFootingFromModelResult { readonly input: PadFootingAssemblyInputSpec; readonly read: readonly string[]; readonly notes: readonly string[] }
 export interface PadFootingApplySpec { readonly column: string; readonly footing?: string; readonly anchorAssembly?: string; readonly result: PadFootingAssemblyResult; readonly allowFootingResize?: boolean; readonly storeRecord?: boolean; readonly savedAt?: string; readonly mark?: string }
@@ -5896,10 +5935,13 @@ export interface CompareToBaseMetricsSpec {
 export type CompareToBaseOptionMetricsReview =
   | Extract<CompareToBaseOptionReview, { readonly state: "not_comparable" }>
   | (Extract<CompareToBaseOptionReview, { readonly state: "compared" }> & {
+      readonly sourceKind?: DesignOptionSourceKind;
+      readonly provenance?: DesignOptionSourceProvenance;
       readonly energy?: DesignOptionEnergy;
       readonly quantities?: readonly QuantityDelta[];
       readonly cost?: DesignOptionCost;
       readonly carbon?: DesignOptionCarbon;
+      readonly maintenance?: DesignOptionMaintenance;
       readonly notCompared: readonly DesignOptionNotCompared[];
     });
 export type CompareToBaseMetricsResult =
@@ -5958,8 +6000,8 @@ export interface ScriptPullRequest {
   threads: { id: string; anchor?: ScriptPullAnchor & { label?: string }; resolved: boolean; comments: ScriptPullCommentView[] }[];
   events: (ScriptPullCommentView & { kind: string; branchHead: number; mainHead: number })[];
 }
-/** On a stale hosted pull request, a refresh records the summary as activity and keeps the discussion intact. */
-export interface BranchProposeMergeSpec { readonly summary?: string }
+/** On a stale hosted pull request, a refresh records the summary as activity and keeps the discussion intact. Pass confirm: true to force an explicit confirmation prompt even when the branch matches Main's automatic review submission rule. */
+export interface BranchProposeMergeSpec { readonly summary?: string; readonly target?: string; readonly confirm?: boolean }
 /** branches.approveMerge: approval-gated hosted branch merge execution into Main or the branch's parent. branch defaults to the current branch (never "main"). proposalId optionally pins an open proposal or pull request. note is recorded on the approval and merge history. */
 export interface BranchApproveMergeSpec { readonly branch?: string; readonly proposalId?: string; readonly note?: string }
 export interface BranchReverseMergeSpec { readonly revision: number; readonly name?: string; readonly summary?: string }
@@ -5989,9 +6031,12 @@ export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly 
 export interface BranchRebaseSpec { readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 /** branches.mergeInto: source (default: current branch) into target, by id or exact name. target is never "main" (use branches.proposeMerge). ours = target, theirs = source; ours on a whole element also keeps the target's copy of an element without a conflict (e.g. one locked on the target: a locked_on_target conflict). A single group may keep explicit target ids, up to ${MAX_MERGE_INTO_CHOICES} total choices including ordinary entries. */
 export interface BranchMergeIntoSpec { readonly source?: string; readonly target: string; readonly summary?: string; readonly resolutions?: readonly (BranchRebaseResolution | { readonly choose: "ours"; readonly elementIds: readonly string[] })[]; readonly includeIds?: readonly string[]; readonly closeSource?: boolean }
-/** branches.approvals / branches.setApprovals: "each_step" (default) asks for approval. "none" allows unattended agent work on verified development branches, including comments with pictures on their own pull requests. Main and requests for review always ask. */
+/** branches.approvals / branches.setApprovals: "each_step" (default) asks for approval. "none" allows unattended agent work on verified development branches, including comments with pictures on their own pull requests. Main and requests for review always ask unless matched by branches.setReviewRules. */
 export type BranchApprovals = "each_step" | "none";
 export interface BranchApprovalsSpec { readonly approvals: BranchApprovals }
+/** branches.reviewRules / branches.setReviewRules (#4417): independent rule on Main listing source branch names or glob patterns (* and ?) allowed to submit and update merge reviews automatically without a separate confirmation. Empty on unconfigured models (ask every time). Never allows unattended edits or approves/lands a merge. */
+export interface BranchReviewRules { readonly autoSubmitBranches: readonly string[] }
+export interface BranchReviewRulesSpec { readonly autoSubmitBranches: readonly string[] }
 /** branches.close target: a branch id, composite <model>~<branch id>, or exact name (never "main"), and an optional reason shown on the approval. */
 export interface BranchCloseSpec { readonly target: string; readonly reason?: string }
 /** Exact closed branch id from branches.list. Reopen on Main. */
@@ -6019,8 +6064,8 @@ export interface BranchRemoveDependencySpec { readonly dependencyId: string }
 export interface BranchAcknowledgeNoticesSpec { readonly upToSeq: number; readonly branchId?: string }
 export interface BranchProposeQuestionResolutionSpec { readonly questionId: string; readonly questionNumber?: string; readonly questionBranchId?: string; readonly proposedAnswer: string; readonly sources: readonly CoordinationSourceCitation[] }
 export interface BranchConfirmQuestionResolutionSpec { readonly proposalId: string; readonly decision: "confirm" | "reject"; readonly note?: string }
-/** quantity, unit (a bim-units code), unitRate and deduction are optional; cost.checkReport reads them and reconciliation ignores them. */
-export interface CostReportLine { readonly category: string; readonly line: string; readonly sourceLine: string; readonly amount: MoneyAmount; readonly objectIds?: readonly string[]; readonly evidence?: DocumentEvidenceAnchor; readonly quantity?: number; readonly unit?: string; readonly unitRate?: MoneyAmount; readonly deduction?: true }
+/** quantity, unit (a bim-units code), unitRate, deduction and classification ({ system, code }) are optional; cost.checkReport reads them and reconciliation compares amounts as given. */
+export interface CostReportLine { readonly category: string; readonly line: string; readonly sourceLine: string; readonly amount: MoneyAmount; readonly objectIds?: readonly string[]; readonly evidence?: DocumentEvidenceAnchor; readonly quantity?: number; readonly unit?: string; readonly unitRate?: MoneyAmount; readonly deduction?: true; readonly classification?: { readonly system: string; readonly code: string } }
 export interface CostReport {
   readonly id: string; readonly revision: string; readonly kind: "approved_budget" | "detail_estimate";
   readonly scope: CostReportScope; readonly lines: readonly CostReportLine[];
@@ -6160,14 +6205,31 @@ export interface CostReconciliation {
 }
 /** A printed subtotal from the supplied sheet, for one category or (category omitted) the whole report. Never one of the lines. */
 export interface PrintedCostSubtotal { readonly category?: string; readonly sourceLine: string; readonly amount: MoneyAmount }
-export interface CostReportCheckOptions { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }
+export interface CostReportClassificationTable { readonly system: string; readonly codes: readonly (string | { readonly code: string; readonly label?: string })[] }
+export interface CostReportClassificationCheckOptions {
+  readonly required?: boolean; readonly expectedSystem?: string; readonly singleSystem?: boolean; readonly tables?: readonly CostReportClassificationTable[];
+}
+export interface CostReportCheckOptions {
+  readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[]; readonly classification?: true | CostReportClassificationCheckOptions;
+}
 export type CostReportFinding =
   | { readonly kind: "amount_mismatch"; readonly severity: "error"; readonly sourceLine: string; readonly category: string; readonly line: string; readonly expected: MoneyAmount; readonly stated: MoneyAmount; readonly difference: MoneyAmount }
   | { readonly kind: "unit_missing"; readonly severity: "error"; readonly sourceLine: string; readonly category: string; readonly line: string; readonly reason: "no_unit" | "unknown_unit"; readonly unit?: string }
   | { readonly kind: "negative_not_deduction"; readonly severity: "error"; readonly sourceLine: string; readonly category: string; readonly line: string; readonly fields: readonly ("amount" | "quantity")[] }
   | { readonly kind: "possible_subtotal"; readonly severity: "warning"; readonly sourceLine: string; readonly category: string; readonly line: string; readonly matches: readonly string[] | { readonly categoryIndex: number; readonly exclude: string }; readonly sumOfMatches: MoneyAmount }
-  | { readonly kind: "subtotal_mismatch"; readonly severity: "error"; readonly sourceLine: string; readonly category: string | null; readonly printed: MoneyAmount; readonly computed: MoneyAmount; readonly difference: MoneyAmount };
+  | { readonly kind: "subtotal_mismatch"; readonly severity: "error"; readonly sourceLine: string; readonly category: string | null; readonly printed: MoneyAmount; readonly computed: MoneyAmount; readonly difference: MoneyAmount }
+  | { readonly kind: "malformed_classification"; readonly severity: "error"; readonly sourceLine: string; readonly category: string; readonly line: string; readonly system: string; readonly code: string; readonly reason: string }
+  | { readonly kind: "missing_classification"; readonly severity: "error"; readonly sourceLine: string; readonly category: string; readonly line: string; readonly system: string | null; readonly code: null; readonly reason: string }
+  | { readonly kind: "mixed_classification_system"; readonly severity: "error"; readonly sourceLine: string; readonly category: string; readonly line: string; readonly system: string; readonly code: string; readonly expectedSystem: string; readonly reason: string }
+  | { readonly kind: "unknown_classification_code"; readonly severity: "error"; readonly sourceLine: string; readonly category: string; readonly line: string; readonly system: string; readonly code: string; readonly reason: string };
 export type CostReportFindingKind = CostReportFinding["kind"];
+export interface CostReportClassificationMismatch {
+  readonly kind: "classification_mismatch"; readonly severity: "error"; readonly category: string; readonly line: string;
+  readonly sourceLine: string; readonly budgetSourceLine: string; readonly system: string; readonly code: string | null;
+  readonly budgetClassification: { readonly system: string; readonly code: string } | null;
+  readonly estimateClassification: { readonly system: string; readonly code: string } | null;
+  readonly reason: string;
+}
 export interface CheckedCostSubtotal {
   readonly category: string | null; readonly sourceLine: string; readonly printed: MoneyAmount; readonly computed: MoneyAmount;
   readonly difference: MoneyAmount; readonly status: "match" | "within_rounding" | "material_difference"; readonly rows: number;
@@ -6178,18 +6240,24 @@ export interface CostReportCheck {
   readonly report: { readonly id: string; readonly revision: string; readonly kind: CostReport["kind"] }; readonly roundingTolerance: MoneyAmount;
   readonly status: "clean" | "findings"; readonly findings: readonly CostReportFinding[]; readonly subtotals: readonly CheckedCostSubtotal[];
   readonly counts: Readonly<Record<CostReportFindingKind, number>>;
-  readonly checked: { readonly lines: number; readonly withQuantity: number; readonly withRateAndQuantity: number };
+  readonly checked: { readonly lines: number; readonly withQuantity: number; readonly withRateAndQuantity: number; readonly withClassification?: number };
 }
-/** What checkReport on cost.reconcile reads: each report's own printed subtotals, kept apart from its lines. */
-export interface CostReconcileReportCheck { readonly budgetSubtotals?: readonly PrintedCostSubtotal[]; readonly estimateSubtotals?: readonly PrintedCostSubtotal[] }
+/** What checkReport on cost.reconcile reads: each report's own printed subtotals and optional classification rules. */
+export interface CostReconcileReportCheck {
+  readonly budgetSubtotals?: readonly PrintedCostSubtotal[]; readonly estimateSubtotals?: readonly PrintedCostSubtotal[];
+  readonly classification?: true | CostReportClassificationCheckOptions;
+}
 export interface CostReconcileOptions {
   readonly roundingTolerance: MoneyAmount;
-  /** Also check each report's own arithmetic, as cost.checkReport does with the same tolerance, and carry it in reportChecks. */
+  /** Also check each report's own arithmetic and classification codes, as cost.checkReport does with the same tolerance, and carry them in reportChecks. */
   readonly checkReport?: true | CostReconcileReportCheck;
 }
-/** A reconciliation with each report's arithmetic check beside it. Its standings are the same as without the check. */
+/** A reconciliation with each report's arithmetic and classification checks beside it. Its standings are the same as without the check. */
 export interface CheckedCostReconciliation extends CostReconciliation {
-  readonly reportChecks: { readonly status: "clean" | "findings"; readonly budget: CostReportCheck; readonly estimate: CostReportCheck };
+  readonly reportChecks: {
+    readonly status: "clean" | "findings"; readonly budget: CostReportCheck; readonly estimate: CostReportCheck;
+    readonly classificationMismatches: readonly CostReportClassificationMismatch[];
+  };
 }
 export type DeliverableKind = "sheet" | "calculation" | "report" | "editable";
 export type DeliverableStatus = "missing" | "waived" | "received" | "reviewed" | "signed";
@@ -6631,6 +6699,140 @@ export interface CompareScanToModelReport {
   readonly unmodeledPlanes: readonly CompareScanUnmodeledPlane[];
   readonly notes: readonly string[];
 }
+export type ScanProgressClassification =
+  | "newly_present"
+  | "newly_present_out_of_tolerance"
+  | "already_present"
+  | "still_absent"
+  | "removed_or_occluded";
+export type ScanProgressProposedStatus = "installed" | "inspected";
+export interface CompareScanProgressSpec {
+  readonly beforeScan: string;
+  readonly afterScan: string;
+  readonly beforeDate?: string;
+  readonly afterDate?: string;
+  readonly elementIds?: readonly string[];
+  readonly level?: string;
+  readonly kinds?: readonly ScanCompareElementKind[];
+  readonly tolerance?: Measure;
+  readonly maxTolerance?: Measure;
+  readonly searchBand?: Measure;
+  readonly minPoints?: number;
+  readonly minCoverageRatio?: number;
+  readonly proposedStatus?: ScanProgressProposedStatus;
+  readonly includeReasons?: boolean;
+}
+export interface CompareScanProgressElement {
+  readonly elementId: string;
+  readonly kind: ScanCompareElementKind;
+  readonly label: string;
+  readonly levelId: string | null;
+  readonly stageId: string | null;
+  readonly stageName: string | null;
+  readonly classification: ScanProgressClassification;
+  readonly beforeStatus: ScanCompareStatus;
+  readonly afterStatus: ScanCompareStatus;
+  readonly beforeSupportCount: number;
+  readonly afterSupportCount: number;
+  readonly beforeCoverage: number;
+  readonly afterCoverage: number;
+  readonly beforeRmsMm: number | null;
+  readonly afterRmsMm: number | null;
+  readonly beforeMaxDeviationMm: number | null;
+  readonly afterMaxDeviationMm: number | null;
+  readonly beforeSignedOffsetMm: number | null;
+  readonly afterSignedOffsetMm: number | null;
+  readonly deviationDeltaMm: number | null;
+  readonly signedOffsetDeltaMm: number | null;
+  readonly deviationChanged: boolean;
+  readonly installStatus: InstallStatus;
+  readonly installStatusProblem: string | null;
+  readonly reasons: readonly AsBuiltReason[];
+  readonly hasRecordedReason: boolean;
+  readonly reasonStatus: ScanCompareReasonStatus;
+  readonly reasonSummary: string | null;
+}
+export interface ScanProgressUpdateEvidence {
+  readonly beforeScanId: string;
+  readonly afterScanId: string;
+  readonly beforeDate: string | null;
+  readonly afterDate: string | null;
+  readonly beforeSupportCount: number;
+  readonly afterSupportCount: number;
+  readonly beforeCoverage: number;
+  readonly afterCoverage: number;
+  readonly afterRmsMm: number;
+  readonly afterMaxDeviationMm: number;
+  readonly toleranceMm: number;
+}
+export interface ScanProgressProposedUpdate {
+  readonly elementId: string;
+  readonly kind: ScanCompareElementKind;
+  readonly label: string;
+  readonly stageId: string | null;
+  readonly stageName: string | null;
+  readonly currentStatus: InstallStatus;
+  readonly proposedStatus: ScanProgressProposedStatus;
+  readonly suggestedOn: string | null;
+  readonly reason: string;
+  readonly evidence: ScanProgressUpdateEvidence;
+}
+export interface ScanProgressSkippedUpdate {
+  readonly elementId: string;
+  readonly kind: ScanCompareElementKind;
+  readonly label: string;
+  readonly stageId: string | null;
+  readonly stageName: string | null;
+  readonly classification: ScanProgressClassification;
+  readonly currentStatus: InstallStatus;
+  readonly reason: string;
+}
+export interface ScanProgressCounts {
+  readonly total: number;
+  readonly newlyPresent: number;
+  readonly newlyPresentOutOfTolerance: number;
+  readonly alreadyPresent: number;
+  readonly stillAbsent: number;
+  readonly removedOrOccluded: number;
+  readonly deviationChanged: number;
+  readonly proposedUpdatesCount: number;
+  readonly skippedUpdatesCount: number;
+}
+export interface ScanProgressStageRollup {
+  readonly stageId: string;
+  readonly stageName: string | null;
+  readonly order: number | null;
+  readonly plannedStart: string | null;
+  readonly plannedFinish: string | null;
+  readonly counts: ScanProgressCounts;
+  readonly elementIds: readonly string[];
+  readonly proposedElementIds: readonly string[];
+}
+export interface CompareScanProgressReport {
+  readonly beforeScan: string;
+  readonly afterScan: string;
+  readonly beforeLabel: string;
+  readonly afterLabel: string;
+  readonly beforeDate: string | null;
+  readonly afterDate: string | null;
+  readonly kinds: readonly ScanCompareElementKind[];
+  readonly tolerance: Measure;
+  readonly toleranceMm: number;
+  readonly maxTolerance: Measure | null;
+  readonly maxToleranceMm: number | null;
+  readonly searchBand: Measure;
+  readonly searchBandMm: number;
+  readonly minPoints: number;
+  readonly minCoverageRatio: number;
+  readonly proposedStatus: ScanProgressProposedStatus;
+  readonly counts: ScanProgressCounts;
+  readonly byStage: readonly ScanProgressStageRollup[];
+  readonly elements: readonly CompareScanProgressElement[];
+  readonly proposedStatusUpdates: readonly ScanProgressProposedUpdate[];
+  readonly skippedForStatusUpdate: readonly ScanProgressSkippedUpdate[];
+  readonly scope: string;
+  readonly caveats: readonly string[];
+}
 export interface AlignWallSpec {
   readonly wall: string;
   readonly align?: "center" | "left" | "right";
@@ -6814,8 +7016,8 @@ export interface RecordSetCheckInput { readonly sheet: string; readonly record: 
 export interface MlDsa87PublicKey { readonly subject: string; readonly displayName?: string; readonly keyId: string; readonly publicKey: string }
 /** A trusted interim P-384 public key: whose it is, its key id (sha512 of the key) and its SPKI bytes as base64url. Only accepted when paired with an ML-DSA-87 counter-signature. */
 export interface P384PublicKey { readonly subject: string; readonly displayName?: string; readonly keyId: string; readonly publicKey: string }
-/** documents.verifyRecordSet options. Omitted or empty trustedKeys: the signature reads unverifiable. */
-export interface RecordSetVerifyInput { readonly trustedKeys?: readonly MlDsa87PublicKey[]; readonly trustedInterimKeys?: readonly P384PublicKey[]; readonly trustedCounterSignKeys?: readonly MlDsa87PublicKey[] }
+/** documents.verifyRecordSet options. Omitted or empty trustedKeys: the signature reads unverifiable. metricsPayload checks an attached metrics report against the signed manifest. */
+export interface RecordSetVerifyInput { readonly trustedKeys?: readonly MlDsa87PublicKey[]; readonly trustedInterimKeys?: readonly P384PublicKey[]; readonly trustedCounterSignKeys?: readonly MlDsa87PublicKey[]; readonly metricsPayload?: unknown }
 /** One page against the manifest. now: the digest given, null when none. not_comparable: malformed, or another algorithm than recorded. */
 export interface RecordSetPageCheck { readonly sheetId: string; readonly number: string; readonly recorded: string; readonly now: string | null; readonly status: "matches" | "changed" | "missing" | "not_comparable" }
 /** Broken wins over unverifiable, which wins over unsigned. changedPages: sheet numbers not matching. extraPages: sheet ids given but not held. */
@@ -6824,7 +7026,7 @@ export interface RecordSetCheck {
   readonly signingMode?: "ml-dsa-87" | "es384+ml-dsa-87" | null;
   readonly signer: { readonly subject: string; readonly displayName?: string } | null; readonly keyId: string | null; readonly signedAt: string | null;
   readonly counterSignature?: { readonly alg: string; readonly signer: { readonly subject: string; readonly displayName?: string } | null; readonly keyId: string; readonly signedAt: string | null } | null;
-  readonly manifestDigest: string | null; readonly pages: readonly RecordSetPageCheck[]; readonly changedPages: readonly string[]; readonly extraPages: readonly string[]; readonly reasons: readonly string[];
+  readonly manifestDigest: string | null; readonly pages: readonly RecordSetPageCheck[]; readonly changedPages: readonly string[]; readonly extraPages: readonly string[]; readonly metricsReportVerified?: boolean; readonly reasons: readonly string[];
 }
 export interface DeliverableMatrix {
   readonly modelId: string; readonly modelRevision: number; readonly template: { readonly id: string; readonly version: string; readonly digest: string };
@@ -6865,6 +7067,76 @@ export interface ReferenceRegionReading {
   /** The paper scale it works out to, such as "1:20" or "1:57 X / 1:60 Y". */
   readonly scale: string;
   readonly distanceMm: number;
+}
+/** Identifies one reference measurement on one linked drawing underlay. */
+export interface ReferenceMeasurementRef { readonly underlayId: string; readonly measurementId: string }
+export type ReferenceDuplicateChoice = "count_primary" | "exclude_duplicate" | "keep_both";
+export type ReferenceDuplicateStatus = "unresolved" | "resolved" | "stale";
+export interface ReferenceDuplicateSide {
+  readonly underlayId: string; readonly underlayName: string; readonly page: number;
+  readonly measurementId: string; readonly label: string; readonly kind: "area" | "length";
+  readonly quantity: Measure; readonly status: "pending" | "accepted" | "omitted" | "stale" | "unverified"; readonly excluded: boolean;
+}
+export interface ReferenceDuplicateDecisionState {
+  readonly decision: ReferenceDuplicateChoice;
+  readonly primary?: ReferenceMeasurementRef; readonly excluded?: ReferenceMeasurementRef;
+  readonly reason: string; readonly decidedBy?: string; readonly citation?: string;
+  readonly basisDigest: string; readonly validity: "current" | "stale";
+}
+export interface ReferenceDuplicatePair {
+  readonly pairId: string; readonly kind: "area" | "length";
+  readonly first: ReferenceDuplicateSide; readonly second: ReferenceDuplicateSide;
+  readonly overlap: Measure; readonly overlapRatioFirst: number; readonly overlapRatioSecond: number; readonly overlapRatio: number;
+  readonly status: ReferenceDuplicateStatus; readonly basisDigest: string;
+  readonly decision?: ReferenceDuplicateDecisionState;
+}
+export interface ReferenceDuplicateReport {
+  readonly pairs: readonly ReferenceDuplicatePair[];
+  readonly unresolvedCount: number; readonly resolvedCount: number; readonly staleDecisionCount: number;
+  readonly comparedUnderlayIds: readonly string[];
+  readonly unregisteredUnderlays: readonly { readonly underlayId: string; readonly name: string; readonly page?: number; readonly reason: "uncalibrated" | "missing_host_plane"; readonly measurementCount: number }[];
+  readonly notComparedMeasurements: readonly { readonly underlayId: string; readonly underlayName: string; readonly measurementId: string; readonly label: string; readonly kind: "area" | "length"; readonly reason: "unregistered_underlay" | "inset_region" | "stale_measurement" }[];
+  readonly complete: boolean;
+}
+export interface ReferenceDuplicatesSpec {
+  readonly minOverlapRatio?: number;
+  readonly lengthLateralTolerance?: Measure;
+  readonly lengthAngleToleranceDeg?: number;
+  readonly planeTolerance?: Measure;
+  readonly observedDigests?: Readonly<Record<string, string>>;
+}
+export interface DecideReferenceDuplicateInput {
+  readonly first: ReferenceMeasurementRef; readonly second: ReferenceMeasurementRef;
+  readonly decision: ReferenceDuplicateChoice | "reopen";
+  readonly primary?: ReferenceMeasurementRef; readonly excluded?: ReferenceMeasurementRef;
+  readonly reason: string; readonly decidedBy?: string; readonly citation?: string; readonly expectedBasisDigest?: string;
+}
+export interface QuantityHandoffSpec {
+  readonly observedDigests?: Readonly<Record<string, string>>;
+  readonly scope?: readonly { readonly label: string; readonly modelKey?: string; readonly reference?: ReferenceMeasurementRef; readonly tolerance?: number }[];
+  readonly duplicateOptions?: Omit<ReferenceDuplicatesSpec, "observedDigests">;
+}
+export interface QuantityHandoffReport {
+  readonly schema: "mutiny.quantity-handoff/1";
+  readonly capture: { readonly modelId: string; readonly revision: number; readonly kind: "working-snapshot" };
+  readonly scopeDeclared: boolean;
+  readonly scope: readonly { readonly label: string; readonly modelKey?: string; readonly reference?: ReferenceMeasurementRef; readonly variance?: number; readonly unit?: string; readonly tolerance?: number; readonly status: string }[];
+  readonly referenceCounts: Readonly<Record<"pending" | "accepted" | "omitted" | "stale" | "unverified", number>>;
+  readonly referenceSummary: {
+    readonly active: { readonly countEa: number; readonly lengthM: number; readonly areaM2: number };
+    readonly accepted: { readonly countEa: number; readonly lengthM: number; readonly areaM2: number };
+    readonly excludedByDuplicateDecision: { readonly count: number; readonly lengthM: number; readonly areaM2: number };
+    readonly hasUnresolvedDuplicates: boolean; readonly hasStaleDuplicateDecisions: boolean; readonly hasUnregisteredUnderlays: boolean;
+  };
+  readonly referenceDuplicates: {
+    readonly pairs: readonly unknown[];
+    readonly unresolvedCount: number; readonly resolvedCount: number; readonly staleDecisionCount: number;
+    readonly comparedUnderlayIds: readonly string[];
+    readonly unregisteredUnderlays: readonly unknown[]; readonly notComparedMeasurements: readonly unknown[];
+    readonly complete: boolean;
+  };
+  readonly modelQuantities: readonly unknown[];
+  readonly pdfMeasurements: readonly unknown[];
 }
 export interface ReferenceTransform2D {
   readonly a: number; readonly b: number; readonly c: number; readonly d: number; readonly tx: number; readonly ty: number;
@@ -8957,7 +9229,7 @@ export interface LinkedRef { readonly modelId: string; readonly globalId: string
 export interface Finding { readonly id: string; readonly rule: string; readonly subject?: string; readonly fix?: { readonly tool: string; readonly hint: string }; readonly severity: string; readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[]; readonly severityFrom?: "error" | "warning" | "info"; readonly setBy?: readonly ("firm" | "project" | "session")[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number; readonly hasPoint?: boolean }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
 export interface Level extends BimElement { readonly kind: "level"; readonly name: string; readonly elevationMm: number; readonly buildingStory?: boolean }
-export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; branchQuestions?: true | string[]; coordination?: boolean; orderedVariants?: { base: VariantPin; order: { id: string; saved: VariantPin }[]; selected: string[] }; compareToBase?: { base: VariantPin; options: { id: string; saved: VariantPin }[]; elementIds: string[]; interfaces?: { id: string; label: string; elementIds: string[] }[]; metrics?: boolean }; savedVersionGuard?: { version: string | number; previousVersion?: string | number }; linkedPoints?: { xMm: number; yMm: number }[]; pointClouds?: true | string[]; undo?: number | true; issuedAgain?: true; versionDelta?: { from: string; to: string; all?: boolean; system?: string }; asBuiltDifferences?: { from: string; to?: string; elementIds?: string[]; kinds?: string[]; levelIds?: string[] }; stageAt?: { ids: string[]; at: (string | number)[] }; riskTrend?: { versions: string[]; sources?: RiskSource[]; bucket?: "room" | "level"; levels?: string[]; rooms?: string[]; units?: "imperial" | "metric"; maxBuckets?: number }; sharedOnly?: boolean }
+export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; branchQuestions?: true | string[]; coordination?: boolean; orderedVariants?: { base: VariantPin; order: { id: string; saved: VariantPin }[]; selected: string[] }; compareToBase?: { base: VariantPin; options: { id: string; saved: VariantPin }[]; elementIds: string[]; interfaces?: { id: string; label: string; elementIds: string[] }[]; metrics?: boolean }; optionCopies?: true | string[]; savedVersionGuard?: { version: string | number; previousVersion?: string | number }; linkedPoints?: { xMm: number; yMm: number }[]; pointClouds?: true | string[]; undo?: number | true; issuedAgain?: true; versionDelta?: { from: string; to: string; all?: boolean; system?: string }; asBuiltDifferences?: { from: string; to?: string; elementIds?: string[]; kinds?: string[]; levelIds?: string[] }; stageAt?: { ids: string[]; at: (string | number)[] }; metricsSeries?: { readonly set: MetricSet; readonly milestones: readonly MetricsSeriesMilestoneRef[] }; riskTrend?: { versions: string[]; sources?: RiskSource[]; bucket?: "room" | "level"; levels?: string[]; rooms?: string[]; units?: "imperial" | "metric"; maxBuckets?: number }; sharedOnly?: boolean }
 export interface LinkedPointSample {
   xMm: number; yMm: number;
   status: "hit" | "ambiguous" | "no_hit" | "partial" | "unavailable";
@@ -11206,7 +11478,7 @@ export interface BuildingCodeRuleState { readonly id: string; readonly section: 
 export interface BuildingCodeReport { readonly code: string; readonly summary: { readonly fail: number; readonly pass: number; readonly unverified: number }; readonly by_rule: Readonly<Record<string, { readonly fail: number; readonly pass: number; readonly unverified: number }>>; readonly rules: readonly BuildingCodeRuleState[]; readonly shown: number; readonly items: readonly BuildingCodeItem[]; readonly note: string; }
 /** starters: where a rule's value comes from. */
 export type StarterRuleSource = "firm" | "code" | "rule_of_thumb";
-/** starters: a field a starter traces, read back from the element as it is now. length (wall), height (wall, column, opening), thickness (wall), width (opening; column across), depth (column), use (space use id). */
+/** starters: a field a starter traces, read back from the element as it is now. length (wall), height (wall, column, opening, ceiling), thickness (wall, slab), width (opening; column across), depth (column), use (space use id). */
 export type StarterField = "length" | "height" | "thickness" | "width" | "depth" | "use";
 /** starters: the value basis a traced value would carry (not stored until every peer reads value bases). */
 export interface StarterValueBasis { readonly maturity: string; readonly source?: { readonly kind: string; readonly ref?: string } }
@@ -11229,6 +11501,12 @@ export interface StarterTraceEntry { readonly starter: string; readonly elementI
 export interface StarterTraceRow { readonly starter: string; readonly key: string; readonly from: "given" | "rule"; readonly source: StarterRuleSource | "given"; readonly cite?: string; readonly value: number | string; readonly kind: "length" | "number" | "text"; readonly fields: readonly string[]; readonly set: number; readonly asWritten: number; readonly changed: number; readonly unreadable: number; readonly elementIds: readonly string[]; readonly basis: StarterValueBasis; }
 /** starters.read: the stamped traces; problems lists stamps that can't be read (never dropped). */
 export interface StarterRead { readonly entries: readonly StarterTraceEntry[]; readonly rows: readonly StarterTraceRow[]; readonly problems: readonly { readonly elementId: string; readonly problem: string }[]; readonly totals: { readonly elements: number; readonly fields: number; readonly asWritten: number; readonly changed: number; readonly unreadable: number }; }
+/** starters.unconfirmedValues: one value still at rule_of_thumb or assumed before issue. */
+export interface UnconfirmedStarterValue { readonly elementId: string; readonly elementKind: string; readonly starter: string | null; readonly field: string; readonly key: string; readonly text: string; readonly source: StarterRuleSource | "value_basis"; readonly cite?: string; readonly basis: StarterValueBasis; readonly reason: string; }
+/** starters.unconfirmedValues: filter by starter, rule sources (defaults to ["rule_of_thumb"]), or includeValueBasis (defaults to true). */
+export interface UnconfirmedStarterValuesOptions { readonly starter?: string; readonly sources?: readonly StarterRuleSource[]; readonly includeValueBasis?: boolean; }
+/** starters.unconfirmedValues: remaining assumed/rule_of_thumb values, unreadable stamp problems, and counts by starter, source, and maturity. */
+export interface UnconfirmedStarterValuesReport { readonly items: readonly UnconfirmedStarterValue[]; readonly problems: readonly { readonly elementId: string; readonly problem: string }[]; readonly totals: { readonly total: number; readonly elements: number; readonly byStarter: Readonly<Record<string, number>>; readonly bySource: Readonly<Record<string, number>>; readonly byMaturity: Readonly<Record<string, number>> }; }
 /** checks.fallHazards: the guard height and the drop are the person's to supply; no height is assumed. Lengths as units.in(42), units.ft(10). Pass byStage: true for a chronological 4D stage timeline, or atStage (stage id or name) for the model as built through that stage. */
 export interface FallHazardsSpec { readonly guardHeight: Measure; readonly minDrop: Measure; readonly levels?: readonly string[]; readonly ids?: readonly string[]; readonly nearEquipment?: Measure; readonly minOpening?: Measure; readonly reach?: Measure; readonly band?: Measure; readonly maxGap?: Measure; readonly maxItems?: number; readonly stages?: boolean; readonly byStage?: boolean; readonly atStage?: string; }
 /** A construction stage by id and name. */
@@ -13818,6 +14096,8 @@ export interface ScriptExportRequest {
   readonly findings?: readonly { readonly id: string; readonly rule: string; readonly severity: string; readonly message: string; readonly elementIds: readonly string[]; readonly linked?: readonly { readonly modelId: string; readonly globalId: string; readonly name: string; readonly ifcClass: string }[]; readonly level?: string; readonly point?: { readonly x: number; readonly y: number; readonly z: number }; readonly fixHint?: string }[];
   /** The metric set a \`metrics-json\` file computes on the saved revision. */
   readonly metrics?: MetricSet;
+  /** The intact milestone series a \`metrics-series-json\` file writes. */
+  readonly metricsSeries?: MetricsPackageSeries;
   /** Raster options for a saved sheet or view PNG export (\`target: "png"\`). */
   readonly image?: ScriptPngExportOptions;
 }
@@ -14067,9 +14347,9 @@ export interface LayoutPointsSheetResult {
   readonly skipped: readonly string[];
 }
 export interface ExportModelSpec {
-  /** Format-specific settings passed to the file writer. */
+  /** Format-specific settings passed to the file writer (for format "bom-xlsx": longLeadOverWeeks, families, includeRuns, runSystemKinds, statusDate, atRiskWindowDays). */
   readonly options?: Readonly<Record<string, unknown>>;
-  /** Use format "pdf" with scope { sheet: "M-101" } for one review sheet, { sheets: ["M-101", "A-101"] } for an ordered list of sheets, { sheetSet: "Permit Set" } for a saved native sheet set in its authored print order, or { view: "Floor Plan - Level 1" } for one standalone view review PDF. Use format "png" with scope { sheet } or { view } to save a sheet or view PNG to Files (or pass save: true to documents.renderSheet / documents.renderView / markups.renderSheet / markups.renderView). Format "ifc" writes the whole model as IFC 4.3, one level (scope { level: "Level 1" }), one model view (scope { view: "Floor Plan - Level 1" }), or only chosen rooms, ceilings, slabs, walls with what is cut in them, parts, run segments and fittings with scope { elements: [...] }; the file's metadata.skipped lists what it left out and why. Format "csv" with scope { view: "<schedule>" } writes one schedule's rows (documents.scheduleCsv gives the same text). */
+  /** Use format "pdf" with scope { sheet: "M-101" } for one review sheet, { sheets: ["M-101", "A-101"] } for an ordered list of sheets, { sheetSet: "Permit Set" } for a saved native sheet set in its authored print order, or { view: "Floor Plan - Level 1" } for one standalone view review PDF. Use format "png" with scope { sheet } or { view } to save a sheet or view PNG to Files (or pass save: true to documents.renderSheet / documents.renderView / markups.renderSheet / markups.renderView). Format "ifc" writes the whole model as IFC 4.3, one level (scope { level: "Level 1" }), one model view (scope { view: "Floor Plan - Level 1" }), or only chosen rooms, ceilings, slabs, walls with what is cut in them, parts, run segments and fittings with scope { elements: [...] }; the file's metadata.skipped lists what it left out and why. Format "csv" with scope { view: "<schedule>" } writes one schedule's rows (documents.scheduleCsv gives the same text). Format "bom-xlsx" writes a deterministic three-sheet .xlsx workbook (Summary, Bill of Materials, Long-Lead Timeline) for the whole saved model. */
   readonly format?: string;
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] } | { readonly sheetSet: string };
   readonly label?: string;
@@ -14099,10 +14379,60 @@ export interface ExportModelSpec {
   readonly findings?: readonly BcfFindingLike[];
   /** Format "metrics-json" only, and required there: the metric set the file computes on the saved revision. */
   readonly metrics?: MetricSet;
+  /** Format "metrics-series-json" only, and required there: an intact milestone series from documents.metricsSeries. */
+  readonly series?: MetricsPackageSeries;
   /** Format "metrics-json" only: optional design value ledger attached as a digested \`mech.design_value_ledger\` section. */
   readonly designValue?: DesignValueMetricsExportSpec;
   /** Format "metrics-json" only: optional registered \`METRICS_SECTION_POINT\` sections attached to the metrics package. */
   readonly metricSections?: readonly MetricsSectionRequest[];
+}
+/** Resolved scope returned on \`documents.exportReport\`. */
+export type ExportScope =
+  | { readonly kind: "model" }
+  | { readonly kind: "level"; readonly levelId: string }
+  | { readonly kind: "elements"; readonly ids: readonly string[] }
+  | { readonly kind: "view"; readonly viewId: string }
+  | { readonly kind: "sheet"; readonly sheetId: string };
+/** Records an export target left out of its file, grouped by kind and reason. */
+export interface ExportSkippedKind { readonly kind: string; readonly label: string; readonly count: number; readonly reason: string }
+/** One element an export target approximates rather than writing verbatim, and why. */
+export interface ExportApproximation { readonly elementId: string; readonly entity: string; readonly kind: string; readonly why: string }
+/** Scope selector accepted by \`documents.exportReport\`. */
+export type ExportReportScopeSpec = "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string };
+/** Inputs for \`documents.exportReport\`: preflight report for any registered export format (\`"glb"\`, \`"obj"\`, \`"stl"\`, \`"usdz"\`, \`"dwg"\`, \`"dxf"\`, \`"ifc"\`, or \`"<pack>.<name>"\`). */
+export interface ExportReportSpec {
+  readonly format: string;
+  readonly scope?: ExportReportScopeSpec;
+  readonly levelId?: string;
+  readonly viewId?: string;
+  readonly sheetId?: string;
+  readonly schema?: "IFC4" | "IFC4X3_ADD2";
+  readonly include4d?: boolean;
+  readonly detail?: "fine" | "medium" | "coarse";
+  readonly centerAtOrigin?: boolean;
+  readonly unit?: "m" | "mm" | "in" | "ft";
+  readonly upAxis?: "y" | "z";
+  readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
+  readonly mode?: "3d" | "2d";
+  readonly scaleDenominator?: 1 | 10 | 20 | 30 | 50;
+  readonly options?: Readonly<Record<string, unknown>>;
+}
+/** Preflight export report returned by \`documents.exportReport\` from the writer itself, with no file written. */
+export interface ExportReportRead {
+  readonly target: string;
+  readonly targetLabel: string;
+  readonly modelId: string;
+  readonly revision: number;
+  readonly scope: ExportScope;
+  readonly summary: string;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly warnings: readonly string[];
+  readonly skipped: readonly ExportSkippedKind[];
+  readonly approximated: readonly ExportApproximation[];
+  readonly notes: readonly string[];
+  readonly schema?: string;
+  readonly byEntity?: Readonly<Record<string, number>>;
+  readonly coverage?: Readonly<Record<string, ExportClassCoverage>>;
 }
 /** \`documents.metricsPackage\` and format "metrics-json": built-in reads or registered add-on reads (such as \`"mech.design_value"\`). */
 export type MetricReadId = "quantity.total" | "elements.count" | "questions.count" | "analysis.value" | (string & {});
@@ -14165,6 +14495,64 @@ export interface MetricsPackageSpec {
   readonly revision?: number;
   readonly designValue?: DesignValueMetricsExportSpec;
   readonly sections?: readonly MetricsSectionRequest[];
+}
+/** One per-metric delta between consecutive milestones in \`documents.metricsSeries\`. Never fills gaps or treats missing as zero. */
+export type MetricMilestoneDelta =
+  | { readonly id: string; readonly read: MetricReadId; readonly label: string; readonly state: "computed"; readonly from: number; readonly to: number; readonly delta: number; readonly percentChange: number | null; readonly unit: string }
+  | { readonly id: string; readonly read: MetricReadId; readonly label: string; readonly state: "not_available"; readonly reason: string };
+/** One consecutive transition in a metrics milestone series. */
+export interface MetricsSeriesStep { readonly fromIndex: number; readonly toIndex: number; readonly fromLabel: string; readonly toLabel: string; readonly fromRevision: number; readonly toRevision: number; readonly deltas: readonly MetricMilestoneDelta[] }
+/** One evaluated milestone inside a \`MetricsPackageSeries\`. */
+export interface MetricsSeriesMilestone { readonly label: string; readonly versionId?: string; readonly revision: number; readonly package: MetricsPackage }
+/** \`documents.metricsSeries\`: one metric set evaluated across ordered saved revisions, with consecutive deltas and a sha512 digest. */
+export interface MetricsPackageSeries {
+  readonly format: "mutinybim.metrics-package-series";
+  readonly version: 1;
+  readonly modelId: string;
+  readonly set: { readonly id: string; readonly label: string; readonly digest: string; readonly metrics: number };
+  readonly milestones: readonly MetricsSeriesMilestone[];
+  readonly steps: readonly MetricsSeriesStep[];
+  readonly digest: string;
+}
+/** One milestone package entry for direct package comparison in \`documents.metricsSeries(ctx, { packages })\`. */
+export interface MetricsSeriesPackageEntry { readonly label: string; readonly versionId?: string; readonly package: MetricsPackage }
+/** One milestone reference in \`reads.metricsSeries.milestones\`. */
+export type MetricsSeriesMilestoneRef = string | number | { readonly label: string; readonly at: string | number };
+/** \`documents.metricsSeries\` input. Omit to read \`reads.metricsSeries\`, or pass \`packages\` to compare intact packages directly. */
+export interface MetricsSeriesSpec { readonly packages?: readonly MetricsSeriesPackageEntry[]; readonly set?: MetricSet }
+/** Formal metrics report manifest signed via the #2294 ML-DSA-87 record-set flow. */
+export interface MetricsReportManifest {
+  readonly kind: "mutiny.metrics_report";
+  readonly v: 1;
+  readonly purpose: "record";
+  readonly name: string;
+  readonly source: RecordSetSource;
+  readonly modelId: string;
+  readonly revision: number;
+  readonly issuedAt: string;
+  readonly reportFormat: "mutinybim.metrics-package" | "mutinybim.metrics-package-series";
+  readonly setId: string;
+  readonly setDigest: string;
+  readonly reportDigest: string;
+  readonly valuesDigest?: string;
+  readonly milestones?: number;
+}
+/** \`documents.verifySignedMetricsPackage\` options. */
+export interface SignedMetricsVerifyInput { readonly trustedKeys?: readonly MlDsa87PublicKey[]; readonly trustedInterimKeys?: readonly P384PublicKey[]; readonly trustedCounterSignKeys?: readonly MlDsa87PublicKey[] }
+/** \`documents.verifySignedMetricsPackage\` result: signed, unsigned, broken or unverifiable. Any 1-byte mutation fails closed as broken. */
+export interface SignedMetricsReportCheck {
+  readonly status: "signed" | "unsigned" | "broken" | "unverifiable";
+  readonly alg: string | null;
+  readonly signingMode: "ml-dsa-87" | "es384+ml-dsa-87" | null;
+  readonly signer: { readonly subject: string; readonly displayName?: string } | null;
+  readonly keyId: string | null;
+  readonly signedAt: string | null;
+  readonly counterSignature: { readonly alg: string; readonly signer: { readonly subject: string; readonly displayName?: string } | null; readonly keyId: string; readonly signedAt: string | null } | null;
+  readonly manifestDigest: string | null;
+  readonly reportDigest: string | null;
+  readonly payloadIntact: boolean;
+  readonly payloadMatchesManifest: boolean;
+  readonly reasons: readonly string[];
 }
 /** \`documents.bcfTopics\`: what one BCF 3.0 topic of a question holds. Camera positions are metres on IFC axes. */
 export interface BcfTopicPlan {
@@ -14706,6 +15094,105 @@ export type VectorMarkSearch =
     readonly modelNote?: string;
   }
   | { readonly status: "unavailable"; readonly reason: string };
+export type UnderlayTraceMode = "straight" | "polyline";
+export type UnderlayTraceStopReason = "endpoint" | "junction" | "angle" | "cap" | "loop";
+export type UnderlayTraceToleranceSpace = "model_mm" | "paper_mm";
+export interface UnderlayPolylineTraceSpec {
+  readonly underlayId: string;
+  readonly seed?: Vec2;
+  readonly from?: Vec2;
+  readonly to?: Vec2;
+  readonly mode?: UnderlayTraceMode;
+  readonly snapToleranceMm?: number;
+  readonly gapToleranceMm?: number;
+  readonly maxTurnDeg?: number;
+  readonly maxSegments?: number;
+  readonly layer?: string;
+  readonly regionId?: string;
+  readonly pageSize?: Vec2;
+}
+export type UnderlayTraceMeasurement =
+  | {
+      readonly status: "calibrated";
+      readonly quantity: Measure;
+      readonly lengthMm: number;
+      readonly lengthText: string;
+      readonly mmPerUnit: number;
+      readonly mmPerUnitY: number;
+      readonly stretched: boolean;
+      readonly scaleText: string;
+      readonly region?: { readonly id: string; readonly name: string };
+    }
+  | { readonly status: "uncalibrated"; readonly reason: string }
+  | { readonly status: "crosses_region"; readonly reason: string }
+  | { readonly status: "unmeasurable"; readonly reason: string };
+export type UnderlayPolylineTrace =
+  | {
+      readonly status: "traced";
+      readonly found: true;
+      readonly mode: UnderlayTraceMode;
+      readonly layer: string;
+      readonly points: readonly Vec2[];
+      readonly segments: readonly number[];
+      readonly segmentCount: number;
+      readonly stoppedAt: {
+        readonly start: UnderlayTraceStopReason;
+        readonly end: UnderlayTraceStopReason;
+      };
+      readonly closedLoopDetected: boolean;
+      readonly snapDistanceMm: number;
+      readonly toleranceSpace: UnderlayTraceToleranceSpace;
+      readonly measurement: UnderlayTraceMeasurement;
+      readonly modelPoints?: readonly { readonly x: number; readonly y: number; readonly z: number }[];
+      readonly sourceTruncated?: boolean;
+      readonly reason: string;
+    }
+  | { readonly status: "not_found"; readonly found: false; readonly reason: string }
+  | { readonly status: "unavailable"; readonly found: false; readonly reason: string };
+export type UnderlayTextMatchMode = "substring" | "word" | "exact";
+export interface UnderlayTextBounds {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+export interface UnderlayTextSearchSpec {
+  readonly underlayId: string;
+  readonly query: string;
+  readonly match?: UnderlayTextMatchMode;
+  readonly caseSensitive?: boolean;
+  readonly layer?: string;
+  readonly bounds?: UnderlayTextBounds;
+  readonly regionId?: string;
+  readonly limit?: number;
+}
+export interface UnderlayTextMatch {
+  readonly text: string;
+  readonly origin: Vec2;
+  readonly bounds: UnderlayTextBounds;
+  readonly height: number;
+  readonly rotationDeg: number;
+  readonly layer: string;
+  readonly textIndex: number;
+  readonly matchIndex: number;
+  readonly regionId?: string;
+  readonly regionName?: string;
+  readonly modelAt?: { readonly x: number; readonly y: number; readonly z: number };
+}
+export type UnderlayTextSearch =
+  | {
+      readonly status: "searched";
+      readonly hasTextLayer: boolean;
+      readonly query: string;
+      readonly match: UnderlayTextMatchMode;
+      readonly caseSensitive: boolean;
+      readonly matches: readonly UnderlayTextMatch[];
+      readonly totalMatches: number;
+      readonly truncated: boolean;
+      readonly sourceTruncated?: boolean;
+      readonly reason: string;
+    }
+  | { readonly status: "unavailable"; readonly hasTextLayer: false; readonly reason: string };
 export interface ReadDrawingScheduleSpec {
   /** Source units, as linked. Give strictly increasing x boundaries and exclude the header. */
   readonly edges: readonly number[];
@@ -20585,6 +21072,78 @@ export type AssetHandoverCell = string | number;
 export interface AssetHandoverSheet { readonly name: string; readonly columns: readonly string[]; readonly rows: readonly (readonly AssetHandoverCell[])[] }
 /** sheets: Contents, Type, Component, System, Job, Gaps. counts: rows per sheet by name (Contents left out). MISSING: a value the model doesn't hold; VARIES BY UNIT: a type value its units differ on. */
 export interface AssetHandoverWorkbook { readonly profile: "cobie-2.4-shaped"; readonly sheets: readonly AssetHandoverSheet[]; readonly counts: Readonly<Record<string, number>> }
+/** Tracked fields compared by schedule.compareAssetRegisters. */
+export type AssetDiffField = "mark" | "type" | "level" | "space" | "system" | "manufacturer" | "model" | "warrantyStart" | "warrantyYears" | "warrantyEnd" | "expectedLifeYears" | "maintenance";
+/** Copy role carried on an asset register comparison side ("unset" when absent). */
+export type AssetCopyRole = "as_built" | "operations" | "unset" | (string & {});
+/** Expected copy roles for schedule.compareAssetRegisters provenance warnings. */
+export interface AssetRegisterExpectedRoles { readonly baseline?: string; readonly current?: string }
+/** Options for compareAssetRegisters. */
+export interface CompareAssetRegistersOptions {
+  readonly baselineLabel?: string; readonly currentLabel?: string;
+  readonly baselineRole?: string | null; readonly currentRole?: string | null;
+  readonly baselineRevision?: number | null; readonly currentRevision?: number | null;
+  readonly baselineCopyId?: string | null; readonly currentCopyId?: string | null;
+  readonly expectRoles?: AssetRegisterExpectedRoles;
+  readonly fields?: readonly AssetDiffField[]; readonly matchByMark?: boolean; readonly limit?: number;
+}
+/** schedule.compareAssetRegisters input: baseline register and either a current register or "model" (or omitted) to read the live model. */
+export interface CompareAssetRegistersSpec extends CompareAssetRegistersOptions {
+  readonly baseline: AssetRegister; readonly current?: AssetRegister | "model"; readonly filter?: AssetRegisterReadOptions;
+}
+/** Provenance for one side of an asset register comparison. */
+export interface AssetRegisterSideProvenance {
+  readonly label: string; readonly role: string | null; readonly copyRole: AssetCopyRole; readonly roleLabel: string | null;
+  readonly revision: number | null; readonly copyId: string | null;
+  readonly assetCount: number; readonly problemCount: number; readonly notPlacedCount: number;
+}
+/** One tracked field difference on a matched or rekeyed asset. */
+export interface AssetRegisterFieldDiff {
+  readonly field: AssetDiffField; readonly before: string | number | null; readonly after: string | number | null;
+  readonly beforeSource: AssetBasis; readonly afterSource: AssetBasis;
+}
+/** Asset matched by stable elementId whose tracked fields changed. */
+export interface AssetRegisterChangedAsset {
+  readonly elementId: string; readonly assetId: string; readonly mark: string | null; readonly baselineMark: string | null;
+  readonly type: AssetRegisterRow["type"]; readonly baselineType: AssetRegisterRow["type"];
+  readonly changes: readonly AssetRegisterFieldDiff[]; readonly baselineRow: AssetRegisterRow; readonly currentRow: AssetRegisterRow;
+}
+/** Replaced asset matched honestly by a unique non-empty mark across different elementIds. */
+export interface AssetRegisterRekeyedAsset {
+  readonly mark: string; readonly baselineElementId: string; readonly currentElementId: string;
+  readonly baselineType: AssetRegisterRow["type"]; readonly currentType: AssetRegisterRow["type"];
+  readonly changes: readonly AssetRegisterFieldDiff[]; readonly baselineRow: AssetRegisterRow; readonly currentRow: AssetRegisterRow;
+}
+/** Per-field missing-value gap delta (negative delta means improved, positive means regressed). */
+export interface AssetRegisterGapFieldDelta {
+  readonly field: AssetRegisterField; readonly baselineMissing: number; readonly currentMissing: number;
+  readonly delta: number; readonly status: "improved" | "regressed" | "unchanged";
+}
+/** Missing-value completeness delta across every AssetRegisterField. */
+export interface AssetRegisterGapDelta {
+  readonly baselineMissing: Readonly<Record<AssetRegisterField, number>>; readonly currentMissing: Readonly<Record<AssetRegisterField, number>>;
+  readonly delta: Readonly<Record<AssetRegisterField, number>>;
+  readonly baselineTotalMissing: number; readonly currentTotalMissing: number; readonly totalDelta: number;
+  readonly byField: readonly AssetRegisterGapFieldDelta[];
+}
+/** Full counts before any limit truncation. */
+export interface AssetRegisterDiffCounts {
+  readonly baselineAssets: number; readonly currentAssets: number; readonly added: number; readonly removed: number;
+  readonly changed: number; readonly rekeyed: number; readonly unchanged: number; readonly fieldChanges: number;
+}
+/** Truncation flags when limit is set. */
+export interface AssetRegisterDiffTruncation {
+  readonly limit: number | null; readonly added: boolean; readonly removed: boolean; readonly changed: boolean; readonly rekeyed: boolean; readonly any: boolean;
+}
+/** schedule.compareAssetRegisters result: added, removed, changed, rekeyed, unchangedCount, counts, gaps, provenance, truncation, warnings and summary. */
+export interface AssetRegisterComparison {
+  readonly baseline: AssetRegisterSideProvenance; readonly current: AssetRegisterSideProvenance;
+  readonly comparedFields: readonly AssetDiffField[];
+  readonly added: readonly AssetRegisterRow[]; readonly removed: readonly AssetRegisterRow[];
+  readonly changed: readonly AssetRegisterChangedAsset[]; readonly rekeyed: readonly AssetRegisterRekeyedAsset[];
+  readonly unchangedCount: number; readonly counts: AssetRegisterDiffCounts; readonly gaps: AssetRegisterGapDelta;
+  readonly truncated: AssetRegisterDiffTruncation; readonly warnings: readonly string[]; readonly summary: readonly string[];
+}
 /** What a checklist looks at. classes: element class ids, each with its subclasses, at least one. families (case-insensitive), levels and stages (construction stages; name or id) and grids (grid locations "1/A": two crossing grid lines, either order): omitted takes all, an empty list none. */
 export interface ChecklistFilter { readonly classes: readonly string[]; readonly families?: readonly string[]; readonly levels?: readonly string[]; readonly stages?: readonly string[]; readonly grids?: readonly string[] }
 /** documents.checklist / documents.checklistSchedule template. items: 1 to 10 checks in words, all different, each at most 60 characters. */
@@ -22872,7 +23431,7 @@ export interface VersionDelta {
 }
 export interface PricedDeltaLine {
   readonly work?: "demolition";
-  readonly group: string; readonly measure: string; readonly label: string;
+  readonly group: string; readonly classification?: { readonly system: string; readonly code: string }; readonly measure: string; readonly label: string;
   readonly quantity: number; readonly per: string; readonly unitRate: Money; readonly amount: Money;
 }
 export interface PricedDelta {
@@ -23577,6 +24136,88 @@ export interface DecisionTemplateItem {
   readonly defaultValue: string | number | boolean; readonly unit?: string; readonly reasoning: string;
   readonly publicNote?: string; readonly firmPrivateNote?: string; readonly confidence: "high" | "medium" | "low";
   readonly edition?: string; readonly codeCitations?: readonly string[]; readonly tags?: readonly string[];
+}
+export interface ValueBasis {
+  readonly maturity: string;
+  readonly source?: { readonly kind: string; readonly ref?: string };
+  readonly confidence?: string;
+  readonly at?: string;
+}
+export type StarterRuleEntryBasis = "assumed" | "rule_of_thumb" | "code_minimum" | "firm_standard" | "owner_brief";
+export type StarterRuleUnitSystem = "imperial" | "metric";
+export type StarterRuleScalar = number | string | boolean;
+export interface StarterRuleEntry {
+  readonly key: string; readonly label: string; readonly value: StarterRuleScalar;
+  readonly unit?: string; readonly basis: StarterRuleEntryBasis; readonly source: string;
+  readonly rationale?: string; readonly min?: number; readonly max?: number; readonly reviewRequired?: boolean;
+}
+export interface StarterRuleTableItem {
+  readonly id: string; readonly key: string; readonly revision: number; readonly contentHash?: string;
+  readonly deprecated?: boolean; readonly description?: string;
+  readonly name: string; readonly templateKey: string; readonly category?: string;
+  readonly unitSystem?: StarterRuleUnitSystem; readonly edition?: string; readonly tags?: readonly string[];
+  readonly entries: readonly StarterRuleEntry[];
+}
+export interface StarterRuleOverride {
+  readonly value: StarterRuleScalar; readonly unit?: string;
+  readonly basis?: StarterRuleEntryBasis; readonly source?: string; readonly note?: string;
+}
+export interface ResolveStarterRuleTableSpec {
+  readonly overrides?: Readonly<Record<string, StarterRuleOverride>>;
+  readonly targetUnitSystem?: StarterRuleUnitSystem;
+}
+export interface ResolvedStarterRuleEntry {
+  readonly key: string; readonly label: string; readonly value: StarterRuleScalar;
+  readonly unit?: string; readonly basis: StarterRuleEntryBasis; readonly source: string;
+  readonly rationale?: string; readonly min?: number; readonly max?: number; readonly reviewRequired: boolean;
+  readonly origin: "firm_table" | "caller_override"; readonly tableValue: StarterRuleScalar;
+  readonly tableUnit?: string; readonly tableBasis: StarterRuleEntryBasis; readonly tableSource: string;
+  readonly note?: string; readonly valueBasis: ValueBasis;
+}
+export interface StarterRuleProvenanceRow {
+  readonly key: string; readonly label: string; readonly value: StarterRuleScalar;
+  readonly unit?: string; readonly origin: "firm_table" | "caller_override";
+  readonly basis: StarterRuleEntryBasis; readonly source: string;
+  readonly reviewRequired: boolean; readonly overridden: boolean; readonly note?: string;
+}
+export interface StarterRuleTableHeader {
+  readonly id: string; readonly key: string; readonly revision: number; readonly contentHash?: string;
+  readonly name: string; readonly templateKey: string; readonly category?: string;
+  readonly unitSystem?: StarterRuleUnitSystem; readonly edition?: string;
+}
+export interface StarterRuleTableResolution {
+  readonly table: StarterRuleTableHeader;
+  readonly values: Readonly<Record<string, StarterRuleScalar>>;
+  readonly entries: readonly ResolvedStarterRuleEntry[];
+  readonly provenance: readonly StarterRuleProvenanceRow[];
+  readonly overridesApplied: readonly string[];
+  readonly unverifiedKeys: readonly string[];
+  readonly basisByKey: Readonly<Record<string, ValueBasis>>;
+  readonly summary: string;
+}
+export interface StarterRuleSubjectSpec {
+  readonly kind: "model" | "space" | "zone" | "element";
+  readonly id?: string;
+}
+export interface ApplyStarterRuleTableSpec {
+  readonly id?: string;
+  readonly subject?: StarterRuleSubjectSpec;
+  readonly overrides?: Readonly<Record<string, StarterRuleOverride>>;
+  readonly targetUnitSystem?: StarterRuleUnitSystem;
+  readonly decidedBy: string;
+  readonly decidedAt?: string;
+  readonly publicNote?: string;
+  readonly links?: readonly RecordLink[];
+  readonly evidence?: readonly DocumentEvidenceAnchor[];
+  readonly elementIds?: readonly string[];
+  readonly elementKeyMap?: Readonly<Record<string, string>>;
+  readonly confidence?: "high" | "medium" | "low";
+}
+export interface ApplyStarterRuleTableResult {
+  readonly determinationId: string;
+  readonly resolution: StarterRuleTableResolution;
+  readonly basisStampedElementIds: readonly string[];
+  readonly basisWritesCount: number;
 }
 export interface IntakeRequirementReceipt {
   readonly id: string; readonly label: string; readonly discipline: string; readonly status: string;
@@ -24709,9 +25350,37 @@ export interface DesignOptionMaintenance {
   readonly coverage: DesignOptionMaintenanceCoverage;
   readonly unrated: readonly string[];
 }
+export type DesignOptionSourceKind = "baseline" | "overlay" | "branch" | "option_copy";
+export interface DesignOptionSourceProvenance {
+  readonly sourceKind: DesignOptionSourceKind;
+  readonly modelId: string;
+  readonly lineageId?: string;
+  readonly lineageRole?: string;
+  readonly parentModelId?: string;
+  readonly parentLineageId?: string;
+  readonly baseRevision?: number;
+  readonly headRevision?: number;
+  readonly label?: string;
+}
+export interface DesignOptionCopyBasis {
+  readonly modelId: string;
+  readonly lineageId: string;
+  readonly lineageRole: "option";
+  readonly parentModelId: string;
+  readonly baseRevision: number;
+  readonly headRevision: number;
+}
+export interface CompareOptionCopyRef {
+  /** Lineage id or exact name of an option copy declared in reads.optionCopies. */
+  readonly id: string;
+  /** Optional display label for the comparison table (defaults to the copy's lineage name). */
+  readonly label?: string;
+}
 export interface CompareOptionsSpec {
-  /** One to four options, each with its own scenario.id (not "baseline"). */
-  readonly options: readonly ScenarioOverlay[];
+  /** One to four ScenarioOverlay options, each with its own scenario.id (not "baseline"). Optional when optionCopies is given. */
+  readonly options?: readonly ScenarioOverlay[];
+  /** Compare design options stored as option lineage copies (role: "option") declared in reads.optionCopies: true for all discovered copies or 1 to 4 ids/names or { id, label? }. Combined count with options must be 1 to 4. */
+  readonly optionCopies?: true | readonly (string | CompareOptionCopyRef)[];
   /** Default ["energy", "quantities", "cost"], plus "carbon" when carbon is given and "maintenance" when maintenance is given. An empty list is refused. */
   readonly metrics?: readonly DesignOptionMetric[];
   /** Your own price book, read in memory only. Without it cost is "not compared". */
@@ -24748,9 +25417,13 @@ export interface DesignOptionCost {
   readonly unpriced: readonly string[];
 }
 export interface DesignOptionRow {
-  /** "baseline", or the option's scenario id. */
+  /** "baseline", the option's scenario id, or the option copy's lineage id. */
   readonly option: string;
   readonly label: string;
+  /** Where this row came from ("baseline", "overlay", "branch", or "option_copy"). */
+  readonly sourceKind?: DesignOptionSourceKind;
+  /** Lineage and model provenance for this row. */
+  readonly provenance?: DesignOptionSourceProvenance;
   readonly changedIds: readonly string[];
   /** Ids the option names that aren't in the model. */
   readonly skippedIds: readonly string[];
@@ -24762,7 +25435,12 @@ export interface DesignOptionRow {
   readonly notCompared: readonly DesignOptionNotCompared[];
 }
 export interface DesignOptionComparison {
-  readonly basis: { readonly modelId: string; readonly revision: number; readonly overlayDigests: Readonly<Record<string, string>> };
+  readonly basis: {
+    readonly modelId: string;
+    readonly revision: number;
+    readonly overlayDigests: Readonly<Record<string, string>>;
+    readonly optionCopyRevisions?: Readonly<Record<string, DesignOptionCopyBasis>>;
+  };
   readonly metrics: readonly DesignOptionMetric[];
   readonly baseline: DesignOptionRow;
   readonly rows: readonly DesignOptionRow[];
@@ -26191,16 +26869,60 @@ export interface FlythroughSoundtrackInput {
   readonly uri: string; readonly title?: string; readonly credit?: string; readonly volume?: number;
   readonly startOffsetSec?: number; readonly fadeInSec?: number; readonly fadeOutSec?: number;
 }
+export type FlythroughThemePreset = "editorial_light" | "editorial_dark" | "blueprint_minimal";
+export type FlythroughFontFamily = "sans" | "serif" | "mono";
+export type FlythroughTitlePlacement = "center" | "bottom_left" | "top_left";
+export type FlythroughCaptionPlacement = "bottom_center" | "bottom_left" | "top_left";
+export type FlythroughReducedMotionMode = "auto" | "prefer_cuts" | "full";
+export interface FlythroughPresentationTheme {
+  readonly preset?: FlythroughThemePreset;
+  readonly fontFamily?: FlythroughFontFamily;
+  readonly textScale?: number;
+  readonly backgroundColor?: string;
+  readonly foregroundColor?: string;
+  readonly accentColor?: string;
+  readonly titlePlacement?: FlythroughTitlePlacement;
+  readonly captionPlacement?: FlythroughCaptionPlacement;
+  readonly safeMarginRatio?: number;
+  readonly reducedMotion?: FlythroughReducedMotionMode;
+}
+export type PresentationTemplateId = "arrival" | "plan_to_room";
+export interface PresentationTemplateTargetRoom {
+  readonly id: string; readonly name: string; readonly levelName?: string; readonly floorMm: number; readonly areaM2: number;
+}
+export interface PresentationTemplateSpecInput {
+  readonly template: PresentationTemplateId;
+  readonly id?: string; readonly name?: string;
+  readonly title?: string; readonly subtitle?: string;
+  readonly closingTitle?: string; readonly closingSubtitle?: string;
+  readonly roomId?: string; readonly roomName?: string;
+  readonly fps?: number;
+  readonly presentationTheme?: FlythroughPresentationTheme | null;
+  readonly atmosphere?: ViewAtmosphere;
+  readonly soundtrack?: FlythroughSoundtrackInput | null;
+  readonly save?: boolean;
+}
+export interface PresentationTemplateInfo {
+  readonly id?: string; readonly saved: boolean; readonly template: PresentationTemplateId;
+  readonly name: string; readonly fps: number; readonly durationSec: number;
+  readonly presentationTheme?: FlythroughPresentationTheme;
+  readonly targetRoom?: PresentationTemplateTargetRoom;
+  readonly shots: SavedFlythroughInfo["shots"];
+  readonly titleCards: SavedFlythroughInfo["titleCards"];
+  readonly soundtrack?: FlythroughSoundtrackInput;
+}
 export interface FlythroughSpecInput {
   readonly id?: string; readonly name: string; readonly fps?: number;
   readonly shots: readonly FlythroughShotInput[];
   readonly titleCards?: readonly FlythroughTitleCardInput[];
   readonly soundtrack?: FlythroughSoundtrackInput | null;
+  readonly presentationTheme?: FlythroughPresentationTheme | null;
   readonly atmosphere?: ViewAtmosphere;
 }
 export interface SavedFlythroughInfo {
   readonly id: string; readonly name: string; readonly fps: number; readonly durationSec: number;
   readonly atmosphere?: ViewAtmosphere;
+  readonly presentationTheme?: FlythroughPresentationTheme;
   readonly shots: readonly {
     readonly label?: string; readonly caption?: string; readonly timeSec: number; readonly holdSec?: number;
     readonly fovDeg: number;

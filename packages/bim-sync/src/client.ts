@@ -355,6 +355,7 @@ export class SyncClient implements SyncAdapter {
   /** Confirmed revision at each unanswered head check: an answer may be older than newer live updates. */
   private headChecks: { revision: number; refused: number }[] = [];
   private status: ConnectionStatus = "connecting";
+  private writeAccess: boolean | undefined;
   /** Set while reloading after the server's model went backwards; reported on the next welcome. */
   private resetFrom: { readonly revision: number; readonly droppedEdits: number } | null = null;
   /** Loaded areas; undefined means the whole model. */
@@ -746,6 +747,7 @@ export class SyncClient implements SyncAdapter {
           this.pending = this.pending.map((req) => ({ ...req, actor }));
           for (const [k, req] of this.submitted) this.submitted.set(k, { ...req, actor });
         }
+        this.writeAccess = msg.canWrite;
         this.events.onWriteAccess?.(msg.canWrite, msg.canManage);
         const heldRevision = this.confirmed?.revision;
         const welcomeRevision = msg.model.revision;
@@ -796,6 +798,7 @@ export class SyncClient implements SyncAdapter {
         return;
       }
       case "model_access":
+        this.writeAccess = msg.canWrite;
         this.events.onWriteAccess?.(msg.canWrite, msg.canManage);
         if (this.markReceiptOnly(msg.canWrite)) {
           for (const key of this.receiptOnly) {
@@ -1309,6 +1312,10 @@ export class SyncClient implements SyncAdapter {
   /** Re-send pending commands after a reconnect; idempotency keys make this safe (R5). */
   resendPending(): void {
     for (const request of this.pending) this.send({ type: "command", request });
+  }
+
+  canWrite(): boolean | undefined {
+    return this.writeAccess;
   }
 
   private markReceiptOnly(canWrite: boolean | undefined): boolean {

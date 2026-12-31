@@ -22,7 +22,8 @@
  * - `part_mark_omitted`: every candidate for an automatic part mark fell
  *   outside the annotation crop. Deliberately hidden marks are excluded.
  * - `label_off_host`: a space's or room's label prints outside its own
- *   outline (#746), unless a leadered tag points back to it.
+ *   outline (#746), unless a leadered tag points back to it. Or a tag names a
+ *   space on a level the plan doesn't show, with or without a leader.
  * - `value_mismatch`: a printed value disagrees with the model: an authored
  *   tag's text vs its host's mark, a tag printing "?" because its host has no
  *   value, a list-schedule cell the evaluated schedule holds but the paper
@@ -63,7 +64,9 @@ import { documentIndex } from "../commands/views";
 import { resolveViewElement, type DrawingItem, type Viewport } from "../documents";
 import { fineLengthText, unitSystemOf } from "../display-units";
 import { convexIntersection, signedPolygonArea } from "../placement/area-pieces";
-import { viewModelLevel } from "../levels";
+import { viewFloorMm, viewLevelNames, viewModelLevel } from "../levels";
+import { roomBody } from "../spaces/room-body";
+import { elementLevel } from "../surfaces/faces";
 import { elementsOfKind } from "../store";
 import { formatScheduleCell } from "../schedules/cell-links";
 import { scheduleV2Paper } from "../schedules/paper";
@@ -143,6 +146,8 @@ export interface SheetProofOptions extends Partial<Pick<SheetDrawOptions, "proje
   readonly preparePrint?: boolean;
   /** Only the label checks (collision, tight): skips schedule value checks, hosts and units. */
   readonly labelsOnly?: boolean;
+  /** With `labelsOnly`, also find a room or space label printed outside its own outline (`label_off_host`). */
+  readonly labelHosts?: boolean;
   /** Also list the callouts that print an unresolved head (`callouts`). Set-mode proof asks; merge checks don't. */
   readonly callouts?: boolean;
 }
@@ -326,6 +331,22 @@ function noteLabel(block: TextBlock, viewId: string | null, vp: number, item?: P
   return { ...label, poly, center: block.origin, box, lines: byTop };
 }
 
+const nameOfHost = (host: BimElement): string => ("name" in host && typeof host.name === "string" ? host.name : host.id);
+
+/** Whether a room or space is on the level a plan shows, or tall enough to reach it from below. One with no known level isn't judged. */
+function onViewFloor(model: ModelState, view: ViewElement, host: BimElement): boolean {
+  const names = viewLevelNames(model, view.props?.level, view.props?.levelElevationMm);
+  const own = elementLevel(model.elements, host);
+  const name = own?.name ?? host.partition?.level;
+  if (!names || !name || names.has(name)) return true;
+  const shown = viewFloorMm(model, view.props?.level, view.props?.levelElevationMm);
+  if (!own || shown === null) return false;
+  const body = host.kind === "room" ? roomBody(host) : null;
+  const floor = own.elevationMm + (body?.floorOffsetMm ?? 0);
+  const height = host.kind === "space" ? host.ceilingHeightMm : body?.heightMm;
+  return height != null && floor <= shown && floor + height > shown;
+}
+
 const isPlan = (v: ViewElement) => v.viewType === "floor_plan" || v.viewType === "ceiling_plan";
 
 /** Imperial units in printed text, by family. */
@@ -474,8 +495,8 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
     }
 
     viewIds[vp] = view.id;
+    if (isPlan(view) && (!opts.labelsOnly || opts.labelHosts)) labelOffHost(model, view, frame, labels.filter((l) => l.vp === vp), findings);
     if (opts.labelsOnly) continue;
-    if (isPlan(view)) labelOffHost(model, frame, labels.filter((l) => l.vp === vp), findings);
     tagValueProof(model, view, labels.filter((l) => l.vp === vp), tags, findings);
   }
 
@@ -984,7 +1005,7 @@ function leakSource(t: PrintedText, authored: ReadonlySet<string>): UnitLeakSour
 }
 
 /** A space or room label printed outside its own outline (a leadered tag may sit outside on purpose). */
-function labelOffHost(model: ModelState, frame: ViewFrame, labels: readonly PrintedText[], findings: SheetProofFinding[]): void {
+function labelOffHost(model: ModelState, view: ViewElement, frame: ViewFrame, labels: readonly PrintedText[], findings: SheetProofFinding[]): void {
   const byOwner = new Map<string, PrintedText[]>();
   for (const l of labels) {
     if (!l.owner || (l.ownerKind !== "space_label" && l.ownerKind !== "tag" && l.ownerKind !== "part_mark")) continue;
@@ -994,17 +1015,26 @@ function labelOffHost(model: ModelState, frame: ViewFrame, labels: readonly Prin
   }
   for (const [owner, list] of byOwner) {
     const own = elementOf(model, owner);
-    let host = own;
-    if (own?.kind === "drawing_item") {
-      if (!own.tag || tagHasLeader(model, own.tag)) continue;
-      host = elementOf(model, own.tag.elementId);
-    }
+    const tag = own?.kind === "drawing_item" ? own.tag : undefined;
+    if (own?.kind === "drawing_item" && !tag) continue;
+    const host = tag ? elementOf(model, tag.elementId) : own;
     const outlines = hostOutlines(model, host);
     if (outlines.length === 0 || !host) continue;
     const c = centerOf(list.map((l) => l.center));
+    // A room on another floor can lie right under the tag on plan. Neither its place nor a leader makes it this plan's room.
+    if (tag && !onViewFloor(model, view, host)) {
+      findings.push({
+        kind: "label_off_host",
+        ids: [...new Set([owner, host.id])],
+        at: round(c),
+        message: `label of ${host.kind} ${nameOfHost(host)} (${list.map((l) => `"${l.text}"`).join(", ")}) prints on a plan of another level`,
+      });
+      continue;
+    }
+    if (tag && tagHasLeader(model, tag)) continue;
     const m = paperToModel(frame, c);
     if (outlines.some((o) => pointInPolygon(m, o, 1))) continue;
-    const name = "name" in host && typeof host.name === "string" ? host.name : host.id;
+    const name = nameOfHost(host);
     findings.push({
       kind: "label_off_host",
       ids: [...new Set([owner, host.id])],

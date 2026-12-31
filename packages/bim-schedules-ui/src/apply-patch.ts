@@ -1,4 +1,4 @@
-import type { CellValue, ColumnValues, RowPatch, RowSet } from "./contracts";
+import type { CellValue, ColumnValues, RowHighlight, RowPatch, RowSet } from "./contracts";
 
 /**
  * Applies a `RowPatch` to the client's copy of a `RowSet`. Value-only patches
@@ -107,6 +107,7 @@ export function applyRowPatch(rows: RowSet, patch: RowPatch): RowSet {
   let varying: Map<string, Set<string>> | undefined = rows.varying
     ? new Map([...rows.varying].map(([col, set]) => [col, new Set([...set].filter((k) => finalIndex.has(k)))]))
     : undefined;
+  const highlights = new Map([...(rows.highlights ?? [])].map(([col, marks]) => [col, new Map<string, RowHighlight>([...marks].filter(([k]) => finalIndex.has(k)))]));
   for (const u of patch.upserts) {
     const i = finalIndex.get(u.rowKey);
     if (i === undefined) continue;
@@ -114,6 +115,13 @@ export function applyRowPatch(rows: RowSet, patch: RowPatch): RowSet {
     for (const [c, v] of Object.entries(u.values)) {
       const col = values.get(c);
       if (col) setCell(col, i, v);
+    }
+    for (const marks of highlights.values()) marks.delete(u.rowKey);
+    for (const [c, highlight] of Object.entries(u.highlights ?? {})) {
+      if (!highlight) continue;
+      let marks = highlights.get(c);
+      if (!marks) highlights.set(c, (marks = new Map<string, RowHighlight>()));
+      marks.set(u.rowKey, highlight);
     }
     if (u.varying !== undefined) {
       if (varying) for (const set of varying.values()) set.delete(u.rowKey);
@@ -136,6 +144,7 @@ export function applyRowPatch(rows: RowSet, patch: RowPatch): RowSet {
     for (const [c, set] of varying) if (set.size === 0) varying.delete(c);
     if (varying.size === 0) varying = undefined;
   }
+  for (const [c, marks] of highlights) if (marks.size === 0) highlights.delete(c);
   for (const k of removes) {
     for (const [c, byParent] of children) {
       if (byParent.has(k)) {
@@ -147,7 +156,7 @@ export function applyRowPatch(rows: RowSet, patch: RowPatch): RowSet {
   }
 
   const totals = patch.totals ? new Map([...(rows.totals ?? new Map()), ...Object.entries(patch.totals)]) : rows.totals;
-  const { varying: _prevVarying, rowElementIds: _prevRowElIds, ...rest } = rows;
+  const { varying: _prevVarying, rowElementIds: _prevRowElIds, highlights: _prevHighlights, ...rest } = rows;
   return {
     ...rest,
     revision: patch.toRevision,
@@ -159,5 +168,6 @@ export function applyRowPatch(rows: RowSet, patch: RowPatch): RowSet {
     ...(totals ? { totals } : {}),
     ...(rowElementIds ? { rowElementIds } : {}),
     ...(varying ? { varying } : {}),
+    ...(highlights.size > 0 ? { highlights } : {}),
   };
 }

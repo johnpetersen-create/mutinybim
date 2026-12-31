@@ -27,8 +27,8 @@ import { BRANCHES_COORDINATION_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCH
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
-import { REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_REGIONS_FEATURE, REFERENCE_STRETCHED_SCALE_FEATURE, UNDERLAYS_CAD_3D_FEATURE, UNDERLAYS_REVISION_METADATA_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "@permitzip/bim-kernel";
-import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, VIEW_WALK_COURSE_FEATURE, VIEW_WALK_PHOTO_FEATURE, VIEW_WALK_GAME_FEATURE, VIEW_WALKER_FEATURE, VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE } from "@permitzip/bim-kernel";
+import { REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_DUPLICATES_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_REGIONS_FEATURE, REFERENCE_STRETCHED_SCALE_FEATURE, UNDERLAYS_CAD_3D_FEATURE, UNDERLAYS_REVISION_METADATA_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "@permitzip/bim-kernel";
+import { VIEW_FLYTHROUGH_FEATURE, VIEW_FLYTHROUGH_THEME_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, VIEW_WALK_COURSE_FEATURE, VIEW_WALK_PHOTO_FEATURE, VIEW_WALK_GAME_FEATURE, VIEW_WALKER_FEATURE, VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE } from "@permitzip/bim-kernel";
 import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BINDINGS_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
 import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, PLACEMENT_ANCHORS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, LEADER_ROUTING_FEATURE, NOTE_ABOUT_ELEMENTS_FEATURE, NOTE_ALIGN_GROUP_FEATURE, VIEW_LINK_SWEEP_FEATURE, NOTE_LEADER_REFS_FEATURE } from "@permitzip/bim-kernel";
 
@@ -211,6 +211,8 @@ export const PROTOCOL_FEATURES = {
   spacesReferenceRegions: REFERENCE_REGIONS_FEATURE,
   /** Anisotropic X/Y scale calibration for stretched scans, on a reference page or a named region. */
   spacesReferenceStretchedScale: REFERENCE_STRETCHED_SCALE_FEATURE,
+  /** Cross-sheet duplicate detection and reviewed duplicate decisions across registered reference PDFs. */
+  spacesReferenceDuplicates: REFERENCE_DUPLICATES_FEATURE,
   /** Round 13 wave 0: `space_separator` records (imaginary lines that split a space into sub-rooms). */
   spacesSeparators: SPACES_SEPARATORS_FEATURE,
   /** Round 13 wave 0: spaces and zones nested inside a parent of the same kind (`parentId`). */
@@ -542,6 +544,8 @@ export const PROTOCOL_FEATURES = {
   partsConnectorDispositions: PARTS_CONNECTOR_DISPOSITIONS_FEATURE,
   /** Dec 2026: a 3D view's saved presentation flythrough (`ViewProps.flythrough`: shots, captions, title cards, soundtrack). An older peer's strict view schema refuses the field, so writers refuse first. Advertised by both peers. */
   viewsFlythrough: VIEW_FLYTHROUGH_FEATURE,
+  /** Dec 2026: optional presentation theme (`Flythrough.presentationTheme`: typography, colour tokens, placement, safe margins, reduced-motion preference). Older peers receive the storyboard without the theme and draw classic styling. */
+  viewsFlythroughTheme: VIEW_FLYTHROUGH_THEME_FEATURE,
   /** Saved checkpoint courses on 3D views. Both peers must read the view record. */
   viewsWalkCourse: VIEW_WALK_COURSE_FEATURE,
   viewsWalkPhoto: VIEW_WALK_PHOTO_FEATURE,
@@ -771,6 +775,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.partsConnectorDispositions,
   PROTOCOL_FEATURES.projectPublication,
   PROTOCOL_FEATURES.viewsFlythrough,
+  PROTOCOL_FEATURES.viewsFlythroughTheme,
   PROTOCOL_FEATURES.viewsWalkCourse,
   PROTOCOL_FEATURES.viewsWalkPhoto,
   PROTOCOL_FEATURES.viewsWalker,
@@ -984,6 +989,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.partsConnectorDispositions,
   PROTOCOL_FEATURES.projectPublication,
   PROTOCOL_FEATURES.viewsFlythrough,
+  PROTOCOL_FEATURES.viewsFlythroughTheme,
   PROTOCOL_FEATURES.viewsWalkCourse,
   PROTOCOL_FEATURES.viewsWalkPhoto,
   PROTOCOL_FEATURES.viewsWalker,
@@ -1034,10 +1040,10 @@ export const RETIRED_SERVER_FEATURES: readonly RetiredFeature[] = [];
 
 /** This client's protocol: the release's features plus every gated record shape its kernel registered (it reads them). */
 export function clientProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeductions, PROTOCOL_FEATURES.spacesReferenceRegions, PROTOCOL_FEATURES.spacesReferenceStretchedScale, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.exactBatchCopyGeneration, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeductions, PROTOCOL_FEATURES.spacesReferenceRegions, PROTOCOL_FEATURES.spacesReferenceStretchedScale, PROTOCOL_FEATURES.spacesReferenceDuplicates, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.exactBatchCopyGeneration, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
 }
 
 /** This server's protocol: the release's features plus every gated record shape its kernel registered (it stores and forwards them). */
 export function serverProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeductions, PROTOCOL_FEATURES.spacesReferenceRegions, PROTOCOL_FEATURES.spacesReferenceStretchedScale, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.exactBatchCopyGeneration, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeductions, PROTOCOL_FEATURES.spacesReferenceRegions, PROTOCOL_FEATURES.spacesReferenceStretchedScale, PROTOCOL_FEATURES.spacesReferenceDuplicates, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.exactBatchCopyGeneration, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
 }

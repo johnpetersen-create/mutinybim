@@ -57,6 +57,7 @@ export type {
 } from "./kit-member-joint";
 import { alignWall as alignWallImpl, type AlignWallSpec, stemWall as stemWallImpl, stemWallRun as stemWallRunImpl, setWallSupport as setWallSupportImpl, wallSupport as wallSupportImpl, type SetWallSupportSpec, type StemWallRunSpec, type StemWallSpec } from "./kit-stem-walls";
 import {
+  compareScanProgress as compareScanProgressImpl,
   compareScanToModel as compareScanToModelImpl,
   fitHorizontalPlanes as fitHorizontalPlanesImpl,
   fitWallOpenings as fitWallOpeningsImpl,
@@ -64,6 +65,8 @@ import {
   scanDeviation as scanDeviationImpl,
   scanLinks as scanLinksImpl,
   scanSlice as scanSliceImpl,
+  type CompareScanProgressReport,
+  type CompareScanProgressSpec,
   type CompareScanToModelReport,
   type CompareScanToModelSpec,
   type FitHorizontalPlanesSpec,
@@ -3105,6 +3108,15 @@ export const building = {
    */
   compareScanToModel(ctx: ScriptContext, spec: CompareScanToModelSpec): CompareScanToModelReport {
     return compareScanToModelImpl(ctx, spec);
+  },
+  /**
+   * Compare two dated linked point-cloud scans (`beforeScan` and `afterScan`) over the same modeled walls, slabs, and
+   * ceilings: classifies each element honestly (`newly_present`, `newly_present_out_of_tolerance`, `already_present`,
+   * `still_absent`, `removed_or_occluded`), preserves #2261 recorded reasons, rolls up by construction stage, and
+   * emits reviewable `proposedStatusUpdates` without ever writing `installStatus`. Read-only.
+   */
+  compareScanProgress(ctx: ScriptContext, spec: CompareScanProgressSpec): CompareScanProgressReport {
+    return compareScanProgressImpl(ctx, spec);
   },
   /** How a structural wall stands against its footing: ok, moved, stale, off_footing, broken (footing deleted), incompatible or unlinked, with the reason. */
   wallSupport(ctx: ScriptContext, wallId: string): SupportStatus {

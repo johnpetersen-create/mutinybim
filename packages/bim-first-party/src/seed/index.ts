@@ -1,6 +1,6 @@
 /** `@permitzip/bim-first-party/seed`: multi-discipline seed buildings (load-test fullbim + flagship showcase demo). */
 export * from "./fullbim";
-export { createShowcaseDemoModel, showcaseInUnits } from "./showcase";
+export { createShowcaseDemoModel, G025_DRAWING_INDEX, showcaseInUnits } from "./showcase";
 export { RECORDED_UNITS } from "./showcase-unit-energy";
 export { RECORDED_STAGED_MARK, stagedNightOffTrial } from "./showcase-staged-unit";
 export { RECORDED_STAGED_UNIT } from "./showcase-staged-unit.recorded";

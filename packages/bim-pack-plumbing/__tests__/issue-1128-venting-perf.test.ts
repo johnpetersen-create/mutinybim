@@ -15,7 +15,7 @@
  */
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { analyzeVentLayout, checkCircuitVenting, checkIslandVenting, checkStackVenting, plumbingRules } from "../src";
-import { checkTrapVenting } from "../src/checks/venting";
+import { checkTrapVenting } from "../src/checks/trap-venting";
 import { FT, IN, PVC, VentBuilding, fixtureType } from "./issue-1128-fixtures";
 
 const RUN = process.env.ISSUE_1128_PERF === "1";

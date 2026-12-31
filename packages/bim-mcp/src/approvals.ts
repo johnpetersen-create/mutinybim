@@ -82,8 +82,18 @@ export interface ApprovalProposal {
    * may still ask.
    */
   readonly branchRule?: BranchRuleGrant;
+  /**
+   * Set when Main's independent branch review rule lets this `propose_merge`
+   * submit or update a review without a separate confirmation (#4417). Never
+   * allows unattended edits or approves/lands a merge.
+   */
+  readonly branchReviewRule?: BranchReviewRuleGrant;
+  /** Marks a `propose_merge` review submission so `branchReviewRule` only applies there. */
+  readonly submitsBranchReview?: true;
   /** Changing future approval requirements always needs explicit consent, even in a local demo. */
   readonly changesBranchApprovals?: true;
+  /** Changing automatic branch review submission rules always needs explicit consent, even in a local demo. */
+  readonly changesBranchReviewRules?: true;
   /** Approving and executing a hosted branch merge into Main or a parent branch always needs explicit human consent. */
   readonly approvesBranchMerge?: true;
   /** Confirming a source-cited question resolution into a project decision always needs explicit human consent (#2793). */
@@ -126,6 +136,16 @@ export interface BranchRuleGrant {
   readonly approvals: "none";
 }
 
+/** What lets a matching development branch submit or update a merge review without a separate confirmation (#4417). */
+export interface BranchReviewRuleGrant {
+  readonly projectId: string;
+  readonly baseModelId: string;
+  readonly branchId: string;
+  readonly branchName: string;
+  /** Verified destination branch id, or null for Main. */
+  readonly targetBranchId: string | null;
+}
+
 /** Both hosted and local gates require a grant for this exact branch and project. */
 export function branchRuleApplies(proposal: ApprovalProposal): boolean {
   const grant = proposal.branchRule;
@@ -133,7 +153,24 @@ export function branchRuleApplies(proposal: ApprovalProposal): boolean {
   return !!on && grant?.approvals === "none" && grant.projectId === proposal.projectId &&
     grant.baseModelId === on.baseModelId && grant.branchId === on.branchId &&
     (!proposal.pullComment || proposal.pullSourceBranchId === on.branchId) &&
-    !proposal.changesBranchApprovals && !proposal.approvesBranchMerge && !proposal.confirmsQuestionDecision && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
+    !proposal.submitsBranchReview &&
+    !proposal.changesBranchApprovals && !proposal.changesBranchReviewRules && !proposal.approvesBranchMerge && !proposal.confirmsQuestionDecision && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
+}
+
+/** Independent grant for submitting or updating a merge review on a matching open development branch (#4417). */
+export function branchReviewRuleApplies(proposal: ApprovalProposal): boolean {
+  const grant = proposal.branchReviewRule;
+  const on = proposal.modelId ? parseBranchModelId(proposal.modelId) : null;
+  return !!on && !!grant && proposal.submitsBranchReview === true &&
+    grant.projectId === proposal.projectId &&
+    grant.baseModelId === on.baseModelId &&
+    grant.branchId === on.branchId &&
+    !proposal.changesBranchApprovals &&
+    !proposal.changesBranchReviewRules &&
+    !proposal.approvesBranchMerge &&
+    !proposal.confirmsQuestionDecision &&
+    !proposal.reviewedActionReceipt &&
+    !proposal.exportDetails?.length;
 }
 
 /** Routine coordination actions allowed without extra human prompts under Main's coordination policy (#2793). */
@@ -141,6 +178,7 @@ export function coordinationPolicyAutoApplies(proposal: ApprovalProposal): boole
   return proposal.coordinationAutoAllowed === true &&
     !proposal.confirmsQuestionDecision &&
     !proposal.changesBranchApprovals &&
+    !proposal.changesBranchReviewRules &&
     !proposal.approvesBranchMerge &&
     !proposal.pullComment &&
     !proposal.reviewedActionReceipt &&
@@ -149,6 +187,9 @@ export function coordinationPolicyAutoApplies(proposal: ApprovalProposal): boole
 
 /** Said on a result that landed under the branch rule. */
 export const BRANCH_RULE_NOTE = "Landed without a per-step approval: the model owner enabled unattended work on eligible development branches with branches.setApprovals. Main still asks.";
+
+/** Said on a review submission or update that landed under Main's independent branch review rule (#4417). */
+export const BRANCH_REVIEW_RULE_NOTE = "Submitted without a separate confirmation: Main's branch review rule allows automatic review submissions and updates for this branch. Approving or landing the merge still requires a separate decision.";
 
 /** Touched ids an approval carries at most; past this a host treats any later change as stale. */
 export const MAX_TOUCHED_IDS = 5000;
@@ -255,6 +296,7 @@ export function elicitationApproval(): ApprovalGate {
     async decide(_extra, proposal, io) {
       if (coordinationPolicyAutoApplies(proposal)) return { approved: true, by: "coordination_policy" };
       if (branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
+      if (branchReviewRuleApplies(proposal)) return { approved: true, by: "branch_review_rule" };
       const rebased = proposal.rebasedOnto !== undefined && proposal.outputEvidence ? [rebasedWords(proposal.outputEvidence.baseRevision, proposal.rebasedOnto)] : [];
       const lines = proposalLines(proposal, rebased).join("\n");
       let answer: ApprovalAnswer;
@@ -295,6 +337,8 @@ export interface GateCall {
   readonly exportsFiles: boolean;
   /** The result changes the model's branch approval rule (#1402). */
   readonly changesBranchApprovals?: boolean;
+  /** The result changes Main's automatic branch review submission rule (#4417). */
+  readonly changesBranchReviewRules?: boolean;
   /** The result approves and executes a hosted branch merge into Main or a parent branch (#850). */
   readonly approvesBranchMerge?: boolean;
   /** The result confirms/rejects a question resolution proposal into a project decision (#2793). */
@@ -304,13 +348,13 @@ export interface GateCall {
 /**
  * The gate that decides one apply. `--approve auto` lands changes without
  * asking, except a result that exports files, changes the branch approval
- * rule, approves and executes a hosted branch merge, or confirms a project
+ * or review submission rules, approves and executes a hosted branch merge, or confirms a project
  * question decision: those ask the person.
  * The apply asks this gate and the preview reports it (`approvalAsks`), so
  * the two can't disagree.
  */
 export function gateFor(gate: ApprovalGate, call: GateCall): ApprovalGate {
-  return (call.exportsFiles || call.changesBranchApprovals || call.approvesBranchMerge || call.confirmsQuestionDecision) && gate.mode === "auto" ? elicitationApproval() : gate;
+  return (call.exportsFiles || call.changesBranchApprovals || call.changesBranchReviewRules || call.approvesBranchMerge || call.confirmsQuestionDecision) && gate.mode === "auto" ? elicitationApproval() : gate;
 }
 
 /**

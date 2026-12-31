@@ -3629,6 +3629,7 @@ export class ModelViewer3D {
       readonly onProgress?: (p: FlythroughProgress) => void;
       readonly signal?: AbortSignal;
       readonly soundtrackBaseUrl?: string;
+      readonly reducedMotion?: boolean;
       /** PNG frames mode: take each frame as it renders instead of keeping all of them in the result. */
       readonly onFrame?: (frame: FlythroughFrame) => void | Promise<void>;
     },

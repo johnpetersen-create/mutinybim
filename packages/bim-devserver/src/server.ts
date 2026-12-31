@@ -33,7 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { WebSocketServer } from "ws";
-import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, isPartialApplySelection, parseBranchModelId, PICTURE_LIMITS, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, parseBranchModelId, PICTURE_LIMITS, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { missingAddOnsPolicy } from "@permitzip/bim-kernel/packs";
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
@@ -44,7 +44,7 @@ import { LocalMerges, handleLocalBranchMergeRequest, proposeLocalBranch } from "
 import { seedShowcaseCopies } from "./showcase-copies";
 import { seedShowcaseMergedParent } from "./showcase-merged-parent";
 import { seedShowcaseHistory } from "./showcase-history";
-import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
+import { createDevProposalQueueHandler, DevProposalQueue, seedShowcaseProposals } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel, SHOWCASE_PROPOSED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { availableHostPacks, installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
@@ -195,6 +195,10 @@ if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_PRO
   const seeded = await seedShowcaseProposals(proposalQueue, mainModelId);
   if (seeded.length > 0) console.log("[bim-devserver] showcase review queue", seeded.map((p) => `${p.id}: ${p.title}`));
 }
+const proposalQueueHandler = createDevProposalQueueHandler(proposalQueue, {
+  defaultModelId: mainModelId,
+  disabled: Boolean(process.env.BIM_DEV_AUTHORITY_URL),
+});
 
 /**
  * The hub a connection's first hello names. Main, or a branch or copy made on
@@ -501,85 +505,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     hub.dropNextBroadcasts(1);
     return send(res, 200, "application/json", JSON.stringify({ ok: true }));
   }
-  if (url.pathname === "/api/dev/proposals" && req.method === "GET") {
-    const targetModelId = url.searchParams.get("model") ?? undefined;
-    const proposals = await proposalQueue.list(targetModelId);
-    return send(res, 200, "application/json", JSON.stringify({ proposals }));
-  }
-  if (url.pathname === "/api/dev/proposals" && req.method === "POST") {
-    const bytes = await readRequestBody(req);
-    if (!Buffer.isBuffer(bytes)) return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
-    try {
-      const parsed: unknown = JSON.parse(bytes.toString("utf8"));
-      const body: { readonly [K in keyof EnqueueProposalInput]?: unknown } = typeof parsed === "object" && parsed !== null ? parsed : {};
-      if (!body.title || !body.agent || !Array.isArray(body.commands) || body.commands.length === 0) {
-        return send(res, 400, "application/json", JSON.stringify({ error: "Provide title, agent, and at least one command." }));
-      }
-      const id = body.id || undefined;
-      if (id !== undefined && typeof id !== "string") {
-        return send(res, 400, "application/json", JSON.stringify({ error: "Give the proposal's id as text, or leave it out." }));
-      }
-      const created = await proposalQueue.enqueue({
-        ...(id ? { id } : {}),
-        title: String(body.title),
-        summary: String(body.summary ?? body.title),
-        agent: String(body.agent),
-        modelId: String(body.modelId ?? mainModelId),
-        commands: body.commands,
-        ...(body.publicNote ? { publicNote: String(body.publicNote) } : {}),
-      });
-      const view = await proposalQueue.describeById(created.id);
-      return send(res, 201, "application/json", JSON.stringify({ proposal: view }));
-    } catch (err) {
-      return send(res, 400, "application/json", JSON.stringify({ error: err instanceof Error ? err.message : "Could not enqueue proposal." }));
-    }
-  }
-  const [, rawId, action] = /^\/api\/dev\/proposals\/([^/]+)\/(approve|keep|plan|rebase|return|decline)$/.exec(url.pathname) ?? [];
-  if (rawId !== undefined && action !== undefined && req.method === "POST") {
-    let id: string;
-    try {
-      id = decodeURIComponent(rawId);
-    } catch {
-      return send(res, 400, "application/json", JSON.stringify({ error: "Invalid proposal id." }));
-    }
-    const bytes = await readRequestBody(req);
-    if (!Buffer.isBuffer(bytes)) return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
-    let body: { readonly [K in "reviewVersion" | "actor" | "overrideDeterminationIds" | "note" | "elementId" | "keep"]?: unknown } = {};
-    if (bytes.length > 0) {
-      try {
-        const parsed: unknown = JSON.parse(bytes.toString("utf8"));
-        if (typeof parsed === "object" && parsed !== null) body = parsed;
-      } catch {
-        return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
-      }
-    }
-    if (typeof body.reviewVersion !== "string" || !body.reviewVersion) {
-      return send(res, 409, "application/json", JSON.stringify({ ok: false, message: "Reload the review queue to get the current proposal version." }));
-    }
-    const keep = isPartialApplySelection(body.keep) ? body.keep : null;
-    const actor = typeof body.actor === "string" && body.actor.trim() ? body.actor.trim() : "Reviewer";
-    if (action === "keep" || action === "plan") {
-      if (!keep) return send(res, 400, "application/json", JSON.stringify({ ok: false, message: "List the ids of the changes to keep." }));
-      if (action === "plan") {
-        // A check only: nothing lands, so it doesn't wait for or block a decision.
-        const planned = await proposalQueue.planKept(id, body.reviewVersion, keep);
-        return send(res, planned.ok ? 200 : 409, "application/json", JSON.stringify(planned));
-      }
-    }
-    const result = await proposalQueue.decide(id, body.reviewVersion,
-      action === "approve" ? { action, actor }
-      : action === "keep" ? { action, actor, keep: keep ?? [], ...(typeof body.note === "string" ? { note: body.note } : {}) }
-      : action === "rebase" ? {
-        action, ...(Array.isArray(body.overrideDeterminationIds)
-          ? { overrideDeterminationIds: body.overrideDeterminationIds.filter((v): v is string => typeof v === "string" && v.length > 0) } : {}),
-      }
-      : action === "return" ? {
-        action, note: typeof body.note === "string" ? body.note : "",
-        ...(typeof body.elementId === "string" ? { elementId: body.elementId } : {}),
-      }
-      : { action: "decline" });
-    return send(res, result.ok ? 200 : 409, "application/json", JSON.stringify(result));
-  }
+  if (await proposalQueueHandler(req, res, url)) return;
   if (req.method === "POST" && url.pathname === "/api/thermal/run") {
     const targetModelId = url.searchParams.get("model") ?? mainModelId;
     const served = await models.open(targetModelId);

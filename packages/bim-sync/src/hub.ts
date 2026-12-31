@@ -13,6 +13,7 @@ import {
   KINDS_ADDON_OWNED_FEATURE,
   lowerForOlderPeer,
   lowerPipeJointForOlderPeer,
+  lowerFlythroughThemeForOlderPeer,
   lowerWalkBehindForOlderPeer,
   lowerWalkWearForOlderPeer,
   partTypeProtocolFeatures,
@@ -1764,12 +1765,14 @@ export class SyncHub {
     const peer = this.peers.get(connectionId);
     const behind = !peerHas(peer, PROTOCOL_FEATURES.viewsWalkBehind);
     const wear = !peerHas(peer, PROTOCOL_FEATURES.viewsWalkWear);
+    const flyTheme = !peerHas(peer, PROTOCOL_FEATURES.viewsFlythroughTheme);
     const status = !peerHas(peer, PROTOCOL_FEATURES.constructionInstallStatus);
-    if (!behind && !wear && !status) return null;
+    if (!behind && !wear && !flyTheme && !status) return null;
     return (el) => {
       const own = behind ? lowerWalkBehindForOlderPeer(el) : el;
       const view = wear ? lowerWalkWearForOlderPeer(own) : own;
-      return status ? withInstallRecord(view, null) : view;
+      const themed = flyTheme ? lowerFlythroughThemeForOlderPeer(view) : view;
+      return status ? withInstallRecord(themed, null) : themed;
     };
   }
 

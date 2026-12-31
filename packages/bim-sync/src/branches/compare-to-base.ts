@@ -64,6 +64,8 @@ export const COMPARE_TO_BASE_MAX_SNAPSHOT_CHANGED = 5_000;
 export interface CompareToBaseOptionSnapshot {
   readonly id: string;
   readonly saved: CompareToBasePin;
+  /** Lineage role of this branch/copy (e.g. `"proposal"`, `"option"`), read from `lineage_list`. */
+  readonly lineageRole?: string;
   /** Sanitized head `ModelState` at `saved.revision` (private notes stripped, live elements only). */
   readonly model: ModelState;
   /** All element ids that differ between `base` and this option (added, removed, or field-changed). */
@@ -104,7 +106,7 @@ function stripPrivateNoteFields(record: BimElement): BimElement {
   return copy;
 }
 
-function sanitizeModelSnapshot(model: ModelState, revision: number): ModelState {
+export function sanitizeModelSnapshot(model: ModelState, revision: number): ModelState {
   const elements: Record<string, BimElement> = Object.create(null) as Record<string, BimElement>;
   for (const [id, record] of elementEntries(model.elements)) {
     if (!isLiveElement(record)) continue;
@@ -119,7 +121,7 @@ function sanitizeModelSnapshot(model: ModelState, revision: number): ModelState 
   };
 }
 
-function diffSnapshotIds(
+export function diffSnapshotIds(
   baseElements: Readonly<Record<string, BimElement>>,
   optionElements: Readonly<Record<string, BimElement>>,
 ): ElementId[] {
@@ -312,9 +314,11 @@ async function readCompareToBaseInternal(
           snapshotFailure = `Option "${id}" exceeds the ${COMPARE_TO_BASE_MAX_SNAPSHOT_ELEMENTS.toLocaleString("en-US")}-element metric snapshot limit.`;
         } else {
           const cleanOpt = sanitizeModelSnapshot(optHead, saved.revision);
+          const lineageRole = rows[0]?.role;
           optionSnapshots.push({
             id,
             saved,
+            ...(lineageRole ? { lineageRole } : {}),
             model: cleanOpt,
             changedIds: diffSnapshotIds(baseSnapshot.model.elements, cleanOpt.elements),
           });

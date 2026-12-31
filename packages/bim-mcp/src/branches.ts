@@ -74,6 +74,8 @@ export type AgentBranchResult =
       readonly proposalId: string;
       /** True when it replaced this person's earlier proposal for the branch (the same id when nothing changed). */
       readonly refreshed?: boolean;
+      /** Count of outdated review decisions expired when updating this proposal to a newer source revision. */
+      readonly expiredDecisions?: number;
       readonly message: string;
       /** The automated checks run over what the branch changed, attached to the proposal (absent: the host couldn't tell what changed). Never blocking. */
       readonly checks?: MergeProposalChecks;
@@ -285,6 +287,32 @@ export interface BranchMergeExecutor {
   }): Promise<AgentBranchResult>;
 }
 
+/** One review decision recorded against a standalone merge proposal. */
+export interface MergeProposalDecision {
+  readonly approverId: string;
+  readonly decision: "approved" | "declined";
+  readonly branchHead: number;
+  readonly deltaDigest?: string;
+  readonly decidedAt: string;
+  readonly note?: string;
+}
+
+/** A prior review decision expired when the source branch moved or changed parts (#4417). */
+export interface ExpiredMergeProposalDecision extends MergeProposalDecision {
+  readonly expiredAt: string;
+  readonly expiredAtBranchHead: number;
+  readonly reason: string;
+}
+
+/** One entry in a merge proposal's preserved revision timeline. */
+export interface MergeProposalRevisionEntry {
+  readonly branchHead: number;
+  readonly mainHead?: number;
+  readonly updatedAt: string;
+  readonly updatedBy: string;
+  readonly summary?: string;
+}
+
 /** A merge proposal a host keeps: the branch's proposal as scripts read it, and which branch it is. */
 export type MergeProposalRecord = Omit<SliceBranchProposal, "state"> & {
   readonly state?: string;
@@ -292,7 +320,12 @@ export type MergeProposalRecord = Omit<SliceBranchProposal, "state"> & {
   readonly branchName: string;
   readonly proposedBy: string;
   readonly proposedAt: string;
+  readonly updatedAt?: string;
   readonly branchHead: number;
+  readonly partDigests?: readonly string[];
+  readonly revisionHistory?: readonly MergeProposalRevisionEntry[];
+  readonly decisions?: readonly MergeProposalDecision[];
+  readonly expiredDecisions?: readonly ExpiredMergeProposalDecision[];
   readonly checks: MergeProposalChecks;
 };
 
@@ -308,8 +341,10 @@ type Proposals = readonly MergeProposalRecord[] | BranchProposalsRead;
 
 /** Merge proposals a host keeps, by base model (the standalone servers keep them in memory). */
 export interface MergeProposalStore {
-  /** Records a proposal; a branch proposed again replaces its earlier record and keeps its id. */
+  /** Records a proposal; updating an existing open proposal keeps its id and discussion, expires outdated decisions, and stores fresh checks. */
   record(baseModelId: string, proposal: Omit<MergeProposalRecord, "id"> & { readonly id?: string }): MergeProposalRecord;
+  /** Attaches a review decision to a branch's open proposal (standalone hosts and tests). */
+  recordDecision?(baseModelId: string, branchId: string, decision: MergeProposalDecision): MergeProposalRecord | null;
   /** Open proposals on a model, newest first. */
   list(baseModelId: string): readonly MergeProposalRecord[];
 }
@@ -323,10 +358,72 @@ export function createMergeProposalStore(): MergeProposalStore {
     record(baseModelId, proposal) {
       const rows = byModel.get(baseModelId) ?? [];
       const earlier = rows.find((p) => p.branchId === proposal.branchId);
-      const saved: MergeProposalRecord = { ...proposal, id: earlier?.id ?? proposal.id ?? randomUUID() };
+      const now = proposal.updatedAt ?? proposal.proposedAt;
+      const digestSet = proposal.partDigests ? new Set(proposal.partDigests) : null;
+      const keptDecisions: MergeProposalDecision[] = [];
+      const newlyExpired: ExpiredMergeProposalDecision[] = [];
+      if (earlier?.decisions?.length) {
+        const sourceMoved = earlier.branchHead !== proposal.branchHead;
+        const targetMoved = earlier.mainHead !== undefined && proposal.mainHead !== undefined && earlier.mainHead !== proposal.mainHead;
+        for (const decision of earlier.decisions) {
+          const digestChanged = decision.deltaDigest !== undefined && digestSet !== null && !digestSet.has(decision.deltaDigest);
+          const staleApproval = decision.decision === "approved" && (sourceMoved || targetMoved || digestChanged);
+          const staleDecline = decision.decision === "declined" && digestChanged;
+          if (staleApproval || staleDecline) {
+            newlyExpired.push({
+              ...decision,
+              expiredAt: now,
+              expiredAtBranchHead: proposal.branchHead,
+              reason: digestChanged
+                ? `Expired: reviewed changes changed at Rev ${proposal.branchHead}.`
+                : sourceMoved
+                  ? `Expired: source branch moved from Rev ${decision.branchHead} to Rev ${proposal.branchHead}.`
+                  : `Expired: target branch moved to Rev ${proposal.mainHead}.`,
+            });
+          } else {
+            keptDecisions.push(decision);
+          }
+        }
+      }
+      const priorHistory: readonly MergeProposalRevisionEntry[] = earlier?.revisionHistory ?? (earlier
+        ? [{
+            branchHead: earlier.branchHead,
+            ...(earlier.mainHead !== undefined ? { mainHead: earlier.mainHead } : {}),
+            updatedAt: earlier.proposedAt,
+            updatedBy: earlier.proposedBy,
+            ...(earlier.summary ? { summary: earlier.summary } : {}),
+          }]
+        : []);
+      const historyEntry: MergeProposalRevisionEntry = {
+        branchHead: proposal.branchHead,
+        ...(proposal.mainHead !== undefined ? { mainHead: proposal.mainHead } : {}),
+        updatedAt: now,
+        updatedBy: proposal.proposedBy,
+        ...(proposal.summary ? { summary: proposal.summary } : {}),
+      };
+      const allExpired = [...(earlier?.expiredDecisions ?? []), ...newlyExpired];
+      const saved: MergeProposalRecord = {
+        ...proposal,
+        id: earlier?.id ?? proposal.id ?? randomUUID(),
+        proposedBy: earlier?.proposedBy ?? proposal.proposedBy,
+        proposedAt: earlier?.proposedAt ?? proposal.proposedAt,
+        updatedAt: now,
+        revisionHistory: [...priorHistory, historyEntry],
+        ...(keptDecisions.length > 0 ? { decisions: keptDecisions } : {}),
+        ...(allExpired.length > 0 ? { expiredDecisions: allExpired } : {}),
+      };
       const next = [saved, ...rows.filter((p) => p.branchId !== proposal.branchId)].slice(0, MAX_STORED_PROPOSALS);
       byModel.set(baseModelId, next);
       return saved;
+    },
+    recordDecision(baseModelId, branchId, decision) {
+      const rows = byModel.get(baseModelId) ?? [];
+      const existing = rows.find((p) => p.branchId === branchId);
+      if (!existing) return null;
+      const decisions = [...(existing.decisions ?? []), decision];
+      const updated: MergeProposalRecord = { ...existing, decisions };
+      byModel.set(baseModelId, rows.map((p) => (p.branchId === branchId ? updated : p)));
+      return updated;
     },
     list(baseModelId) {
       return [...(byModel.get(baseModelId) ?? [])];
@@ -1164,20 +1261,29 @@ export function sessionBranchActions(
           return { status: "refused", message: "The branch changed while preparing the proposal. Preview it again." };
         }
         const note = summary ? ` (${summary})` : "";
-        const saved = proposals.record(proposalScope(session), {
+        const scopeKey = proposalScope(session);
+        const earlier = proposals.list(scopeKey).find((p) => p.branchId === current.branchId);
+        const saved = proposals.record(scopeKey, {
           branchId: current.branchId,
           branchName: current.name,
           ...(summary ? { summary } : {}),
           proposedBy: userId,
           proposedAt: new Date().toISOString(),
           branchHead: revision,
-          ...(preview ? { mainHead: preview.mainHead } : {}),
+          ...(preview ? { mainHead: preview.mainHead, partDigests: preview.parts.map((p) => p.deltaDigest) } : {}),
           checks,
         });
+        const expiredDecisions = (saved.expiredDecisions?.length ?? 0) - (earlier?.expiredDecisions?.length ?? 0);
+        const verb = earlier ? "updated the existing review proposal" : "recorded a proposal";
+        const expiredWords = expiredDecisions > 0
+          ? ` Expired ${expiredDecisions} outdated review decision${expiredDecisions === 1 ? "" : "s"}.`
+          : "";
         return {
           status: "proposed",
           proposalId: saved.id,
-          message: `This server recorded a proposal to merge branch "${current.name}" (${current.branchId}) into ${destinationName}${note}. No model changes were applied.` +
+          refreshed: Boolean(earlier),
+          ...(expiredDecisions > 0 ? { expiredDecisions } : {}),
+          message: `This server ${verb} to merge branch "${current.name}" (${current.branchId}) into ${destinationName}${note}. No model changes were applied.${expiredWords}` +
             ` Automated checks: ${checks.words} Check the target branch rules before merging.`,
           checks,
         };

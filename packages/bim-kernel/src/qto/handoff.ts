@@ -1,6 +1,12 @@
 import { canonicalJson } from "../canonical";
 import { convert, unitCandidates } from "@permitzip/bim-units";
 import { referenceHandoffRow } from "./reference-row";
+import {
+  detectReferenceMeasurementDuplicates,
+  indexReferenceDuplicates,
+  referenceMeasurementKey,
+  type ReferenceDuplicateOptions,
+} from "../spaces/reference-duplicates";
 import type { ReferenceMeasurementStatus } from "../spaces/reference-measurement";
 import { elementsOfKind } from "../store";
 import type { ModelState } from "../types";
@@ -36,6 +42,7 @@ export function quantityHandoff(model: ModelState, options: {
   readonly observedDigests?: ReadonlyMap<string, string>;
   readonly scope?: readonly HandoffScopeItem[];
   readonly allowance?: HandoffAllowanceInput;
+  readonly duplicateOptions?: Omit<ReferenceDuplicateOptions, "observedDigests">;
 } = {}) {
   const modelQuantities = takeoffWithContributors(model.elements)
     .map((row) => ({
@@ -53,8 +60,21 @@ export function quantityHandoff(model: ModelState, options: {
       value: row.value,
       contributors: row.contributors,
     }));
+  const duplicateReport = detectReferenceMeasurementDuplicates(model.elements, {
+    ...options.duplicateOptions,
+    observedDigests: options.observedDigests,
+  });
+  const duplicateIndex = indexReferenceDuplicates(duplicateReport);
   const pdfMeasurements = elementsOfKind(model.elements, "drawing_underlay")
-    .flatMap((u) => (u.referenceMeasurements ?? []).map((r) => referenceHandoffRow(u, r, options.observedDigests?.get(u.id))))
+    .flatMap((u) =>
+      (u.referenceMeasurements ?? []).map((r) => {
+        const key = referenceMeasurementKey(u.id, r.id);
+        return referenceHandoffRow(u, r, options.observedDigests?.get(u.id), {
+          exclusion: duplicateIndex.exclusions.get(key),
+          warnings: duplicateIndex.warnings.get(key),
+        });
+      }),
+    )
     .sort((a, b) => a.underlayId.localeCompare(b.underlayId) || a.id.localeCompare(b.id));
   const nativeByKey = new Map(modelQuantities.map((row) => [row.key, row]));
   const referenceByUnderlay = new Map<string, Map<string, typeof pdfMeasurements[number]>>();
@@ -69,7 +89,7 @@ export function quantityHandoff(model: ModelState, options: {
     let status: ScopeStatus;
     let variance: number | undefined;
     if ((!item.modelKey && !item.reference) || (item.modelKey && (!native || native.value <= 0)) ||
-        (item.reference && (!pdf || pdf.status === "omitted"))) status = "uncovered";
+        (item.reference && (!pdf || pdf.status === "omitted" || pdf.duplicateExcluded))) status = "uncovered";
     else if (pdf && pdf.status !== "accepted" && pdf.status !== "omitted") status = pdf.status;
     else if (native && pdf) {
       variance = difference(native, pdf);
@@ -85,7 +105,91 @@ export function quantityHandoff(model: ModelState, options: {
     };
   });
   const referenceCounts: Record<ReferenceMeasurementStatus, number> = { pending: 0, accepted: 0, omitted: 0, stale: 0, unverified: 0 };
-  for (const row of pdfMeasurements) referenceCounts[row.status]++;
+  const activeTotals = { countEa: 0, lengthM: 0, areaM2: 0 };
+  const acceptedTotals = { countEa: 0, lengthM: 0, areaM2: 0 };
+  const excludedTotals = { count: 0, lengthM: 0, areaM2: 0 };
+  for (const row of pdfMeasurements) {
+    referenceCounts[row.status]++;
+    if (row.status === "omitted" || row.status === "stale") continue;
+    if (row.duplicateExcluded) {
+      excludedTotals.count++;
+      if (row.kind === "length") excludedTotals.lengthM += row.value;
+      else if (row.kind === "area") excludedTotals.areaM2 += row.value;
+      continue;
+    }
+    if (row.kind === "count") activeTotals.countEa += row.value;
+    else if (row.kind === "length") activeTotals.lengthM += row.value;
+    else activeTotals.areaM2 += row.value;
+    if (row.status === "accepted") {
+      if (row.kind === "count") acceptedTotals.countEa += row.value;
+      else if (row.kind === "length") acceptedTotals.lengthM += row.value;
+      else acceptedTotals.areaM2 += row.value;
+    }
+  }
+  const referenceDuplicates = {
+    pairs: duplicateReport.pairs.map((p) => ({
+      pairId: p.pairId,
+      kind: p.kind,
+      first: {
+        underlayId: p.first.underlayId as string,
+        underlayName: p.first.underlayName,
+        page: p.first.page,
+        measurementId: p.first.measurementId,
+        label: p.first.label,
+        value: p.first.quantity.value,
+        unit: p.kind === "length" ? "m" as const : "m2" as const,
+        status: p.first.status,
+        excluded: p.first.excluded,
+      },
+      second: {
+        underlayId: p.second.underlayId as string,
+        underlayName: p.second.underlayName,
+        page: p.second.page,
+        measurementId: p.second.measurementId,
+        label: p.second.label,
+        value: p.second.quantity.value,
+        unit: p.kind === "length" ? "m" as const : "m2" as const,
+        status: p.second.status,
+        excluded: p.second.excluded,
+      },
+      overlapValue: p.overlap.value,
+      overlapUnit: p.kind === "length" ? "m" as const : "m2" as const,
+      overlapRatioFirst: p.overlapRatioFirst,
+      overlapRatioSecond: p.overlapRatioSecond,
+      overlapRatio: p.overlapRatio,
+      status: p.status,
+      basisDigest: p.basisDigest,
+      ...(p.decision ? { decision: p.decision } : {}),
+    })),
+    unresolvedCount: duplicateReport.unresolvedCount,
+    resolvedCount: duplicateReport.resolvedCount,
+    staleDecisionCount: duplicateReport.staleDecisionCount,
+    comparedUnderlayIds: duplicateReport.comparedUnderlayIds as readonly string[],
+    unregisteredUnderlays: duplicateReport.unregisteredUnderlays.map((u) => ({
+      underlayId: u.underlayId as string,
+      name: u.name,
+      ...(u.page !== undefined ? { page: u.page } : {}),
+      reason: u.reason,
+      measurementCount: u.measurementCount,
+    })),
+    notComparedMeasurements: duplicateReport.notComparedMeasurements.map((m) => ({
+      underlayId: m.underlayId as string,
+      underlayName: m.underlayName,
+      measurementId: m.measurementId,
+      label: m.label,
+      kind: m.kind,
+      reason: m.reason,
+    })),
+    complete: duplicateReport.complete,
+  };
+  const referenceSummary = {
+    active: activeTotals,
+    accepted: acceptedTotals,
+    excludedByDuplicateDecision: excludedTotals,
+    hasUnresolvedDuplicates: duplicateReport.unresolvedCount > 0,
+    hasStaleDuplicateDecisions: duplicateReport.staleDecisionCount > 0,
+    hasUnregisteredUnderlays: duplicateReport.unregisteredUnderlays.length > 0,
+  };
   const allowance = options.allowance;
   const planning = allowance && quantityAllowance(handoffAreaBases(modelQuantities).find((b) => b.modelKey === allowance.modelKey), allowance);
   return {
@@ -94,6 +198,8 @@ export function quantityHandoff(model: ModelState, options: {
     scopeDeclared: scope.length > 0,
     scope,
     referenceCounts,
+    referenceSummary,
+    referenceDuplicates,
     modelQuantities,
     pdfMeasurements,
     ...(planning ? { planning } : {}),

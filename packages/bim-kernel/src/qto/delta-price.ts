@@ -4,7 +4,7 @@ import { costSourceFor, type ReaderCostSources, type ReaderParty } from "../cost
 import type { QuantityDelta } from "../graph/types";
 import type { PackSet } from "../packs/set";
 import type { QuantityDeltaEvidence, QuantityDeltaPart } from "./delta";
-import type { CostBasis, CostParty, CostRate, Money } from "./types";
+import type { ClassificationAssignment, CostBasis, CostParty, CostRate, Money } from "./types";
 
 /**
  * A quantity change priced with one party's own price list, in the reader's
@@ -34,6 +34,8 @@ export interface PricedDeltaLine {
   /** "demolition": priced at the list's demolition rate. Absent: new work. */
   readonly work?: "demolition";
   readonly group: string;
+  /** Canonical classification carried by the pricing rate or quantity delta when present. */
+  readonly classification?: ClassificationAssignment;
   readonly measure: string;
   readonly label: string;
   /** The change in the rate's unit (negative: less). */
@@ -184,7 +186,18 @@ export function priceQuantityDeltas(deltas: readonly Row[], set: PackSet, source
     }
     const amount = multiplyMoney(money(rate.unitRate.minor, rate.unitRate.currency), quantity);
     total = addMoney(total, amount);
-    lines.push({ ...work, group: d.group, measure: d.measure, label, quantity, per: rate.per, unitRate: { minor: rate.unitRate.minor, currency: rate.unitRate.currency }, amount: { minor: amount.minor, currency: amount.currency } });
+    const classification = rate.classification ?? d.classification;
+    lines.push({
+      ...work,
+      group: d.group,
+      ...(classification ? { classification: { system: classification.system, code: classification.code } } : {}),
+      measure: d.measure,
+      label,
+      quantity,
+      per: rate.per,
+      unitRate: { minor: rate.unitRate.minor, currency: rate.unitRate.currency },
+      amount: { minor: amount.minor, currency: amount.currency },
+    });
   };
 
   for (const d of deltas) {

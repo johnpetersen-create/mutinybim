@@ -150,8 +150,8 @@ export interface SiteSummaryOptionRow {
     readonly deltaMinor: number;
     readonly unpriced: readonly string[];
   };
-  /** Optional A1–A3 embodied carbon read for this option (evaluated in memory from the same factor source). */
-  readonly carbon?: SiteSummaryCarbonRead;
+  /** Optional A1–A3 embodied carbon read for this option (evaluated in memory). A comparison's own total has no areas. */
+  readonly carbon?: Omit<SiteSummaryCarbonRead, "factoredAreaM2" | "totalAreaM2">;
   readonly notCompared: readonly { readonly metric: string; readonly reason: string }[];
 }
 
@@ -161,6 +161,47 @@ export interface SiteSummaryOptionsRead {
   readonly baseline: SiteSummaryOptionRow;
   readonly rows: readonly SiteSummaryOptionRow[];
   readonly warnings: readonly string[];
+}
+
+/** Only the fields this page consumes. A comparison reports line coverage, not measured areas. */
+type ComparisonRow = Omit<SiteSummaryOptionRow, "carbon"> & {
+  readonly carbon?: SiteSummaryOptionRow["carbon"] | {
+    readonly sourceId: string;
+    readonly module: string;
+    readonly totalKgCo2e: number;
+    readonly coverage: { readonly factoredCount: number; readonly unfactoredCount: number };
+    readonly lines: readonly { readonly module: string }[];
+    readonly unfactored: readonly string[];
+  };
+};
+
+/**
+ * A comparison from `checks.compareOptions` as the summary prints it. The summary's row is A1 to A3, so a total that
+ * takes in any other stage is left out, with a warning. A row that is already in the summary's form stays as it is.
+ */
+export function siteSummaryOptions(cmp: {
+  readonly basis: SiteSummaryOptionsRead["basis"];
+  readonly baseline: ComparisonRow;
+  readonly rows: readonly ComparisonRow[];
+  readonly warnings: readonly string[];
+}): SiteSummaryOptionsRead {
+  const isA1ToA3 = (module: string): boolean => /^A1\s*[-\u2013]\s*A3$/i.test(module.trim());
+  const otherStages = new Set<string>();
+  const readRow = (row: ComparisonRow): SiteSummaryOptionRow => {
+    const { carbon, ...rest } = row;
+    if (!carbon) return rest;
+    if (!("totalKgCo2e" in carbon)) return { ...rest, carbon };
+    const others = [carbon.module, ...carbon.lines.map((l) => l.module)].filter((m) => !isA1ToA3(m));
+    if (others.length > 0) {
+      for (const m of others) otherStages.add(m);
+      return rest;
+    }
+    const { factoredCount, unfactoredCount } = carbon.coverage;
+    return { ...rest, carbon: { source: carbon.sourceId, totalKgCO2e: carbon.totalKgCo2e, factoredLineCount: factoredCount, totalLineCount: factoredCount + unfactoredCount, unfactoredMaterials: carbon.unfactored } };
+  };
+  const baseline = readRow(cmp.baseline), rows = cmp.rows.map(readRow);
+  const left = otherStages.size > 0 ? [`The comparison's own carbon isn't shown: it covers ${[...otherStages].sort().join(", ")}, and this row is A1 to A3.`] : [];
+  return { basis: cmp.basis, baseline, rows, warnings: [...left, ...cmp.warnings] };
 }
 
 /** Where a control's limit comes from. Only `verified: true` counts as checked against the code. */

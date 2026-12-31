@@ -172,6 +172,9 @@ function polyBounds(pts: readonly Vec2[]): { minX: number; minY: number; maxX: n
   return { minX, minY, maxX, maxY, cx: (minX + maxX) * 0.5, cy: (minY + maxY) * 0.5, w: maxX - minX, h: maxY - minY };
 }
 
+/** What a part's label prints: its mark, or its type code while it has none. A part placed without a mark stores "". */
+const markOr = (mark: unknown, code: string): string => String(mark ?? "").trim() || code;
+
 function insideWindow(p: Vec2, w: { min: Vec2; max: Vec2 }, pad = 1): boolean {
   return p.x >= w.min.x + pad && p.x <= w.max.x - pad && p.y >= w.min.y + pad && p.y <= w.max.y - pad;
 }
@@ -1225,7 +1228,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         prims.push({
           kind: "text",
           at: { x: pos.x, y: pos.y + 4.8 },
-          text: `${p.mark ?? "CE-1"} — STABILIZED CONST. ENTRANCE`,
+          text: `${markOr(p.mark, "CE")} — STABILIZED CONST. ENTRANCE`,
           size: 1.45,
           anchor: "middle",
           bold: true,
@@ -1238,8 +1241,8 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         );
         if (nearbyIp) pairedIpIds.add(nearbyIp.id);
         const label = nearbyIp
-          ? `${p.mark ?? "CI"} INLET / ${nearbyIp.mark ?? "IP"} SILT SACK`
-          : `${p.mark ?? "CI"} STORM INLET`;
+          ? `${markOr(p.mark, "CI")} INLET / ${markOr(nearbyIp.mark, "IP")} SILT SACK`
+          : `${markOr(p.mark, "CI")} STORM INLET`;
         prims.push({
           kind: "text",
           at: { x: pos.x, y: pos.y - 3.6 },
@@ -1254,7 +1257,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         placeTag({
           kind: "text",
           at: { x: pos.x, y: pos.y + 3.8 },
-          text: `${p.mark ?? "SMH"} STORM MH`,
+          text: `${markOr(p.mark, "SMH")} STORM MH`,
           size: 1.35,
           anchor: "middle",
           bold: true,
@@ -1265,7 +1268,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         placeTag({
           kind: "text",
           at: { x: pos.x, y: pos.y + 3.8 },
-          text: `${p.mark ?? "OF"} OUTFALL / RIPRAP`,
+          text: `${markOr(p.mark, "OF")} OUTFALL / RIPRAP`,
           size: 1.35,
           anchor: "middle",
           bold: true,
@@ -1281,7 +1284,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
       prims.push({
         kind: "text",
         at: { x: pos.x, y: pos.y - 3.4 },
-        text: `${ip.mark ?? "IP"} INLET PROTECTION`,
+        text: `${markOr(ip.mark, "IP")} INLET PROTECTION`,
         size: 1.4,
         anchor: "middle",
         bold: true,

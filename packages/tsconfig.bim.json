@@ -62,6 +62,7 @@
       "@permitzip/bim-ifc/step-reader": ["./bim-ifc/src/step-reader.ts"],
       "@permitzip/bim-ifc/ids-check": ["./bim-ifc/src/ids-check.ts"],
       "@permitzip/bim-cad": ["./bim-cad/src/index.ts"],
+      "@permitzip/bim-cad/export": ["./bim-cad/src/export-cad.ts"],
       "@permitzip/bim-pack-structural": ["./bim-pack-structural/src/index.ts"],
       "@permitzip/bim-pack-architecture": ["./bim-pack-architecture/src/index.ts"],
       "@permitzip/bim-pack-architecture/ui": ["./bim-pack-architecture/src/ui.ts"],

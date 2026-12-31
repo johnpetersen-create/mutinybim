@@ -662,6 +662,7 @@ export { convexPlanUnionRings, sweptPlanRings } from "./placement/convex-plan-un
 export * from "./view-atmosphere";
 export * from "./camera-path";
 export * from "./flythrough";
+export * from "./presentation-template";
 export * from "./drawing/spec-sheet";
 // Configurable spatial containment and routing-zone policy rules.
 export * from "./policy/routing-zones";

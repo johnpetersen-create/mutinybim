@@ -59,6 +59,7 @@ export * from "./long-lead-timeline";
 export * from "../schedules/templates/long-lead-timeline";
 export * from "../schedules/templates/run-bill-of-materials";
 export * from "./asset-register";
+export * from "./asset-register-diff";
 export * from "./asset-handover";
 export * from "./embodied-carbon";
 export * from "./maintenance-cost";

@@ -165,3 +165,105 @@ it("refuses invalid parameter values on constructability rules and mismatched ru
     checks.clashes(ctx, { ruleset: "documents", onlyRules: ["unsupported-run"] });
   })).rejects.toThrow(/doesn't run "unsupported-run".*constructability/);
 });
+
+it("checks floor-opening-no-edge-framing via checks.constructability, onlyRules, configureRules, and reports notChecked when beams/walls are unread", async () => {
+  let listed: ReturnType<typeof checks.rules> | undefined;
+  let unframed: ConstructabilityReview | undefined;
+  let onlyRule: ReturnType<typeof checks.clashes> | undefined;
+  let afterRaiseSpan: ReturnType<typeof checks.clashes> | undefined;
+  let afterFrame: ConstructabilityReview | undefined;
+
+  await run((ctx) => {
+    listed = checks.rules(ctx, { ruleset: "constructability" });
+    const slabId = building.floor(ctx, {
+      level: "L2",
+      points: [at(0, 0), at(30, 0), at(30, 20), at(0, 20)],
+      holes: [[at(10, 8), at(16, 8), at(16, 12), at(10, 12)]],
+      thickness: inch(8),
+      mark: "S-2",
+    });
+
+    unframed = checks.constructability(ctx, { levels: ["Level 2"], categories: ["opening conflict"] });
+    onlyRule = checks.clashes(ctx, { onlyRules: ["floor-opening-no-edge-framing"] });
+    // Raising min_opening_span_mm above the 6 ft (1829 mm) longest edge via ruleParams skips the opening cleanly.
+    afterRaiseSpan = checks.clashes(ctx, {
+      onlyRules: ["floor-opening-no-edge-framing"],
+      ruleParams: { "floor-opening-no-edge-framing": { min_opening_span_mm: 2000 } },
+    });
+
+    // Adding 4 perimeter beams along the opening edges resolves the finding.
+    building.beam(ctx, { level: "L2", from: at(9, 7.67), to: at(17, 7.67), width: inch(8), depth: inch(14) });
+    building.beam(ctx, { level: "L2", from: at(9, 12.33), to: at(17, 12.33), width: inch(8), depth: inch(14) });
+    building.beam(ctx, { level: "L2", from: at(9.67, 7), to: at(9.67, 13), width: inch(8), depth: inch(14) });
+    building.beam(ctx, { level: "L2", from: at(16.33, 7), to: at(16.33, 13), width: inch(8), depth: inch(14) });
+    afterFrame = checks.constructability(ctx, { levels: ["Level 2"], categories: ["opening conflict"] });
+    expect(slabId).toBeTruthy();
+  });
+
+  const openingRule = listed!.find((r) => r.id === "floor-opening-no-edge-framing");
+  expect(openingRule).toMatchObject({ pack: "constructability", rulesets: ["constructability"], inRuleset: true, enabled: true });
+  expect(openingRule?.parameters.map((p) => [p.name, p.default])).toEqual([
+    ["min_opening_span_mm", 300],
+    ["edge_tolerance_mm", 250],
+    ["vertical_reach_mm", 600],
+  ]);
+
+  expect(unframed!.findings).toMatchObject([{ rule: "floor-opening-no-edge-framing", category: "opening conflict", level: "Level 2" }]);
+  expect(onlyRule!.map((f) => f.rule)).toEqual(["floor-opening-no-edge-framing"]);
+  expect(afterRaiseSpan).toEqual([]);
+  expect(afterFrame!.findings).toEqual([]);
+
+  // Partial read omitting beams/walls when framing beams exist in the model reports notChecked rather than a false positive.
+  const framedModel = model();
+  framedModel.ok({
+    type: "create_element", kind: "slab", elementId: "slab-framed", levelId: "L2",
+    placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 30 * 304.8, y: 0 }, { x: 30 * 304.8, y: 20 * 304.8 }, { x: 0, y: 20 * 304.8 }], holes: [[{ x: 10 * 304.8, y: 8 * 304.8 }, { x: 16 * 304.8, y: 8 * 304.8 }, { x: 16 * 304.8, y: 12 * 304.8 }, { x: 10 * 304.8, y: 12 * 304.8 }]] },
+    size: { thicknessMm: 8 * 25.4 }, values: { mark: "S-FRAMED" },
+  });
+  for (const [id, start, end] of [
+    ["bm-s", { x: 9 * 304.8, y: 8 * 304.8 - 4 * 25.4 }, { x: 17 * 304.8, y: 8 * 304.8 - 4 * 25.4 }],
+    ["bm-n", { x: 9 * 304.8, y: 12 * 304.8 + 4 * 25.4 }, { x: 17 * 304.8, y: 12 * 304.8 + 4 * 25.4 }],
+    ["bm-w", { x: 10 * 304.8 - 4 * 25.4, y: 7 * 304.8 }, { x: 10 * 304.8 - 4 * 25.4, y: 13 * 304.8 }],
+    ["bm-e", { x: 16 * 304.8 + 4 * 25.4, y: 7 * 304.8 }, { x: 16 * 304.8 + 4 * 25.4, y: 13 * 304.8 }],
+  ] as const) {
+    framedModel.ok({
+      type: "create_element", kind: "beam", elementId: id, levelId: "L2",
+      placement: { kind: "line", start, end },
+      size: { widthMm: 8 * 25.4, depthMm: 14 * 25.4 },
+    });
+  }
+  const runOnFramed = async (body: (ctx: ScriptContext) => void, reads: Record<string, unknown>) => {
+    const script = defineScript({ kind: "layout", reads: reads as never, parameters: {}, run: body });
+    const slice = sliceModel(framedModel.head, script.manifest.reads, [], SERVER_FEATURES);
+    return runScript(script, { slice, values: {}, scriptHash: "sha256:constructability-framed" });
+  };
+
+  let partialFindings: ReturnType<typeof checks.clashes> | undefined;
+  await runOnFramed((ctx) => {
+    partialFindings = checks.clashes(ctx, { onlyRules: ["floor-opening-no-edge-framing"], scope: "all" });
+  }, { kinds: ["slab", "level"] });
+  expect(partialFindings).toHaveLength(1);
+  expect(partialFindings![0]).toMatchObject({
+    rule: "floor-opening-no-edge-framing",
+    subject: "not-checked",
+  });
+  expect(partialFindings![0]?.message).toMatch(/omits beam and wall/);
+
+  // Partial read that DOES include beam and wall sees the framing beams and passes cleanly (and catches a new unframed opening).
+  let scopedFramedFindings: ReturnType<typeof checks.clashes> | undefined;
+  let scopedUnframedFindings: ReturnType<typeof checks.clashes> | undefined;
+  await runOnFramed((ctx) => {
+    scopedFramedFindings = checks.clashes(ctx, { onlyRules: ["floor-opening-no-edge-framing"], scope: "all" });
+    building.floor(ctx, {
+      level: "L2",
+      points: [at(40, 0), at(70, 0), at(70, 20), at(40, 20)],
+      holes: [[at(50, 8), at(56, 8), at(56, 12), at(50, 12)]],
+      thickness: inch(8),
+      mark: "S-UNFRAMED",
+    });
+    scopedUnframedFindings = checks.clashes(ctx, { onlyRules: ["floor-opening-no-edge-framing"], scope: "all" });
+  }, { kinds: ["slab", "beam", "wall", "level"] });
+  expect(scopedFramedFindings).toEqual([]);
+  expect(scopedUnframedFindings).toHaveLength(1);
+  expect(scopedUnframedFindings![0]?.subject).toBe("opening:1");
+});

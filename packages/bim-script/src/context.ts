@@ -14,6 +14,7 @@ import {
   type SurfaceCoverageConfirmation,
   metricSectionsProblem,
   metricSetProblem,
+  metricsPackageSeriesIntact,
   acceptGhostsCommand,
   commandIssueMessage,
   commandSchema,
@@ -1017,6 +1018,17 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const problem = withPackSet(input.packs, () => metricSetProblem(request.metrics));
         if (problem) throw new ScriptRunError(`ctx.export metrics: ${problem}.`);
       }
+      if (target === "metrics-series-json" && scope.kind !== "model") throw new ScriptRunError("A metrics milestone series export requires model scope.");
+      if (target === "metrics-series-json" && request.metricsSeries === undefined) {
+        throw new ScriptRunError('A metrics milestone series export needs its series: ctx.export({ target: "metrics-series-json", scope: { kind: "model" }, metricsSeries }).');
+      }
+      if (request.metricsSeries !== undefined) {
+        if (target !== "metrics-series-json") throw new ScriptRunError('ctx.export metricsSeries is for target "metrics-series-json" only.');
+        if (!metricsPackageSeriesIntact(request.metricsSeries)) throw new ScriptRunError("ctx.export metricsSeries: the metrics milestone series failed integrity checks.");
+        if (request.metricsSeries.modelId !== working.modelId) {
+          throw new ScriptRunError(`ctx.export metricsSeries: the series belongs to model "${request.metricsSeries.modelId}", not "${working.modelId}".`);
+        }
+      }
       if (request.metricSections !== undefined) {
         if (target !== "metrics-json") throw new ScriptRunError('ctx.export metricSections is for target "metrics-json" only.');
         const problem = withPackSet(input.packs, () => metricSectionsProblem(request.metricSections));
@@ -1093,6 +1105,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.questions !== undefined ? { questions: request.questions.map((q) => q.trim()) } : {}),
         ...(findings !== undefined ? { findings: structuredClone(findings) } : {}),
         ...(request.metrics !== undefined ? { metrics: structuredClone(request.metrics) } : {}),
+        ...(request.metricsSeries !== undefined ? { metricsSeries: structuredClone(request.metricsSeries) } : {}),
         ...(request.metricSections !== undefined ? { metricSections: structuredClone(request.metricSections) } : {}),
         ...(options !== undefined ? { options: structuredClone(options) } : {}),
         ...(render ? { render } : {}),

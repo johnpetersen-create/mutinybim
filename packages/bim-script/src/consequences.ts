@@ -126,7 +126,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "edit_underlay": "property", "edit_zone": "property", "forward_question": "property", "link_records": "property",
   "mechanical.configure_rtu": "property", "name_stacks": "property", "pin_firm_discipline": "property", "remove_link_members": "property",
   "rename_view": "property", "save_analysis_result": "property", "reorder_construction_stages": "property", "replace_reference_pdf": "property",
-  "reply_question": "property", "review_reference_measurement": "property", "calibrate_reference_region": "property", "set_3d_crop_box": "property",
+  "reply_question": "property", "review_reference_measurement": "property", "decide_reference_duplicate": "property", "calibrate_reference_region": "property", "set_3d_crop_box": "property",
   "set_3d_view_camera": "property", "set_active_group": "property", "set_active_phase": "property",
   "set_classification": "property", "set_construction_stage": "property", "set_install_status": "property", "set_element_class": "property", "set_element_basis": "property",
   "set_element_linked_copy": "property", "set_element_phases": "property", "set_element_supports": "property",
@@ -152,6 +152,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "accept_derived_zone": "signoff", "freeze_stage": "signoff", "lock_category": "signoff",
   "lock_elements": "signoff", "lock_group": "signoff", "record_finding_disposition": "signoff",
   "record_issued_artifact": "signoff", "review_submittal": "signoff", "set_branch_approvals": "signoff",
+  "set_branch_review_rules": "signoff",
   "set_coordination_policy": "signoff",
   "set_element_locks": "signoff", "unlock_elements": "signoff",
   // revert

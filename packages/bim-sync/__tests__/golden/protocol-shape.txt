@@ -185,6 +185,7 @@ spacesNested = spaces:nested
 spacesOccupantsBasis = spaces:occupants_basis
 spacesParameterRates = spaces:parameter_rates
 spacesReferenceAreaDeductions = spaces:reference-area-deductions
+spacesReferenceDuplicates = spaces:reference-duplicates
 spacesReferenceMeasurements = spaces:reference-measurements
 spacesReferenceRegions = spaces:reference-regions
 spacesReferenceStretchedScale = spaces:reference-stretched-scale
@@ -222,6 +223,7 @@ viewsEmbeddedBeyond = views:embedded_beyond
 viewsEquipmentBelowBottom = views:equipment_below_bottom
 viewsFloorUnderlay = views:floor_underlay
 viewsFlythrough = views:flythrough
+viewsFlythroughTheme = views:flythrough-theme
 viewsGridHeads = views:grid_heads
 viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
@@ -436,6 +438,7 @@ spaces:nested
 spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-area-deductions
+spaces:reference-duplicates
 spaces:reference-measurements
 spaces:reference-regions
 spaces:reference-stretched-scale
@@ -457,6 +460,7 @@ views:embedded_beyond
 views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
+views:flythrough-theme
 views:grid_heads
 views:halftone_elements
 views:hash_marks
@@ -673,6 +677,7 @@ spaces:nested
 spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-area-deductions
+spaces:reference-duplicates
 spaces:reference-measurements
 spaces:reference-regions
 spaces:reference-stretched-scale
@@ -694,6 +699,7 @@ views:embedded_beyond
 views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
+views:flythrough-theme
 views:grid_heads
 views:halftone_elements
 views:hash_marks

@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { branchCreator, type BranchRef } from '@permitzip/bim-kernel'
+import { branchCreator, branchNameMatchesReviewRules, type BranchRef } from '@permitzip/bim-kernel'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { Badge } from '@permitzip/bim-ui'
 import CheckIcon from 'lucide-react/icons/check'
@@ -71,6 +71,21 @@ export function approvalRuleWords(state: BranchListState, onBranch: boolean): st
   return rule === 'none' ? "Main always asks. On branches, assistants' changes land without asking." : 'Main always asks. On branches, assistants ask before each change.'
 }
 
+/** Concise summary of Main's independent automatic review submission rule when configured (#4417). */
+export function reviewRuleWords(state: BranchListState, current: BranchRef | null): string | null {
+  if (state.status !== 'ready' || state.refreshing) return null
+  const patterns = state.reviewRules?.autoSubmitBranches
+  if (!patterns || patterns.length === 0) return null
+  if (current) {
+    return branchNameMatchesReviewRules(current.name, state.reviewRules)
+      ? 'Reviews for this branch submit and update automatically (merge approval stays separate).'
+      : null
+  }
+  const shown = patterns.slice(0, 3).join(', ')
+  const more = patterns.length > 3 ? ` +${patterns.length - 3} more` : ''
+  return `Auto-submit reviews: ${shown}${more}.`
+}
+
 /** What a branch's row says beside its name: null for an open branch with nothing waiting. */
 export function branchStatusWords(branch: BranchRef, proposal: BranchProposal | undefined): string | null {
   if (branch.state === 'merged') return 'Merged'
@@ -119,6 +134,7 @@ export function BranchPicker({ current, currentActions, creatorNames, state, onO
   const currentProposal = current && isOpenBranch(current) ? proposals?.get(current.branchId) : undefined
   const progress = current && isOpenBranch(current) ? branchStatusWords(current, currentProposal) : null
   const rule = current === null || isOpenBranch(current) ? approvalRuleWords(state, current !== null) : null
+  const reviewRule = current === null || isOpenBranch(current) ? reviewRuleWords(state, current) : null
   const row = (b: BranchRef) => {
     const proposal = isOpenBranch(b) ? proposals?.get(b.branchId) : undefined
     return (
@@ -173,6 +189,7 @@ export function BranchPicker({ current, currentActions, creatorNames, state, onO
           {rule && (
             <DropdownMenuLabel className="text-xs font-normal text-muted-foreground" data-testid="branch-approval-rule">
               {rule}{' '}
+              {reviewRule && <span className="block" data-testid="branch-review-rule">{reviewRule}</span>}
               {manager === false && <span className="block">Only the model&apos;s owner can change this{current ? ', on Main' : ''}.</span>}
             </DropdownMenuLabel>
           )}

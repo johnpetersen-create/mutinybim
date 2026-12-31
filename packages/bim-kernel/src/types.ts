@@ -2,6 +2,7 @@ import type { StraightSliderAttachment } from "./straight-slider";
 import type { SavedOperation } from "./saved-operations";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
 import { readStoredPackPins, storedPackPin } from "./packs/pin";
+import { readBranchReviewRules, type BranchReviewRules } from "./branches/review-rules";
 
 /**
  * MutinyBIM domain model. All lengths are millimetres in plan coordinates
@@ -985,6 +986,13 @@ export interface ModelSettings {
    */
   readonly branchApprovals?: BranchApprovals;
   /**
+   * Independent rule on Main for which open development branches may submit
+   * and update merge reviews automatically by branch name or pattern
+   * (`branchReviewRulesOf`, #4417). Set on Main by a model manager with
+   * `set_branch_review_rules`. Absent: every submission asks.
+   */
+  readonly branchReviewRules?: BranchReviewRules;
+  /**
    * Project-level cross-branch coordination permissions (#2793). Read from Main
    * only, set on Main by a model manager (its owner) with `set_coordination_policy`.
    * Absent: routine coordination (`assignments`, `dependencies`, `questionProposals`)
@@ -1093,12 +1101,13 @@ export function readModelSettings(raw: unknown): ModelSettings {
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`Model setting ${key} must be a number of mm, got ${JSON.stringify(v)}`);
     out[key] = v;
   }
-  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, coordinationPolicy: rawCoordinationPolicy, ...others } = value as Record<string, unknown>;
+  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, branchReviewRules: rawBranchReviewRules, coordinationPolicy: rawCoordinationPolicy, ...others } = value as Record<string, unknown>;
   const packs = readPackPins(rawPacks);
   const requirementsSources = readRequirementsSourcePins(rawRequirementsSources);
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
   const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
   const branchApprovals = rawBranchApprovals === "each_step" || rawBranchApprovals === "none" ? rawBranchApprovals : undefined;
+  const branchReviewRules = readBranchReviewRules(rawBranchReviewRules);
   const coordinationPolicy = readCoordinationPolicy(rawCoordinationPolicy);
   return {
     ...others,
@@ -1108,6 +1117,7 @@ export function readModelSettings(raw: unknown): ModelSettings {
     ...(strictProvenance !== undefined ? { strictProvenance } : {}),
     ...(unitSystem !== undefined ? { unitSystem } : {}),
     ...(branchApprovals !== undefined ? { branchApprovals } : {}),
+    ...(branchReviewRules !== undefined ? { branchReviewRules } : {}),
     ...(coordinationPolicy !== undefined ? { coordinationPolicy } : {}),
   };
 }

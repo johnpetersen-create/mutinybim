@@ -95,7 +95,7 @@ import {
 import { CHART_SIZE_MM, VIEW_CHART_FEATURE, chartDefinitionSchema } from "../charts/definition";
 import { TITLE_BLOCK_BINDINGS_FEATURE, ALIGNMENT_GUIDES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE, titleBlockNeedsInlineImages, titleBlockRowSchema } from "../drawing/title-block-definition";
 import { viewAtmosphereSchema } from "../view-atmosphere";
-import { VIEW_FLYTHROUGH_FEATURE, flythroughSchema } from "../flythrough";
+import { VIEW_FLYTHROUGH_FEATURE, VIEW_FLYTHROUGH_THEME_FEATURE, flythroughSchema } from "../flythrough";
 import { VIEW_WALK_GAME_FEATURE, walkGameSchema } from "../walk/game";
 import { cropForWindow, effectiveCrop, fitCrop, rectCenter, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
 import { distance, round, roundVec } from "../geometry";
@@ -1876,14 +1876,24 @@ function checkDiagramKindPatch(patch: z.infer<typeof viewPropsPatch> | undefined
 
 /**
  * A flythrough is written only on a 3D view and only when the peers read it
- * (`views:flythrough`); clearing one (null) is always allowed, and an edit
- * that leaves a stored flythrough alone is not refused.
+ * (`views:flythrough`, plus `views:flythrough-theme` when `presentationTheme`
+ * is set); clearing one (null) is always allowed, and an edit that leaves a
+ * stored flythrough alone is not refused.
  */
-function checkFlythroughPatch(viewType: ViewElement["viewType"] | "template", flythrough: unknown, viewId: string): void {
+function checkFlythroughPatch(
+  viewType: ViewElement["viewType"] | "template",
+  flythrough: unknown,
+  viewId: string,
+  existing?: { readonly presentationTheme?: unknown },
+): void {
   if (flythrough === undefined || flythrough === null) return;
   if (viewType === "template") fail("A view template can't carry a flythrough. Save the flythrough on a 3D view.", [viewId]);
   if (viewType !== "three_d") fail("Only 3D views can carry a flythrough.", [viewId]);
   if (!peerReads(VIEW_FLYTHROUGH_FEATURE)) fail("Flythroughs can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  const nextTheme = typeof flythrough === "object" && "presentationTheme" in flythrough ? (flythrough as { presentationTheme?: unknown }).presentationTheme : undefined;
+  if (nextTheme !== undefined && canonicalJson(nextTheme) !== canonicalJson(existing?.presentationTheme ?? null) && !peerReads(VIEW_FLYTHROUGH_THEME_FEATURE)) {
+    fail("Presentation themes on flythroughs can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  }
 }
 
 /** Undo is a writer too. Allow unrelated edits that preserve existing guide data. */
@@ -2939,7 +2949,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       case "set_view_properties": {
         const view = live(reader, command.viewId, "view", "The view");
         checkMarkerLevel(reader, view.viewType, command.props, view.id);
-        checkFlythroughPatch(view.viewType, command.props.flythrough, view.id);
+        checkFlythroughPatch(view.viewType, command.props.flythrough, view.id, view.props?.flythrough);
         checkCategoryOverridesPatch(command.props, view.id);
         checkViewGraphicsPatch(view.viewType, command.props, view.id, view.props);
         checkColumnAlign(command.props.scheduleV2, view.props?.scheduleV2, view.id);
@@ -3703,7 +3713,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           if (restored.kind === "view" && !restored.deleted && restored.props?.flythrough) {
             const existing = current.kind === "view" && !current.deleted ? current.props?.flythrough : undefined;
             if (!existing || restored.viewType !== "three_d" || canonicalJson(existing) !== canonicalJson(restored.props.flythrough)) {
-              checkFlythroughPatch(restored.viewType, restored.props.flythrough, restored.id);
+              checkFlythroughPatch(restored.viewType, restored.props.flythrough, restored.id, existing);
             }
           }
           if (restored.kind === "view_template") checkFlythroughPatch("template", (restored.props as ViewProps).flythrough, restored.id);

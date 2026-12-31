@@ -65,7 +65,7 @@ describe("Showcase P-112: cleanouts and cleanout equivalents", () => {
     const onP112 = findings.filter((f) => f.elementIds.some((id) => id.startsWith("p112-")));
     // No cleanout, venting (unvented-fixture-trap among them) or clearance finding on P-112.
     expect(onP112.filter((f) => /cleanout|vent|trap|clearance/.test(f.rule)).map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
-    expect(engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } }).some((f) => f.rule === "unvented-fixture-trap")).toBe(false);
+    expect(engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } }).filter((f) => f.rule === "unvented-fixture-trap").map((f) => f.elementIds[0])).toEqual(["p119-lav-f"]); // P-119's capped vent, drawn to be reported.
   });
 
   it("prints clean on its sheet, in imperial and metric", () => {

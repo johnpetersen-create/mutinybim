@@ -10,21 +10,31 @@
 import {
   DEFAULT_SETTINGS,
   FLYTHROUGH_FADE_SEC,
+  FLYTHROUGH_THEME_PRESETS,
+  PRESENTATION_THEME_PRESETS,
   VIEW_FLYTHROUGH_FEATURE,
+  VIEW_FLYTHROUGH_THEME_FEATURE,
   VIEW_TEMPLATES_FEATURE,
   asElementId,
   asRevision,
+  buildPresentationTemplateStoryboard,
+  canonicalJson,
   commandSchema,
   createFlythroughSampler,
   flythroughCameraPath,
   flythroughDurationSec,
+  flythroughPresentationThemeSchema,
   flythroughSchema,
   flythroughSoundtrackGain,
+  isFlythroughReducedMotion,
+  lowerFlythroughThemeForOlderPeer,
   planCommit,
+  resolveFlythroughPresentationTheme,
   toDocumentRecord,
   withUpgradePolicy,
   type CommandRequest,
   type Flythrough,
+  type FlythroughPresentationTheme,
   type ModelState,
   type ViewElement,
 } from "../src";
@@ -220,5 +230,193 @@ describe("ViewProps.flythrough persistence", () => {
     expect(refusal(m1, { type: "restore_document_elements", items: [{ elementId: "v-fly", before: toDocumentRecord(before), expectedVersion: current.version }] }, [])).toContain("Flythroughs can't be saved yet");
     const undone = commit(m1, { type: "restore_document_elements", items: [{ elementId: "v-fly", before: toDocumentRecord(before), expectedVersion: current.version }] });
     expect((undone.elements[asElementId("v-fly")] as ViewElement).props?.flythrough).toEqual(STORYBOARD);
+  });
+});
+
+describe("presentationTheme & reduced-motion support", () => {
+  const THEME: FlythroughPresentationTheme = {
+    preset: "editorial_dark",
+    fontFamily: "serif",
+    textScale: 1.1,
+    accentColor: "#D4A373",
+    titlePlacement: "bottom_left",
+    captionPlacement: "bottom_left",
+    safeMarginRatio: 0.08,
+    reducedMotion: "prefer_cuts",
+  };
+  const THEMED_STORYBOARD: Flythrough = flythroughSchema.parse({
+    ...STORYBOARD,
+    presentationTheme: THEME,
+  });
+
+  test("omitting presentationTheme preserves classic storyboards with no theme injected", () => {
+    const parsed = flythroughSchema.parse(STORYBOARD);
+    expect(parsed.presentationTheme).toBeUndefined();
+    expect("presentationTheme" in parsed).toBe(false);
+  });
+
+  test("resolves all built-in presets and explicit overrides deterministically", () => {
+    for (const preset of FLYTHROUGH_THEME_PRESETS) {
+      const resolved = resolveFlythroughPresentationTheme({ preset });
+      expect(resolved.preset).toBe(preset);
+      expect(resolved.backgroundColor).toBe(PRESENTATION_THEME_PRESETS[preset].backgroundColor);
+      expect(resolved.backgroundRgb).toHaveLength(3);
+      expect(resolved.foregroundRgb).toHaveLength(3);
+      expect(resolved.accentRgb).toHaveLength(3);
+    }
+    const custom = resolveFlythroughPresentationTheme(THEME);
+    expect(custom.accentColor).toBe("#D4A373");
+    expect(custom.accentRgb).toEqual([212, 163, 115]);
+    expect(custom.safeMarginRatio).toBe(0.08);
+    expect(custom.reducedMotion).toBe("prefer_cuts");
+  });
+
+  test.each([
+    ["bad hex color", { backgroundColor: "white" }],
+    ["short hex color", { foregroundColor: "#fff" }],
+    ["textScale too large", { textScale: 3 }],
+    ["safeMarginRatio too small", { safeMarginRatio: 0.01 }],
+    ["safeMarginRatio too large", { safeMarginRatio: 0.5 }],
+    ["unknown preset", { preset: "neon_cyber" }],
+    ["unknown key", { extra: true }],
+  ])("refuses invalid presentationTheme (%s)", (_label, raw) => {
+    expect(flythroughPresentationThemeSchema.safeParse(raw).success).toBe(false);
+  });
+
+  test("reduced-motion prefer_cuts and auto+viewer preference eliminate sweeping spline motion and fade ramps", () => {
+    expect(isFlythroughReducedMotion(undefined, false)).toBe(false);
+    expect(isFlythroughReducedMotion(undefined, true)).toBe(true);
+    expect(isFlythroughReducedMotion({ reducedMotion: "prefer_cuts" }, false)).toBe(true);
+    expect(isFlythroughReducedMotion({ reducedMotion: "full" }, true)).toBe(false);
+
+    const cutSampler = createFlythroughSampler(THEMED_STORYBOARD);
+    expect(cutSampler.durationSec).toBe(18);
+    // Title card stays opaque (no fade ramp)
+    expect(cutSampler.sample(2.9).titleCard?.opacity).toBe(1);
+    // Caption starts fully opaque (no fade-in ramp)
+    expect(cutSampler.sample(3.01).caption?.opacity).toBe(1);
+    // During move segment [5..9] (midpoint 7): first half holds shot 0, second half steps cleanly to shot 1
+    expect(cutSampler.sample(6).pose.eyeMm).toEqual(STORYBOARD.shots[0]!.eyeMm);
+    expect(cutSampler.sample(8).pose.eyeMm).toEqual(STORYBOARD.shots[1]!.eyeMm);
+
+    // Classic storyboard with viewer reducedMotion=true also respects OS reduced motion
+    const osReduced = createFlythroughSampler(STORYBOARD, { reducedMotion: true });
+    expect(osReduced.sample(6).pose.eyeMm).toEqual(STORYBOARD.shots[0]!.eyeMm);
+    expect(osReduced.sample(8).pose.eyeMm).toEqual(STORYBOARD.shots[1]!.eyeMm);
+  });
+
+  test("round-trips presentationTheme through JSON, planCommit, undo/redo and gates older peers", () => {
+    const both = [VIEW_FLYTHROUGH_FEATURE, VIEW_FLYTHROUGH_THEME_FEATURE];
+    const createThemed = {
+      type: "create_view",
+      viewId: "v-themed",
+      name: "Themed Tour",
+      viewType: "three_d",
+      props: { visualStyle: "realistic", flythrough: THEMED_STORYBOARD },
+    };
+    // Refused when peer lacks views:flythrough-theme
+    expect(refusal(emptyModel(), createThemed, [VIEW_FLYTHROUGH_FEATURE])).toContain("Presentation themes on flythroughs can't be saved yet");
+    // Accepted when peer supports both
+    const m1 = commit(emptyModel(), createThemed, both);
+    const saved = m1.elements[asElementId("v-themed")] as ViewElement;
+    expect(saved.props?.flythrough?.presentationTheme).toEqual(THEME);
+    // JSON round-trip
+    const roundTripped = flythroughSchema.parse(JSON.parse(JSON.stringify(saved.props?.flythrough)));
+    expect(roundTripped).toEqual(THEMED_STORYBOARD);
+    // Lowering for older peers strips presentationTheme while preserving shots/cards/soundtrack
+    const lowered = lowerFlythroughThemeForOlderPeer(saved) as ViewElement;
+    expect(lowered.props?.flythrough?.presentationTheme).toBeUndefined();
+    expect(lowered.props?.flythrough?.shots).toEqual(THEMED_STORYBOARD.shots);
+    expect(lowered.props?.flythrough?.titleCards).toEqual(THEMED_STORYBOARD.titleCards);
+
+    // Undo / redo via restore_document_elements
+    const m2 = commit(m1, { type: "set_view_properties", viewId: "v-themed", props: { flythrough: STORYBOARD } }, both);
+    expect((m2.elements[asElementId("v-themed")] as ViewElement).props?.flythrough?.presentationTheme).toBeUndefined();
+    const cur = m2.elements[asElementId("v-themed")]!;
+    const m3 = commit(
+      m2,
+      { type: "restore_document_elements", items: [{ elementId: "v-themed", before: toDocumentRecord(saved), expectedVersion: cur.version }] },
+      both,
+    );
+    expect((m3.elements[asElementId("v-themed")] as ViewElement).props?.flythrough?.presentationTheme).toEqual(THEME);
+  });
+});
+
+describe("buildPresentationTemplateStoryboard", () => {
+  function syntheticHouse(): ModelState {
+    const base = { version: 1, authoredRev: {}, createdBy: "tester", updatedAt: NOW() };
+    const part = { level: "lvl-1", zone: "*", discipline: "general" as const };
+    const lvlId = asElementId("lvl-1");
+    const wallS = asElementId("w-s");
+    const wallE = asElementId("w-e");
+    const wallN = asElementId("w-n");
+    const wallW = asElementId("w-w");
+    const doorId = asElementId("d-entry");
+    const slabId = asElementId("slab-1");
+    const roomId = asElementId("rm-living");
+    return {
+      modelId: "m-house",
+      revision: asRevision(1),
+      settings: DEFAULT_SETTINGS,
+      connections: [],
+      elements: {
+        [lvlId]: { ...base, id: lvlId, kind: "level", name: "Ground Floor", elevationMm: 0 },
+        [wallS]: { ...base, id: wallS, kind: "wall", wallType: "exterior", start: { x: 0, y: 0 }, end: { x: 10000, y: 0 }, height: 3200, thickness: 250, partition: part },
+        [wallE]: { ...base, id: wallE, kind: "wall", wallType: "exterior", start: { x: 10000, y: 0 }, end: { x: 10000, y: 8000 }, height: 3200, thickness: 250, partition: part },
+        [wallN]: { ...base, id: wallN, kind: "wall", wallType: "exterior", start: { x: 10000, y: 8000 }, end: { x: 0, y: 8000 }, height: 3200, thickness: 250, partition: part },
+        [wallW]: { ...base, id: wallW, kind: "wall", wallType: "exterior", start: { x: 0, y: 8000 }, end: { x: 0, y: 0 }, height: 3200, thickness: 250, partition: part },
+        [doorId]: { ...base, id: doorId, kind: "opening", openingType: "door", mark: "D-1", hostId: wallS, offset: 5000, position: { x: 5000, y: 0 }, width: 1000, height: 2200, partition: part },
+        [slabId]: { ...base, id: slabId, kind: "slab", outline: [{ x: 0, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 8000 }, { x: 0, y: 8000 }], thickness: 200, partition: part },
+        [roomId]: { ...base, id: roomId, kind: "room", name: "Living Room", number: "101", areaSqM: 72.96, outline: [{ x: 200, y: 200 }, { x: 9800, y: 200 }, { x: 9800, y: 7800 }, { x: 200, y: 7800 }], partition: part },
+      },
+    };
+  }
+
+  test("generates an editable Arrival storyboard from native bounds, door and room without mutating model elements", () => {
+    const house = syntheticHouse();
+    const beforeSnapshot = canonicalJson(house.elements);
+
+    const res = buildPresentationTemplateStoryboard(house, {
+      template: "arrival",
+      title: "Casa Sol",
+      presentationTheme: { preset: "editorial_dark" },
+    });
+
+    expect(canonicalJson(house.elements)).toBe(beforeSnapshot);
+    expect(res.template).toBe("arrival");
+    expect(res.targetRoom?.name).toBe("Living Room");
+    expect(res.flythrough.shots).toHaveLength(3);
+    expect(res.flythrough.presentationTheme).toEqual({ preset: "editorial_dark" });
+    expect(res.flythrough.titleCards?.length).toBeGreaterThanOrEqual(1);
+    // Shot 1 is elevated exterior, Shot 2 is eye-level exterior approach (-Y from south door), Shot 3 is interior at eye level
+    expect(res.flythrough.shots[0]!.eyeMm.z).toBeGreaterThan(5000);
+    expect(res.flythrough.shots[1]!.eyeMm.y).toBeLessThan(0);
+    expect(res.flythrough.shots[1]!.eyeMm.z).toBeCloseTo(1680, 1);
+    expect(res.flythrough.shots[2]!.eyeMm.x).toBeGreaterThan(0);
+    expect(res.flythrough.shots[2]!.eyeMm.y).toBeGreaterThan(0);
+    expect(res.flythrough.shots[2]!.eyeMm.z).toBeCloseTo(1680, 1);
+  });
+
+  test("generates a Plan-to-Room storyboard from native room bounds and honors presentationTheme: null", () => {
+    const house = syntheticHouse();
+    const res = buildPresentationTemplateStoryboard(house, {
+      template: "plan_to_room",
+      roomName: "Living Room",
+      presentationTheme: null,
+    });
+    expect(res.template).toBe("plan_to_room");
+    expect(res.targetRoom?.id).toBe("rm-living");
+    expect(res.flythrough.presentationTheme).toBeUndefined();
+    expect(res.flythrough.shots).toHaveLength(3);
+    // Descending elevation from overhead plan -> focus -> eye level
+    expect(res.flythrough.shots[0]!.eyeMm.z).toBeGreaterThan(res.flythrough.shots[1]!.eyeMm.z);
+    expect(res.flythrough.shots[1]!.eyeMm.z).toBeGreaterThan(res.flythrough.shots[2]!.eyeMm.z);
+    expect(res.flythrough.shots[2]!.eyeMm.z).toBeCloseTo(1680, 1);
+  });
+
+  test("refuses empty models and unknown room targets in plain words", () => {
+    expect(() => buildPresentationTemplateStoryboard(emptyModel(), { template: "arrival" })).toThrow(/empty model/i);
+    const house = syntheticHouse();
+    expect(() => buildPresentationTemplateStoryboard(house, { template: "plan_to_room", roomName: "Nonexistent Vault" })).toThrow(/Nonexistent Vault/);
   });
 });

@@ -11,6 +11,7 @@ import {
   applyChangeset,
   canonicalJson,
   hostedHalfLength,
+  pipeDims,
   pipeFittingBody,
   planCommit,
   resolveFitting,
@@ -152,6 +153,21 @@ describe("#1176 double fittings: back-to-back branches share one point on a run"
     // The longer turn takes more of the stack.
     expect(fixtureHalf).toBeGreaterThan(hostedHalfLength(plain.head.elements, pf, prf));
     expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("draws a long-turn double fitting's branches with the long-turn curve its body is sized for", () => {
+    // How far down the stack each branch curve starts, over the branch's outside diameter.
+    const starts = (id: string, family?: string) => {
+      const m = riserWithOneArm(id);
+      m.ok(westArm(family ? { fittings: { drain_branch_hv: { family } } } : {}));
+      const f = m.fitting("lav1-f1");
+      const sys = m.head.elements["sys-san"];
+      const rf = resolveFitting(sys?.kind === "mep_system" ? sys : null, f)!;
+      const curves = pipeFittingBody(m.head.elements, f, rf).tubes.filter((t) => t.rings.length > 5);
+      return curves.map((t) => (f.position.z - t.rings[0]!.center.z) / pipeDims(PVC125).odMm);
+    };
+    expect(starts("dbl-long", "dwv.double_fixture_fitting")).toEqual([expect.closeTo(0.55, 6), expect.closeTo(0.55, 6)]);
+    expect(starts("dbl-short")).toEqual([expect.closeTo(0.25, 6), expect.closeTo(0.25, 6)]);
   });
 
   it("taking one arm off leaves the single sanitary tee the other still needs, on the other's side", () => {

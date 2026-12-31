@@ -215,7 +215,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 29 |
+| Lint rules | 30 |
 | Material layer sets | 9 |
 | Materials | 43 |
 | Measure rules | 2 |
@@ -244,8 +244,8 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Bodies by class | 26 |
 | Built-in graphic styles | 7 |
 | Built-in part types | 83 |
-| Calculation sheets | 44 |
-| Calculations | 62 |
+| Calculation sheets | 45 |
+| Calculations | 63 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |

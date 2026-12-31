@@ -12,6 +12,7 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
 import { QuantityAllowancePreview } from './QuantityAllowancePreview'
+import { ReferenceDuplicatesPanel } from './ReferenceDuplicatesPanel'
 
 type Props = {
   readonly model: ModelState
@@ -128,6 +129,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
             {Object.entries(report.referenceCounts).map(([status, count]) => <Badge key={status} variant="secondary">{count} PDF {status}</Badge>)}
           </div>
           <p className="text-sm text-muted-foreground">PDF measurements never add to model totals. Pending, stale, omitted, and unverified rows are included as evidence only.</p>
+          <ReferenceDuplicatesPanel report={report} submit={submit} editBlocked={editBlocked} disabled={downloading} />
           <QuantityAllowancePreview report={report} disabled={downloading} onPlan={setAllowance} />
           <h3 className="font-medium">Scope to check</h3>
           <p className="text-sm text-muted-foreground">

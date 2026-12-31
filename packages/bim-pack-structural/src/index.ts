@@ -302,6 +302,35 @@ export { wallFooting, runWallFooting, wallFootingInputSchema, WALL_FOOTING_CALC,
 export { SPREAD_FOOTING_SHEET, SPREAD_FOOTING_SHEET_ID, FOOTING_BLOCK_DEPENDENCY, spreadFootingSheetSpec } from "./footing-sheet";
 export { rcColumn, runRcColumn, rcColumnInputSchema, RC_COLUMN_CALC, RC_COLUMN_CALC_ID, RC_COLUMN_EXAMPLE, type RcColumnInput, type RcColumnResult, type InteractionPoint } from "./rc-column";
 export {
+  RC_BEAM_CALC,
+  RC_BEAM_CALC_ID,
+  RC_BEAM_CALC_VERSION,
+  RC_BEAM_EXAMPLE,
+  RC_BEAM_INPUTS_NOTE,
+  RC_BEAM_SCOPE_NOTE,
+  rcBeam,
+  rcBeamInputSchema,
+  runRcBeam,
+  type RcBeamAsMinStatus,
+  type RcBeamDuctilityClass,
+  type RcBeamInput,
+  type RcBeamOutputItem,
+  type RcBeamParsed,
+  type RcBeamResult,
+  type RcBeamSectionBehavior,
+  type RcBeamStatus,
+} from "./rc-beam";
+export { RC_BEAM_REFERENCES } from "./rc-beam-references";
+export {
+  RC_BEAM_NUMBER_KEYS,
+  RC_BEAM_SHEET,
+  RC_BEAM_SHEET_ID,
+  RC_BEAM_SOURCED_KEYS,
+  rcBeamInputsFromOptions,
+  rcBeamSheetOptions,
+  rcBeamSheetSpec,
+} from "./rc-beam-sheet";
+export {
   prestressedMember,
   prestressedMemberInputSchema,
   concreteModulusKsi,
