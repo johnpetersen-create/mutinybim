@@ -7,9 +7,14 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DISCIPLINE_POINT, activeCategoryRegistry, bidPackageScope, buildCategoryRegistry, buildViewPickIndex, buildViewScene, displayContextOf, elementLook, executeCommand, explainPlanVisibility, findImpactedSheets, isUnidentified, landImport, linkedLeftOutByShowOnly, linkedUnidentified, partitionOf, playCopy, sheetsShowingElements, shownDisciplinesOf, unidentifiedCount, updatePlayCopy, visiblePlanParts, visibleViewLevelElements, withCategoryRegistry, withUpgradePolicy, type BimElement, type LinkedSurfaceSource, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { extractExportScene } from "@permitzip/bim-kernel/formats";
 import { PackSet, bindModelPacks, contribute, unbindModelPacks, withPackSet } from "@permitzip/bim-kernel/packs";
+import * as THREE from "three";
 import { ModelViewer3D } from "../../bim-viewer-3d/src";
+import { KeptDraws } from "../../bim-viewer-3d/src/kept-draws";
 import { liveDisplayOf } from "../../bim-viewer-3d/src/live-display";
+import { DEFAULT_ELEVATIONS } from "../../bim-viewer-3d/src/native-geometry";
+import { ViewerPalette } from "../../bim-viewer-3d/src/viewer-colors";
 import { importIfc } from "../src";
 import { IfcText, hostModel } from "./i9-fixtures";
 
@@ -358,6 +363,26 @@ describe("with an installed-status filter on the same view", () => {
     expect(drawn(hides, "walk", both)).not.toEqual(drawn(hides, "walk", both.map((one) => ({ ...one, elements: one.elements.slice(1) }))));
     expect(drawn(m, "walk", both)).toEqual(drawn(m, "walk", both.map((one) => ({ ...one, elements: one.elements.slice(1) }))));
     expect(drawn(m, "walk", both)).not.toEqual(drawn(m, "walk"));
+  });
+});
+
+describe("the ground", () => {
+  it("stays out of live 3D and of a still of the saved view once Show only leaves it out", () => {
+    const level = Object.values(model.elements).find((el) => el.kind === "level" && el.name === "Level 1")?.id;
+    const m = run(model, { type: "civil.build_grading_surface", id: "ground", name: "Ground", role: "existing", levelId: level, featureLineIds: [], spotPoints: [[0, 0], [9000, 0], [9000, 9000], [0, 9000]].map(([xMm, yMm]) => ({ xMm, yMm, elevationMm: 100 })) });
+    // Drawn as the page draws it, which turns the ground on or off last, by the view's own terrain setting.
+    const live = (of: ModelState) => {
+      const viewer = Object.create(ModelViewer3D.prototype) as ModelViewer3D, noop = () => undefined, material = new THREE.MeshStandardMaterial(), found = new Map<string, unknown[]>();
+      Object.assign(viewer, {
+        categoryView: view(of, "walk"), displayContext: null, worn: null, mode: "3d", leftPlan: false, options: {}, nativeRoot: new THREE.Group(), selectedRoot: new THREE.Group(), groupRoot: new THREE.Group(), travelGhostRoot: new THREE.Group(),
+        nativeEntries: [], nativeEntriesByElement: found, piecesByElement: new Map(), keptDraws: new KeptDraws(), solidsById: new Map(), materials: new Map(), material: () => material, toneMaterial: () => material, palette: new ViewerPalette(), referencePickRoot: new THREE.Group(),
+        elevations: DEFAULT_ELEVATIONS, hiddenGroups: new Set(), hiddenElements: new Set(), references: new Map(), fragments: { update: noop }, markPlanFootprintsStale: noop, drawHighlight: noop, drawPlanSymbols: noop, drawCadUnderlays: noop, invalidateShadows: noop, refreshOrbitFallback: noop,
+      });
+      viewer.setAuthored(of);
+      return ["ground", "pipe-cold"].filter((id) => found.get(id)?.length);
+    };
+    const still = (of: ModelState) => { const { nodes } = extractExportScene(of, { kind: "view", viewId: view(of, "walk").id }); return ["ground", "pipe-cold"].filter((id) => nodes.some((node) => node.id === id)); };
+    for (const [of, drawn] of [[m, ["ground", "pipe-cold"]], [only(m, "walk", P), ["pipe-cold"]], [only(m, "walk", "civil"), ["ground"]]] as const) expect([live(of), still(of)]).toEqual([drawn, drawn]);
   });
 });
 
