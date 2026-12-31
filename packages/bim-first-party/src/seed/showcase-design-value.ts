@@ -52,7 +52,7 @@ export function showcaseDesignValueSheet(): readonly Command[] {
     },
     { type: "create_sheet", sheetId: DESIGN_VALUE_SHEET, number: "G-977", name: "DESIGN VALUE REPORT", discipline: "general", group: "General", sortOrder: 977, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: DESIGN_VALUE_NOTE, ownerId: DESIGN_VALUE_SHEET, at: { x: 19, y: 20 }, width: 120, textSize: 2.5,
+      type: "create_text_note", itemId: DESIGN_VALUE_NOTE, ownerId: DESIGN_VALUE_SHEET, at: { x: 19, y: 20 }, width: 96, textSize: 2.3,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: DESIGN VALUE REPORT", bold: true }] },
         { runs: [{ text: "Two design decisions, each a Storybook record, with what it changed: triple glazing on every window, and RTU-1 run as a heat pump. Each is read from the model as it stands to the option chosen." }] },
@@ -64,8 +64,8 @@ export function showcaseDesignValueSheet(): readonly Command[] {
       ],
     },
     {
-      type: "add_field_block", itemId: DESIGN_VALUE_BLOCK, sheetId: DESIGN_VALUE_SHEET, at: { x: 150, y: 20 }, textSize: 1.9,
-      block: { template: "Design value report", title: "DESIGN VALUE REPORT", calc: { template: DESIGN_VALUE_SHEET_ID, options } },
+      type: "add_field_block", itemId: DESIGN_VALUE_BLOCK, sheetId: DESIGN_VALUE_SHEET, at: { x: 122, y: 20 }, textSize: 1.85,
+      block: { template: "Design value report", title: "DESIGN VALUE REPORT", calc: { template: DESIGN_VALUE_SHEET_ID, options }, graphics: { maxWidthMm: 222 } },
     },
   ];
 }

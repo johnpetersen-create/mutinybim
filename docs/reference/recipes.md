@@ -544,6 +544,18 @@ Turn the model's floor areas, dwelling units and parking stalls into development
 
 Uses: `cost.proForma`, `building.floor`, `building.room`, `schedule.addStage`, `documents.sheet`
 
+## Monthly development cash flow and IRR
+
+Task: cash flow
+
+Project monthly development outlays, lease-up NOI, exit sale proceeds, peak cash needed, equity multiple and unlevered annualized IRR from the model's construction stage planned dates and private script assumptions.
+
+1. Give each floor its use tag (building.floor occupancy, stored as struct.occupancy) and assign elements to construction stages with plannedStart and plannedFinish dates (schedule.addStage).
+2. Call cost.cashFlow(ctx, { currency, uses, capRate, vacancy, opex, softCostShare, land, timing: { landMonth, leaseUpMonths, holdMonthsAfterBuild, sellingCostShare, stageDates? } }) with reads: { all: true }.
+3. Inspect report.status and report.unscheduledStages (any stage with cost lacking planned dates is named rather than guessed), then read report.months and report.summary (totalCost, totalIncome, netSaleProceeds, totalProfit, peakCashNeeded, equityMultiple, annualIrr and irrReason). Nothing about money is written to the model.
+
+Uses: `cost.cashFlow`, `schedule.addStage`, `building.floor`
+
 ## IFC export
 
 Task: ifc export

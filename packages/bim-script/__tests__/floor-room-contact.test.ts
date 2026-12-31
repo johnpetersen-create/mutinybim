@@ -38,6 +38,29 @@ async function seed(): Promise<ModelState> {
         kind: "area", levelId: mezz, outline: nativeRect(4000, 6000, 2000, 5000), offsetMm: 450, vertical: "bottom",
       } });
       building.room(ctx, { id: "ramp-room", level: ground, name: "Ramp", number: "102", outline: rect(20000, 30000, 0, 5000) });
+      // Matching sloped room covering the lower half of the 5% ramp (x: 20..26 m -> 30 m² plan).
+      building.room(ctx, { id: "ramp-match", level: ground, name: "Ramp bay", number: "103", outline: rect(20000, 26000, 0, 5000) });
+      ctx.edit({ type: "set_element_placement", elementId: "ramp-match", placement: {
+        kind: "area", levelId: ground, outline: nativeRect(20000, 26000, 0, 5000), offsetMm: 0, vertical: "bottom",
+        slope: { directionDeg: 0, rise: 0.05 },
+      } });
+      // Matching sloped room covering the upper half of the ramp (x: 26..30 m -> low edge is at +300 mm).
+      building.room(ctx, { id: "ramp-upper", level: ground, name: "Upper ramp bay", number: "104", outline: rect(26000, 30000, 0, 5000) });
+      ctx.edit({ type: "set_element_placement", elementId: "ramp-upper", placement: {
+        kind: "area", levelId: ground, outline: nativeRect(26000, 30000, 0, 5000), offsetMm: 300, vertical: "bottom",
+        slope: { directionDeg: 180, rise: -0.05 },
+      } });
+      // Parallel-offset sloped room 350 mm above the ramp.
+      building.room(ctx, { id: "ramp-above", level: ground, name: "Over ramp", number: "105", outline: rect(20000, 26000, 0, 5000) });
+      ctx.edit({ type: "set_element_placement", elementId: "ramp-above", placement: {
+        kind: "area", levelId: ground, outline: nativeRect(20000, 26000, 0, 5000), offsetMm: 350, vertical: "bottom",
+        slope: { directionDeg: 0, rise: 0.05 },
+      } });
+      // Flat room at +250 mm crossing the 0..500 mm ramp (250 mm above at low end, 250 mm below at high end).
+      building.room(ctx, { id: "ramp-crossing", level: ground, name: "Crossing flat", number: "106", outline: rect(20000, 30000, 0, 5000) });
+      ctx.edit({ type: "set_element_placement", elementId: "ramp-crossing", placement: {
+        kind: "area", levelId: ground, outline: nativeRect(20000, 30000, 0, 5000), offsetMm: 250, vertical: "bottom",
+      } });
     },
   });
   let built: ModelState | undefined;
@@ -107,12 +130,89 @@ it("contact mode on the ground slab counts the workshop and lifts the mezzanine 
   });
 });
 
-it("contact mode refuses a sloped slab and says it reads flat tops only; plan mode still reads it", async () => {
-  const contact = await run(model, "ramp", ["ramp-room"], "horizontal_contact");
-  expect(contact).toMatchObject({ status: "not_checked" });
-  if (contact.status !== "not_checked") throw new Error("expected a refusal");
-  expect(contact.reason).toMatch(/flat slab top only.*curved and gable/);
+it("contact mode on a sloped slab counts matching sloped rooms, excludes flat or offset rooms with vertical_separation, and populates slabSurface", async () => {
+  const contact = await run(model, "ramp", ["ramp-match", "ramp-upper", "ramp-room", "ramp-above", "ramp-crossing"], "horizontal_contact");
+  expect(contact).toMatchObject({
+    status: "checked",
+    mode: "horizontal_contact",
+    levelId: "ground",
+    checkedRoomIds: ["ramp-match", "ramp-upper"],
+    floorArea: { value: 50 },
+    coveredArea: { value: 50 },
+    unclaimed: { area: { value: 0 }, regionCount: 0 },
+    overlap: { area: { value: 0 }, regionCount: 0 },
+  });
+  expect(contact).not.toHaveProperty("contactElevation");
+  if (contact.status !== "checked" || !contact.slabSurface) throw new Error("expected checked sloped slab contact");
+  const factor = Math.sqrt(1 + 0.05 * 0.05);
+  expect(contact.slabSurface.floorArea.value).toBeCloseTo(50 * factor, 9);
+  expect(contact.slabSurface.coveredArea.value).toBeCloseTo(50 * factor, 9);
+  expect(contact.slabSurface.unclaimedArea.value).toBeCloseTo(0, 9);
+  expect(contact.excluded).toEqual([
+    expect.objectContaining({
+      roomId: "ramp-above",
+      code: "vertical_separation",
+      verticalGap: expect.objectContaining({ kind: "length" }),
+      reason: expect.stringContaining("above the slab top"),
+    }),
+    expect.objectContaining({
+      roomId: "ramp-crossing",
+      code: "vertical_separation",
+      verticalGap: expect.objectContaining({ kind: "length" }),
+      reason: expect.stringMatching(/different slope.*below to.*above/),
+    }),
+    expect.objectContaining({
+      roomId: "ramp-room",
+      code: "vertical_separation",
+      verticalGap: expect.objectContaining({ kind: "length" }),
+      reason: expect.stringMatching(/different slope.*below the slab top/),
+    }),
+  ]);
+  const gapOf = (id: string) => contact.excluded.find((e) => e.roomId === id)?.verticalGap?.value;
+  expect(gapOf("ramp-above")).toBeCloseTo(0.35, 9);
+  expect(Math.abs(gapOf("ramp-crossing") ?? 0)).toBeCloseTo(0.25, 9);
+  expect(gapOf("ramp-room")).toBeCloseTo(-0.5, 9);
+  // Plan mode still counts the flat room on the ramp's level.
   expect(await run(model, "ramp", ["ramp-room"])).toMatchObject({ status: "checked", mode: "plan", checkedRoomIds: ["ramp-room"] });
+});
+
+it("contact mode applies the 1 mm tolerance to bottom-justified sloped slabs and excludes sloped rooms on flat slabs", () => {
+  const levels = Object.values(model.elements).filter((el): el is Level => el.kind === "level");
+  const ramp = model.elements.ramp;
+  const match = model.elements["ramp-match"];
+  if (ramp?.kind !== "slab" || ramp.placement?.kind !== "area" || match?.kind !== "room" || match.placement?.kind !== "area") {
+    throw new Error("expected sloped fixtures");
+  }
+  const bottomRamp = { ...ramp, placement: { ...ramp.placement, offsetMm: -ramp.thickness, vertical: "bottom" as const } };
+  for (const gap of [-2, -1, 0, 1, 2]) {
+    const shifted = { ...match, placement: { ...match.placement, offsetMm: gap } };
+    const res = floorRoomCoverage({ ...model.elements, ramp: bottomRamp, "ramp-match": shifted }, "ramp", ["ramp-match"], levels, "horizontal_contact");
+    expect(res).toMatchObject({
+      status: "checked",
+      checkedRoomIds: Math.abs(gap) <= 1 ? ["ramp-match"] : [],
+      excluded: Math.abs(gap) <= 1 ? [] : [expect.objectContaining({ roomId: "ramp-match", code: "vertical_separation" })],
+    });
+  }
+  // A sloped room placed over a flat slab is excluded with vertical_separation.
+  const flatOverRamp = { ...ramp, placement: { ...ramp.placement, slope: undefined } };
+  const flatCheck = floorRoomCoverage({ ...model.elements, ramp: flatOverRamp }, "ramp", ["ramp-match"], levels, "horizontal_contact");
+  expect(flatCheck).toMatchObject({
+    status: "checked",
+    checkedRoomIds: [],
+    excluded: [expect.objectContaining({ roomId: "ramp-match", code: "vertical_separation", reason: expect.stringContaining("different slope") })],
+  });
+});
+
+it("contact mode still refuses non-planar, unreadable-slope and non-area slabs", () => {
+  const levels = Object.values(model.elements).filter((el): el is Level => el.kind === "level");
+  const ramp = model.elements.ramp;
+  if (ramp?.kind !== "slab" || ramp.placement?.kind !== "area") throw new Error("expected ramp");
+  const badSlope = { ...ramp, placement: { ...ramp.placement, slope: { directionDeg: 0, rise: Number.POSITIVE_INFINITY } } };
+  expect(floorRoomCoverage({ ...model.elements, ramp: badSlope }, "ramp", ["ramp-match"], levels, "horizontal_contact"))
+    .toMatchObject({ status: "not_checked", reason: expect.stringContaining("readable slope") });
+  const curvedPath = { ...ramp, placement: { kind: "path" as const, levelId: ramp.placement.levelId, start: { x: 0, y: 0 }, segments: [], offsetMm: 0, lateral: "center" as const } };
+  expect(floorRoomCoverage({ ...model.elements, ramp: curvedPath }, "ramp", ["ramp-match"], levels, "horizontal_contact"))
+    .toMatchObject({ status: "not_checked", reason: expect.stringContaining("plan area") });
 });
 
 it("names an unknown option or mode instead of reading in plan mode", async () => {

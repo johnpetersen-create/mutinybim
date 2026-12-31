@@ -34,6 +34,10 @@ export interface LayoutPoint {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  /** Optional anchor type recorded on a support (`code: "anchor"`), omitted when unstated. */
+  readonly anchorType?: string;
+  /** Optional stated embedment depth recorded on a support (`code: "anchor"`), model mm, omitted when unstated. */
+  readonly embedmentMm?: number;
 }
 
 /** The codes the readers here give. Any short code is accepted from other readers. */
@@ -152,6 +156,12 @@ export function layoutPointProblems(points: readonly LayoutPoint[]): string[] {
     if (!p || typeof p.name !== "string" || !NAME_RE.test(p.name.trim())) out.push(`${at} needs a name of 1 to 40 characters without commas, quotes or line breaks.`);
     if (!p || typeof p.code !== "string" || !CODE_RE.test(p.code)) out.push(`${at} needs a code of 1 to 16 letters, digits, - or _ (grid, wall, sleeve, part, anchor).`);
     if (!p || ![p.x, p.y, p.z].every((v) => typeof v === "number" && Number.isFinite(v))) out.push(`${at} needs a finite x, y and z in model millimetres.`);
+    if (p && p.anchorType !== undefined && (typeof p.anchorType !== "string" || !p.anchorType.trim() || p.anchorType.trim().length > 80 || /[\r\n]/.test(p.anchorType))) {
+      out.push(`${at} anchorType must be 1 to 80 characters without line breaks.`);
+    }
+    if (p && p.embedmentMm !== undefined && (typeof p.embedmentMm !== "number" || !Number.isFinite(p.embedmentMm) || p.embedmentMm <= 0)) {
+      out.push(`${at} embedmentMm must be a finite length greater than zero.`);
+    }
     const key = typeof p?.name === "string" ? p.name.trim() : "";
     if (key && seen.has(key)) out.push(`${at}: the name is used twice. A crew stakes a point by its name, so each must be unique.`);
     seen.add(key);
@@ -317,7 +327,16 @@ export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: Layou
         skipped.push(`Anchor ${name} is inside an opening in ${p.hostSlabId}: nothing to drill into, so it is not in the file.`);
         continue;
       }
-      points.push({ sourceIds: [p.supportId, ...(p.beamId ? [p.beamId] : [p.hostSlabId])], name, code: "anchor", x: p.at.x, y: p.at.y, z: p.at.z });
+      points.push({
+        sourceIds: [p.supportId, ...(p.beamId ? [p.beamId] : [p.hostSlabId])],
+        name,
+        code: "anchor",
+        x: p.at.x,
+        y: p.at.y,
+        z: p.at.z,
+        ...(p.anchorType !== undefined ? { anchorType: p.anchorType } : {}),
+        ...(p.embedmentMm !== undefined ? { embedmentMm: p.embedmentMm } : {}),
+      });
     }
     for (const u of set.unhosted) skipped.push(`Anchor ${u.id} of ${u.mark || u.supportId}: ${u.reason} It is not in the file.`);
     for (const s of set.skipped) skipped.push(s.reason);

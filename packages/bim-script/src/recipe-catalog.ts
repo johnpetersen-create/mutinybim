@@ -51,6 +51,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "IFC import (app step)": { stage: "exchange", access: "app" },
   "Calculations": { stage: "check" },
   "Schematic development pro forma from the model": { stage: "check" },
+  "Monthly development cash flow and IRR": { stage: "check" },
   "Concrete footings and columns (ACI 318-19)": { stage: "check", packs: ["struct"] },
   "Prestressed precast member check": { stage: "check", packs: ["struct"] },
   "Wood beam, header or joist check (NDS 2018 or 2024)": { stage: "check", packs: ["struct"] },

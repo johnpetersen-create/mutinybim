@@ -2,7 +2,7 @@
 import { drawingCaps, buildSheetSceneFor, evaluateFormSchedule, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateDaylightStudy } from "@permitzip/bim-pack-electrical";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { DAYLIGHT_STUDY_SHOWCASE_PLAN, DAYLIGHT_STUDY_SHOWCASE_SHEET, DAYLIGHT_STUDY_SHOWCASE_VIEW } from "../src/seed/showcase-daylight-study";
+import { DAYLIGHT_STUDY_FILL_PREFIX, DAYLIGHT_STUDY_HATCH_BANDS, DAYLIGHT_STUDY_LEGEND_PREFIX, DAYLIGHT_STUDY_SHOWCASE_PLAN, DAYLIGHT_STUDY_SHOWCASE_SHEET, DAYLIGHT_STUDY_SHOWCASE_VIEW, daylightHatchBandFor } from "../src/seed/showcase-daylight-study";
 
 let model: ModelState;
 beforeAll(() => {
@@ -31,7 +31,49 @@ describe("A-1125 daylight study", () => {
     const placed = Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === DAYLIGHT_STUDY_SHOWCASE_SHEET).map((e) => Reflect.get(e, "viewId"));
     expect(placed.sort()).toEqual([DAYLIGHT_STUDY_SHOWCASE_PLAN, DAYLIGHT_STUDY_SHOWCASE_VIEW].sort());
     const svg = print(model);
-    for (const words of ["MEAN DF", "not checked: no glazing", "A study, not a certification", "building.daylight"]) expect(svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain(drawingCaps(words));
+    const plain = svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    for (const words of [
+      "MEAN DF",
+      "not checked: no glazing",
+      "A study, not a certification",
+      "building.daylight",
+      "PLAN HATCH BANDS",
+      "6.0% DF and above",
+      "2.0% to 6.0% DF",
+      "Under 2.0% DF",
+      "not a compliance certification",
+    ]) expect(plain).toContain(drawingCaps(words));
+  });
+
+  it("hatches each checked Level 1 room on the plan by its mean DF band, leaves unchecked rooms unhatched, and draws matching legend swatches", () => {
+    const study = evaluateDaylightStudy(model, { level: "L1" });
+    const planItems = Object.values(model.elements).filter(
+      (e) => e.kind === "drawing_item" && e.ownerId === DAYLIGHT_STUDY_SHOWCASE_PLAN && e.id.startsWith(DAYLIGHT_STUDY_FILL_PREFIX),
+    );
+    const checkedVisible = study.rooms.filter((r) => r.state === "checked" && r.roomId && r.roomId !== "rm-stair-1");
+    expect(checkedVisible.length).toBeGreaterThan(0);
+    expect(planItems).toHaveLength(checkedVisible.length);
+    for (const room of checkedVisible) {
+      const fill = model.elements[`${DAYLIGHT_STUDY_FILL_PREFIX}${room.roomId}`];
+      const expectedBand = daylightHatchBandFor(room.meanDaylightFactor!);
+      expect(fill).toMatchObject({
+        kind: "drawing_item",
+        ownerId: DAYLIGHT_STUDY_SHOWCASE_PLAN,
+        shape: "region",
+        fill: { pattern: expectedBand.pattern, spacingMm: expectedBand.spacingMm, tone: "halftone" },
+      });
+    }
+    for (const unchecked of study.rooms.filter((r) => r.state === "not_checked" && r.roomId)) {
+      expect(model.elements[`${DAYLIGHT_STUDY_FILL_PREFIX}${unchecked.roomId}`]).toBeUndefined();
+    }
+    for (const band of DAYLIGHT_STUDY_HATCH_BANDS) {
+      expect(model.elements[`${DAYLIGHT_STUDY_LEGEND_PREFIX}-swatch-${band.id}`]).toMatchObject({
+        kind: "drawing_item",
+        ownerId: DAYLIGHT_STUDY_SHOWCASE_SHEET,
+        shape: "region",
+        fill: { pattern: band.pattern, spacingMm: band.spacingMm, tone: "halftone" },
+      });
+    }
   });
 
   it("prints one row per Level 1 room the study reads, the rows the script gets", () => {

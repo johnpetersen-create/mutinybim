@@ -1067,6 +1067,31 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("site-yield-unit-mix derives Parcel B-1's footprint from setbacks with step-backs and a 3-type unit mix", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["site-yield-unit-mix"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([
+      { label: "Parcel B-1 unit-mix yield", value: {
+        state: "computed",
+        footprintSource: { kind: "derived_setbacks", geometry: "exact" },
+        storeys: 5,
+        binding: ["far"],
+        unitMixBreakdown: [
+          { name: "Studio", units: expect.any(Number), stalls: expect.any(Number) },
+          { name: "1BR", units: expect.any(Number), stalls: expect.any(Number) },
+          { name: "2BR", units: expect.any(Number), stalls: expect.any(Number) },
+        ],
+      } },
+    ]);
+    const val = result.report?.[0]?.value as { units: number; stalls: number; storeyBreakdown: { storey: number; stepBack: string | null }[] };
+    expect(val.units).toBeGreaterThan(100);
+    expect(val.stalls).toBeGreaterThan(val.units);
+    expect(val.storeyBreakdown).toHaveLength(5);
+    expect(val.storeyBreakdown[3]?.stepBack).toContain("15 ft inset");
+  }, 120_000);
+
   it("reference-area-deductions records the G-929 floor plate as two wings less the shaft", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["reference-area-deductions"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     // The measurement and its Storybook note.
@@ -2536,6 +2561,9 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(rows.map((p) => [p.point, p.flags])).toEqual([
       ["hp1-saddle#1", ["near_beam", "slab_edge"]], ["hp1-saddle#2", ["near_beam"]],
     ]);
+    const spaced = await runScriptThroughCoreTools(freshShowcase(), KIT_EXAMPLE_SOURCES["anchor-drill-points"] ?? "", { repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { maxSpacingFt: 8 } });
+    const spacingReport = (spaced.preview?.report as { label: string; value: { segment: string; supports: number }[] }[] | undefined)?.find((r) => r.label === "Run support spacing");
+    expect(spacingReport?.value.find((r) => r.segment === "hp1-raceway-s1")).toMatchObject({ segment: "hp1-raceway-s1", supports: 1 });
   }, 120_000);
 
   it("anchor-drill-points with onSheet puts RS-1's holes on a new sheet as a live block, not typed rows", async () => {
@@ -3387,6 +3415,32 @@ export default defineScript({
     expect(whole.value.gaps).toBeGreaterThan(within.value.gaps.length);
   }, 120_000);
 
+  it("bid-package-scope with showcase marks a deliberate furnish/install split, reads drawings & questions, and places G-992 (#2284)", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["bid-package-scope"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [splitReport, scopeReport] = result.report as unknown as [
+      { label: string; value: { deliberateSplits: { element: string; packages: string[] }[]; doubleAssigned: unknown[] } },
+      { label: string; value: { package: string; splitRole: string | null; elements: number; sheets: { number: string; shown: number }[]; unshownElements: number } },
+    ];
+    expect(splitReport.label).toBe("Deliberate furnish/install split");
+    expect(splitReport.value.deliberateSplits.length).toBe(28);
+    expect(splitReport.value.doubleAssigned).toEqual([]);
+    expect(scopeReport.label).toBe("Package scope bundle");
+    expect(scopeReport.value.splitRole).toBe("furnish");
+    expect(scopeReport.value.elements).toBe(28);
+    expect(scopeReport.value.sheets.map((s) => s.number)).toEqual(["A-1147", "M-152", "M-621", "M-622"]);
+    expect(scopeReport.value.unshownElements).toBe(0);
+    const sheet = Object.values(result.model.elements).find((e) => e.kind === "sheet" && (e as { number?: string }).number === "G-992");
+    expect(sheet).toBeDefined();
+    const placed = Object.values(result.model.elements).find((e) => e.kind === "drawing_item" && (e as { block?: { calc?: { template?: string } } }).block?.calc?.template === "kernel.bid_package_scope");
+    expect((placed as { block: { calc: { options: Record<string, string> } } }).block.calc.options).toMatchObject({
+      "package.id": "BP-23-F",
+      "package.splitRole": "furnish",
+      phaseId: "phase-2-data-center",
+      discipline: "mechanical",
+    });
+    expect(JSON.stringify(result.report)).not.toMatch(/USD|\$/);
+  }, 120_000);
+
   it("blocking-input asks for the pad height every option waits on and ranks none, without applying anything", async () => {
     const result = await run("blocking-input");
     expect(result.steps).toBe(0);
@@ -4106,13 +4160,17 @@ export default defineScript({
     expect(Object.keys(Reflect.get(block ?? {}, "block")?.calc?.options ?? {})).toEqual(["option1", "option2"]);
   });
 
-  it("design-value-report reads what each recorded decision changed, with a payback, and says why a column isn't compared (#2296)", async () => {
-    const { report, model, label } = await run("design-value-report");
-    const value = report?.find((r) => r.label === "Design value report")?.value as { basis: { overlayDigests: Record<string, string> }; rows: { decision: string; firstCost: string; annualKwh: number | string; annualEnergyCost: string; payback: string; notCompared: string[] }[]; totals: { firstCost: string; firstCostLeftOut: string[]; payback: string; paybackLeftOut: string[] } };
-    expect(value.rows.map((r) => [r.decision, r.firstCost])).toEqual([
-      ["Triple glazing on the south windows", "$1,200"],
-      ["Special window on the south wall", "not compared"],
-      ["Shading film instead of new windows", "$0"],
+  it("design-value-report reads what each recorded decision changed, with payback, carbon, maintenance, live sheet and metrics-json export (#2296)", async () => {
+    const { report, model, label, exported } = await run("design-value-report");
+    const value = report?.find((r) => r.label === "Design value report")?.value as {
+      basis: { overlayDigests: Record<string, string> };
+      rows: { decision: string; firstCost: string; annualKwh: number | string; annualEnergyCost: string; payback: string; carbonKgCo2e: number | string; annualMaintenanceCost: string; notCompared: string[] }[];
+      totals: { firstCost: string; firstCostLeftOut: string[]; payback: string; paybackLeftOut: string[]; carbonKgCo2e: number | string; carbonLeftOut: string[]; annualMaintenanceCost: string; annualMaintenanceLeftOut: string[] };
+    };
+    expect(value.rows.map((r) => [r.decision, r.firstCost, r.carbonKgCo2e, r.annualMaintenanceCost])).toEqual([
+      ["Triple glazing on the south windows", "$1,200", 150, "$30/yr"],
+      ["Special window on the south wall", "not compared", "not compared", "not compared"],
+      ["Shading film instead of new windows", "$0", 0, "$0/yr"],
     ]);
     // Triple glazing costs more and saves energy: a payback in years. The film costs nothing extra.
     expect(value.rows[0]?.annualKwh).toBeLessThan(0);
@@ -4120,12 +4178,29 @@ export default defineScript({
     expect(value.rows[1]?.payback).toBe("not compared");
     expect(value.rows[1]?.notCompared[0]).toMatch(/^firstCost: The option changes lines the price book can't price: Special glazed window/);
     expect(value.rows[2]?.payback).toBe("no extra first cost");
-    expect(value.totals).toEqual({ firstCost: "$1,200", firstCostLeftOut: ["dvr-dec-special"], payback: "not compared", paybackLeftOut: ["dvr-dec-special"] });
+    expect(value.totals).toEqual({
+      firstCost: "$1,200",
+      firstCostLeftOut: ["dvr-dec-special"],
+      payback: "not compared",
+      paybackLeftOut: ["dvr-dec-special"],
+      carbonKgCo2e: 150,
+      carbonLeftOut: ["dvr-dec-special"],
+      annualMaintenanceCost: "$30/yr",
+      annualMaintenanceLeftOut: ["dvr-dec-special"],
+    });
     expect(Object.keys(value.basis.overlayDigests)).toEqual(["triple", "special", "film"]);
     expect(label).toMatch(/^Triple glazing: \$1,200 first cost, payback \d+(\.\d)? years$/);
-    // The sheet's block holds the decisions and the opted-in prices, so it is drawn from the model each time.
+    // The sheet's block holds the decisions, carbon factors, and opted-in rates, so it is drawn from the model each time.
     const block = Object.values(model.elements).find((e) => e.kind === "drawing_item" && Reflect.get(e, "block")?.calc?.template === "mech.design_value_ledger");
-    expect(Object.keys(Reflect.get(block ?? {}, "block")?.calc?.options ?? {})).toEqual(["decision1", "decision2", "decision3", "currency", "electricityPerKwh", "fuelPerKwh", "showAmounts"]);
+    const opts = Reflect.get(block ?? {}, "block")?.calc?.options ?? {};
+    expect(Object.keys(opts)).toEqual(expect.arrayContaining(["decision1", "decision2", "decision3", "carbon0", "maintenance0", "currency", "electricityPerKwh", "fuelPerKwh", "showAmounts"]));
+    // Also exports the design value ledger in a metrics-json package.
+    const metricsFile = exported?.find((e) => e.target === "metrics-json" && e.fileName === "design-value-metrics.json");
+    expect(metricsFile?.filePath).toBeDefined();
+    const pkg = JSON.parse(await readFile(metricsFile!.filePath!, "utf8")) as { sections?: { kind: string; data: { rows: unknown[] } }[]; values: { id: string; state: string; value?: number }[] };
+    expect(pkg.sections?.map((s) => s.kind)).toEqual(["mech.design_value_ledger"]);
+    expect(pkg.sections?.[0]?.data.rows).toHaveLength(3);
+    expect(pkg.values.find((v) => v.id === "triple_carbon")).toMatchObject({ state: "computed", value: 150 });
   });
 
   it("measured-energy compares a year of bills with a run month by month, skips the missing month and flags the weather (#2297)", async () => {

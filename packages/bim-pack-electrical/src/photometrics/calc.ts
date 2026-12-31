@@ -33,7 +33,19 @@ import {
   type TaskSurfaceKind,
 } from "./materials";
 import { occlusionIndexOf, type OcclusionIndex, type RayQueryOptions } from "./occlusion";
-import { buildSkyDome, evaluateDaylightAtPoint, type DaylightOptions, type DaylightSkyModel, type ResolvedSkyDome } from "./daylight";
+import {
+  buildSkyDome,
+  discoverInteriorPortals,
+  evaluateBorrowedLightAtPoint,
+  evaluateDaylightAtPoint,
+  extractRoofGlazingApertures,
+  type BorrowedLightPortalSource,
+  type DaylightOptions,
+  type DaylightSkyModel,
+  type InteriorLightPortal,
+  type ResolvedSkyDome,
+  type RoofGlazingAperture,
+} from "./daylight";
 import { solveRoomPatchRadiosity, type RadiosityLuminaireSource, type RoomRadiosityField } from "./radiosity";
 import { extractStairs3D, type ResolvedStair3D } from "./stairs";
 import {
@@ -1385,26 +1397,61 @@ export function evaluateNormalPhotometrics(
   const occlusion = occlusionIndexOf(model);
   const spacingMm = gridSpacingFt * MM_PER_FT;
 
-  const spaces: SpacePhotometricSummary[] = [];
-  const spaceRadiosityLookup: {
-    readonly levelId: string;
-    readonly reflectedFc: number;
+  // When daylight is enabled, extract sloped roof glazing apertures and interior light portals once.
+  const roofApertures: readonly RoofGlazingAperture[] = skyDome ? extractRoofGlazingApertures(model) : [];
+  const validRoofApertures = roofApertures.filter((ap) => !ap.issue && ap.visibleTransmittance !== null && ap.visibleTransmittance > 0.01);
+  let interiorPortals: readonly InteriorLightPortal[] = [];
+  const donorPolyById = new Map<string, EvaluationPolygon>();
+  if (skyDome && !options.zonesOnly) {
+    const allRoomPolys = collectModelSpaces(model);
+    for (const rp of allRoomPolys) donorPolyById.set(rp.id, rp);
+    interiorPortals = discoverInteriorPortals(
+      occlusion,
+      allRoomPolys.map((rp) => ({
+        id: rp.id,
+        outline: rp.outline,
+        floorZMm: rp.levelElevationMm,
+        topZMm: rp.levelElevationMm + rp.ceilingHeightMm,
+      })),
+    );
+  }
+  const portalsForRoom = new Map<string, { readonly portal: InteriorLightPortal; readonly donorId: string; readonly normalIntoTarget: readonly [number, number, number] }[]>();
+  for (const portal of interiorPortals) {
+    const toB = portalsForRoom.get(portal.roomBId) ?? [];
+    toB.push({ portal, donorId: portal.roomAId, normalIntoTarget: portal.normalAToB });
+    portalsForRoom.set(portal.roomBId, toB);
+    const toA = portalsForRoom.get(portal.roomAId) ?? [];
+    toA.push({ portal, donorId: portal.roomBId, normalIntoTarget: [-portal.normalAToB[0], -portal.normalAToB[1], -portal.normalAToB[2]] });
+    portalsForRoom.set(portal.roomAId, toA);
+  }
+
+  interface EvaluatedPolygonState {
+    readonly poly: EvaluationPolygon;
+    readonly target: NormalLightingTarget;
+    readonly workplaneIn: number;
+    readonly evalZMm: number;
+    readonly grid: ReturnType<typeof buildPolygonGrid>;
+    readonly evalPts: readonly { readonly xMm: number; readonly yMm: number; readonly col: number; readonly row: number }[];
+    readonly insideFixtures: readonly PlacedLuminaire[];
+    readonly spaceWatts: number;
+    readonly inferred: Set<string>;
+    readonly inferredWattFixtureIds: readonly string[];
+    readonly directElectricValues: Float64Array;
+    readonly directDaylightValues: Float64Array;
+    readonly daylightSum: number;
+    readonly reflectancesUsed: DerivedRoomReflectances;
+    readonly cavityHeightFt: number;
+    readonly isOutdoorArea: boolean;
+    readonly candidates: readonly PlacedLuminaire[];
     readonly radiosityField: RoomRadiosityField | null;
-    readonly outline: readonly Vec2[];
-  }[] = [];
-  const allGridPoints: PhotometricGridPoint[] = [];
+    readonly uniformReflectedFc: number;
+    readonly summary: SpacePhotometricSummary;
+  }
 
-  let sumWeightedAvg = 0;
-  let sumWeightedDaylightDf = 0;
-  let totalAreaSqFt = 0;
-  let totalWatts = 0;
-  let totalFixtures = 0;
-  let overallMinFc = Infinity;
-  let overallMaxFc = 0;
-  let passingSpaces = 0;
-  let failingSpaces = 0;
-
-  for (const poly of polygons) {
+  function evaluateSinglePolygon(
+    poly: EvaluationPolygon,
+    borrowedSources: readonly BorrowedLightPortalSource[] = [],
+  ): EvaluatedPolygonState {
     const target = resolveNormalLightingTarget(poly.occupancyHint, poly.name);
     const workplaneIn = poly.workplaneHeightIn ?? (options.workplaneHeightIn !== undefined ? defaultWorkplaneIn : target.defaultWorkplaneIn);
     const evalZMm = poly.levelElevationMm + workplaneIn * MM_PER_IN;
@@ -1416,7 +1463,6 @@ export function evaluateNormalPhotometrics(
       (lum) => lum.levelId === poly.levelId && pointInPolygon2D(lum.xMm, lum.yMm, poly.outline),
     );
     let spaceWatts = 0;
-    // Include assigned loads and actual spill light, not every fixture in the candidate radius.
     const inferred = new Set<string>();
     const inferredWattFixtureIds: string[] = [];
     for (const lum of insideFixtures) {
@@ -1426,11 +1472,10 @@ export function evaluateNormalPhotometrics(
       if (lum.photo.wattBasis === "ies_header") inferredWattFixtureIds.push(lum.id);
     }
 
-    // 1. Direct illuminance (electric + optional CIE sky/solar daylight) at every walkable/unoccupied grid point
+    // 1. Direct illuminance (electric + optional CIE sky/solar daylight + borrowed portal daylight)
     const activePts = grid.points.filter((pt) => !occlusion.isPointInsideSolid(pt.xMm, pt.yMm, evalZMm, rayOpts));
     const evalPts = activePts.length > 0 ? activePts : grid.points;
 
-    // Exact lossless convex visibility cull: drop luminaires completely separated from the room's grid AABB by a solid full-height opaque wall.
     let directCandidates = candidates;
     if (candidates.length > 0 && evalPts.length > 0) {
       let ptsMinX = Infinity;
@@ -1466,7 +1511,10 @@ export function evaluateNormalPhotometrics(
       }
       let dlFc = 0;
       if (skyDome) {
-        dlFc = evaluateDaylightAtPoint(skyDome, pt.xMm, pt.yMm, evalZMm, 0, 0, 1, occlusion, rayOpts);
+        dlFc = evaluateDaylightAtPoint(skyDome, pt.xMm, pt.yMm, evalZMm, 0, 0, 1, occlusion, rayOpts, validRoofApertures);
+        if (borrowedSources.length > 0) {
+          dlFc += evaluateBorrowedLightAtPoint(borrowedSources, pt.xMm, pt.yMm, evalZMm, 0, 0, 1, occlusion, rayOpts);
+        }
         directDaylightValues[directIndex] = dlFc;
         daylightSum += dlFc;
       }
@@ -1523,7 +1571,10 @@ export function evaluateNormalPhotometrics(
           ...(skyDome
             ? {
                 extraDirectOnPatch: (patch) =>
-                  evaluateDaylightAtPoint(skyDome, patch.xMm, patch.yMm, patch.zMm, patch.nx, patch.ny, patch.nz, occlusion, rayOpts),
+                  evaluateDaylightAtPoint(skyDome, patch.xMm, patch.yMm, patch.zMm, patch.nx, patch.ny, patch.nz, occlusion, rayOpts, validRoofApertures) +
+                  (borrowedSources.length > 0
+                    ? evaluateBorrowedLightAtPoint(borrowedSources, patch.xMm, patch.yMm, patch.zMm, patch.nx, patch.ny, patch.nz, occlusion, rayOpts)
+                    : 0),
               }
             : {}),
           occlusion,
@@ -1568,7 +1619,7 @@ export function evaluateNormalPhotometrics(
       if (fc > maxFc) maxFc = fc;
       const pointFail = fc < target.targetMinFc;
       if (pointFail) failingPoints++;
-      const gp: PhotometricGridPoint = {
+      spaceGridPoints.push({
         xMm: pt.xMm,
         yMm: pt.yMm,
         zMm: evalZMm,
@@ -1580,9 +1631,7 @@ export function evaluateNormalPhotometrics(
         ...(skyDome ? { daylightFc: round2(dlFc) } : {}),
         fail: pointFail,
         surfaceKind: "workplane",
-      };
-      spaceGridPoints.push(gp);
-      allGridPoints.push(gp);
+      });
     }
 
     const n = evalPts.length;
@@ -1609,65 +1658,179 @@ export function evaluateNormalPhotometrics(
     if (!passUniformity) failReasons.push(`Max:Min ${round2(maxMinRatio)}:1 > limit ${target.maxToMinRatio}:1`);
     if (!passLpd) failReasons.push(`LPD ${round3(lpdWPerSqFt)} W/ft² > ASHRAE 90.1 limit ${target.maxLpdWPerSqFt} W/ft²`);
 
-    if (pass) passingSpaces++;
-    else if (status === "fail") failingSpaces++;
+    return {
+      poly,
+      target,
+      workplaneIn,
+      evalZMm,
+      grid,
+      evalPts,
+      insideFixtures,
+      spaceWatts,
+      inferred,
+      inferredWattFixtureIds,
+      directElectricValues,
+      directDaylightValues,
+      daylightSum,
+      reflectancesUsed,
+      cavityHeightFt,
+      isOutdoorArea,
+      candidates,
+      radiosityField,
+      uniformReflectedFc,
+      summary: {
+        spaceId: poly.id,
+        name: poly.name,
+        number: poly.number,
+        levelId: poly.levelId,
+        levelName: poly.levelName,
+        levelElevationMm: poly.levelElevationMm,
+        occupancyKey: target.occupancyKey,
+        occupancyLabel: target.label,
+        areaSqFt: round2(poly.areaSqFt),
+        workplaneHeightIn: workplaneIn,
+        gridSpacingFt,
+        gridCols: grid.gridCols,
+        gridRows: grid.gridRows,
+        gridOriginXMm: grid.originXMm,
+        gridOriginYMm: grid.originYMm,
+        fixtureCount: insideFixtures.length,
+        totalWatts: round2(spaceWatts),
+        avgFc: round2(avgFc),
+        minFc: round2(minFc),
+        maxFc: round2(maxFc),
+        avgMinRatio: round2(avgMinRatio),
+        maxMinRatio: round2(maxMinRatio),
+        reflectedFc: round2(reflectedFc),
+        ...(daylightAvgFc !== undefined ? { daylightAvgFc: round2(daylightAvgFc) } : {}),
+        ...(daylightFactorPct !== undefined ? { daylightFactorPct } : {}),
+        reflectancesUsed,
+        lpdWPerSqFt: round3(lpdWPerSqFt),
+        target,
+        status,
+        inferredFixtureIds: [...inferred],
+        inferredWattFixtureIds,
+        passAvg,
+        passMin,
+        passUniformity,
+        passLpd,
+        pass,
+        failingPoints,
+        failReasons,
+        gridPoints: spaceGridPoints,
+      },
+    };
+  }
 
-    sumWeightedAvg += avgFc * poly.areaSqFt;
-    if (daylightFactorPct !== undefined) sumWeightedDaylightDf += daylightFactorPct * poly.areaSqFt;
-    totalAreaSqFt += poly.areaSqFt;
-    totalWatts += spaceWatts;
-    totalFixtures += insideFixtures.length;
-    if (minFc < overallMinFc) overallMinFc = minFc;
-    if (maxFc > overallMaxFc) overallMaxFc = maxFc;
+  // Pass 1: primary daylight + electric evaluation for all requested rooms
+  const primaryStates = new Map<string, EvaluatedPolygonState>();
+  const evaluatedOrder: EvaluatedPolygonState[] = [];
+  for (const poly of polygons) {
+    const state = evaluateSinglePolygon(poly);
+    primaryStates.set(poly.id, state);
+    evaluatedOrder.push(state);
+  }
+
+  // Pass 2 (daylight only): borrowed daylight through open doorways & glazed interior partitions from daylit adjacent rooms
+  if (skyDome && interiorPortals.length > 0) {
+    for (let i = 0; i < evaluatedOrder.length; i++) {
+      const targetState = evaluatedOrder[i];
+      if (!targetState) continue;
+      const incoming = portalsForRoom.get(targetState.poly.id);
+      if (!incoming || incoming.length === 0) continue;
+
+      const borrowedSources: BorrowedLightPortalSource[] = [];
+      for (const { portal, donorId, normalIntoTarget } of incoming) {
+        let donorState = primaryStates.get(donorId);
+        if (!donorState) {
+          const donorPoly = donorPolyById.get(donorId);
+          if (donorPoly) {
+            donorState = evaluateSinglePolygon(donorPoly);
+            primaryStates.set(donorId, donorState);
+          }
+        }
+        if (!donorState || donorState.summary.avgFc <= 0.05) continue;
+        // Sample reflected diffuse illuminance hitting the donor-room face of the portal (strictly bounded by donor avgFc).
+        const [cx, cy, cz] = portal.centerMm;
+        const [tnx, tny, tnz] = normalIntoTarget;
+        const pxDonor = cx - tnx * 100;
+        const pyDonor = cy - tny * 100;
+        const pzDonor = cz;
+        const bounceOnPortal = donorState.radiosityField
+          ? donorState.radiosityField.gatherIndirectFc(pxDonor, pyDonor, pzDonor, -tnx, -tny, -tnz, occlusion, rayOpts)
+          : 0;
+        const meanRho =
+          (donorState.reflectancesUsed.wall + donorState.reflectancesUsed.ceiling + donorState.reflectancesUsed.floor) / 3;
+        const diffuseIncident = Math.min(
+          donorState.summary.avgFc,
+          bounceOnPortal > 1e-3 ? bounceOnPortal : donorState.summary.avgFc * Math.max(0.25, Math.min(0.65, meanRho)),
+        );
+        const exitanceFc = Math.min(donorState.summary.avgFc * portal.transmittance, portal.transmittance * diffuseIncident);
+        if (exitanceFc <= 1e-4) continue;
+        borrowedSources.push({
+          id: portal.id,
+          wallId: portal.wallId,
+          openingId: portal.openingId,
+          kind: portal.kind,
+          sourceRoomId: donorId,
+          targetRoomId: targetState.poly.id,
+          centerMm: portal.centerMm,
+          tangent: portal.tangent,
+          normalIntoTarget,
+          widthMm: portal.widthMm,
+          heightMm: portal.heightMm,
+          areaSqFt: portal.areaSqFt,
+          transmittance: portal.transmittance,
+          exitanceFc,
+        });
+      }
+
+      if (borrowedSources.length > 0) {
+        evaluatedOrder[i] = evaluateSinglePolygon(targetState.poly, borrowedSources);
+      }
+    }
+  }
+
+  const spaces: SpacePhotometricSummary[] = [];
+  const spaceRadiosityLookup: {
+    readonly levelId: string;
+    readonly reflectedFc: number;
+    readonly radiosityField: RoomRadiosityField | null;
+    readonly outline: readonly Vec2[];
+  }[] = [];
+  const allGridPoints: PhotometricGridPoint[] = [];
+
+  let sumWeightedAvg = 0;
+  let sumWeightedDaylightDf = 0;
+  let totalAreaSqFt = 0;
+  let totalWatts = 0;
+  let totalFixtures = 0;
+  let overallMinFc = Infinity;
+  let overallMaxFc = 0;
+  let passingSpaces = 0;
+  let failingSpaces = 0;
+
+  for (const state of evaluatedOrder) {
+    const s = state.summary;
+    if (s.pass) passingSpaces++;
+    else if (s.status === "fail") failingSpaces++;
+
+    sumWeightedAvg += s.avgFc * state.poly.areaSqFt;
+    if (s.daylightFactorPct !== undefined) sumWeightedDaylightDf += s.daylightFactorPct * state.poly.areaSqFt;
+    totalAreaSqFt += state.poly.areaSqFt;
+    totalWatts += state.spaceWatts;
+    totalFixtures += state.insideFixtures.length;
+    if (s.minFc < overallMinFc) overallMinFc = s.minFc;
+    if (s.maxFc > overallMaxFc) overallMaxFc = s.maxFc;
 
     spaceRadiosityLookup.push({
-      levelId: poly.levelId,
-      reflectedFc,
-      radiosityField,
-      outline: poly.outline,
+      levelId: state.poly.levelId,
+      reflectedFc: s.reflectedFc,
+      radiosityField: state.radiosityField,
+      outline: state.poly.outline,
     });
-
-    spaces.push({
-      spaceId: poly.id,
-      name: poly.name,
-      number: poly.number,
-      levelId: poly.levelId,
-      levelName: poly.levelName,
-      levelElevationMm: poly.levelElevationMm,
-      occupancyKey: target.occupancyKey,
-      occupancyLabel: target.label,
-      areaSqFt: round2(poly.areaSqFt),
-      workplaneHeightIn: workplaneIn,
-      gridSpacingFt,
-      gridCols: grid.gridCols,
-      gridRows: grid.gridRows,
-      gridOriginXMm: grid.originXMm,
-      gridOriginYMm: grid.originYMm,
-      fixtureCount: insideFixtures.length,
-      totalWatts: round2(spaceWatts),
-      avgFc: round2(avgFc),
-      minFc: round2(minFc),
-      maxFc: round2(maxFc),
-      avgMinRatio: round2(avgMinRatio),
-      maxMinRatio: round2(maxMinRatio),
-      reflectedFc: round2(reflectedFc),
-      ...(daylightAvgFc !== undefined ? { daylightAvgFc: round2(daylightAvgFc) } : {}),
-      ...(daylightFactorPct !== undefined ? { daylightFactorPct } : {}),
-      reflectancesUsed,
-      lpdWPerSqFt: round3(lpdWPerSqFt),
-      target,
-      status,
-      inferredFixtureIds: [...inferred],
-      inferredWattFixtureIds,
-      passAvg,
-      passMin,
-      passUniformity,
-      passLpd,
-      pass,
-      failingPoints,
-      failReasons,
-      gridPoints: spaceGridPoints,
-    });
+    for (const gp of s.gridPoints) allGridPoints.push(gp);
+    spaces.push(s);
   }
 
   // Optional fine-grid horizontal task surfaces (kitchen countertops, islands, worktables, vanities)
@@ -1706,7 +1869,7 @@ export function evaluateNormalPhotometrics(
         for (const lum of candidates) {
           directFc += directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, pt.zMm, 1, occlusion, surfRayOpts);
         }
-        const dlFc = skyDome ? evaluateDaylightAtPoint(skyDome, pt.xMm, pt.yMm, pt.zMm, 0, 0, 1, occlusion, surfRayOpts) : 0;
+        const dlFc = skyDome ? evaluateDaylightAtPoint(skyDome, pt.xMm, pt.yMm, pt.zMm, 0, 0, 1, occlusion, surfRayOpts, validRoofApertures) : 0;
         const surfReflectedFc = hostSpace
           ? hostSpace.radiosityField
             ? hostSpace.radiosityField.gatherIndirectFc(pt.xMm, pt.yMm, pt.zMm, 0, 0, 1, occlusion, surfRayOpts)

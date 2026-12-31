@@ -67,6 +67,7 @@ import {
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_HALFTONE_ELEMENTS_FEATURE,
   VIEW_HATCHED_ELEMENTS_FEATURE,
+  VIEW_INSTALL_STATUS_FILTER_FEATURE,
   VIEW_PROFILE_FEATURE,
   PROFILE_BAND_ELEVATION_FEATURE,
   VIEW_PLACEMENTS_FEATURE,
@@ -135,6 +136,7 @@ import { carryOrganization, organizationOf, viewOrganizationProblem } from "../o
 import { carryClassIndexes } from "../registry/recognition";
 import { carryRevision } from "../revision-carry";
 import { LINKED_HIDDEN_ELEMENTS_UNREAD, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, hidesLinkedElements } from "../reference-display";
+import { normalizeViewInstallStatusFilter, viewInstallStatusFilterProblem } from "../construction/install-status-filter";
 import { viewVisibilityFields } from "../view-visibility";
 import { VIEW_WALK_COURSE_FEATURE, boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, walkerWriteRefusal, withDefault3d, withoutWorking } from "../view3d";
 import { MIN_MEASURABLE_RATIO, dimension3d, lockedViewWords, unmeasurableWords, view3dAnnotationProblem, view3dDimensionProblem } from "../annotation/view3d-anchors";
@@ -477,6 +479,8 @@ const viewPropsPatchObject = z
     halftoneElementIds: viewVisibilityFields.halftoneElementIds,
     /** Elements whose seen faces this view hatches; [] clears the list. */
     hatchedElementIds: viewVisibilityFields.hatchedElementIds,
+    /** Saved installed-status filter and printed status hatches (#2291); null clears it. */
+    installStatusFilter: viewVisibilityFields.installStatusFilter.nullable(),
     /** null: forget where a placed detail came from. */
     detailSource: detailSourceSchema.nullable(),
     showClearanceOutlines: z.boolean(),
@@ -678,6 +682,11 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
     const previous = (existing as ViewProps | undefined)?.hatchedElementIds;
     if (canonicalJson(hatched) !== canonicalJson(previous ?? [])) return HATCHED_IDS_UNREAD;
   }
+  const installFilter = (restored.props as ViewProps | undefined)?.installStatusFilter;
+  if (installFilter !== undefined && !peersReadStoredFeature(VIEW_INSTALL_STATUS_FILTER_FEATURE)) {
+    const previous = (existing as ViewProps | undefined)?.installStatusFilter;
+    if (canonicalJson(installFilter) !== canonicalJson(previous ?? null)) return INSTALL_STATUS_FILTER_UNREAD;
+  }
   // The stored write also covers duplication and undo. An older peer may
   // keep measured cells in place but cannot receive a new or changed one.
   const bands = (restored.props as ViewProps | undefined)?.profile?.bands;
@@ -802,7 +811,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile", "chart"]),
     cropMin: vec2,
     cropMax: vec2,
-    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
+    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, detailSource: detailSourceSchema, installStatusFilter: viewVisibilityFields.installStatusFilter, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
   }),
   z.object({
     ...base,
@@ -811,7 +820,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     description: z.string().max(400).optional(),
     viewTypes: z.array(z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile", "chart"])).max(9).optional(),
     locks: z.array(z.enum(VIEW_TEMPLATE_LOCK_KEYS)).max(VIEW_TEMPLATE_LOCK_KEYS.length),
-    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
+    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, detailSource: detailSourceSchema, installStatusFilter: viewVisibilityFields.installStatusFilter, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
     sourceLibraryId: z.string().min(1).max(200).optional(),
   }),
   z.object({
@@ -1561,7 +1570,7 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
 
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, runLabelMoves, hiddenElementIds, halftoneElementIds, hatchedElementIds, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, partMarkFilter, ...rest } = patch;
+  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, runLabelMoves, hiddenElementIds, halftoneElementIds, hatchedElementIds, installStatusFilter, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, partMarkFilter, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
   if (level !== undefined) {
     const { level: _old, ...without } = merged;
@@ -1668,6 +1677,10 @@ function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPr
     const { hatchedElementIds: _oldHatched, ...withoutHatched } = merged;
     const deduped = [...new Set(hatchedElementIds)];
     merged = deduped.length === 0 ? withoutHatched : { ...withoutHatched, hatchedElementIds: deduped };
+  }
+  if (installStatusFilter !== undefined) {
+    const { installStatusFilter: _oldFilter, ...withoutFilter } = merged;
+    merged = installStatusFilter === null ? withoutFilter : { ...withoutFilter, installStatusFilter: normalizeViewInstallStatusFilter(installStatusFilter) };
   }
   if (linkedElementIds !== undefined) {
     const { linkedElementIds: _oldLinked, ...withoutLinked } = merged;
@@ -1975,6 +1988,14 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if (props.halftoneElementIds && props.halftoneElementIds.length > 0 && !peerReads(VIEW_HALFTONE_ELEMENTS_FEATURE)) fail(HALFTONE_IDS_UNREAD, [viewId]);
   if (props.hatchedElementIds && props.hatchedElementIds.length > 0 && !peerReads(VIEW_HATCHED_ELEMENTS_FEATURE)) fail(HATCHED_IDS_UNREAD, [viewId]);
+  if (props.installStatusFilter !== undefined) {
+    if (viewType === "schedule" || viewType === "chart" || viewType === "detail" || viewType === "profile") {
+      fail("An installed-status filter can only be saved on a plan, ceiling plan, section, elevation or 3D view.", [viewId]);
+    }
+    if (!peerReads(VIEW_INSTALL_STATUS_FILTER_FEATURE)) fail(INSTALL_STATUS_FILTER_UNREAD, [viewId]);
+    const filterProblem = viewInstallStatusFilterProblem(props.installStatusFilter);
+    if (filterProblem) fail(filterProblem, [viewId]);
+  }
   if (hidesLinkedElements(props.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [viewId]);
   if ((props.viewTopRef !== undefined || props.browserGroup !== undefined || props.sortOrder !== undefined) && !peerReads(VIEW_RANGE_AND_BROWSER_FEATURE)) {
     fail("Level-relative view range and browser view organization can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
@@ -2898,7 +2919,11 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           if (command.props.projection !== undefined && command.props.projection !== (view.props.projection ?? "perspective")) refuseLockedView(docs(), view, "projection");
           if (command.crop || (command.props.cropView !== undefined && command.props.cropView !== (view.props.cropView !== false))) refuseLockedView(docs(), view, "crop box");
         }
-        const organizationProblem = viewOrganizationProblem(model, command.props);
+        const organizationProblem = viewOrganizationProblem(model, {
+          phaseId: command.props.phaseId,
+          phaseFilterId: command.props.phaseFilterId,
+          groupDisplay: command.props.groupDisplay,
+        });
         if (organizationProblem) fail(organizationProblem, [view.id], "element_not_found");
         let cropMin = view.cropMin;
         let cropMax = view.cropMax;
@@ -3873,3 +3898,4 @@ function refusal(message: string, ids: readonly ElementId[], code: "invalid_valu
 const SHEET_SETS_UNREAD = "Sheet sets can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
 const HALFTONE_IDS_UNREAD = "Greying individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
 const HATCHED_IDS_UNREAD = "Hatching individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
+const INSTALL_STATUS_FILTER_UNREAD = "Saving an installed-status filter on a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";

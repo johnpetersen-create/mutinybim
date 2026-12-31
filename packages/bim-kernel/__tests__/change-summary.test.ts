@@ -6,7 +6,7 @@ import {
   changeSummaryNoteCommands,
   executeCommand,
   sheetProof,
-  type CarbonFactorSourceDef,
+  type DeltaCarbonFactorSourceDef,
   type Command,
   type ModelState,
   type PricedDelta,
@@ -72,7 +72,7 @@ const SAMPLE_PRICED: PricedDelta = {
   coverage: { status: "partial", pricedCount: 1, unpricedCount: 1 },
 };
 
-const SAMPLE_CARBON_SOURCE: CarbonFactorSourceDef = {
+const SAMPLE_CARBON_SOURCE: DeltaCarbonFactorSourceDef = {
   id: "epd-sample",
   source: "Sample A1-A3 EPDs",
   version: "2026.1",

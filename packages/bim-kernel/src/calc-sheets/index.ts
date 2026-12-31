@@ -9,6 +9,7 @@ export * from "./commissioning-checklist";
 export * from "./install-progress";
 export * from "./install-status-key";
 export * from "./bid-packages";
+export * from "./bid-package-scope";
 export * from "./stage-membership";
 export * from "./install-sequence";
 export * from "./gate-comparison";

@@ -1,7 +1,7 @@
 import { riserLevels, visitDiagramNodes } from "@permitzip/bim-kernel";
 import type { DiagramGraphLayoutInput, DiagramGraphLayoutResult, DiagramLayoutRow, RiserLevel } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
-import { riserBandOf, RISER_GAS_TOLERANCE_MM, RISER_PIPE_TOLERANCE_MM } from "./riser-bands";
+import { riserBandOf, RISER_GAS_TOLERANCE_MM, RISER_PIPE_TOLERANCE_MM, trimRiserLevelsBelow } from "./riser-bands";
 import { isFuelGasKind } from "./gas-riser-layout";
 import { filterRiserLevels } from "./crossing-breaks";
 import { layoutPipingIsometric, type IsometricOptions } from "./isometric-layout";
@@ -71,7 +71,9 @@ function isometricLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
 }
 
 function filteredRiserLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
-  const levels = levelsOf(input);
+  const tolerance = input.roots.every((r) => isFuelGasKind(r.service)) ? RISER_GAS_TOLERANCE_MM : RISER_PIPE_TOLERANCE_MM;
+  // Never draw empty levels below the lowest level any plotted pipe or fixture actually reaches.
+  const levels = trimRiserLevelsBelow(levelsOf(input), input.roots, input.graph.pipes ?? [], tolerance);
   const hidden = new Set(input.hints.hidden);
   if (!hidden.size || !levels.some(l => hidden.has(l.id))) return levels;
 
@@ -96,7 +98,6 @@ function filteredRiserLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
   if (low <= high) {
     // A gas main hung in the ceiling belongs to the supply floor. Reusing
     // the drain allowance would keep the next storey even when it is empty.
-    const tolerance = input.roots.every(r => isFuelGasKind(r.service)) ? RISER_GAS_TOLERANCE_MM : RISER_PIPE_TOLERANCE_MM;
     first = riserBandOf(levels, high, null, tolerance);
     last = riserBandOf(levels, low, null, tolerance);
   }

@@ -53,6 +53,8 @@ export interface RayQueryOptions {
   readonly includeStairs?: boolean;
   /** Include ceiling planes in occlusion (default false for electric ceiling fixtures; true for upward sky/daylight rays). */
   readonly includeCeilings?: boolean;
+  /** Treat roof openings/holes as opaque during coarse sky-dome rays when integrated separately by analytic aperture sampling. */
+  readonly opaqueRoofHoles?: boolean;
   /** Ignore self-occlusion by this specific partId (used when sampling top surface of a counter/desk). */
   readonly ignorePartId?: string;
 }

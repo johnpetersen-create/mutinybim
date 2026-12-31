@@ -38,7 +38,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.site_diagnostics` | Civil site CRS, terrain cover depth along runs, 3D utility crossings, and cross-service handoffs |
 | `civil.site_evidence_pins` | Capture exact native records for a site constraint review |
 | `civil.site_utilities` | Civil site utilities (water, fire main, sanitary, dry utilities): pipes, appurtenances, cover, separation, handoffs, and quantity takeoffs |
-| `civil.site_yield_study` | Work the most floor area and units a parcel's zoning envelope allows from stated controls |
+| `civil.site_yield_study` | Work the most floor area and units a parcel's zoning envelope allows from stated controls, unit mix and step-backs |
 | `civil.slope_tie_in` | Find where slopes from a graded edge meet a surface |
 | `civil.storm_hydraulics` | FHWA HEC-22 storm pipe capacity (Tc/IDF/CA) and HGL/EGL backwater results |
 | `civil.storm_network` | Civil storm network (follow the water: structures, catchments, pipes, runoff & findings) |

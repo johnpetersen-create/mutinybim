@@ -39,6 +39,19 @@ export class CameraPlacement {
   private next = 0
   private readonly active = new Set<number>()
   private readonly waiting = new Set<() => void>()
+  private readonly listeners = new Set<() => void>()
+
+  /** Subscribe to `inFlight` transitions (false ↔ true). */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener()
+  }
 
   /** The tab can say 3D while the viewer is still in plan or restoring a saved camera. */
   whenPlaced(enter: () => void): () => void {
@@ -84,13 +97,16 @@ export class CameraPlacement {
   }
 
   start(): number {
+    const wasInFlight = this.inFlight
     const token = ++this.next
     this.active.add(token)
+    if (!wasInFlight) this.notify()
     return token
   }
 
   finish(token: number): void {
     if (!this.active.delete(token) || this.inFlight) return
+    this.notify()
     for (const enter of this.waiting) {
       this.waiting.delete(enter)
       enter()

@@ -993,6 +993,7 @@ function sliceNow(
       hasStairs = true;
       if (!stair?.topLevelId) implicitTop = true;
       if (stair?.arrivalSlabId && !model.elements[stair.arrivalSlabId]) missingArrivalSlabs.add(stair.arrivalSlabId);
+      if (stair?.entrySlabId && !model.elements[stair.entrySlabId]) missingArrivalSlabs.add(stair.entrySlabId);
     }
     // A selected wall needs its own elevation even when the comparison
     // part is free or mounted on a linked face with no native host.

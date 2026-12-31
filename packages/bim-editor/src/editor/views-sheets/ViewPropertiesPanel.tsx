@@ -43,6 +43,7 @@ import { ComponentFootprintFields } from './ComponentFootprintFields'
 import { StructuralAnnotationFields } from './StructuralAnnotationFields'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { PhotometricsFields } from './PhotometricsFields'
+import { InstallStatusFilterSection } from './InstallStatusFilterSection'
 import {
   AnnotationsFields,
   DraftingCategoriesFields,
@@ -246,6 +247,7 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
 
   const showWiringSection = Boolean(props.discipline?.toLowerCase().startsWith('elec'))
   const showPhases = Boolean(phaseFields) && view.viewType !== 'detail'
+  const showInstallStatusSection = view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan' || view.viewType === 'section' || view.viewType === 'elevation' || view.viewType === 'three_d'
   const showStructuralSection = Boolean(props.discipline?.toLowerCase().startsWith('struct') || (props as Record<string, unknown>).structuralAnnotation)
   const showPhotometricsSection = Boolean(props.photometrics?.photometricsMode && props.photometrics.photometricsMode !== 'off')
   const layoutPrefs = useLayoutPrefs()
@@ -265,6 +267,7 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
       { id: 'vp-general', defaultCollapsed: false },
     ]
     if (showPhases) sections.push({ id: 'vp-phases', defaultCollapsed: true })
+    if (showInstallStatusSection) sections.push({ id: 'vp-install-status', defaultCollapsed: !props.installStatusFilter })
     if (isPlan) {
       sections.push(
         { id: 'vp-view-range', defaultCollapsed: false },
@@ -296,7 +299,7 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
     }
     sections.push({ id: 'vp-crop', defaultCollapsed: false })
     return sections
-  }, [view.viewType, isPlan, showPhases, showWiringSection, showPhotometricsSection, showStructuralSection, references.length, hiddenElementCount, hiddenLinkedCount])
+  }, [view.viewType, isPlan, showPhases, showInstallStatusSection, props.installStatusFilter, showWiringSection, showPhotometricsSection, showStructuralSection, references.length, hiddenElementCount, hiddenLinkedCount])
   const allCollapsed =
     visibleSections.length > 0 &&
     visibleSections.every((s) => layoutPrefs.isCollapsed(PROPERTIES_SURFACE, s.id, s.defaultCollapsed))
@@ -580,6 +583,27 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
           <Separator />
           <LayoutSection surface={PROPERTIES_SURFACE} id="vp-phases" title="Phase & filter" defaultCollapsed>
             {phaseFields}
+          </LayoutSection>
+        </>
+      )}
+
+      {showInstallStatusSection && (
+        <>
+          <Separator />
+          <LayoutSection
+            surface={PROPERTIES_SURFACE}
+            id="vp-install-status"
+            title="Installed status filter"
+            defaultCollapsed={!props.installStatusFilter}
+            meta={props.installStatusFilter ? props.installStatusFilter.on : undefined}
+          >
+            <InstallStatusFilterSection
+              value={props.installStatusFilter}
+              defaultDate={props.installStatusFilter?.on ?? '2026-12-20'}
+              canEdit={canEdit}
+              disabledHint={disabledHint}
+              onChange={(next, label) => set({ installStatusFilter: next }, label)}
+            />
           </LayoutSection>
         </>
       )}

@@ -19,6 +19,7 @@ import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
 import type { ViewGraphicsHints } from "./layout/view-graphics-point";
+import type { ViewInstallStatusFilter } from "./construction/install-status-filter";
 import type { GridHeadSettings } from "./annotation/grid-heads";
 import type { TitleBlockRow } from "./drawing/title-block-definition";
 
@@ -467,6 +468,7 @@ const KERNEL_VIEW_KEYS = [
   "hiddenElementIds",
   "halftoneElementIds",
   "hatchedElementIds",
+  "installStatusFilter",
   "detailSource",
   "showClearanceOutlines",
   "showClearanceLabels",
@@ -759,6 +761,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly halftoneElementIds?: readonly string[];
   /** Individual element ids whose seen faces this view hatches (diagonal lines, as drafting regions draw them) in 3D views, sections and elevations, so they read in black and white print; a hidden one stays hidden. Stored only when peers advertise `views:hatched_elements`. */
   readonly hatchedElementIds?: readonly string[];
+  /** Saved installed-status filter and printed monochrome status hatches on this view (#2291). Stored only when peers advertise `views:install_status_filter`. */
+  readonly installStatusFilter?: ViewInstallStatusFilter;
   /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
   readonly detailSource?: DetailSource;
   /** Plans and sections: show part clearance outlines. Off also hides their labels. Clearance checks are independent. Absent: on. */
@@ -970,6 +974,8 @@ export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
 export const VIEW_HALFTONE_ELEMENTS_FEATURE = "views:halftone_elements";
 /** Peers that store per-view hatched element lists (`ViewProps.hatchedElementIds`). */
 export const VIEW_HATCHED_ELEMENTS_FEATURE = "views:hatched_elements";
+/** Peers that store per-view installed-status filters and printed status hatches (`ViewProps.installStatusFilter`). */
+export const VIEW_INSTALL_STATUS_FILTER_FEATURE = "views:install_status_filter";
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {

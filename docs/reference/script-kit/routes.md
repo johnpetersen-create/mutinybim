@@ -6,7 +6,7 @@ Duct, pipe and conduit runs: sizes, systems, slopes, where a run starts and ends
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`routes.setSystemProduct`](#routessetsystemproduct): Store the product a system's runs are bought as (busway, cable tray, duct, pipe): manufacturer, model, cutSheet and leadTime { weeks, source (required: a lead time with no source is refused), basis }.
+- [`routes.setSystemProduct`](#routessetsystemproduct): Store the product a system's runs are bought as (busway, cable tray, duct, pipe): manufacturer, model, cutSheet, selectionState ("allowance" or "generic"), and leadTime { weeks, source (required: a lead time with no source is refused), basis }.
 - [`routes.rect`](#routesrect): A rectangular duct size.
 - [`routes.round`](#routesround): A round duct size.
 - [`routes.oval`](#routesoval): A flat-oval duct size.
@@ -22,7 +22,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.tracePath`](#routestracepath): Trace a physical conductor path through 1–128 ordered rigid segments and smooth bends on one level and system.
 - [`routes.setSupport`](#routessetsupport): Attach a support declaration to one straight run on the same level.
 - [`routes.supportedRun`](#routessupportedrun): Read the declared segment id on a support part, or null.
-- [`routes.anchorPoints`](#routesanchorpoints): List where to drill for each hanger, trapeze or rack that carries a run.
+- [`routes.anchorPoints`](#routesanchorpoints): List where to drill for each hanger, trapeze or rack that carries a run, plus per-run support spacing.
 - [`routes.placeAnchorPoints`](#routesplaceanchorpoints): Put a support's anchor points on a sheet, live: a field block listing its holes (the {anchor_points} field with the support as subject) at a top-left corner in paper mm, and, with view, that floor or ceiling plan ringing and numbering them A1, A2, ... (the anchorPoints view setting).
 - [`routes.proposeSpools`](#routesproposespools): Divide pipe segments into prefab spools for a person to review: walks each connected run from an end through elbows and reducers, starts a new spool at a branch (splitAtBranches, default true) or before the segments' centreline length would pass maxLength.
 - [`routes.makeSpools`](#routesmakespools): Store spool numbers on their pipe segments (the fab.spool value); fittings go with their host segment, or the segment at their first port.
@@ -72,13 +72,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## routes.setSystemProduct
 
-Store the product a system's runs are bought as (busway, cable tray, duct, pipe): manufacturer, model, cutSheet and leadTime { weeks, source (required: a lead time with no source is refused), basis }. Stored as values on the system; a field left out keeps what is stored, null clears it. The bill of materials by length reads it.
+Store the product a system's runs are bought as (busway, cable tray, duct, pipe): manufacturer, model, cutSheet, selectionState ("allowance" or "generic"), and leadTime { weeks, source (required: a lead time with no source is refused), basis }. Give size (for example '8"x5"') to store a different product for one nominal size within the system. Stored as values on the system; a field left out keeps what is stored, null clears it. Refuses "allowance" alongside a manufacturer or model. Read by schedule.billOfMaterials, schedule.longLeadTimeline and their live schedules.
 
 ```ts
 setSystemProduct(ctx: ScriptContext, systemId: string, input: RunProductInput): { readonly systemId: string }
 ```
 
-Topics: busway, cable tray, run product, system, manufacturer, cut sheet, lead time, long lead, bill of materials, procurement, by length
+Topics: busway, cable tray, run product, system, per size, size product, allowance, selection state, manufacturer, cut sheet, lead time, long lead, bill of materials, procurement, by length
 
 <details><summary>Example script</summary>
 
@@ -695,13 +695,13 @@ export default defineScript({
 
 ## routes.anchorPoints
 
-List where to drill for each hanger, trapeze or rack that carries a run. Each rod (a vertical cylinder up to 1-1/2 in. in the part type's geometry, else the insertion point) is projected up to the underside of the slab or deck above (deeper under a thickened slab edge), or to the bottom of a beam whose square-ended footprint holds it. Each point gives the support, its run, the host slab, the hole in model and shared site coordinates, the drop, and the distance to the slab edge, beams and openings. Flags: on_beam, near_beam, slab_edge, opening (default zone 6 in.). Points with nothing above go in unhosted, never in points. Layout data only: no anchor capacity, embedment or tendon check. Needs reads: { all: true }. To print the same points live on a sheet, use routes.placeAnchorPoints.
+List where to drill for each hanger, trapeze or rack that carries a run, plus per-run support spacing. Each rod (a vertical cylinder up to 1-1/2 in. in the part type's geometry, else the insertion point) is projected up to the underside of the slab or deck above (deeper under a thickened slab edge), or to the bottom of a beam whose square-ended footprint holds it. Each point gives the support, its run, the host slab and modeled slab thickness, optional anchorType and embedment / embedmentMm read from the support or its type (anchor_type, anchor_embedment; omitted when unstated, never guessed), the hole in model and shared site coordinates, the drop, and the distance to the slab edge, beams and openings. Flags: on_beam, near_beam, slab_edge, opening (default zone 6 in.), and over_embedment when a stated embedment reaches or exceeds the host slab's modeled thickness or leaves less than minSlabCover (geometric slab-thickness check only, not anchor capacity design). runSpacing reports consecutive support gaps and end distances along each carried straight run segment, flagging any exceeding caller-supplied maxSpacing, maxSpacingByRun or maxEndDistance (never defaulted to a code table). Points with nothing above go in unhosted, never in points. Needs reads: { all: true }. To print the same points live on a sheet, use routes.placeAnchorPoints.
 
 ```ts
 anchorPoints(ctx: ScriptContext, options?: AnchorPointsOptions): AnchorPointSet
 ```
 
-Topics: anchor points, drill points, hanger anchors, ceiling anchors, drilling robot, layout points, trapeze rods, hanger rods, slab underside, insert layout, point file, overhead drilling, beam hit, slab edge distance, anchor points on a sheet, live anchor list
+Topics: anchor points, drill points, hanger anchors, ceiling anchors, drilling robot, layout points, trapeze rods, hanger rods, slab underside, insert layout, point file, overhead drilling, beam hit, slab edge distance, anchor points on a sheet, live anchor list, anchor type, anchor embedment, embedment depth, over embedment, slab thickness, hanger spacing, support spacing, anchor spacing, maxSpacing, runSpacing
 
 <details><summary>Example script</summary>
 
@@ -710,11 +710,14 @@ Topics: anchor points, drill points, hanger anchors, ceiling anchors, drilling r
 /**
  * Where to drill the ceiling anchors for the run supports on Level 1: each
  * support's rods projected up to the underside of the slab above, in model
- * and site coordinates, with the distance to the slab edge, beams and
- * openings. On the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs
- * from two rods; E-105 rings the two holes on a reflected ceiling plan and
- * lists them in a live block, both read from the model at every print.
- * Nothing in the model changes. Layout data, not anchor design.
+ * and site coordinates, with any anchor type and embedment recorded on the
+ * support or its type, the distance to the slab edge, beams and openings,
+ * and optional run support spacing against a caller-supplied maxSpacing. On
+ * the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs from two rods;
+ * E-105 rings the two holes on a reflected ceiling plan and lists them in a
+ * live block, both read from the model at every print. Nothing in the model
+ * changes. Layout and geometric slab-thickness checks only, not anchor
+ * capacity design.
  *
  * Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to
  * an assistant connected to the MutinyBIM tool server ("run this script").
@@ -726,11 +729,17 @@ export default defineScript({
   reads: { all: true },
   parameters: {
     zoneIn: { type: "number", default: 6, min: 0, max: 48, label: "Flag holes closer than this to an edge, opening or beam, in." },
+    maxSpacingFt: { type: "number", default: 0, min: 0, max: 60, label: "Optional max support spacing along a run, ft (0 = do not flag against a limit)" },
     onSheet: { type: "boolean", default: false, label: "Also list each support's holes live on a new sheet (an edit to preview and approve)" },
   },
-  run(ctx, { zoneIn, onSheet }) {
+  run(ctx, { zoneIn, maxSpacingFt, onSheet }) {
     const zone = units.in(zoneIn);
-    const anchors = routes.anchorPoints(ctx, { levels: ["Level 1"], edgeZone: zone, beamZone: zone });
+    const anchors = routes.anchorPoints(ctx, {
+      levels: ["Level 1"],
+      edgeZone: zone,
+      beamZone: zone,
+      ...(maxSpacingFt > 0 ? { maxSpacing: units.ft(maxSpacingFt) } : {}),
+    });
     ctx.report("Anchor points", anchors.points.length ? anchors.points.map((p) => ({
       point: p.id,
       support: p.mark,
@@ -743,11 +752,24 @@ export default defineScript({
       edge_mm: p.edgeDistanceMm,
       beam_mm: p.beamDistanceMm,
       opening_mm: p.openingDistanceMm,
+      ...(p.anchorType !== undefined ? { anchorType: p.anchorType } : {}),
+      ...(p.embedmentMm !== undefined ? { embedment_mm: p.embedmentMm } : {}),
+      ...(p.embedmentWarning !== undefined ? { embedmentWarning: p.embedmentWarning } : {}),
       flags: p.flags.length ? p.flags : ["clear"],
     })) : anchors.unhosted.length
       ? "No drill points. See the supports listed under No structure above."
       : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
     ctx.report("No structure above", anchors.unhosted.length ? anchors.unhosted.map((u) => `${u.mark || u.supportId}: ${u.reason}`) : "none");
+    if (maxSpacingFt > 0) {
+      ctx.report("Run support spacing", anchors.runSpacing.map((r) => ({
+        segment: r.segmentId,
+        length_mm: r.segmentLengthMm,
+        supports: r.supportCount,
+        maxGap_mm: r.maxGapMm,
+        endGaps_mm: r.endGaps,
+        overMaxSpacing: r.overMaxSpacing.map((f) => f.message),
+      })));
+    }
     if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
     const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);
     if (onSheet && supports.length > 0) {
@@ -780,11 +802,14 @@ Topics: anchor points on a sheet, live anchor list, drill points on a sheet, rin
 /**
  * Where to drill the ceiling anchors for the run supports on Level 1: each
  * support's rods projected up to the underside of the slab above, in model
- * and site coordinates, with the distance to the slab edge, beams and
- * openings. On the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs
- * from two rods; E-105 rings the two holes on a reflected ceiling plan and
- * lists them in a live block, both read from the model at every print.
- * Nothing in the model changes. Layout data, not anchor design.
+ * and site coordinates, with any anchor type and embedment recorded on the
+ * support or its type, the distance to the slab edge, beams and openings,
+ * and optional run support spacing against a caller-supplied maxSpacing. On
+ * the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs from two rods;
+ * E-105 rings the two holes on a reflected ceiling plan and lists them in a
+ * live block, both read from the model at every print. Nothing in the model
+ * changes. Layout and geometric slab-thickness checks only, not anchor
+ * capacity design.
  *
  * Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to
  * an assistant connected to the MutinyBIM tool server ("run this script").
@@ -796,11 +821,17 @@ export default defineScript({
   reads: { all: true },
   parameters: {
     zoneIn: { type: "number", default: 6, min: 0, max: 48, label: "Flag holes closer than this to an edge, opening or beam, in." },
+    maxSpacingFt: { type: "number", default: 0, min: 0, max: 60, label: "Optional max support spacing along a run, ft (0 = do not flag against a limit)" },
     onSheet: { type: "boolean", default: false, label: "Also list each support's holes live on a new sheet (an edit to preview and approve)" },
   },
-  run(ctx, { zoneIn, onSheet }) {
+  run(ctx, { zoneIn, maxSpacingFt, onSheet }) {
     const zone = units.in(zoneIn);
-    const anchors = routes.anchorPoints(ctx, { levels: ["Level 1"], edgeZone: zone, beamZone: zone });
+    const anchors = routes.anchorPoints(ctx, {
+      levels: ["Level 1"],
+      edgeZone: zone,
+      beamZone: zone,
+      ...(maxSpacingFt > 0 ? { maxSpacing: units.ft(maxSpacingFt) } : {}),
+    });
     ctx.report("Anchor points", anchors.points.length ? anchors.points.map((p) => ({
       point: p.id,
       support: p.mark,
@@ -813,11 +844,24 @@ export default defineScript({
       edge_mm: p.edgeDistanceMm,
       beam_mm: p.beamDistanceMm,
       opening_mm: p.openingDistanceMm,
+      ...(p.anchorType !== undefined ? { anchorType: p.anchorType } : {}),
+      ...(p.embedmentMm !== undefined ? { embedment_mm: p.embedmentMm } : {}),
+      ...(p.embedmentWarning !== undefined ? { embedmentWarning: p.embedmentWarning } : {}),
       flags: p.flags.length ? p.flags : ["clear"],
     })) : anchors.unhosted.length
       ? "No drill points. See the supports listed under No structure above."
       : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
     ctx.report("No structure above", anchors.unhosted.length ? anchors.unhosted.map((u) => `${u.mark || u.supportId}: ${u.reason}`) : "none");
+    if (maxSpacingFt > 0) {
+      ctx.report("Run support spacing", anchors.runSpacing.map((r) => ({
+        segment: r.segmentId,
+        length_mm: r.segmentLengthMm,
+        supports: r.supportCount,
+        maxGap_mm: r.maxGapMm,
+        endGaps_mm: r.endGaps,
+        overMaxSpacing: r.overMaxSpacing.map((f) => f.message),
+      })));
+    }
     if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
     const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);
     if (onSheet && supports.length > 0) {
@@ -2965,7 +3009,7 @@ export default defineScript({
 
 ## routes.moveRiser
 
-Moves a whole riser in plan (`to` a point or `by` a distance) with one `move_elements`: its plumb pieces on every level, takeoffs and open stubs go together. A branch from its foot to a sloped trunk keeps its slope: the takeoff slides along the trunk and follows its fall, and the plumb piece at the foot takes up the change in height. The kernel refuses with the reason when a connected branch cannot follow.
+Moves a whole riser in plan (`to` a point or `by` a distance) with one `move_elements`: its plumb pieces on every level, takeoffs and open stubs go together. A branch from its foot to a sloped trunk keeps its slope: the takeoff slides along the trunk and follows its fall, and the plumb piece at the foot takes up the change in height. A sloped branch anchored to a fixed part (single-leg along the move, or multi-leg L-shaped) stretches its legs on their slope and slides its takeoff on the riser. Pass `also` to move a connected fixture or terminal with the riser in the same edit when a single-leg branch runs square to the move. The kernel refuses with the reason when a connected branch cannot follow.
 
 ```ts
 moveRiser(ctx: ScriptContext, spec: MoveRiserSpec): MovedRiser

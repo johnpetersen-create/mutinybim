@@ -11,6 +11,7 @@ import { COMMISSIONING_CHECKLIST_SHEET } from "./commissioning-checklist";
 import { INSTALL_PROGRESS_SHEET } from "./install-progress";
 import { INSTALL_STATUS_KEY_SHEET } from "./install-status-key";
 import { BID_PACKAGES_SHEET } from "./bid-packages";
+import { BID_PACKAGE_SCOPE_SHEET } from "./bid-package-scope";
 import { STAGE_MEMBERSHIP_SHEET } from "./stage-membership";
 import { INSTALL_SEQUENCE_SHEET } from "./install-sequence";
 import { REFERENCE_AREA_SHEET } from "./reference-area";
@@ -107,6 +108,7 @@ const KERNEL_CALC_SHEETS: ReadonlyMap<string, CalcSheetTemplateRow> = new Map([
   [INSTALL_PROGRESS_SHEET.id, INSTALL_PROGRESS_SHEET],
   [INSTALL_STATUS_KEY_SHEET.id, INSTALL_STATUS_KEY_SHEET],
   [BID_PACKAGES_SHEET.id, BID_PACKAGES_SHEET],
+  [BID_PACKAGE_SCOPE_SHEET.id, BID_PACKAGE_SCOPE_SHEET],
   [INSTALL_SEQUENCE_SHEET.id, INSTALL_SEQUENCE_SHEET],
   [STAGE_MEMBERSHIP_SHEET.id, STAGE_MEMBERSHIP_SHEET],
   [REFERENCE_AREA_SHEET.id, REFERENCE_AREA_SHEET],

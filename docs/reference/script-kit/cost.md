@@ -22,7 +22,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.fromPricedDelta`](#costfrompriceddelta): Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile.
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
+- [`cost.cashFlow`](#costcashflow): Unlevered monthly development cash flow and annualized IRR worked from the model's construction stage planned dates and one party's private pro forma and timing assumptions (no loan).
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
+- [`cost.earnedValue`](#costearnedvalue): Earned value from priced installed quantities on a day (`on`, YYYY-MM-DD; never reads the clock): combines each element's recorded installed status against the 4D construction stages with one party's private `CostSourceDef` in memory (no money is ever stored in the model).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.caseworkRuns`](#costcaseworkruns): Total length of casework (cabinet) runs, in mm: pieces that stand end to end on one line with the same depth, height and base become one run, with their element ids in order.
 - [`cost.layerTakeoff`](#costlayertakeoff): Measure each material layer of the walls, slabs and roofs: areaM2 and volumes in m³ by material, layer function, thickness and element kind, with the source elementIds.
@@ -32,7 +34,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.runInsulation`](#costruninsulation): How much insulation the duct and pipe runs carry, read from each run's own wrap or liner.
 - [`cost.tileLayout`](#costtilelayout): Lay a tile pattern over one slab, room or floor finish and count it: whole tiles, cut tiles by size, the smallest cut, and the tiles and boxes to order.
 - [`cost.versionDelta`](#costversiondelta): The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set).
-- [`cost.carbonDelta`](#costcarbondelta): Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied CarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }).
+- [`cost.carbonDelta`](#costcarbondelta): Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied DeltaCarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }).
 - [`cost.quantityChange`](#costquantitychange): The quantity change some elements make to the model as it stands: the model without them against the model with them (what an issue that added a storm network adds).
 - [`cost.quantityChangeBlock`](#costquantitychangeblock): A live quantity change table for a sheet (Showcase G-935), with the elements counted per kind beside it.
 - [`cost.gates`](#costgates): The model's gates (#2261): each frozen stage, oldest revision first, with its id, stage, label, purpose, the recorded lineage label (lineageId), revision, who froze it (frozenBy) and when (frozenAt), its digest, intact (whether the record still matches that digest) and how many quantity lines it holds.
@@ -40,6 +42,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.gateComparisonBlock`](#costgatecomparisonblock): A live gate comparison table for a sheet (Showcase G-963).
 - [`cost.bidPackages`](#costbidpackages): Split the model's work into bid packages by trade and check that every takeoff line lands in exactly one.
 - [`cost.bidPackagesBlock`](#costbidpackagesblock): A live bid package coverage table for a sheet (Showcase G-990).
+- [`cost.bidPackageScope`](#costbidpackagescope): Read one bid package's complete scope bundle: its matched elements and takeoff quantities, the drawing sheets that show those elements (via sheetsShowingElements), any package elements not shown on any drawing sheet (unshownElementIds), any open questions referencing those elements, its sheets, or (when unanchored) its discipline, and an optional in-memory private pricing summary when options.price ({ sourceId, reader, sources? }) is supplied.
+- [`cost.bidPackageScopeBlock`](#costbidpackagescopeblock): A live bid package cover-sheet scope block for a sheet: pass a BidPackageDef (or a package returned by cost.bidPackages) and optional { system?, phaseId?, discipline? }; hand the returned template and options to documents.placeCalcBlock.
 - [`cost.roofEdges`](#costroofedges): Measure ridge, hip, valley, eave and rake lengths of roofs, in mm along the slope, less the roof's own openings.
 - [`cost.roomTrim`](#costroomtrim): Measure baseboard and crown molding lengths by room, in mm, along the inside wall faces.
 - [`cost.trimStock`](#costtrimstock): Work out which lengths of baseboard and crown to buy and what to cut from each.
@@ -388,7 +392,7 @@ export default defineScript({
 
 ## cost.compareBids
 
-Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity. With `scope: <bid package>` (a package as cost.bidPackages takes it, or one it returned) the bids are leveled within that package alone: it is split again on this revision and phase, only its elements are priced and checked, so other trades' codes are no gap, and the answer's `scope` gives the package id, label, elementIds and unmatchedCodes. A scope needs reads: { all: true }.
+Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity. With `scope: <bid package>` (a package as cost.bidPackages takes it, or one it returned) the bids are leveled within that package alone: it is split again on this revision and phase, only its elements are priced and checked, so other trades' codes are no gap, and the answer's `scope` gives the package id, label, optional `splitRole` (such as "furnish" or "install"), elementIds and unmatchedCodes. A scope needs reads: { all: true }.
 
 ```ts
 compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison
@@ -942,6 +946,132 @@ export default defineScript({
 
 </details>
 
+## cost.cashFlow
+
+Unlevered monthly development cash flow and annualized IRR worked from the model's construction stage planned dates and one party's private pro forma and timing assumptions (no loan). Takes the same assumptions as `cost.proForma` (without `columns`, since costs are grouped by construction stage) plus `timing`: `landMonth` ("YYYY-MM", required when land > 0), `softCostSpread` ("with_hard_cost" or "even_over_build"), `leaseUpMonths` (linear ramp after build ends), either `holdMonthsAfterBuild` or `saleMonth`, optional `sellingCostShare`, `exitCapRate`, and `stageDates` overrides for undated stages. Hard cost is spread evenly in whole cents across each stage's planned calendar months so monthly totals reconcile exactly to the pro forma's hard cost, soft cost and land. Returns contiguous monthly rows (`index`, `month`, `land`, `hardCost`, `softCost`, `operatingIncome`, `saleProceeds`, `sellingCost`, `netCashFlow`, `cumulativeCashFlow`), summary totals (`totalCost`, `totalIncome`, `netSaleProceeds`, `totalProfit`, `equityMultiple`, `peakCashNeeded`, `monthlyIrr`, `annualIrr`, `irrReason`), scheduled and `unscheduledStages`, underlying `proForma`, `warnings`, `assumptions` and a printable `table`. Stages with cost but no planned dates are explicitly named in `unscheduledStages` instead of guessed; a non-existent or multi-root IRR returns `null` with `summary.irrReason`. Nothing about money is stored in the model. Needs reads: { all: true }.
+
+```ts
+cashFlow(ctx: ScriptContext, input: CashFlowInput): CashFlowReport
+```
+
+Topics: cash flow, monthly cash flow, irr, internal rate of return, unlevered irr, development cash flow, pro forma cash flow, equity multiple, peak cash needed, lease up, lease-up, holding period, sale month, selling cost, construction schedule, construction stage, planned dates, development, feasibility, 5d
+
+Search phrases: monthly cash flow, development cash flow and irr, unlevered irr, pro forma monthly cash flow, peak cash needed and equity multiple, compare build duration irr
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Unlevered monthly development cash flow and IRR from construction stage
+ * planned dates: draws a 24,000 SF residential building assigned to a dated
+ * construction stage and compares a 12-month build against a 24-month build
+ * using cost.cashFlow (the worked example from issue #4441).
+ *
+ * Both schedules share the same $7.0M total development cost ($1.0M land in
+ * month 0, $4.8M hard cost + 25% soft cost = $6.0M build), $600,000/yr NOI,
+ * 6-month linear lease-up, and sale 18 months after build ends at a 6% cap
+ * rate ($10.0M value), yet yield ~24.1% vs ~18.1% unlevered annual IRR.
+ *
+ * The assumptions below are PLACEHOLDERS for illustration only and are never
+ * written to the model. Not for underwriting.
+ *
+ * npm run example -- development-cash-flow
+ */
+import { building, cost, defineScript, schedule, units, type CashFlowInput } from "@permitzip/bim-script";
+
+const { ft } = units;
+const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+const at = (x: number, y: number) => ({ x: ft(2400 + x), y: ft(2400 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+const GROUP = "group-cf-massing";
+
+// PLACEHOLDER assumptions, for illustration only. Replace every figure with your own.
+const baseInput = (stageDates?: CashFlowInput["timing"]["stageDates"]): CashFlowInput => ({
+  currency: "USD",
+  groups: [GROUP],
+  capRate: 0.06,
+  vacancy: 0,
+  opex: { shareOfIncome: 0 },
+  softCostShare: 0.25,
+  land: usd(1_000_000),
+  uses: {
+    residential: {
+      label: "Residential",
+      hardCost: { amount: usd(200), per: "ft2" },
+      rent: { amount: usd(25), per: "ft2", period: "year" },
+    },
+  },
+  timing: {
+    landMonth: "2026-12",
+    leaseUpMonths: 6,
+    holdMonthsAfterBuild: 18,
+    sellingCostShare: 0,
+    ...(stageDates ? { stageDates } : {}),
+  },
+});
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Monthly development cash flow and unlevered IRR (12-month vs 24-month build)");
+    ctx.note({ publicNote: "Draw a 24,000 SF sample floor in a dated 12-month construction stage and compare 12-month vs 24-month unlevered monthly cash flow and IRR from placeholder assumptions." });
+
+    const existing = ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 1");
+    const level = existing ? existing.id : building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const slab = building.floor(ctx, {
+      level,
+      points: rect(0, 0, 200, 120),
+      thickness: units.in(10),
+      occupancy: "residential",
+      values: { "development.building": "Building 1" },
+    });
+
+    if (!ctx.model.find(GROUP)) ctx.edit({ type: "create_group", groupId: GROUP, name: "Cash flow massing" });
+    ctx.edit({ type: "assign_elements_to_group", groupId: GROUP, ids: [slab] });
+
+    const stageId = schedule.addStage(ctx, {
+      id: "stage-cf-main",
+      name: "Main Build (12 months)",
+      plannedStart: "2027-01-01",
+      plannedFinish: "2027-12-31",
+      elementIds: [slab],
+    });
+
+    // 12-month build read directly from the stage's planned dates in the model.
+    const build12 = cost.cashFlow(ctx, baseInput());
+    // 24-month build compared via an in-memory timing.stageDates override (no model edit).
+    const build24 = cost.cashFlow(ctx, baseInput({
+      [stageId]: { start: "2027-01-01", finish: "2028-12-31" },
+    }));
+
+    const summarize = (label: string, r: ReturnType<typeof cost.cashFlow>) => ({
+      schedule: label,
+      status: r.status,
+      months: r.months.length,
+      saleMonth: r.saleMonth,
+      totalCostUsd: r.summary.totalCost.minor / 100,
+      totalIncomeUsd: r.summary.totalIncome.minor / 100,
+      netSaleUsd: r.summary.netSaleProceeds.minor / 100,
+      totalProfitUsd: r.summary.totalProfit.minor / 100,
+      peakCashNeededUsd: r.summary.peakCashNeeded ? r.summary.peakCashNeeded.minor / 100 : null,
+      equityMultiple: r.summary.equityMultiple !== null ? Number(r.summary.equityMultiple.toFixed(3)) : null,
+      annualIrrPct: r.summary.annualIrr !== null ? Number((r.summary.annualIrr * 100).toFixed(1)) : null,
+    });
+
+    ctx.report("Schedule comparison (placeholder assumptions — not for underwriting)", [
+      summarize("12-month build", build12),
+      summarize("24-month build", build24),
+    ]);
+    ctx.report("12-month build cash flow table", build12.table);
+  },
+});
+```
+
+</details>
+
 ## cost.price
 
 Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). An object with a cost code, or with a class the book rates, that the takeoff has no quantity for (a pipe fitting, or one whose measuring failed) is named in `unpriced` with `unmeasured` and its `elementIds`, so coverage is never complete without it. So is one that lacks just the measurement its rate uses (a wall with no height, rated by area) while others of its code or class are priced. Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: "demolition"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.
@@ -983,6 +1113,125 @@ export default defineScript({
     };
     const priced = cost.price(ctx, "owner-csi", "owner-1", { sources: [book] });
     ctx.report("Priced takeoff", { total: priced.total, lines: priced.lines.length, laborHours: priced.breakdownTotals?.laborHours ?? 0 });
+  },
+});
+```
+
+</details>
+
+## cost.earnedValue
+
+Earned value from priced installed quantities on a day (`on`, YYYY-MM-DD; never reads the clock): combines each element's recorded installed status against the 4D construction stages with one party's private `CostSourceDef` in memory (no money is ever stored in the model). Computes budget at completion (BAC), planned value (PV), earned value (EV from priced installed/inspected elements), schedule variance (SV = EV - PV), and schedule performance index (SPI = EV / PV) per construction stage and overall. Reports unpriced and no-rate elements transparently in `unpriced`, `noRate`, and `coverage` rather than fabricating $0 amounts, and leaves PV/SV/SPI null for undated stages. Needs `reads: { all: true }`.
+
+```ts
+earnedValue(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options: EarnedValueOptions): EarnedValueReport
+```
+
+Topics: earned value, ev, pv, sv, spi, bac, planned value, schedule variance, schedule performance index, installed, progress, cost, 4d, 5d, priced installed quantity
+
+Search phrases: earned value from installed quantity, compute earned value, planned value and earned value, schedule variance and SPI, schedule performance index
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Earned value from priced installed quantity (#2291, later step 2).
+ *
+ * The script draws four walls in two construction stages, records two walls
+ * installed by 2027-01-20 (one also inspected), builds an illustrative private
+ * rate book in memory with `cost.sourceFromTable` (never stored in the model),
+ * and calls `cost.earnedValue` on 2027-01-20.
+ *
+ * - Stage 1 ("Shell framing", 2027-01-01 to 2027-01-15) is 100% planned done by
+ *   2027-01-20: one of its two 4 m walls is installed, so EV is half of PV
+ *   (SPI = 0.5, negative SV).
+ * - Stage 2 ("Interior partitions", 2027-01-10 to 2027-01-30) is 50% planned
+ *   done on 2027-01-20: one of its two 4 m walls is installed, so EV matches
+ *   PV (SPI = 1.0, SV = 0).
+ *
+ * A column in Stage 2 has no rate in the book, so `cost.earnedValue` lists it
+ * transparently in `noRate` and marks coverage `"partial"` instead of
+ * fabricating a $0 price.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- earned-value`.
+ */
+import { building, cost, defineScript, schedule, units } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    on: { type: "text", label: "Valuation date (YYYY-MM-DD)", default: "2027-01-20", maxLength: 10 },
+  },
+  notes: { publicNote: "Worked example: earned value (BAC, PV, EV, SV, SPI) from priced installed quantities using a private in-memory rate book." },
+  run(ctx, { on }) {
+    const at = (x: number, y: number) => ({ x: mm(300_000 + x), y: mm(y) });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+    const wall = (x: number) => building.wall(ctx, { level, from: at(x, 0), to: at(x, 4000), thickness: mm(150), height: m(3) });
+    const shellWalls = [wall(0), wall(3000)];
+    const interiorWalls = [wall(6000), wall(9000)];
+    const unpricedColumn = building.column(ctx, { level, at: at(12000, 2000), width: mm(300), depth: mm(300), height: m(3) });
+
+    const shellStage = schedule.addStage(ctx, { name: "Shell framing", plannedStart: "2027-01-01", plannedFinish: "2027-01-15", elementIds: shellWalls });
+    const interiorStage = schedule.addStage(ctx, {
+      name: "Interior partitions",
+      plannedStart: "2027-01-10",
+      plannedFinish: "2027-01-30",
+      elementIds: [...interiorWalls, unpricedColumn],
+    });
+
+    schedule.setInstallStatus(ctx, [shellWalls[0]!], { status: "installed", on: "2027-01-10", by: "Framing crew" });
+    schedule.setInstallStatus(ctx, [shellWalls[0]!], { status: "inspected", on: "2027-01-12", by: "Field inspector" });
+    schedule.setInstallStatus(ctx, [interiorWalls[0]!], { status: "installed", on: "2027-01-18", by: "Partitions crew" });
+
+    // Synthetic private rate book held in memory only — never written to the model.
+    const table = [
+      "class,measure,per,rate,description",
+      "arch.wall,qto.length,m,500.00,Illustrative wall rate ($500/m)",
+    ].join("\n");
+    const imported = cost.sourceFromTable(ctx, table, {
+      id: "gc-synthetic-ev",
+      party: { kind: "gc", id: "gc-1", label: "General Contractor (synthetic)" },
+      basis: "estimate",
+      currency: "USD",
+      effectiveDate: on,
+      visibility: { kind: "party_only" },
+      target: { selector: "classId" },
+      columns: { code: "class", measure: "measure", per: "per", rate: "rate", description: "description" },
+    });
+
+    const ev = cost.earnedValue(ctx, imported.source.id, "gc-1", {
+      on,
+      stages: [shellStage, interiorStage],
+      sources: [imported.source],
+    });
+    const dollars = (minor: number | undefined | null) => (minor == null ? "n/a" : `$${(minor / 100).toFixed(2)}`);
+    ctx.report("Earned value by stage", ev.stages.map((s) => ({
+      stage: s.name,
+      plannedPct: s.plannedPercent,
+      bac: dollars(s.bac.minor),
+      pv: dollars(s.pv?.minor),
+      ev: dollars(s.ev.minor),
+      sv: dollars(s.sv?.minor),
+      spi: s.spi,
+      coverage: s.coverage.status,
+      noRateGroups: s.noRate.length,
+    })));
+    ctx.report("Earned value totals", {
+      on: ev.on,
+      bac: dollars(ev.totals.bac.minor),
+      pv: dollars(ev.totals.pv?.minor),
+      ev: dollars(ev.totals.ev.minor),
+      sv: dollars(ev.totals.sv?.minor),
+      spi: ev.totals.spi,
+      coverage: ev.totals.coverage.status,
+      unpricedGroups: ev.unpriced.length + ev.noRate.length,
+    });
+    ctx.label(`Earned value on ${on}: EV ${dollars(ev.totals.ev.minor)} vs PV ${dollars(ev.totals.pv?.minor)} (SPI ${ev.totals.spi ?? "n/a"})`);
   },
 });
 ```
@@ -1519,10 +1768,10 @@ export default defineScript({
 
 ## cost.carbonDelta
 
-Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied CarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }). Ships no default factors and stores none in the model. Matches quantity lines with the same classification and native selector specificity rules as cost.priceDelta, converts units with bim-units, reports per-line kgCO2e delta and factor attribution, and explicitly lists unfactored lines and unit mismatches in unfactored (never silently zeroed). totalKgCO2e is null whenever no lines were factored. Scope is cradle-to-gate EN 15978 A1-A3; Module D and biogenic carbon are never netted into A1-A3. Pass the result to documents.changeSummarySheet.
+Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied DeltaCarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }). Ships no default factors and stores none in the model. Matches quantity lines with the same classification and native selector specificity rules as cost.priceDelta, converts units with bim-units, reports per-line kgCO2e delta and factor attribution, and explicitly lists unfactored lines and unit mismatches in unfactored (never silently zeroed). totalKgCO2e is null whenever no lines were factored. Scope is cradle-to-gate EN 15978 A1-A3; Module D and biogenic carbon are never netted into A1-A3. Pass the result to documents.changeSummarySheet.
 
 ```ts
-carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: CarbonFactorSourceDef): CarbonDelta
+carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: DeltaCarbonFactorSourceDef): CarbonDelta
 ```
 
 Topics: cost, carbon, embodied carbon, carbon delta, kgCO2e, CO2e, A1-A3, EN 15978, EPD, GWP, version delta, quantity delta, unfactored, factor source, sustainability
@@ -1555,7 +1804,7 @@ import {
   cost,
   defineScript,
   documents,
-  type CarbonFactorSourceDef,
+  type DeltaCarbonFactorSourceDef,
   type CostSourceDef,
 } from "@permitzip/bim-script";
 
@@ -1596,7 +1845,7 @@ const ILLUSTRATIVE_BOOK: CostSourceDef = {
 };
 
 // PLACEHOLDER A1-A3 carbon factors for illustration only. Replace with project EPDs or ICE/EC3 data.
-const ILLUSTRATIVE_CARBON: CarbonFactorSourceDef = {
+const ILLUSTRATIVE_CARBON: DeltaCarbonFactorSourceDef = {
   id: "illustrative-a1-a3-2026",
   source: "Illustrative A1-A3 factors (made up)",
   version: "2026.1",
@@ -2017,13 +2266,13 @@ export default defineScript({
 
 ## cost.bidPackages
 
-Split the model's work into bid packages by trade and check that every takeoff line lands in exactly one. A package is { id, label?, system?, codes?, exclude?, include? }: code prefixes in one code system ("03" takes "03 30 00"; a prefix is matched exactly as written), elements taken out by id, elements put in by id. Returns each package's lines (takeoff key, group, measure, value, unit, elementIds), then unassigned (lines in no package whose elements carry a code the packages read: a gap), uncoded (lines in no package with no code in any package's system), doubleAssigned (elements in two or more packages, with the packages), empty (packages with no lines), namedProblems (ids named that are not in the model, have no work measured, or are excluded but no code takes them) and each package's unmatchedCodes. Work is what pricing counts; phaseId splits one phase alone. Rooms and spaces are left out and counted. An empty list puts every line in no package; unknown keys, empty prefixes, duplicate ids and an id both excluded and included are refused. Packages are inputs: nothing is stored and no money is read. Needs reads: { all: true }.
+Split the model's work into bid packages by trade and check that every takeoff line lands in exactly one. A package is { id, label?, system?, codes?, exclude?, include?, splitRole?, allowSharedWith? }: code prefixes in one code system ("03" takes "03 30 00"; a prefix is matched exactly as written), elements taken out by id, elements put in by id, and optional deliberate split markings (distinct splitRole values such as "furnish" and "install", or mutual allowSharedWith package ids). Returns each package's lines (takeoff key, group, measure, value, unit, elementIds, splitRole, allowSharedWith), then unassigned (lines in no package whose elements carry a code the packages read: a gap), uncoded (lines in no package with no code in any package's system), deliberateSplits (elements intentionally split across packages with distinct splitRole values or mutual allowSharedWith), doubleAssigned (unacknowledged or same-role overlaps), empty (packages with no lines), namedProblems (ids named that are not in the model, have no work measured, or are excluded but no code takes them) and each package's unmatchedCodes. Work is what pricing counts; phaseId splits one phase alone. Rooms and spaces are left out and counted. Packages are inputs: nothing is stored and no money is read. Needs reads: { all: true }.
 
 ```ts
 bidPackages(ctx: ScriptContext, packages: readonly BidPackageDef[], options?: BidPackageOptions): BidPackageSplit
 ```
 
-Topics: cost, bid package, bid packages, trade, scope, scope split, subcontractor, cost code, csi, masterformat, coverage, gap, double counted, procurement, 5d
+Topics: cost, bid package, bid packages, trade, scope, scope split, deliberate split, furnish and install, splitRole, allowSharedWith, shared scope, subcontractor, cost code, csi, masterformat, coverage, gap, double counted, procurement, 5d
 
 <details><summary>Example script</summary>
 
@@ -2096,13 +2345,13 @@ export default defineScript({
 
 ## cost.bidPackagesBlock
 
-A live bid package coverage table for a sheet (Showcase G-990). Pass the same packages and options as cost.bidPackages; hand the returned template and options to documents.placeCalcBlock. The block stores only the packages and the phase, and splits the model again each time the sheet draws or prints, so a new element, a changed code or a delete changes the printed lines. It lists the packages, each package's lines with quantities, the coverage check and the lines in no package. Quantities and element counts only, never amounts. At most 40 packages; a code prefix can't contain ";" and an id can't contain ","; each package's codes or ids must fit in 400 characters.
+A live bid package coverage table for a sheet (Showcase G-990). Pass the same packages and options as cost.bidPackages (including optional splitRole / allowSharedWith); hand the returned template and options to documents.placeCalcBlock. The block stores only the packages and the phase, and splits the model again each time the sheet draws or prints, so a new element, a changed code or a delete changes the printed lines. It lists the packages, each package's lines with quantities, the coverage check (including deliberate scope splits separately from accidental double assignments) and the lines in no package. Quantities and element counts only, never amounts. At most 40 packages; a code prefix can't contain ";" and an id can't contain ","; each package's codes or ids must fit in 400 characters.
 
 ```ts
 bidPackagesBlock(packages: readonly BidPackageDef[], options?: BidPackageOptions): BidPackagesBlock
 ```
 
-Topics: cost, bid package, trade, coverage, live block, calc block, sheet, placeCalcBlock, G-990
+Topics: cost, bid package, trade, coverage, deliberate split, furnish and install, live block, calc block, sheet, placeCalcBlock, G-990
 
 <details><summary>Example script</summary>
 
@@ -2167,6 +2416,188 @@ export default defineScript({
     documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: "BID PACKAGE COVERAGE", options: block.options, textSize: units.mm(2.4) });
     const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
     ctx.label(`${plural(split.packages.length, "bid package")}: ${plural(split.unassigned.length, "line")} in no package, ${plural(split.doubleAssigned.length, "element")} in two or more; live check on G-991`);
+  },
+});
+```
+
+</details>
+
+## cost.bidPackageScope
+
+Read one bid package's complete scope bundle: its matched elements and takeoff quantities, the drawing sheets that show those elements (via sheetsShowingElements), any package elements not shown on any drawing sheet (unshownElementIds), any open questions referencing those elements, its sheets, or (when unanchored) its discipline, and an optional in-memory private pricing summary when options.price ({ sourceId, reader, sources? }) is supplied. Money never enters the model and unauthorized readers are refused. Accepts a BidPackageDef or one of the packages returned by cost.bidPackages. Needs reads: { all: true }.
+
+```ts
+bidPackageScope(ctx: ScriptContext, pkg: BidPackageDef | BidPackageResult, options?: BidPackageScopeOptions): BidPackageScope
+```
+
+Topics: cost, bid package, bid package scope, bid package bundle, scope sheet, cover sheet, drawings for bid package, drawing index, sheets showing, unshown elements, open questions, rfi, furnish and install, splitRole, subcontractor, procurement, 5d
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Bid package scope cover sheet & deliberate furnish-and-install split (#2284).
+ *
+ * Marks two packages with distinct `splitRole` values (`"furnish"` and
+ * `"install"`) so shared equipment lands in `deliberateSplits` rather than
+ * `doubleAssigned`, reads one package's complete scope bundle with
+ * `cost.bidPackageScope` (quantities, matching drawing sheets, unshown
+ * elements, and open questions), and places a live cover-sheet block with
+ * `cost.bidPackageScopeBlock` and `documents.placeCalcBlock`. Packages are
+ * inputs: nothing is priced on the sheet and no money is stored in the model.
+ *
+ * Run it: npm run example -- bid-package-scope --showcase
+ */
+import { cost, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: { publicNote: "Checks a deliberate furnish-and-install split and places a live bid package scope sheet with drawings and open questions." },
+  parameters: {
+    system: { type: "text", label: "Code system", default: "firm:csi_2018", maxLength: 80 },
+    phaseId: { type: "text", label: "Phase (blank: every phase after Existing)", default: "phase-2-data-center", maxLength: 80 },
+    equipmentPrefix: { type: "text", label: "Furnish/install code prefix", default: "23 64", maxLength: 40 },
+  },
+  run(ctx, { system, phaseId, equipmentPrefix }) {
+    const packages = [
+      { id: "BP-23-F", label: "Cooling Equipment Furnish", system, codes: [equipmentPrefix], splitRole: "furnish" },
+      { id: "BP-23-I", label: "HVAC Install", system, codes: ["23"], splitRole: "install" },
+    ];
+    let options: { phaseId?: string } = phaseId.trim() !== "" ? { phaseId: phaseId.trim() } : {};
+    let split;
+    try {
+      split = cost.bidPackages(ctx, packages, options);
+    } catch (err) {
+      if (options.phaseId === undefined || !String(err).includes("no phase")) throw err;
+      ctx.report("Phase", `This model has no phase ${options.phaseId}: the whole job is split instead.`);
+      options = {};
+      split = cost.bidPackages(ctx, packages, options);
+    }
+
+    const furnish = split.packages[0]!;
+    const scope = cost.bidPackageScope(ctx, furnish, { ...options, discipline: "mechanical" });
+
+    ctx.report("Deliberate furnish/install split", {
+      deliberateSplits: split.deliberateSplits.map((d) => ({
+        element: d.elementId,
+        packages: d.packages.map((p) => `${p.packageId} (${p.splitRole ?? "unmarked"})`),
+      })),
+      doubleAssigned: split.doubleAssigned.map((d) => ({ element: d.elementId, packages: d.packageIds })),
+    });
+    ctx.report("Package scope bundle", {
+      package: `${scope.package.id} ${scope.package.label}`,
+      splitRole: scope.package.splitRole,
+      elements: scope.package.elementIds.length,
+      sheets: scope.sheets.map((s) => ({ number: s.sheetNumber, title: s.sheetTitle, shown: s.matchedElementIds.length })),
+      unshownElements: scope.unshownElementIds.length,
+      openQuestions: scope.openQuestions.map((q) => ({ number: q.number, askOf: q.askOf, matchedBy: q.matchedBy, blocksIssue: q.blocksIssue })),
+    });
+
+    const block = cost.bidPackageScopeBlock(furnish, { ...options, discipline: "mechanical" });
+    const sheet = documents.sheet(ctx, { number: "G-992", name: "BP-23-F SCOPE COVER (LIVE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, {
+      title: "BP-23-F — COOLING EQUIPMENT FURNISH",
+      options: block.options,
+      textSize: units.mm(2.4),
+    });
+
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    ctx.label(
+      `${furnish.id} (${furnish.splitRole ?? "scope"}): ${plural(split.deliberateSplits.length, "deliberate split")}, ` +
+      `${plural(scope.sheets.length, "drawing sheet")}, ${plural(scope.openQuestions.length, "open question")}; live cover on G-992`,
+    );
+  },
+});
+```
+
+</details>
+
+## cost.bidPackageScopeBlock
+
+A live bid package cover-sheet scope block for a sheet: pass a BidPackageDef (or a package returned by cost.bidPackages) and optional { system?, phaseId?, discipline? }; hand the returned template and options to documents.placeCalcBlock. The block stores only the package definition and scope options (never money) and recomputes cost.bidPackageScope each time the sheet draws or prints, listing scope summary, quantities, drawings index, unshown elements, and open questions. Updates automatically when elements, sheets, viewports or questions change.
+
+```ts
+bidPackageScopeBlock(pkg: BidPackageDef | BidPackageResult, options?: BidPackageScopeBlockOptions): BidPackageScopeBlock
+```
+
+Topics: cost, bid package, bid package scope, cover sheet, scope sheet, drawings index, open questions, live block, calc block, sheet, placeCalcBlock
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Bid package scope cover sheet & deliberate furnish-and-install split (#2284).
+ *
+ * Marks two packages with distinct `splitRole` values (`"furnish"` and
+ * `"install"`) so shared equipment lands in `deliberateSplits` rather than
+ * `doubleAssigned`, reads one package's complete scope bundle with
+ * `cost.bidPackageScope` (quantities, matching drawing sheets, unshown
+ * elements, and open questions), and places a live cover-sheet block with
+ * `cost.bidPackageScopeBlock` and `documents.placeCalcBlock`. Packages are
+ * inputs: nothing is priced on the sheet and no money is stored in the model.
+ *
+ * Run it: npm run example -- bid-package-scope --showcase
+ */
+import { cost, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: { publicNote: "Checks a deliberate furnish-and-install split and places a live bid package scope sheet with drawings and open questions." },
+  parameters: {
+    system: { type: "text", label: "Code system", default: "firm:csi_2018", maxLength: 80 },
+    phaseId: { type: "text", label: "Phase (blank: every phase after Existing)", default: "phase-2-data-center", maxLength: 80 },
+    equipmentPrefix: { type: "text", label: "Furnish/install code prefix", default: "23 64", maxLength: 40 },
+  },
+  run(ctx, { system, phaseId, equipmentPrefix }) {
+    const packages = [
+      { id: "BP-23-F", label: "Cooling Equipment Furnish", system, codes: [equipmentPrefix], splitRole: "furnish" },
+      { id: "BP-23-I", label: "HVAC Install", system, codes: ["23"], splitRole: "install" },
+    ];
+    let options: { phaseId?: string } = phaseId.trim() !== "" ? { phaseId: phaseId.trim() } : {};
+    let split;
+    try {
+      split = cost.bidPackages(ctx, packages, options);
+    } catch (err) {
+      if (options.phaseId === undefined || !String(err).includes("no phase")) throw err;
+      ctx.report("Phase", `This model has no phase ${options.phaseId}: the whole job is split instead.`);
+      options = {};
+      split = cost.bidPackages(ctx, packages, options);
+    }
+
+    const furnish = split.packages[0]!;
+    const scope = cost.bidPackageScope(ctx, furnish, { ...options, discipline: "mechanical" });
+
+    ctx.report("Deliberate furnish/install split", {
+      deliberateSplits: split.deliberateSplits.map((d) => ({
+        element: d.elementId,
+        packages: d.packages.map((p) => `${p.packageId} (${p.splitRole ?? "unmarked"})`),
+      })),
+      doubleAssigned: split.doubleAssigned.map((d) => ({ element: d.elementId, packages: d.packageIds })),
+    });
+    ctx.report("Package scope bundle", {
+      package: `${scope.package.id} ${scope.package.label}`,
+      splitRole: scope.package.splitRole,
+      elements: scope.package.elementIds.length,
+      sheets: scope.sheets.map((s) => ({ number: s.sheetNumber, title: s.sheetTitle, shown: s.matchedElementIds.length })),
+      unshownElements: scope.unshownElementIds.length,
+      openQuestions: scope.openQuestions.map((q) => ({ number: q.number, askOf: q.askOf, matchedBy: q.matchedBy, blocksIssue: q.blocksIssue })),
+    });
+
+    const block = cost.bidPackageScopeBlock(furnish, { ...options, discipline: "mechanical" });
+    const sheet = documents.sheet(ctx, { number: "G-992", name: "BP-23-F SCOPE COVER (LIVE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, {
+      title: "BP-23-F — COOLING EQUIPMENT FURNISH",
+      options: block.options,
+      textSize: units.mm(2.4),
+    });
+
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    ctx.label(
+      `${furnish.id} (${furnish.splitRole ?? "scope"}): ${plural(split.deliberateSplits.length, "deliberate split")}, ` +
+      `${plural(scope.sheets.length, "drawing sheet")}, ${plural(scope.openQuestions.length, "open question")}; live cover on G-992`,
+    );
   },
 });
 ```

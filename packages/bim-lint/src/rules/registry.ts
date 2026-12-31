@@ -4,6 +4,7 @@ import type { Aabb, PairMeasure } from "../geometry/convex";
 import { isKnownRulePack, type ConstructabilityCategory, type Finding, type LintConfig, type LinkedGap, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
 import type { BodyRecord, IndexState, Surface } from "../index-state";
 import type { Steps } from "../turns";
+import type { VerificationCoverageContext, VerificationCoverageItem } from "../coverage";
 
 /**
  * Rules are data plus a small pure function. A new rule is one file (or a
@@ -26,8 +27,8 @@ export type RuleScope =
 export interface RuleContext {
   readonly model: ModelState;
   readonly config: LintConfig;
-  /** A scoped caller can flag dependencies it could not load for a subject. */
-  readonly readIssue?: (element: BimElement) => string | undefined;
+  /** A scoped caller can flag dependencies it could not load for a subject (optionally per end). */
+  readonly readIssue?: (element: BimElement, end?: string) => string | undefined;
   /** An absent record can be outside a partial read rather than deleted. */
   readonly mayBeUnread?: (id: string) => boolean;
   /** True when the run is over an incomplete/partial model slice. */
@@ -223,6 +224,11 @@ export interface RuleDef {
   available?(ctx: AvailabilityContext): string | null;
   /** The slow reads `run` makes, in small steps that keep their answers for it. A run in turns pauses between them. */
   prepare?(ctx: RuleContext, el: BimElement): Steps<unknown>;
+  /**
+   * Enumerate expected per-target/per-end verification coverage rows for one
+   * subject element before any finding or severity filtering.
+   */
+  coverage?(ctx: VerificationCoverageContext, el: BimElement): readonly VerificationCoverageItem[];
   run(ctx: RuleContext, el: BimElement): void;
   /** Runs once in a check of the whole model, for what no element of ours can speak for (a linked model's own elements). An edit's check skips it. */
   runOnModel?(ctx: RuleContext): void;
@@ -282,6 +288,10 @@ interface RulesetMembership {
 
 function membershipOf(ruleset: Ruleset): RulesetMembership {
   return { packs: new Set<string>(RULESET_PACKS[ruleset]), withPackRules: RULESETS_WITH_PACK_RULES.has(ruleset), byCategory: ruleset === "constructability" };
+}
+
+export function ruleInRuleset(rule: RuleDef, ruleset: Ruleset): boolean {
+  return includedInRuleset(rule, membershipOf(ruleset));
 }
 
 function includedInRuleset(rule: RuleDef, { packs, withPackRules, byCategory }: RulesetMembership): boolean {

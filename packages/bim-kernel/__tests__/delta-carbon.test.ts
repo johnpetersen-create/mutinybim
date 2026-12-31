@@ -1,11 +1,11 @@
 /** @jest-environment node */
 import {
   carbonQuantityDeltas,
-  type CarbonFactorSourceDef,
+  type DeltaCarbonFactorSourceDef,
   type QuantityDeltaEvidence,
 } from "../src";
 
-const baseSource = (factors: ReturnType<CarbonFactorSourceDef["factors"]>): CarbonFactorSourceDef => ({
+const baseSource = (factors: ReturnType<DeltaCarbonFactorSourceDef["factors"]>): DeltaCarbonFactorSourceDef => ({
   id: "epd-test-2026",
   source: "Test EPD Dataset",
   version: "v1.0",

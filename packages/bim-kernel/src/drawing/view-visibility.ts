@@ -1,4 +1,6 @@
 import { disciplineCovers, disciplineDef, disciplineListCovers } from "../disciplines/registry";
+import { installStatusClassMap } from "../construction/install-status-filter";
+import { isPlannedDate } from "../construction/stage-dates";
 import { DEFAULT_CUT_HEIGHT_MM, DEFAULT_RCP_CUT_HEIGHT_MM, resolveViewProps } from "../documents";
 import { modelLevels, viewFloorMm, viewLevelNames, viewModelLevel } from "../levels";
 import { levelOf } from "../fields/providers/level-room";
@@ -21,9 +23,62 @@ import { elementSolid, kindHasBody, roughPartHeights, type ElementSolid } from "
 import { columnVerticalSpan } from "../placement/top-tie";
 import { viewDrawsBox } from "../layout/view-graphics-point";
 
-/** The view's group and phase display for each element. */
+/** Non-physical context records left untouched by an installed-status filter's `other` setting. */
+const STATUS_CONTEXT_KINDS: ReadonlySet<string> = new Set([
+  "ifc_import", "view", "view_template", "sheet", "sheet_set", "viewport", "drawing_item",
+  "tag", "dimension", "level", "part_type", "element_type", "mep_system", "organization",
+  "grid", "room", "space", "space_separator", "zone", "drawing_underlay", "construction_stage",
+]);
+
+/** Wrap a base display resolver with `ctx.installStatusFilter` visibility/halftone rules (#2291). */
+function withInstallStatusDisplay(
+  model: Pick<ModelState, "elements">,
+  ctx: DisplayContext | null,
+  base: DisplayResolver | null,
+): DisplayResolver | null {
+  const filter = ctx?.installStatusFilter && isPlannedDate(ctx.installStatusFilter.on) ? ctx.installStatusFilter : null;
+  const hasVisibility =
+    filter !== null &&
+    (filter.other === "hide" ||
+      filter.other === "halftone" ||
+      Object.values(filter.display ?? {}).some((m) => m === "hide" || m === "halftone"));
+  if (!hasVisibility) return base;
+  const statusClasses = installStatusClassMap(model.elements, filter.on);
+  const applyOwn = (el: BimElement, own: ElementDisplay): ElementDisplay => {
+    if (!own.visible) return own;
+    const cls = statusClasses.get(el.id);
+    const mode =
+      cls !== undefined
+        ? (filter.display?.[cls] ?? "show")
+        : (STATUS_CONTEXT_KINDS.has(el.kind) ? "show" : (filter.other ?? "show"));
+    if (mode === "hide") return HIDDEN;
+    if (mode === "halftone") return own.dashed ? DASHED_HALFTONE : HALFTONE;
+    return own;
+  };
+  const resolveEl = (el: BimElement): ElementDisplay => {
+    const own = base ? base(el) : SHOWN;
+    if (!own.visible) return own;
+    if (el.kind === "tag") {
+      const target = model.elements[el.targetId];
+      return target ? applyOwn(target, own) : own;
+    }
+    if (el.kind === "dimension") {
+      const a = model.elements[el.aId];
+      const b = model.elements[el.bId];
+      const da = a ? applyOwn(a, own) : own;
+      const db = b ? applyOwn(b, own) : own;
+      return da.visible && db.visible ? (da.halftone && db.halftone ? HALFTONE : own) : HIDDEN;
+    }
+    return applyOwn(el, own);
+  };
+  return resolveEl;
+}
+
+/** The view's group, phase, and saved installed-status display for each element. */
 export function organizationDisplay(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): DisplayResolver {
-  return displayResolver(model, displayContextOf(view));
+  const ctx = displayContextOf(view);
+  const base = displayResolver(model, ctx);
+  return withInstallStatusDisplay(model, ctx, base) ?? base;
 }
 
 /** The view discipline's default tone for an element; shared by printed and live 3D views. `elements` holds the element's type, which can say whose it is. */
@@ -49,7 +104,7 @@ const HIDDEN: ElementDisplay = Object.freeze({ ...SHOWN, visible: false });
  * read them through.
  */
 export function viewElementDisplay(model: Pick<ModelState, "elements" | "connections">, ctx: DisplayContext | null, view: Pick<ViewElement, "props"> | null): (el: BimElement, elements?: ModelState["elements"]) => ElementDisplay {
-  const organized = ctx ? displayResolver(model, ctx) : null;
+  const organized = withInstallStatusDisplay(model, ctx, ctx ? displayResolver(model, ctx) : null);
   return (el, elements = model.elements) => {
     const own = organized ? organized(el) : SHOWN;
     if (!own.visible || !view) return own;

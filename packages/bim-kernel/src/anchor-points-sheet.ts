@@ -27,21 +27,23 @@ function zoneSegment(mm: number): string {
   return String(mm).replace(".", "_").replace("e-", "em").replace("e+", "ep");
 }
 
-export function anchorPointsFieldPath(edgeZoneMm = ANCHOR_EDGE_ZONE_MM, beamZoneMm = ANCHOR_EDGE_ZONE_MM): string {
-  if (edgeZoneMm === ANCHOR_EDGE_ZONE_MM && beamZoneMm === ANCHOR_EDGE_ZONE_MM) return ANCHOR_POINTS_FIELD;
-  return `${ANCHOR_POINTS_FIELD}.edgeMm${zoneSegment(edgeZoneMm)}.beamMm${zoneSegment(beamZoneMm)}`;
+export function anchorPointsFieldPath(edgeZoneMm = ANCHOR_EDGE_ZONE_MM, beamZoneMm = ANCHOR_EDGE_ZONE_MM, minSlabCoverMm = 0): string {
+  if (edgeZoneMm === ANCHOR_EDGE_ZONE_MM && beamZoneMm === ANCHOR_EDGE_ZONE_MM && minSlabCoverMm === 0) return ANCHOR_POINTS_FIELD;
+  const base = `${ANCHOR_POINTS_FIELD}.edgeMm${zoneSegment(edgeZoneMm)}.beamMm${zoneSegment(beamZoneMm)}`;
+  return minSlabCoverMm === 0 ? base : `${base}.coverMm${zoneSegment(minSlabCoverMm)}`;
 }
 
 function fieldZones(path: string) {
   if (path === ANCHOR_POINTS_FIELD) return {};
   if (!path.startsWith("anchor_points.")) return null;
-  const match = /^anchor_points\.edgeMm([0-9_emp]+)\.beamMm([0-9_emp]+)$/.exec(path);
+  const match = /^anchor_points\.edgeMm([0-9_emp]+)\.beamMm([0-9_emp]+)(?:\.coverMm([0-9_emp]+))?$/.exec(path);
   if (!match?.[1] || !match[2]) return null;
   const read = (s: string) => Number(s.replace("_", ".").replace("em", "e-").replace("ep", "e+"));
   const edgeZoneMm = read(match[1]);
   const beamZoneMm = read(match[2]);
-  if (!Number.isFinite(edgeZoneMm) || !Number.isFinite(beamZoneMm) || anchorPointsFieldPath(edgeZoneMm, beamZoneMm) !== path) return null;
-  return { edgeZoneMm, beamZoneMm };
+  const minSlabCoverMm = match[3] !== undefined ? read(match[3]) : 0;
+  if (!Number.isFinite(edgeZoneMm) || !Number.isFinite(beamZoneMm) || !Number.isFinite(minSlabCoverMm) || anchorPointsFieldPath(edgeZoneMm, beamZoneMm, minSlabCoverMm) !== path) return null;
+  return { edgeZoneMm, beamZoneMm, ...(minSlabCoverMm > 0 ? { minSlabCoverMm } : {}) };
 }
 
 /** The view setting (`ViewProps`) that turns the rings on. */
@@ -60,15 +62,25 @@ function flagText(p: AnchorPoint): string {
 
 /** One line per hole of a support, numbered A1, A2, … as the plan rings them, then any rod with nothing above it. */
 export function anchorPointLines(set: AnchorPointSet): string[] {
-  const lines = set.points.map((p, i) =>
-    `A${i + 1}  ${p.id}: ` +
-    (p.openingDistanceMm === 0 && p.beamId === null
-      ? `DO NOT DRILL at opening in ${p.hostSlabId}`
-      : `drill ${formatLengthImperial(p.at.z)} el. into ${p.beamId ? `beam ${p.beamId}` : p.hostSlabId}`) +
-    `; site E ${formatSharedFt(p.site.eastWest)} ft, N ${formatSharedFt(p.site.northSouth)} ft; ` +
-    `${formatLengthImperial(p.dropMm)} rod drop; ${formatLengthImperial(p.edgeDistanceMm)} to slab edge; ` +
-    `${p.beamDistanceMm === null ? "no beam under this slab" : `${formatLengthImperial(p.beamDistanceMm)} to beam face`}; ${flagText(p)}.`,
-  );
+  const lines = set.points.map((p, i) => {
+    const spec = [
+      p.anchorType ? `anchor ${p.anchorType}` : null,
+      p.embedmentMm !== undefined ? `${formatLengthImperial(p.embedmentMm)} embedment` : null,
+    ].filter(Boolean).join(", ");
+    const overNote = p.embedmentWarning
+      ? ` (exceeds ${formatLengthImperial(p.hostSlabThicknessMm)} slab; geometric check only)`
+      : "";
+    return (
+      `A${i + 1}  ${p.id}: ` +
+      (p.openingDistanceMm === 0 && p.beamId === null
+        ? `DO NOT DRILL at opening in ${p.hostSlabId}`
+        : `drill ${formatLengthImperial(p.at.z)} el. into ${p.beamId ? `beam ${p.beamId}` : p.hostSlabId}`) +
+      (spec ? `; ${spec}` : "") +
+      `; site E ${formatSharedFt(p.site.eastWest)} ft, N ${formatSharedFt(p.site.northSouth)} ft; ` +
+      `${formatLengthImperial(p.dropMm)} rod drop; ${formatLengthImperial(p.edgeDistanceMm)} to slab edge; ` +
+      `${p.beamDistanceMm === null ? "no beam under this slab" : `${formatLengthImperial(p.beamDistanceMm)} to beam face`}; ${flagText(p)}${overNote}.`
+    );
+  });
   for (const u of set.unhosted) lines.push(`${u.id}: ${u.reason} Not exported.`);
   return lines;
 }

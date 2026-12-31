@@ -270,6 +270,7 @@ export * from "./organization/rules";
 export * from "./organization/existing-conditions";
 export { phaseOrderProblem, laterPhaseWork, laterPhaseWorkWarning, type PhaseWork } from "./organization/phase-order";
 export * from "./organization/commands";
+export * from "./organization/selection-scope";
 export * from "./organization/setup";
 export * from "./organization/interop";
 export * from "./site";

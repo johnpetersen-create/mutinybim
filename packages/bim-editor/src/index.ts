@@ -46,3 +46,11 @@ export {
   type ScenarioPresetId,
   type ScenarioPresetMeta,
 } from './editor/ventilation/ScenarioComparePanel'
+export {
+  EDITOR_BUSY_REASONS,
+  editorIdle,
+  editorIdleAttributes,
+  type EditorBusyReason,
+  type EditorIdleSignals,
+  type EditorIdleState,
+} from './editor/idle'

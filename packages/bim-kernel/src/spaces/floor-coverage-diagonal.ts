@@ -6,7 +6,7 @@ const MAX_BANDS = 2048;
 // Bound exact products and keep the final rational-to-length conversion finite.
 const MAX_GRID_COORD = 1n << 100n;
 
-export interface CoverageRing { readonly points: readonly Vec2[]; readonly roomId?: string }
+export interface CoverageRing { readonly points: readonly Vec2[]; readonly cutId?: number; readonly roomId?: string }
 interface GridPoint { readonly x: bigint; readonly y: bigint }
 interface Fraction { readonly n: bigint; readonly d: bigint }
 interface SpanEdge {
@@ -14,6 +14,7 @@ interface SpanEdge {
   readonly b: GridPoint;
   readonly dx: bigint;
   readonly dy: bigint;
+  readonly cutId?: number;
   readonly roomId?: string;
 }
 interface Dyadic { readonly n: bigint; readonly exponent: number }
@@ -102,13 +103,18 @@ export function visitDiagonalCoverage(rings: readonly CoverageRing[], cell: Cell
     if (xMin * x.d <= x.n && x.n <= xMax * x.d) cuts.set(x.n.toString() + "/" + x.d.toString(), x);
   };
   for (const [index, ring] of local.entries()) {
+    const cutId = rings[index]?.cutId;
     const roomId = rings[index]?.roomId;
     for (const [i, p] of ring.entries()) {
       addCut(integer(p.x));
       const q = ring[(i + 1) % ring.length];
       if (!q || p.x === q.x) continue;
       const [a, b] = p.x < q.x ? [p, q] : [q, p];
-      edges.push({ a, b, dx: b.x - a.x, dy: b.y - a.y, ...(roomId === undefined ? {} : { roomId }) });
+      edges.push({
+        a, b, dx: b.x - a.x, dy: b.y - a.y,
+        ...(cutId === undefined ? {} : { cutId }),
+        ...(roomId === undefined ? {} : { roomId }),
+      });
     }
   }
   const tooComplex = () => cuts.size > 1 + MAX_BANDS || (cuts.size - 1) * edges.length > MAX_BAND_WORK;
@@ -130,16 +136,22 @@ export function visitDiagonalCoverage(rings: readonly CoverageRing[], cell: Cell
     const entries = edges.filter(({ a, b }) => a.x * x0.d <= x0.n && x1.n <= b.x * x1.d)
       .map((edge) => ({ edge, y: yAt(edge, mid) })).sort((a, b) => cmp(a.y, b.y));
     const active = new Set<string>();
+    const activeCuts = new Set<number>();
     const width = toLength(difference(x1, x0));
-    let solid = false, at = 0;
+    let inSlab = false, at = 0;
     for (let lower = entries[at]; lower; lower = entries[at]) {
       for (let entry = entries[at]; entry && cmp(entry.y, lower.y) === 0; entry = entries[++at]) {
-        const { roomId } = entry.edge;
-        if (roomId === undefined) solid = !solid;
-        else if (!active.delete(roomId)) active.add(roomId);
+        const { roomId, cutId } = entry.edge;
+        if (roomId !== undefined) {
+          if (!active.delete(roomId)) active.add(roomId);
+        } else if (cutId !== undefined) {
+          if (!activeCuts.delete(cutId)) activeCuts.add(cutId);
+        } else {
+          inSlab = !inSlab;
+        }
       }
       const upper = entries[at];
-      if (!solid || !upper) continue;
+      if (!inSlab || activeCuts.size > 0 || !upper) continue;
       const low0 = yAt(lower.edge, x0), low1 = yAt(lower.edge, x1);
       const high0 = yAt(upper.edge, x0), high1 = yAt(upper.edge, x1);
       const gap0 = difference(high0, low0), gap1 = difference(high1, low1);
@@ -160,7 +172,7 @@ export function visitDiagonalCoverage(rings: readonly CoverageRing[], cell: Cell
         };
       });
     }
-    if (solid || active.size > 0) return "unreadable";
+    if (inSlab || activeCuts.size > 0 || active.size > 0) return "unreadable";
   }
   return undefined;
 }
