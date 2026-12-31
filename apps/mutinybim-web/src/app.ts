@@ -10,6 +10,9 @@ import { renderCover } from "./showcase-render";
 import { drawing, Showcases } from "./showcases";
 import { ReleaseRefusal, showcaseActions } from "./showcase-actions";
 import { showcaseRequestSchema } from "@permitzip/bim-script";
+import { Bookings, BookingError } from "./bookings";
+import { bookingAsk } from "./booking-contract";
+import { googleCalendar } from "./booking-google";
 import { GuestLinks, guestClosing, type Admission } from "./guest-links";
 import { GUEST_CLOSED, GUEST_LINE, personAsked, shapeAsked } from "./walk-contract";
 import { folderChange } from "./upload-folders";
@@ -108,7 +111,7 @@ import { earlyAccessPage, invitationStatus, readChoice, type EarlyAccessProvider
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, approvalStanding, outdatedWords, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import type { LargeModelFile } from "./model-file-size";
-import { ANSWERED_WINDOW, buildModelAudience } from "./model-audience";
+import { ANSWERED_WINDOW, buildModelAudience, SHARE_HISTORY_LIMIT } from "./model-audience";
 import { companyCoversPage, releasesPage, organizationsPage, hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, exportModelPage, filesPage, forgotPage, forkPage, importModelPage, importResultPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, savedVersionPage, savedVersionSharePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
 import { findSavedVersion, SavedSummaryUnavailable, savedVersionPath, SHARE_MARKER } from "./saved-version-summary";
 import { assignableRole, capabilities, permissions, rolePolicy } from "./organization-permissions";
@@ -119,7 +122,7 @@ import { openingSheet, openHref } from "./model-opening";
 import { organizationMail, oneLine, confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { handleIssuedSheetRecipient, handleIssuedSheetShareApi, parseIssuedSheetFormPost, type IssuedSheetShareRouteDeps } from "./issued-sheet-share-routes";
-import { bindOAuthState, CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
+import { bindOAuthState, CONFIRM_LINK_HOURS, digest, digestSha512, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
 import { exchangePkceCode, googleAuthorizeUrl, requestPasswordReset, signInWithPassword, signUpWithPassword, SupabaseAuthError, updatePassword, verifyTokenHash, type SupabaseUser } from "./supabase-auth";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -220,6 +223,7 @@ export interface AppOptions<Models extends WebModels = ModelStore> {
   /** Where assistants' scripts run (tests pass a runner on this computer); default from the config. */
   readonly scripts?: HostedScripts;
   /** The key linked-host passes are kept under (tests); default MUTINYBIM_WEB_LINK_KEY. null: linked hosts off. */
+  readonly calendar?: import("./booking-google").CalendarProvider | null;
   readonly linkKeys?: LinkKeys | null;
   /** Delivers the app's email (tests pass a recording mailer). Default: SMTP when MUTINYBIM_WEB_MAIL=smtp; null: none. */
   readonly mailer?: Mailer | null;
@@ -605,7 +609,25 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   const summaryOf = async (modelId: string) => models.summaryOf ? models.summaryOf(modelId) : summarize(await models.head(modelId));
   const revisionOf = async (baseModelId: string, modelId: string) => models.revisionOf
     ? models.revisionOf(baseModelId, modelId) : (await models.headFor(baseModelId, modelId))?.revision ?? null;
-  const releaseActions = showcaseActions({ origin: config.origin, db, models, revisionOf, fileStore, meshFiles,
+  const bookingReads = new Throttle(90,60_000);
+  const bookingWrites = new Throttle(6,10*60_000);
+  const bookings = new Bookings({
+    file:path.join(config.dataDir,"bookings.sqlite"), records:db, models, meshes:meshFiles, revision:revisionOf,
+    keys:options.linkKeys !== undefined ? options.linkKeys : readLinkKeys(),
+    calendar: options.calendar === undefined ? googleCalendar(config.origin,options.fetchImpl) : options.calendar, origin:config.origin, direct:!config.meetingIce,
+    async join(link,name,ticket,until) {
+      const { model,base,owner } = link;
+      const present = () => [...live.get(base) ?? []].find(c => c.modelId === model && c.active && c.userId === owner &&
+        c.auth.kind === "session" && c.hub.inMeeting?.(c.connectionId));
+      const host = present();
+      if (!host) throw new BookingError(409,"Your host hasn’t entered Mutiny Meet yet. Try joining in a moment.");
+      const result = await guestLinks.scheduled({model,base,owner,hub:host.hub,body:{}},name,
+        {ticket,until,allowed:() => !!present() && bookings.admits(link.id,model,ticket)});
+      if ("error" in result) throw new BookingError(result.status,result.error);
+      return result;
+    },
+  });
+  const releaseActions = showcaseActions({ bookings, origin: config.origin, db, models, revisionOf, fileStore, meshFiles,
     releases: showcases, allowSave: (id) => releaseWrites.allow(id) });
   const canReviewPlan = async (personId: string, modelId: string): Promise<boolean> => {
     const baseId = baseModelOf(modelId);
@@ -1130,14 +1152,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const companyCovers = (await releaseActions.companyPage(user, model.id)).length > 0;
       return sharePage(config, user, model, [], { ...options, access, companyCovers, mail: mailer !== null });
     }
-    const [shares, offer, invitations, teams, accepted, answered, files, directory] = await Promise.all([
+    const [shares, offer, invitations, teams, accepted, answered, shareEvents, files, directory] = await Promise.all([
       db.sharesOf(model.id), db.transfers.outgoing(model.id), db.invitations.outgoing(model.id, user.id), db.teamGrantsOf(model.id),
-      db.invitations.accepted(model.id), db.invitations.answered(model.id, user.id, ANSWERED_WINDOW), db.files.of(model.id),
+      db.invitations.accepted(model.id), db.invitations.answered(model.id, user.id, ANSWERED_WINDOW),
+      db.shareHistoryOf(model.id, user.id, SHARE_HISTORY_LIMIT), db.files.of(model.id),
       db.organizations.read(user.id, model.id),
     ]);
     // A handover can complete while the owner-only records are being read.
     const current = await ownModel(user, model.id);
-    const audience = buildModelAudience({ owner: user, shares, teams, accepted, answered, open: invitations, fileCount: files.length });
+    const audience = buildModelAudience({ owner: user, shares, teams, accepted, answered, open: invitations, shareEvents, fileCount: files.length });
     return sharePage(config, user, current, shares, { ...options, offer, invitations, audience, groups: directory.groups, mail: mailer !== null });
   }
 
@@ -1445,6 +1468,36 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     if (!options.withVerifiedSession && await assistantTools.handle(req, res, url)) return;
 
     if (method === "POST" && !sameOrigin(req)) throw new Refusal(403, "That form came from another site, so it was not accepted. Reload this app and try again.");
+
+    if (method === "GET" && pathname === "/meet/google/callback") {
+      const ok = user && await bookings.callback(user.id,sessionToken(req) ?? "",url.searchParams.get("state") ?? "",url.searchParams.get("code") ?? "");
+      return redirect(res,"/meet/settings?google="+(ok ? "connected" : "failed"),{"referrer-policy":"no-referrer"});
+    }
+    if (method === "GET" && ["/book","/appointment","/meet/settings","/meet/link"].includes(pathname)) {
+      if (!user && pathname.startsWith("/meet/")) return redirect(res,"/login?return_to="+encodeURIComponent(pathname+url.search));
+      return html(res,200,editorHtml("Mutiny Meet","{}",user?.color_scheme ?? "dark"),{
+        "referrer-policy":"no-referrer","x-robots-tag":"noindex",
+      });
+    }
+    if (method === "POST" && pathname === "/api/booking") {
+      let body: unknown;
+      try { body = JSON.parse(await readBody(req, user ? 1850000 : 220000)); } catch { return json(res,400,{ error:"Invalid booking request." }); }
+      const parsed = bookingAsk.safeParse(body);
+      if (!parsed.success) return json(res,400,{error:"Check the booking details and try again."});
+      const ask = parsed.data;
+      if (ask.action === "scene" && ask.digest) startGuestRead({ guest:ipOf(req), model:digestSha512(ask.key) },res);
+      else if (!bookingReads.allow(ipOf(req)) || (ask.action === "reserve" && !bookingWrites.allow(ipOf(req))) ||
+        (ask.action === "join" && !joins.allow(ipOf(req)))) return json(res,429,{error:"Too many requests. Wait a minute and try again."});
+      try {
+        const reply = await bookings.ask(ask,user?.id ?? null,sessionToken(req) ?? "");
+        if ("bytes" in reply) return send(res,200,reply.compressed ? "application/json" : "application/octet-stream",reply.bytes,
+          { "x-content-type-options":"nosniff", "cross-origin-resource-policy":"same-origin", ...(reply.compressed ? {"content-encoding":"gzip"} : {}) });
+        return json(res,200,reply);
+      } catch (err) {
+        if (err instanceof BookingError) return json(res,err.status,{ error:err.message });
+        return json(res,503,{error:"Unable to load this meeting. Please try again."});
+      }
+    }
 
     // The guest viewer also needs this static module before signing in.
     if (editor && method === "GET" && pathname === "/api/building-model/fragments-worker" && await editor.handle(req, res, url)) return;
@@ -2766,6 +2819,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       disconnect(model.id, null);
       proposals?.stopForModel(model.id);
       guestLinks.modelGone(model.id);
+      bookings.forget(model.id,user.id);
       showcases.forget(model.id, user.id);
       // Before the model's own file is set aside: this never throws, so the files go even if that fails.
       await fileStore.removeStored(model.id, stored);
@@ -2833,6 +2887,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       }
       if (action === "accept") {
         if (candidate?.state === "open") {
+          bookings.forget(result.model_id,result.sender_id);
           showcases.forget(result.model_id, result.sender_id);
           disconnect(result.model_id, result.sender_id);
           disconnect(result.model_id, result.recipient_id);
@@ -3780,32 +3835,58 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const { model } = await reachableModel(user, summaryRoute[1]);
       return json(res, 200, await summaryOf(model.id));
     }
-    const reviewMarkerRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/main-review-marker$/);
-    if (reviewMarkerRoute?.[1] && (method === "GET" || method === "POST")) {
+    const reviewMarkerRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/(main-review-marker|review-marker)$/);
+    if (reviewMarkerRoute?.[1] && reviewMarkerRoute[2] && (method === "GET" || method === "POST")) {
       if (!user) return json(res, 401, { error: "Sign in to see your personal review marker." });
       // Another tab can change the session cookie while the editor is open.
       // The page identity is a precondition only, never an authorization source.
       if (req.headers["x-expected-user-id"] !== user.id) return json(res, 409, { error: "Your sign-in changed. Reload the editor." });
-      const { model } = await reachableModel(user, reviewMarkerRoute[1]);
-      if (!models.savedVersions || !db.mainReviewMarker || !db.setMainReviewMarker) {
+      const legacyMainRoute = reviewMarkerRoute[2] === "main-review-marker";
+      const branch = legacyMainRoute ? null : modelLinkBranch(url);
+      if (url.searchParams.size !== (branch === null ? 0 : 1)) {
+        return json(res, 400, { error: "Invalid review marker request." });
+      }
+      const { model, access } = await reachableModel(user, reviewMarkerRoute[1]);
+      const targetModelId = branch === null ? model.id : `${model.id}~${branch}`;
+      if (branch !== null && (!parseBranchModelId(targetModelId) ||
+          !await models.copyAdmission(model.id, targetModelId, user.id, access !== "view"))) {
+        return json(res, 404, { error: "No such branch on this model." });
+      }
+      const mainRead = db.mainReviewMarker;
+      const mainWrite = db.setMainReviewMarker;
+      const branchRead = db.branchReviewMarker;
+      const branchWrite = db.setBranchReviewMarker;
+      const markerStore = branch === null
+        ? (mainRead && mainWrite ? {
+          read: () => mainRead(user.id, model.id),
+          write: (next: { readonly versionId: string; readonly revision: number }) => mainWrite(user.id, model.id, next),
+        } : null)
+        : (branchRead && branchWrite ? {
+          read: () => branchRead(user.id, model.id, branch),
+          write: (next: { readonly versionId: string; readonly revision: number }) => branchWrite(user.id, model.id, branch, next),
+        } : null);
+      if (!models.savedVersions || !markerStore) {
         if (method === "POST") return json(res, 409, { error: "This host can't keep a private review marker." });
         return json(res, 200, { marker: null });
       }
-      const marker: unknown = method === "GET" ? await db.mainReviewMarker(user.id, model.id) : await readJsonBody(req);
+      const marker: unknown = method === "GET" ? await markerStore.read() : await readJsonBody(req);
       if (!isMainReviewMarker(marker)) {
-        if (method === "POST") return json(res, 400, { error: "Choose an exact saved version of Main." });
+        if (method === "POST") return json(res, 400, { error: branch === null ? "Choose an exact saved version of Main." : "Choose an exact saved version of this copy." });
         return json(res, 200, { marker: null });
       }
       const checkpoint = marker;
-      const versions = await models.savedVersions(model.id);
+      const versions = await models.savedVersions(targetModelId);
       // Opening a cold model may take long enough for sign-out or share revocation.
       if ((await sessionUser(req))?.id !== user.id) return json(res, 401, { error: "Sign in again and reload the editor." });
-      await reachableModel(user, model.id);
-      if (!versions.some((version) => version.modelId === model.id && version.versionId === checkpoint.versionId && version.revision === checkpoint.revision)) {
+      const latestAccess = await reachableModel(user, model.id);
+      if (branch !== null && !await models.copyAdmission(model.id, targetModelId, user.id, latestAccess.access !== "view")) {
+        return json(res, 404, { error: "No such branch on this model." });
+      }
+      if (!versions.some((version) => version.modelId === targetModelId && version.versionId === checkpoint.versionId && version.revision === checkpoint.revision)) {
         if (method === "POST") return json(res, 409, { error: "The exact saved version is no longer available." });
         return json(res, 200, { marker: null, missing: true });
       }
-      if (method === "POST") await db.setMainReviewMarker(user.id, model.id, checkpoint);
+      if (method === "POST") await markerStore.write(checkpoint);
       return json(res, 200, { marker: { versionId: checkpoint.versionId, revision: checkpoint.revision } });
     }
     const buildingModel = pathname.match(/^\/api\/projects\/([^/]+)\/building-model$/);
@@ -3932,7 +4013,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           branchReview = { version, id: detail.id, review, model: target, actions: detail.actions };
         } catch { return unavailable(); }
       }
-      const pageData = JSON.stringify({ ...(branchReview && { branchReview }), canShareSavedVersions: pageAccess === "owner" && !!models.savedVersionSummary, accountReviewMarkers: !!(models.savedVersions && db.mainReviewMarker && db.setMainReviewMarker), modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, ifcImport: Boolean(proposals), quoteLabel: config.quote?.label ?? null, access: pageAccess, mergeReviews: access !== "view", owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
+      const pageData = JSON.stringify({ ...(branchReview && { branchReview }), canShareSavedVersions: pageAccess === "owner" && !!models.savedVersionSummary, accountReviewMarkers: !!(models.savedVersions && db.mainReviewMarker && db.setMainReviewMarker), accountBranchReviewMarkers: !!(models.savedVersions && db.branchReviewMarker && db.setBranchReviewMarker), modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, ifcImport: Boolean(proposals), quoteLabel: config.quote?.label ?? null, access: pageAccess, mergeReviews: access !== "view", owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
       const opening = branchReview && {
         title: branchReview.review.title, project: branchReview.review.project,
         mainRevision: branchReview.review.mainRevision, copyRevision: branchReview.model.revision,
@@ -4110,6 +4191,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 
   /** Open model connections, by base model, so losing access or revoking a session disconnects at once. */
   interface LiveModelConnection {
+    readonly connectionId: string;
     readonly base: string;
     readonly modelId: string;
     readonly userId: string;
@@ -4386,7 +4468,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           if (!admitted) return deny("That branch was closed or no longer exists. Switch back to Main.");
           const hub = await models.hubFor(base, requested);
           if (!hub) return deny("That branch was closed or no longer exists. Switch back to Main.");
-          entry = { base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint, hub };
+          entry = { connectionId:conn.id, base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint, hub };
           const set = live.get(base) ?? new Set();
           set.add(entry);
           live.set(base, set);
@@ -4604,6 +4686,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     } finally {
       await closed;
       while (inFlight.size || afterReply.size) await Promise.allSettled([...inFlight, ...afterReply]);
+      bookings.close();
       showcases.close();
       disposeScripts?.();
       await closeStorage(db, storage);

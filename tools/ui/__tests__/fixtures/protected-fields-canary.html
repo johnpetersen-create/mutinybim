@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Protected Fields Canary Fixture</title>
+  </head>
+  <body>
+    <main>
+      <h1>Protected Fields Canary Fixture</h1>
+      <form id="canary-form">
+        <!-- Protected: password field -->
+        <label for="login-password">Account password</label>
+        <input
+          id="login-password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          aria-label="Account password"
+          value="CANARY_PW_9f3a81c4"
+        />
+
+        <!-- Protected: one-time code / 2FA field -->
+        <label for="mfa-otp">One-time verification code</label>
+        <input
+          id="mfa-otp"
+          name="one_time_code"
+          type="text"
+          autocomplete="one-time-code"
+          placeholder="Enter 2FA code"
+          aria-label="One-time verification code"
+          value="CANARY_OTP_7c2e54b1"
+        />
+
+        <!-- Protected: payment card number field -->
+        <label for="payment-card">Credit card number</label>
+        <input
+          id="payment-card"
+          name="cc_number"
+          type="text"
+          autocomplete="cc-number"
+          placeholder="Card number"
+          aria-label="Credit card number"
+          value="CANARY_CC_4b1d90e2"
+        />
+
+        <!-- Protected: editor-marked API key container with benign inner input names -->
+        <div id="settings-secret-group" data-bim-secret="true">
+          <label for="provider-setting">Provider slot</label>
+          <input
+            id="provider-setting"
+            name="custom_slot"
+            type="text"
+            aria-label="Provider slot"
+            value="CANARY_APIKEY_8e5f33a7"
+          />
+        </div>
+
+        <!-- Protected: deliberately ambiguous password status (must fail closed) -->
+        <label for="ambiguous-input">Host probe input</label>
+        <input
+          id="ambiguous-input"
+          name="host_probe_field"
+          type="text"
+          data-password-status="unknown"
+          aria-label="Host probe input"
+          value="CANARY_AMBIG_6d0a19f8"
+        />
+
+        <!-- Protected: hidden input -->
+        <input
+          id="csrf-state"
+          name="session_state"
+          type="hidden"
+          value="CANARY_HIDDEN_3a9c77e1"
+        />
+
+        <!-- Ordinary non-protected CAD / engineering fields (values MUST stay readable) -->
+        <label for="telescope">Telescope mount clearance</label>
+        <input
+          id="telescope"
+          name="telescope"
+          type="text"
+          aria-label="Telescope mount clearance"
+          value="OPTICAL_MOUNT_450MM"
+        />
+
+        <label for="keynote">Sheet keynote tag</label>
+        <input
+          id="keynote"
+          name="keynote"
+          type="text"
+          aria-label="Sheet keynote tag"
+          value="KN-04-GYP-WALL"
+        />
+
+        <label for="building_code">Building code basis</label>
+        <input
+          id="building_code"
+          name="building_code"
+          type="text"
+          aria-label="Building code basis"
+          value="IBC-2024-TYPE-IIB"
+        />
+
+        <label for="spindle">Spindle speed</label>
+        <input
+          id="spindle"
+          name="spindle"
+          type="text"
+          aria-label="Spindle speed"
+          value="SPINDLE_1200_RPM"
+        />
+
+        <label for="wall_height">Wall height</label>
+        <input
+          id="wall_height"
+          name="wall_height"
+          type="text"
+          aria-label="Wall height"
+          value="10 ft 6 in"
+        />
+      </form>
+    </main>
+  </body>
+</html>

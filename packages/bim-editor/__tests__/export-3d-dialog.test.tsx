@@ -1,9 +1,12 @@
 /** @jest-environment jsdom */
 import { createHash } from 'node:crypto'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type Interest, type ModelState } from '@permitzip/bim-kernel'
+import { asRevision, DEFAULT_SETTINGS, executeCommand, meshFileBodies, meshFileDigestsOf, withUpgradePolicy, type Command, type Interest, type ModelState } from '@permitzip/bim-kernel'
 import { exportTo, type ExportedArtifact } from '@permitzip/bim-kernel/formats'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
+import {
+  IFC_MESH_L_PLATE_ID, IFC_MESH_PART_IDS, IFC_MESH_SHOWCASE_SHEET, showcaseIfcMeshParts, showcaseIfcMeshSheet,
+} from '../../bim-first-party/src/seed/showcase-ifc-mesh'
 import { initPartGeometry } from '../src/contracts/bim/part-geometry'
 import { Export3dDialog } from '../src/editor/export-3d/Export3dDialog'
 import { confirmedExportSource } from '../src/editor/export-3d/saved-export-source'
@@ -383,4 +386,90 @@ it('shows every USDZ writer note before the existing confirm/download action', a
   const download = screen.getByRole('button', { name: 'Confirm and download USDZ' })
   expect(finalNote.compareDocumentPosition(download) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(createUrl).not.toHaveBeenCalled()
+})
+
+describe('writer notes', () => {
+  // The saved wall, and ids that are gone from the model. The writer gives one real note for each.
+  const gone = (count: number) => Array.from({ length: count }, (_, i) => `gone-${i + 1}`)
+  const said = (count: number) => gone(count).map((id) => `Element "${id}" was not found in the model.`)
+
+  it.each([
+    { choice: /glTF 2.0/, format: 'GLB', region: 'Prepared 3D export' },
+    { choice: /Wavefront OBJ/, format: 'OBJ', region: 'Prepared 3D export' },
+    { choice: /Binary STL/, format: 'STL', region: 'Prepared 3D export' },
+    { choice: /USDZ/, format: 'USDZ', region: 'Prepared 3D export' },
+    { choice: /AutoCAD Binary Drawing/, format: 'DWG', region: 'Prepared CAD export' },
+    { choice: /AutoCAD Drawing Exchange/, format: 'DXF', region: 'Prepared CAD export' },
+  ])('lists every $format note, so the last one can say what was left out', async ({ choice, format, region }) => {
+    render(show(fixture(), ['wall-a', ...gone(6)]))
+    chooseOption('export-3d-format', choice)
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare export preview' }))
+    const review = within(await screen.findByRole('region', { name: region }))
+    const { warnings } = artifact().row
+    expect(warnings).toEqual(expect.arrayContaining(said(6)))
+    expect(warnings.filter((note) => review.queryByText(note) === null)).toEqual([])
+    // The whole list, in the writer's order, in a box a keyboard can reach to scroll.
+    const list = review.getByRole('list', { name: 'Writer notes' })
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(warnings)
+    expect(list).toHaveAttribute('tabindex', '0')
+    expect(review.getByText(`Writer notes (${warnings.length})`)).toBeVisible()
+    expect(review.queryByText(/Showing the first/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `Confirm and download ${format}` })).toBeEnabled()
+  })
+
+  it.each([3, 0])('stays as it was with %i notes', async (count) => {
+    render(show(fixture(), ['wall-a', ...gone(count)]))
+    const review = await prepare()
+    expect(artifact().row.warnings).toEqual(said(count))
+    for (const note of said(count)) expect(review.getByText(note)).toBeVisible()
+    expect(review.queryAllByText(/^Writer notes/).map((el) => el.textContent)).toEqual(count ? [`Writer notes (${count})`] : [])
+    expect(review.queryByText(/Showing the first/)).not.toBeInTheDocument()
+  })
+})
+
+it('shows all four G-921 file omissions including the roof plate, then exports all five parts once loaded', async () => {
+  const imported = withUpgradePolicy(() => true, () => showcaseIfcMeshParts(fixture()))
+  const commands = showcaseIfcMeshSheet(imported)
+  const native = commands.find((c) => c.type === 'place_part' && c.partId === IFC_MESH_L_PLATE_ID)
+  if (!native) throw new Error('Missing G-921 sloped plate')
+  const placed = withUpgradePolicy(() => true, () => executeCommand(imported, native))
+  if (!placed.ok) throw new Error(placed.error.message)
+  const ids = [IFC_MESH_L_PLATE_ID, ...IFC_MESH_PART_IDS]
+  const model = placed.model
+  expect(ids.map((id) => {
+    const part = model.elements[id]
+    return part?.kind === 'part' ? part.mark : undefined
+  })).toEqual(['SP-1', 'PL-1', 'PL-2', 'BL-1', 'RP-1'])
+  const files = meshFileDigestsOf(model.elements).map((digest) => {
+    const bytes = meshFileBodies.file(null, digest)
+    if (!bytes) throw new Error('Missing G-921 mesh')
+    return { digest, bytes }
+  })
+  expect(files).toHaveLength(3) // The two planters share one file.
+  meshFileBodies.clear()
+  try {
+    const preview = render(show(model, ids))
+    const review = await prepare()
+    expect(review.getByText('Included 1 object')).toBeVisible()
+    expect(review.getByText(IFC_MESH_L_PLATE_ID)).toBeVisible()
+    const expected = [...IFC_MESH_PART_IDS].sort().map((id) => `${id}: the file of its shape isn't loaded here, so it is left out`)
+    expect(artifact().row.warnings).toEqual(expected)
+    const list = review.getByRole('list', { name: 'Writer notes' })
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(expected)
+    list.focus()
+    expect(list).toHaveFocus()
+    expect(createUrl).not.toHaveBeenCalled()
+    preview.unmount()
+  } finally {
+    for (const { digest, bytes } of files) expect(meshFileBodies.share(digest, bytes)).toBeNull()
+  }
+
+  render(show(model, ids))
+  const restored = await prepare()
+  expect(restored.getByText('Included 5 objects')).toBeVisible()
+  expect(artifact().row.warnings).toEqual([])
+  expect(restored.queryByRole('list', { name: 'Writer notes' })).toBeNull()
+  expect(createUrl).not.toHaveBeenCalled()
+  const note = commands.find((c) => c.type === 'create_text_note' && c.ownerId === IFC_MESH_SHOWCASE_SHEET)
+  expect(JSON.stringify(note)).toContain('four writer notes')
 })

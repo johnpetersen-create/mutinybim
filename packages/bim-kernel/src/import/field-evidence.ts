@@ -11,7 +11,7 @@ import type { FieldDef } from "../registry/types";
 import { elementLevel } from "../surfaces/faces";
 import type { BimElement, ModelState, Opening } from "../types";
 import { rectangleAxis, straightPieceAxis, verticalPrism } from "./shape";
-import type { IfcImportPlan, ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportObjectCheckField, ImportObjectCheckProbe, ImportObjectEvidenceRow, ImportProduct } from "./types";
+import type { IfcImportPlan, ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportObjectCheckField, ImportObjectCheckProbe, ImportObjectEvidenceRow, ImportProduct, ImportStorey } from "./types";
 import { isLiveElement } from "../store";
 import { ambiguousImportSourceIds, evidenceText } from "./object-evidence";
 
@@ -89,13 +89,47 @@ export const isObjectCheckProbe = (probe: ImportFieldProbe): probe is ObjectChec
 export interface ImportObjectSourceReads {
   readonly entity?: string | null;
   readonly storeyId?: string | null;
+  /** Unique name of the explicit building storey in the file, for checking levels explicitly tied by name (`linkedStoreys`). */
+  readonly storeyName?: string | null;
+  /** File-wide map from exact building-storey name to unique GlobalId (`null` when ambiguous or non-building-storey). */
+  readonly storeyIdsByName?: Readonly<Record<string, string | null>>;
   readonly systemId?: string | null;
   readonly slabBottomMm?: number | null;
   readonly slabThicknessMm?: number | null;
 }
 
+/**
+ * Map each exact storey name in `storeys` to its unique `IfcBuildingStorey`
+ * GlobalId, or `null` when multiple storeys share that name, its GlobalId is
+ * duplicated/invalid, or the container is a synthesized facility/site level.
+ */
+export function buildStoreyIdsByName(
+  storeys: readonly ImportStorey[],
+  sharedStoreys?: ReadonlySet<string>,
+): Readonly<Record<string, string | null>> {
+  const counts = new Map<string, number>();
+  for (const s of storeys) {
+    if (!s.name) continue;
+    counts.set(s.name, (counts.get(s.name) ?? 0) + 1);
+  }
+  const map: Record<string, string | null> = {};
+  for (const s of storeys) {
+    if (!s.name) continue;
+    const isRealStorey = !s.facilityKind && isIfcGuid(s.sourceId) && !sharedStoreys?.has(s.sourceId);
+    if ((counts.get(s.name) ?? 0) > 1 || !isRealStorey) {
+      map[s.name] = null;
+    } else if (!Object.hasOwn(map, s.name)) {
+      map[s.name] = s.sourceId;
+    }
+  }
+  return map;
+}
+
 /** The source reads of one product, taken from the file independently of the rule's choices; never guessed from height or name. */
-export function importObjectSourceReads(product: ImportProduct): ImportObjectSourceReads {
+export function importObjectSourceReads(
+  product: ImportProduct,
+  storeyIdsByName?: Readonly<Record<string, string | null>>,
+): ImportObjectSourceReads {
   const [solid] = product.geometry.extrusions;
   // One upright prism with a flat base and no cuts. A sloped, holed or cut body says nothing about one bottom or depth.
   const prism = product.measuredSlabBody && solid && !solid.circle && !solid.outerBound &&
@@ -103,8 +137,12 @@ export function importObjectSourceReads(product: ImportProduct): ImportObjectSou
     Math.hypot(solid.along.x, solid.along.y) <= 1e-6 && solid.base.every((p) => Math.abs(p.z - (solid.base[0]?.z ?? NaN)) <= 1e-6)
     ? verticalPrism(product.geometry) : null;
   return {
-    entity: product.writtenEntity ?? product.entity, storeyId: product.verifiedStoreyId ?? null, systemId: product.verifiedSystemId ?? null,
-    slabBottomMm: prism ? prism.bottom : null, slabThicknessMm: prism ? prism.top - prism.bottom : null,
+    entity: product.writtenEntity ?? product.entity,
+    storeyId: product.verifiedStoreyId ?? null,
+    ...(storeyIdsByName ? { storeyIdsByName } : {}),
+    systemId: product.verifiedSystemId ?? null,
+    slabBottomMm: prism ? prism.bottom : null,
+    slabThicknessMm: prism ? prism.top - prism.bottom : null,
   };
 }
 
@@ -114,12 +152,26 @@ export function importObjectSourceReads(product: ImportProduct): ImportObjectSou
  * `sourceVersion`: the version the run and its system must both have come from.
  */
 export function objectCheckProbesOf(reads: ImportObjectSourceReads, kind: BimElement["kind"], referenceId: string, sourceVersion: string): ObjectCheckProbe[] {
-  const probe = (field: ImportObjectCheckField, label: string, sourceField: string, sourceValue: ImportFieldValue | null): ObjectCheckProbe =>
-    ({ kind: "object-check", field, label, sourceField, sourceValue, referenceId, sourceVersion });
+  const probe = (
+    field: ImportObjectCheckField,
+    label: string,
+    sourceField: string,
+    sourceValue: ImportFieldValue | null,
+    extra?: Pick<ImportObjectCheckProbe, "storeyIdsByName" | "sourceStoreyName">,
+  ): ObjectCheckProbe =>
+    ({ kind: "object-check", field, label, sourceField, sourceValue, referenceId, sourceVersion, ...extra });
   const length = (value: number | null | undefined) => (typeof value === "number" ? finiteLengthValue(value) : null);
+  const storeyName = storeyNameValue(reads.storeyName ?? undefined);
+  const storeySource = globalIdValue(reads.storeyId ?? undefined) ?? storeyName;
+  const storeySourceField = storeySource?.kind === "storey-name"
+    ? "Storey name from one explicit IFC containment relationship"
+    : "Storey GlobalId from one explicit IFC containment relationship";
   const out = [
     probe("class", "IFC class", "Entity of the IFC object, compared to the landed class's registered IFC entity", ifcEntityValue(reads.entity ?? undefined)),
-    probe("storey", "Building storey", "Storey GlobalId from one explicit IFC containment relationship", globalIdValue(reads.storeyId ?? undefined)),
+    probe("storey", "Building storey", storeySourceField, storeySource, {
+      ...(reads.storeyIdsByName ? { storeyIdsByName: reads.storeyIdsByName } : {}),
+      ...(storeyName ? { sourceStoreyName: storeyName.value } : {}),
+    }),
   ];
   if (kind === "run_segment" || kind === "run_fitting") {
     out.push(probe("system", "Distribution system", "System GlobalId from one direct IFC group assignment", globalIdValue(reads.systemId ?? undefined)));
@@ -133,8 +185,14 @@ export function objectCheckProbesOf(reads: ImportObjectSourceReads, kind: BimEle
   return out;
 }
 
-export function objectCheckProbes(product: ImportProduct, kind: BimElement["kind"], referenceId: string, sourceVersion: string): ObjectCheckProbe[] {
-  return objectCheckProbesOf(importObjectSourceReads(product), kind, referenceId, sourceVersion);
+export function objectCheckProbes(
+  product: ImportProduct,
+  kind: BimElement["kind"],
+  referenceId: string,
+  sourceVersion: string,
+  storeyIdsByName?: Readonly<Record<string, string | null>>,
+): ObjectCheckProbe[] {
+  return objectCheckProbesOf(importObjectSourceReads(product, storeyIdsByName), kind, referenceId, sourceVersion);
 }
 
 /**
@@ -151,8 +209,8 @@ export function checkImportObjects(probes: readonly ObjectCheckProbe[], landed: 
   if (!landed || ("deleted" in landed && landed.deleted) || probes.length === 0) return undefined;
   return withModelStatePacks(model, () => probes.map((probe) => {
     const { field, label, sourceField, sourceValue } = probe;
-    const branchValue = landedObjectValue(probe, landed, model);
-    return { field, label, sourceField, sourceValue, branchValue, outcome: outcomeOf(sourceValue, branchValue) };
+    const resolved = landedObjectOutcome(probe, landed, model);
+    return { field, label, sourceField, sourceValue, branchValue: resolved.branchValue, outcome: resolved.outcome };
   }));
 }
 
@@ -200,19 +258,81 @@ function checkedLevel(elements: ModelState["elements"], landed: BimElement) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+function landedObjectOutcome(
+  probe: ObjectCheckProbe,
+  landed: BimElement,
+  model: ModelState,
+): { readonly branchValue: ImportFieldValue | null; readonly outcome: ImportFieldCheck["outcome"] } {
+  if (probe.field === "storey") {
+    return landedStoreyOutcome(probe, landed, model);
+  }
+  const branchValue = landedObjectValue(probe, landed, model);
+  return { branchValue, outcome: outcomeOf(probe.sourceValue, branchValue) };
+}
+
+/**
+ * Compare one explicit IFC building storey to the landed level's explicit tie
+ * for `probe.referenceId`: either its synced `level.source` GlobalId or a
+ * person's explicit storey-by-name tie (`level.linkedStoreys[referenceId]`).
+ * Never guesses when multiple storeys share a name, when the source containment
+ * was ambiguous/indirect, or when the level was matched only by name/height.
+ */
+function landedStoreyOutcome(
+  probe: ObjectCheckProbe,
+  landed: BimElement,
+  model: ModelState,
+): { readonly branchValue: ImportFieldValue | null; readonly outcome: ImportFieldCheck["outcome"] } {
+  if (probe.sourceValue === null) return { branchValue: null, outcome: "unread" };
+  const level = checkedLevel(model.elements, landed);
+  if (!probe.referenceId || !level) return { branchValue: null, outcome: "not-carried" };
+
+  // 1. Direct GlobalId tie from level creation or storey sync.
+  if (level.source?.referenceId === probe.referenceId) {
+    const branchValue = probe.sourceValue.kind === "storey-name"
+      ? storeyNameValue(level.source.storeyName)
+      : globalIdValue(level.source.storeyId);
+    return { branchValue, outcome: outcomeOf(probe.sourceValue, branchValue) };
+  }
+
+  // 2. Explicit person-chosen storey tie by name (`set_level_linked_storey`).
+  const chosenRaw = level.linkedStoreys && Object.hasOwn(level.linkedStoreys, probe.referenceId)
+    ? level.linkedStoreys[probe.referenceId]
+    : undefined;
+  const chosen = storeyNameValue(chosenRaw);
+  if (!chosen) return { branchValue: null, outcome: "not-carried" };
+
+  if (probe.storeyIdsByName) {
+    if (Object.hasOwn(probe.storeyIdsByName, chosen.value)) {
+      const resolvedId = probe.storeyIdsByName[chosen.value];
+      // Multiple storeys share this name (or container is not a building storey): ambiguous, never guess.
+      if (resolvedId === null) return { branchValue: null, outcome: "unread" };
+      const branchValue = probe.sourceValue.kind === "storey-name" ? chosen : globalIdValue(resolvedId);
+      return { branchValue, outcome: outcomeOf(probe.sourceValue, branchValue) };
+    }
+    // Level is explicitly tied to a storey name absent from this file's building storeys: changed.
+    return { branchValue: chosen, outcome: "changed" };
+  }
+
+  if (probe.sourceStoreyName) {
+    if (chosen.value === probe.sourceStoreyName) {
+      const branchValue = probe.sourceValue.kind === "global-id" ? probe.sourceValue : chosen;
+      return { branchValue, outcome: "preserved" };
+    }
+    return { branchValue: chosen, outcome: "changed" };
+  }
+
+  // The level carries only a storey name while the caller supplied only a GlobalId without storey names.
+  return { branchValue: null, outcome: "unread" };
+}
+
 function landedObjectValue(probe: ObjectCheckProbe, landed: BimElement, model: ModelState): ImportFieldValue | null {
   switch (probe.field) {
     case "class": {
       const classId = elementClass(model.elements, landed);
       return ifcEntityValue(classId ? activeClassRegistry().getClass(classId)?.ifc?.entity : undefined);
     }
-    case "storey": {
-      // A level carries a storey's GlobalId only when it was made from (or synced to) that storey of this linked model.
-      // A match by name or height alone is not one, and a person's choice (`linkedStoreys`) names the storey, not its id.
-      const level = checkedLevel(model.elements, landed);
-      if (!probe.referenceId || !level) return null;
-      return globalIdValue(level.source?.referenceId === probe.referenceId ? level.source.storeyId : undefined);
-    }
+    case "storey":
+      return null;
     case "system": {
       if ((landed.kind !== "run_segment" && landed.kind !== "run_fitting") || !probe.sourceVersion) return null;
       const system = landed.systemId ? model.elements[landed.systemId] : undefined;
@@ -300,4 +420,10 @@ function finiteLengthValue(value: number): ImportFieldValue | null {
 
 function globalIdValue(value: string | undefined): ImportFieldValue | null {
   return isIfcGuid(value) ? { kind: "global-id", value } : null;
+}
+
+function storeyNameValue(value: string | undefined): Extract<ImportFieldValue, { kind: "storey-name" }> | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 120 ? { kind: "storey-name", value: trimmed } : null;
 }

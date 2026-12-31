@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { lengthText, paramValue, unitSystemOf } from "@permitzip/bim-kernel";
+import { editableLinePlacement, lengthText, paramValue, unitSystemOf } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { building, equipment, type PlacedPart, type PlanPoint } from "./kit-building";
@@ -72,10 +72,21 @@ export function placeRoofScupper(ctx: ScriptContext, spec: PlaceRoofScupperSpec)
   let opening: string | null = null;
   if (cut && hole) {
     // Room for the scupper's 3 mm lining, or a small gap round the nozzle's pipe.
-    const at = measureIn(spec.height, "mm");
+    // The part is measured from its own level. A multi-storey wall can start on another one.
+    const at = onWorking(ctx, what, (model) => {
+      const placed = model.elements[part.id];
+      const wall = model.elements[spec.wall];
+      const wallLevelId = wall?.kind === "wall" ? editableLinePlacement(wall, model.elements)?.levelId : undefined;
+      if (placed?.kind !== "part" || !wallLevelId) throw new ScriptRunError(`${what}: the scupper and its wall need levels to locate the opening.`);
+      if (placed.levelId === wallLevelId) return placed.offsetMm;
+      const partLevel = model.elements[placed.levelId];
+      const wallLevel = model.elements[wallLevelId];
+      if (partLevel?.kind !== "level" || wallLevel?.kind !== "level") throw new ScriptRunError(`${what}: include both levels in the script's reads to cut a wall from another level.`);
+      return placed.offsetMm + partLevel.elevationMm - wallLevel.elevationMm;
+    });
     opening = hole.height === null
-      ? building.wallOpening(ctx, { wall: spec.wall, along: spec.along, diameter: length(hole.width + 6), sill: length(at - hole.width / 2 - 3), id: `${part.id}-opening` })
-      : building.wallOpening(ctx, { wall: spec.wall, along: spec.along, width: length(hole.width + 6), height: length(hole.height + 6), sill: length(at - 3), id: `${part.id}-opening` });
+      ? building.wallOpening(ctx, { wall: spec.wall, along: spec.along, diameter: length(hole.width + 6), sillFrom: "level", sill: length(at - hole.width / 2 - 3), id: `${part.id}-opening` })
+      : building.wallOpening(ctx, { wall: spec.wall, along: spec.along, width: length(hole.width + 6), height: length(hole.height + 6), sillFrom: "level", sill: length(at - 3), id: `${part.id}-opening` });
   }
   return { ...part, leader: part.connector(port), opening };
 }

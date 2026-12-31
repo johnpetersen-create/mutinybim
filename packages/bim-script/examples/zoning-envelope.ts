@@ -1,29 +1,30 @@
 /**
- * Zoning envelope on the Showcase's Parcel B-1: the buildable footprint its
- * setbacks leave, derived from the parcel outline instead of drawn by hand.
- * Each parcel edge gets a role, in outline order from the first point: the
- * south edge is the front, then the east side, the north rear and the west
- * side. The front and side setbacks are made up for this example and say so.
- * The rear setback is the 12 ft stored on the parcel and is not marked
- * verified, so the footprint is shown but the result stays not_checked, the
- * way the C-117 sheet shows it. A second run asks for a 25 ft front setback:
- * the setback zone drawn on C-100 no longer fits, and the read says by how
- * much. Reads only; writes nothing.
+ * Zoning envelope, 3D height cap, and live massing check on Showcase Parcel B-1:
+ * derives the buildable footprint and 3D envelope prism from per-edge setbacks
+ * and a 35 ft height cap (above grade), checks the drawn setback zone on C-100,
+ * and checks the real modeled buildings against the derived envelope (setbacks,
+ * height cap, lot coverage, and FAR) with `civil.checkZoning`.
+ *
+ * The front and side setbacks, height cap, lot coverage, and FAR are made-up
+ * Showcase controls marked verified; the rear setback is read from the parcel
+ * and left unverified so its check stays `not_checked` (never `pass`). A second
+ * run tests a tighter 25 ft front setback and 20 ft height cap to show a stale
+ * drawn setback zone and a failing height check. Reads only; writes nothing.
  *
  * Run: npm run example -- zoning-envelope --showcase
  */
-import { defineScript, civil, units, type CivilZoningEnvelopeSpec } from "@permitzip/bim-script";
+import { defineScript, civil, units, type CivilZoningCheckSpec } from "@permitzip/bim-script";
 
 const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
 const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
 
 export default defineScript({
   kind: "layout",
-  reads: { kinds: ["zone"] },
+  reads: { levels: true, kinds: ["zone", "slab", "wall", "architecture.roof"] },
   parameters: {},
   run(ctx) {
-    ctx.label("Derive Parcel B-1's buildable footprint from its setbacks");
-    const spec: CivilZoningEnvelopeSpec = {
+    ctx.label("Derive Parcel B-1's 3D buildable envelope and check modeled buildings against it");
+    const spec: CivilZoningCheckSpec = {
       display: "imperial",
       edges: ["front", "side", "rear", "side"],
       setbacks: {
@@ -31,21 +32,41 @@ export default defineScript({
         side: { value: units.ft(10), source: table + ", side yard", verified: true },
         rear: { fromParcel: true },
       },
+      heightCap: { value: units.ft(35), basis: "grade", source: table + ", max height", verified: true },
+      maxLotCoverage: { value: 45, source: table + ", max lot coverage", verified: true },
+      maxFar: { fromParcel: true, source: table + ", max FAR (stored on parcel)", verified: true },
     };
     const env = civil.zoningEnvelope(ctx, "civil-parcel-1", spec);
-    ctx.report("Parcel B-1 envelope", {
+    ctx.report("Parcel B-1 3D envelope", {
       state: env.state,
       geometry: env.geometry,
+      approximate: env.approximate,
       parcelSf: sf(env.parcelArea),
       footprintSf: sf(env.footprintArea),
-      edges: env.edges.map((e) => `${e.index} ${e.role}: ${e.setback ? units.in_(e.setback, "ft") : "-"} ft (${e.source ?? "not stated"}${e.verified ? "" : ", unverified"})`),
+      maxEnvelopeVolumeM3: env.envelope3d ? Math.round(env.envelope3d.maxEnvelopeVolumeM3) : null,
+      topElevFt: env.envelope3d ? Math.round(units.in_(env.envelope3d.topElevation, "ft")) : null,
       drawn: env.drawn?.message ?? null,
-      reasons: env.reasons,
     });
     // Without the Showcase's parcel there is nothing to derive: the read says so.
     if (env.state === "blocked") return;
 
-    const deeper = civil.zoningEnvelope(ctx, "civil-parcel-1", { ...spec, setbacks: { ...spec.setbacks, front: { value: units.ft(25), source: "What-if: a deeper front yard", verified: true } } });
-    ctx.report("With a 25 ft front setback", { footprintSf: sf(deeper.footprintArea), drawn: deeper.drawn?.fit ?? null, message: deeper.drawn?.message ?? null });
+    const check = civil.checkZoning(ctx, "civil-parcel-1", spec);
+    ctx.report("Parcel B-1 massing check", {
+      overall: check.overall,
+      lotAreaBasis: check.lotArea.basis,
+      buildingHeightFt: check.building.height ? Math.round(units.in_(check.building.height, "ft") * 10) / 10 : null,
+      controls: check.controls.map((c) => `${c.control}: ${c.result} (${c.value} vs ${c.limit}, verified=${c.verified})`),
+    });
+
+    const tighter = civil.checkZoning(ctx, "civil-parcel-1", {
+      ...spec,
+      setbacks: { ...spec.setbacks, front: { value: units.ft(25), source: "What-if: deeper front yard", verified: true } },
+      heightCap: { value: units.ft(20), basis: "grade", source: "What-if: tighter 20 ft height cap", verified: true },
+    });
+    ctx.report("With tighter 25 ft front setback and 20 ft height cap", {
+      overall: tighter.overall,
+      drawnFit: tighter.envelope.drawn?.fit ?? null,
+      heightRow: tighter.controls.find((c) => c.control === "height"),
+    });
   },
 });

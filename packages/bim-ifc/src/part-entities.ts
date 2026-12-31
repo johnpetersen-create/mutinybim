@@ -109,6 +109,7 @@ const DRAINAGE: ReadonlyMap<string, PartEntity> = new Map(
   Object.entries({
     sewage_pump: row("IfcPump", "SUBMERSIBLEPUMP"),
     backwater_valve: row("IfcValve", "CHECK"),
+    drain_outfall: row("IfcWasteTerminal", "USERDEFINED"),
   }),
 );
 

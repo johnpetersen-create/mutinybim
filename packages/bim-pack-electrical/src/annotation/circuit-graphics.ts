@@ -1791,7 +1791,8 @@ export function typLabel(g: CircuitGraphic, spec: TypicalSpec, template: string 
  */
 export function deriveCircuitGraphics(model: ModelState, view: ViewElement, shown: ReadonlyMap<string, PartInstance>, scale: number, detail: DetailLevel = view.props?.detailLevel ?? "medium"): CircuitGraphic[] {
   const settings = resolveCircuitGraphics(view);
-  if (settings.style === "off") return [];
+  // The editor derives drag targets directly, outside the drawing pass that checks category visibility.
+  if (settings.style === "off" || !categoryLook(view, CIRCUIT_GRAPHICS_CATEGORY).visible) return [];
   const links = new Map<string, ServiceLink>();
   for (const part of shown.values()) {
     for (const id of Object.values(part.served ?? {})) {

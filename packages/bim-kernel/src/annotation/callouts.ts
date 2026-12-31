@@ -1163,6 +1163,7 @@ export function enlargedPlanCommands(model: Pick<ModelState, "elements">, input:
     ...(input.cutHeightMm !== undefined ? { cutHeightMm: input.cutHeightMm } : parentProps.cutHeightMm !== undefined ? { cutHeightMm: parentProps.cutHeightMm } : {}),
     ...(parentProps.viewDepthMm !== undefined ? { viewDepthMm: parentProps.viewDepthMm } : {}),
     ...(parentProps.viewBottomMm !== undefined ? { viewBottomMm: parentProps.viewBottomMm } : {}),
+    ...(parentProps.equipmentBelowBottom !== undefined ? { equipmentBelowBottom: parentProps.equipmentBelowBottom } : {}),
     ...(parentProps.viewTopMm !== undefined ? { viewTopMm: parentProps.viewTopMm } : {}),
     ...(parentProps.detailLevel ? { detailLevel: parentProps.detailLevel } : {}),
     ...(parentProps.visualStyle ? { visualStyle: parentProps.visualStyle } : {}),

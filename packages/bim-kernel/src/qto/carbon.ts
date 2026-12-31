@@ -3,6 +3,7 @@ import { sha384Digest, utf8Bytes } from "@permitzip/bim-authorship";
 import { canonicalJson } from "../canonical";
 import { isCoreElement } from "../elements/feature";
 import { layerSetOf, wallMaterialKey } from "../elements/material-layers";
+import { wallLayerVolumesM3 } from "../hosting/voids";
 import { elementTypeValue } from "../elements/types";
 import { IFC_IMPORT_KIND } from "../import/import-record";
 import { MATERIAL_ID_KEY, materialIn } from "../materials";
@@ -297,12 +298,24 @@ function elementMaterialShare(elements: Elements, el: BimElement, set: PackSet):
   if (layerSet && layerSet.layers.length > 0) {
     const netAreaM2 = vals["qto.area_net"] ?? vals["qto.area"];
     const hasArea = posFinite(netAreaM2);
+    const grossAreaM2 = posFinite(vals["qto.area_gross"]) ? vals["qto.area_gross"] : hasArea ? netAreaM2 : 0;
+    const lengthMm = posFinite(vals["qto.length"]) ? vals["qto.length"] * 1000 : 0;
+    const wallVols = hasArea && el.kind === "wall"
+      ? wallLayerVolumesM3(elements, el, layerSet.layers, netAreaM2, grossAreaM2, lengthMm)
+      : null;
+    // Fallback ratio only when a recessed wall has asymmetric layers and no exterior side stated.
+    const nominalFullWallVol = hasArea && el.kind === "wall" && posFinite(el.thickness) ? netAreaM2 * (el.thickness / 1000) : 0;
+    const fallbackRatio = wallVols && !wallVols.ok && nominalFullWallVol > 0 && posFinite(vals["qto.volume"])
+      ? Math.min(1, vals["qto.volume"] / nominalFullWallVol)
+      : 1;
     const byMat = new Map<string, { hasMass: boolean; massG: number; volCm3: number; areaMm2: number }>();
     let anySolidLayer = false;
-    for (const layer of layerSet.layers) {
-      if (layer.thicknessMm <= 0 || layer.function === "air_gap") continue;
+    layerSet.layers.forEach((layer, i) => {
+      if (layer.thicknessMm <= 0 || layer.function === "air_gap") return;
       anySolidLayer = true;
-      const volM3 = hasArea ? netAreaM2 * (layer.thicknessMm / 1000) : 0;
+      const volM3 = hasArea
+        ? (wallVols?.ok ? (wallVols.volumesM3[i] ?? 0) : netAreaM2 * (layer.thicknessMm / 1000) * fallbackRatio)
+        : 0;
       const density = materialIn(elements, layer.materialId)?.densityKgPerM3;
       const hasMass = hasArea && posFinite(density);
       const massG = hasMass ? Math.round(volM3 * density * SCALE_MASS_G) : 0;
@@ -317,7 +330,7 @@ function elementMaterialShare(elements: Elements, el: BimElement, set: PackSet):
       } else {
         byMat.set(layer.materialId, { hasMass, massG, volCm3, areaMm2 });
       }
-    }
+    });
     if (anySolidLayer) {
       const contributions: MaterialContribution[] = [...byMat].map(([materialId, v]) => ({
         state: "material",

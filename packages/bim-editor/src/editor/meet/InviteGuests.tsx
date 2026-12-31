@@ -27,7 +27,7 @@ export function leftOutWords({ leftOut, linkedModels = 0 }: Pick<EditorGuestLink
 }
 
 /** Beside the meeting it leads to: the only place a project is opened to people without an account, so it says all it does. */
-export function InviteGuests({ invite: { link, busy, copied, byHand, copy, endsSoon, keep, end } }: { readonly invite: GuestInvite }) {
+export function InviteGuests({ invite: { bookingUrl, link, busy, copied, byHand, copy, endsSoon, keep, end } }: { readonly invite: GuestInvite }) {
   const missing = link && leftOutWords(link)
   const blurred = (act: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => {
     if (e.detail > 0) e.currentTarget.blur()
@@ -42,6 +42,7 @@ export function InviteGuests({ invite: { link, busy, copied, byHand, copy, endsS
         </Button>
         {link && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" disabled={busy} data-testid="meet-invite-end" onClick={blurred(end)}>End link</Button>}
       </div>
+      {bookingUrl && <Button asChild variant="outline" size="sm"><a href={bookingUrl} target="_blank" rel="noreferrer">Generate meeting link</a></Button>}
       {byHand && <Input readOnly autoFocus aria-label="Guest link" className="h-7 text-xs" value={byHand} onFocus={(e) => e.currentTarget.select()} />}
       <p className="text-muted-foreground">
         Anyone with this link can walk, play and talk in this building {link ? `until ${clockTime(link.expires)}` : 'for two hours'}, without an account.

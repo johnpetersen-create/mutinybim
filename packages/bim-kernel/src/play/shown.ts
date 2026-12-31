@@ -60,7 +60,7 @@ export function readPlayView(elements: Elements, id: string): PlayView {
   const { props, template } = resolveViewProps(elements, stored);
   // The template can supply the rules hiding a whole category.
   if (stored.props?.viewTemplateId !== undefined && !template) throw new GuestViewUnavailable();
-  const { hiddenElementIds, ...others } = props;
+  const { hiddenElementIds, walkPhoto: _photo, ...others } = props;
   const { walkGame, walkCourse, walkProfile, cropBox3d, cropView, level, levelElevationMm } = others;
   // A box cuts something away only while the view crops.
   const crop = cropView === false ? null : cropBox3d ?? [stored.cropMin, stored.cropMax];

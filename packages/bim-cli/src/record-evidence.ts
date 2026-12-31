@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
+import { gunzipSync } from "node:zlib";
 import { recordEvidenceRows, type RecordEvidenceList, type RecordEvidenceRow } from "@permitzip/bim-kernel";
 import { openExactSourceEvidence, type OpenExactSourceResult } from "@permitzip/bim-sheets/exact-source";
 import type { MutinyIo } from "./cli";
 import { parseModelFile } from "./model-file";
 import { PlainError, UsageError } from "./options";
+
+const MAX_DECOMPRESSED_MODEL_BYTES = 64 * 1024 * 1024;
+
+function decodeModelBytes(bytes: Uint8Array, modelPath: string): string {
+  const isGzip = (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) || /\.gz$/i.test(modelPath);
+  if (!isGzip) return new TextDecoder("utf-8").decode(bytes);
+  try {
+    const inflated = gunzipSync(bytes, { maxOutputLength: MAX_DECOMPRESSED_MODEL_BYTES });
+    return new TextDecoder("utf-8").decode(inflated);
+  } catch (err) {
+    throw new PlainError(`Could not decompress ${modelPath} (${err instanceof Error ? err.message : String(err)}).`);
+  }
+}
 
 export const EVIDENCE_USAGE = "evidence <model> <record> [--asset <ref>=<file> ...] [--json]";
 
@@ -129,7 +143,7 @@ export async function runEvidenceCommand(args: readonly string[], io: EvidenceIo
   const parsed = parseEvidenceArgs(args);
   const modelBytes = await io.readFileIfExists(parsed.modelPath);
   if (!modelBytes) throw new PlainError(`There is no file ${parsed.modelPath}.`);
-  const model = parseModelFile(new TextDecoder("utf-8").decode(modelBytes), parsed.modelPath);
+  const model = parseModelFile(decodeModelBytes(modelBytes, parsed.modelPath), parsed.modelPath);
 
   let list: RecordEvidenceList;
   try {
@@ -165,7 +179,7 @@ export async function runEvidenceCommand(args: readonly string[], io: EvidenceIo
         source: {
           status: "unreadable",
           label: "Unreadable",
-          code: "empty_file",
+          code: "missing_file",
           assetRef: row.assetRef,
           expectedDigest: row.digest,
           reason: `Unreadable: local file not found (${supplied.filePath}).`,

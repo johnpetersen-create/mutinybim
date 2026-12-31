@@ -442,6 +442,8 @@ function ProjectRecords({
             onOpenDialog={(dlg) => onOpenDialog(dlg)}
             onShowInModel={onShowInModel}
             onFocusRecord={handleFocusRecord}
+            g902={g902}
+            onOpenSheet={onOpenSheet}
           />
         )}
 

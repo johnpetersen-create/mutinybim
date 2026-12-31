@@ -15,6 +15,9 @@ import { mutinyToShadcnVars } from '../../../packages/bim-editor/demo/theme'
 import { GUEST_CLOSED, GUEST_LINE, guestName, joined, walkKey } from '../src/walk-contract'
 import { relayAnswer } from './meeting-relay'
 
+import { Appointment, Booking } from './Booking'
+import { MeetingSettings } from './MeetingSettings'
+
 registerOptInAddOns()
 paintPatternsBesidePage()
 
@@ -151,12 +154,28 @@ function Overlays({ children }: { readonly children: ReactNode }) {
   return <PortalContainerProvider container={useMutinyPortalContainer()}>{children}</PortalContainerProvider>
 }
 
+function ConfirmedGuest({token}:{token:string}) {
+  const [walk]=useState(()=>admitted(token))
+  const [over,setOver]=useState('')
+  return over ? <p role="status" className="m-auto">{over}</p> : <GuestWalk line={walk.line} relay={walk.relay} voiceWorker={meetingVoiceWorker} onOut={setOver}/>
+}
+function destination() {
+  switch(location.pathname) {
+    case '/walk': return <GuestPage/>
+    case '/book': return <Booking/>
+    case '/appointment': return <Appointment room={token=><ConfirmedGuest token={token}/>}/>
+    case '/meet/link':
+    case '/meet/settings': return <MeetingSettings/>
+    default: return <Showcase/>
+  }
+}
+
 const mount = document.getElementById('app')
 if (mount) createRoot(mount).render(
   <StrictMode>
-    <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" hostVars={mutinyToShadcnVars} initialColorScheme="system" applyToDocument
+    <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" hostVars={mutinyToShadcnVars} initialColorScheme={location.pathname === '/book' || location.pathname === '/appointment' ? 'dark' : 'system'} applyToDocument
       className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface) text-(--mutiny-text)">
-      <TooltipProvider><Overlays>{location.pathname === '/walk' ? <GuestPage /> : <Showcase />}</Overlays></TooltipProvider>
+      <TooltipProvider><Overlays>{destination()}</Overlays></TooltipProvider>
       <Toaster />
     </MutinyThemeProvider>
   </StrictMode>,

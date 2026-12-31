@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { resolveSiteWeatherStation } from "../climate";
+import { resolveSiteWeatherStation, unnamedStationNote } from "../climate";
 import {
   MATERIAL_LAYER_SET_KEY,
   applyScenarioOverlay,
@@ -1679,6 +1679,8 @@ export function compareScenarios(
   const { climate, selection } = resolveSiteWeatherStation(model);
   if (climate.warning) warnings.push(climate.warning);
   const station = selection?.station ?? null;
+  const unnamed = station ? unnamedStationNote(model, station) : "";
+  if (unnamed) warnings.push(unnamed);
   if (!station) {
     warnings.push(`No built-in station matches climate zone "${climate.climateZone}", so annual energy estimates use New York degree days, not this site's climate.`);
   }

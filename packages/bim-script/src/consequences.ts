@@ -75,7 +75,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "create_service_link": "create", "create_sheet": "create", "create_space": "create", "create_tag_style": "create",
   "create_graphic_style": "create", "create_graphic_style_set": "create", "create_text_note": "create", "create_text_style": "create", "create_view": "create",
   "create_view_template": "create", "create_zone": "create", "duplicate_view": "create",
-  "ensure_starter_level": "create", "insert_library_view": "create", "mechanical.create_control_points": "create", "mechanical.create_sequence_steps": "create", "mechanical.record_sequence_test": "create", "make_ceiling_from_space_height": "create",
+  "ensure_starter_level": "create", "insert_library_view": "create", "mechanical.create_control_points": "create", "mechanical.create_sequence_steps": "create", "mechanical.record_sequence_test": "create", "mechanical.save_measured_energy": "create", "make_ceiling_from_space_height": "create",
   "make_spaces_from_rooms": "create", "place_devices": "create", "place_part": "create",
   "place_planned_part": "create", "place_run_accessory": "create", "place_service_layout": "create",
   "place_space_in_walls": "create", "place_underlay": "create", "place_viewport": "create", "plan_part": "create",
@@ -162,6 +162,8 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "merge_branch_part": "property", "publish_private_note": "property", "import_elements": "create",
   // Sheet sets (not a single script step; reached through the document kit's batches)
   "create_sheet_set": "create", "update_sheet_set": "property", "delete_sheet_set": "delete",
+  // Model-stored deliverable review assignments
+  "set_review_assignment": "property", "remove_review_assignment": "delete",
 };
 
 /** The family of one operation, or null when none is mapped. A pack's namespaced type is looked up whole. */

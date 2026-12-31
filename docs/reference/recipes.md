@@ -548,11 +548,11 @@ Uses: `cost.proForma`, `building.floor`, `building.room`, `schedule.addStage`, `
 
 Task: cash flow
 
-Project monthly development outlays, lease-up NOI, exit sale proceeds, peak cash needed, equity multiple and unlevered annualized IRR from the model's construction stage planned dates and private script assumptions.
+Project monthly development outlays, optional construction loan draws and capitalized interest, lease-up NOI, exit sale proceeds, peak equity needed, equity multiple and unlevered or levered equity IRR from construction stage planned dates and private script assumptions.
 
 1. Give each floor its use tag (building.floor occupancy, stored as struct.occupancy) and assign elements to construction stages with plannedStart and plannedFinish dates (schedule.addStage).
-2. Call cost.cashFlow(ctx, { currency, uses, capRate, vacancy, opex, softCostShare, land, timing: { landMonth, leaseUpMonths, holdMonthsAfterBuild, sellingCostShare, stageDates? } }) with reads: { all: true }.
-3. Inspect report.status and report.unscheduledStages (any stage with cost lacking planned dates is named rather than guessed), then read report.months and report.summary (totalCost, totalIncome, netSaleProceeds, totalProfit, peakCashNeeded, equityMultiple, annualIrr and irrReason). Nothing about money is written to the model.
+2. Call cost.cashFlow(ctx, { currency, uses, capRate, vacancy, opex, softCostShare, land, timing: { landMonth, leaseUpMonths, holdMonthsAfterBuild, sellingCostShare, stageDates? }, loan?: { maxLtc, annualInterestRate, originationFeeShare? } }) with reads: { all: true }.
+3. Inspect report.status and report.unscheduledStages (stages with cost lacking planned dates are named rather than guessed), then read report.months (including row.loan when financed), report.summary (unlevered totals and annualIrr) and report.loan (loanCommitment, totalDrawn, totalInterest, totalFees, maxLoanBalance, peakEquityNeeded, leveredProfit, leveredEquityMultiple, leveredIrr and leveredIrrReason). Nothing about money is written to the model.
 
 Uses: `cost.cashFlow`, `schedule.addStage`, `building.floor`
 
@@ -560,9 +560,9 @@ Uses: `cost.cashFlow`, `schedule.addStage`, `building.floor`
 
 Task: ifc export
 
-A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model, one level, one model view or explicit room, ceiling, slab, wall, door, window, opening, part, run segment and fitting ids. For a supported whole model choose `schema: "IFC4"` for the bounded coordination profile. IFC2X3 is unavailable.
+A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model, one level, one model view or explicit room, ceiling, slab, wall, door, window, opening, part, run segment and fitting ids. For a supported whole model or one compliant level (`scope: { level }`) choose `schema: "IFC4"` for the bounded coordination profile (supply/return/exhaust ducts, water pipes, elbows, connected equipment with fixed/mounted/modeled bodies, data tray and busway, and surveyed site). IFC2X3 is unavailable.
 
-1. Call `documents.exportModel(ctx, { format: "ifc" })`. IFC writes the whole model by default. Use `scope: { level: levelId }` for one storey or `scope: { view: viewId }` for a plan, section, elevation or 3D view. These scopes pair hosts with their cuts automatically. See the ifc-level-view-scope example. To choose individual products, export rooms, ceilings, slabs, walls, parts, run segments and fittings with `scope: { elements: [id1, id2] }` (see the campus-ifc example): the file then holds those products, their storeys and the site. Choose architectural rooms, not engineering spaces. An open-to-structure ceiling has no body to export. A door, window or opening is chosen with the wall it is cut in, and a wall with everything cut in it, so a wall is never written uncut. Any other id, a host without what is cut in it, a copy inside a repeated group, a planned part, a piece with no valid level, or a sheet scope is refused and nothing is written. For a supported whole model call `documents.exportModel(ctx, { format: "ifc", schema: "IFC4" })`. IFC4 requires a unit grid factor to preserve survey heights. Try the ifc-interchange-services-site example on a blank model, then run `mutiny export ifc services.model.json --schema IFC4 --out services.ifc`. See Showcase G-938.
+1. Call `documents.exportModel(ctx, { format: "ifc" })`. IFC writes the whole model by default. Use `scope: { level: levelId }` for one storey or `scope: { view: viewId }` for a plan, section, elevation or 3D view. These scopes pair hosts with their cuts automatically. See the ifc-level-view-scope example. To choose individual products, export rooms, ceilings, slabs, walls, parts, run segments and fittings with `scope: { elements: [id1, id2] }` (see the campus-ifc example): the file then holds those products, their storeys and the site. Choose architectural rooms, not engineering spaces. An open-to-structure ceiling has no body to export. A door, window or opening is chosen with the wall it is cut in, and a wall with everything cut in it, so a wall is never written uncut. Any other id, a host without what is cut in it, a copy inside a repeated group, a planned part, a piece with no valid level, or a sheet scope is refused and nothing is written. For a supported whole model or one compliant level call `documents.exportModel(ctx, { format: "ifc", schema: "IFC4" })` or add `scope: { level }`: unsupported kinds in the chosen scope are refused with a reason and nothing is written. IFC4 requires a unit grid factor to preserve survey heights. Try ifc-interchange-services-site, ifc-interchange-equipment, ifc-interchange-mep-equipment, or ifc-interchange-tray-busway on a blank model, or run `mutiny export ifc services.model.json --schema IFC4 --out services.ifc`. See Showcase G-938, G-943, and G-960.
 2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`.
 3. A script that also changes the model previews an export manifest; the file is built from the saved model after approval, so a preview that wasn't applied isn't in the file.
 4. Where the app has Export IFC set up (the Sheets tab, Issue group), a person can export there too. It writes the same IFC 4.3 of the last saved model.
@@ -596,6 +596,18 @@ Run an engineering calculation from a script and act on the answer.
 1. ctx.calcs() lists them; ctx.calc runs one on the model the script has (name the code edition); read run.values by key and use them in edits; ctx.label says what was decided.
 
 Uses: `ctx.calcs`, `ctx.calc`, `ctx.label`
+
+## Seismic vertical force distribution, story shear & overturning (ASCE 7-22 §12.8.3)
+
+Task: seismic vertical distribution
+
+Distribute seismic base shear V vertically across story levels with `struct.asce7_seismic_vertical_distribution` per ASCE 7-22 §12.8.3 (exponent k interpolated linearly between 1.0 at T <= 0.5 s and 2.0 at T >= 2.5 s, C_vx Eq. 12.8-12, F_x Eq. 12.8-11), cumulative story shear V_x (§12.8.4 Eq. 12.8-13), story and base overturning moments M_x and M_base (§12.8.5), and optional diaphragm design forces F_px (§12.10.1.1 Eq. 12.10-1 bounded by Eq. 12.10-2 and 12.10-3). Every seismic parameter and story weight carries `{ value, source }`; omitted sds_g and ie leave f_px_kip null with a Not checked warning.
+
+1. ctx.calc({ calc: "struct.asce7_seismic_vertical_distribution", inputs }) with base_shear_kip, period_s, levels: [{ name, height_ft, weight_kip, w_px_kip? }], and optional sds_g and ie (each as { value, source }).
+2. Read run.values by key: k, total_weight, base_shear, base_overturning_moment, effective_height, level_<i>_cvx, level_<i>_fx, level_<i>_vx, level_<i>_mx, level_<i>_f_px_kip, and f_px_kip (levels sorted ascending by height_ft).
+3. On a sheet: documents.placeCalcBlock(ctx, sheet, "struct.asce7_seismic_vertical_distribution", at, { options }) with flat sourced keys (<key> and <key>_source) and levels_json (or chunked levels_json_0, levels_json_1, ... when over 400 characters).
+
+Uses: `ctx.calc`, `ctx.calcs`, `documents.sheet`, `documents.placeCalcBlock`, `ctx.report`
 
 ## Concrete footings and columns (ACI 318-19)
 
@@ -1108,7 +1120,7 @@ Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and c
 6. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
 7. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`. Add course for a game with ordered checkpoints and an optional NPC guide.
 
-Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkMap`, `rendering.walkStart`, `rendering.walkthroughPreset`, `rendering.showcaseSnapshot`, `rendering.showcaseRelease`, `rendering.exportGlbSummary`
+Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkMap`, `rendering.walkStart`, `rendering.walkthroughPreset`, `rendering.showcaseSnapshot`, `rendering.meetingLink`, `rendering.showcaseRelease`, `rendering.exportGlbSummary`
 
 ## Connector end types
 

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { ContentDigest } from "@permitzip/bim-authorship";
 import { displayUnit, findUnit, fromSI, UNITS, type Kind, type UnitCode } from "@permitzip/bim-units";
 import type { ModelState, ViewElement } from "../../types";
 import type { ScheduleDefinitionV2 } from "../definition";
 import type { SchedulePhase } from "../phase";
 import { columnDisplayOverride } from "./cell-text";
 import { cellAt } from "./column-values";
-import { csvNumber, csvRunsAsFormula, protectedText } from "./csv-cell";
+import { csvNumber, csvRunsAsFormula, protectedText, scheduleCsvHash } from "./csv-cell";
 import type { ScheduleCsvColumnMap } from "./csv-fill";
 import { openScheduleWithFallback, scheduleProfile } from "./session";
 import { SCHEDULE_VARIES_TEXT, type RowSetColumn } from "./types";
 import { scheduleV1ToV2 } from "./v1";
 
-export { csvNumber, csvRunsAsFormula } from "./csv-cell";
+export { csvNumber, csvRunsAsFormula, scheduleCsvHash } from "./csv-cell";
 
 /**
  * A schedule's rows as CSV text (#2307, #2320): the file a dealer prices from,
@@ -76,6 +77,8 @@ export interface ScheduleCsvExport {
   readonly name: string;
   /** The whole file. */
   readonly text: string;
+  /** Exact UTF-8 content digest (`sha384:<96 lowercase hex>`) of `text`. Matches the `csv` export target's row digest and `expectedCsvHash`. */
+  readonly csvHash: ContentDigest;
   readonly encoding: "utf-8";
   readonly byteOrderMark: false;
   readonly columns: readonly ScheduleCsvExportColumn[];
@@ -204,9 +207,11 @@ export function writeScheduleCsv(model: ModelState, def: ScheduleDefinitionV2, o
     lines.push(text || '""');
     line += 1 + breaks(text);
   }
+  const text = lines.join("\r\n") + "\r\n";
   return {
     name: def.name,
-    text: lines.join("\r\n") + "\r\n",
+    text,
+    csvHash: scheduleCsvHash(text),
     encoding: "utf-8",
     byteOrderMark: false,
     columns: written.map(({ out }) => out),

@@ -304,7 +304,9 @@ export async function checkDrawingSetIssue(
 function issueIdFor(ctx: DrawingSetContext, input: IssueSetInput, sheetIds: readonly string[], revision: number): string {
   const request = input.purpose === "record"
     ? { name: input.name, sheets: sheetIds, addRevision: input.addRevision ?? null, purpose: "record", recordSet: input.recordSet ?? null }
-    : { name: input.name, sheets: sheetIds, addRevision: input.addRevision ?? null };
+    : input.purpose === "decision"
+      ? { name: input.name, sheets: sheetIds, addRevision: input.addRevision ?? null, purpose: "decision" }
+      : { name: input.name, sheets: sheetIds, addRevision: input.addRevision ?? null };
   const h = sha256(canonicalJson({ who: ctx.who.runId, project: ctx.projectId, model: ctx.modelId, request, revision }));
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
@@ -334,6 +336,7 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     if (duplicateNumber) return { status: "refused", message: duplicateNumber };
     if (sheets.length === 0) return { status: "refused", message: input.sheets === undefined ? "This model has no sheets to issue." : EMPTY_SHEET_SELECTION };
     const isRecordSet = input.purpose === "record";
+    const isDecisionIssue = input.purpose === "decision";
     if (isRecordSet) {
       if (!ctx.recordSetHost?.sign) {
         return { status: "refused", message: "Not issued: Only people sign a record set. An agent can prepare it; the responsible person signs it on the host." };
@@ -429,6 +432,7 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       renderer: ctx.renderer,
       issuedBy: ctx.who.userId,
       capturedAt,
+      ...(input.purpose ? { purpose: input.purpose } : {}),
       noteFonts: nodeNoteFonts(ctx.noteFontsDir),
       images: sessionImages(ctx.images, s),
       ...(sheetCodes ? { sheetCodes } : {}),
@@ -615,7 +619,7 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       issuedByName: ctx.byName,
       pdfFile: pdfPath,
       sheets: sheetRows.map(({ number, title, revision }) => ({ number, title, revision })),
-      ...(isRecordSet ? { purpose: "record" as const } : {}),
+      ...(isRecordSet ? { purpose: "record" as const } : isDecisionIssue ? { purpose: "decision" as const } : {}),
       ...(recordSetSummary ? { recordSet: recordSetSummary } : {}),
     };
     // The summary publishes the issue in history. Concurrent callers may have
@@ -623,9 +627,10 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     const { existed: again } = await ctx.files.put(`${paths(ctx).issues}/${issueId}.json`, enc.encode(JSON.stringify(summary, null, 2)), "application/json");
     const revLabel = row ? ` Rev ${row.number}` : "";
     const filed = await ctx.files.fileInProject({ storagePath: pdfPath, name: `${input.name}${revLabel} (model Rev ${files.manifest.modelRevision})`, sizeBytes: files.pdf.bytes.byteLength, sha256: files.pdf.sha256, userId: ctx.who.userId });
+    const purposePhrase = recordSetReceipt ? " and signed record set" : isDecisionIssue ? " for decision" : "";
     return {
       status: again ? "already_issued" : "issued",
-      message: `${again ? "Already issued" : "Issued"}${recordSetReceipt ? " and signed record set" : ""} "${input.name}": ${sheetRows.length} sheet${sheetRows.length === 1 ? "" : "s"} from Rev ${files.manifest.modelRevision}.${recordSetReceipt ? ` Signed (${recordSetReceipt.alg.toUpperCase()}).` : ""}${blockSnaps.length > 0 ? ` Froze ${blockSnaps.length} live block${blockSnaps.length === 1 ? "" : "s"} as issued.` : ""}${filed.status === "not_filed" ? ` ${filed.reason}` : ` In the project Workspace › ${filed.folder}.`} The link works for ${Math.round(pdf.expiresInSeconds / 60)} minutes.`,
+      message: `${again ? "Already issued" : "Issued"}${purposePhrase} "${input.name}": ${sheetRows.length} sheet${sheetRows.length === 1 ? "" : "s"} from Rev ${files.manifest.modelRevision}.${recordSetReceipt ? ` Signed (${recordSetReceipt.alg.toUpperCase()}).` : ""}${blockSnaps.length > 0 ? ` Froze ${blockSnaps.length} live block${blockSnaps.length === 1 ? "" : "s"} as issued.` : ""}${filed.status === "not_filed" ? ` ${filed.reason}` : ` In the project Workspace › ${filed.folder}.`} The link works for ${Math.round(pdf.expiresInSeconds / 60)} minutes.`,
       issueId,
       revision: files.manifest.modelRevision,
       snapshotSha256: files.manifest.snapshotSha256,
@@ -640,7 +645,7 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       blocksFrozen: blockSnaps.length,
       verifyLinks: sheetCodes ? files.sheetFiles.map((f) => ({ number: f.number, url: sheetCodes[f.sheetId] ?? "" })).filter((l) => l.url !== "") : [],
       ...(sheetFileLinks.length > 0 ? { sheetFiles: sheetFileLinks } : {}),
-      ...(isRecordSet ? { purpose: "record" as const } : {}),
+      ...(isRecordSet ? { purpose: "record" as const } : isDecisionIssue ? { purpose: "decision" as const } : {}),
       ...(recordSetReceipt ? { recordSet: recordSetReceipt } : {}),
     };
   }).catch((err: unknown) => {

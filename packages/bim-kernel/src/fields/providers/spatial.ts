@@ -4,7 +4,7 @@ import { activePackSet } from "../../packs/scope";
 import { packSetReadsRecorded, type PackSet } from "../../packs/set";
 import { measureElement } from "../../qto/measure";
 import { runSegmentProduct, systemRunLength } from "../../qto/run-bill-of-materials";
-import { SPOOL_VALUE_KEY, spoolOfSegment } from "../../qto/spools";
+import { SPOOL_VALUE_KEY, isSpoolDomain, spoolOfSegment } from "../../qto/spools";
 import { partDisplayName } from "../../part-display-name";
 import { locatingSheets as shownOnSheets } from "../../drawing/sheet-lookup";
 import { gridLocationOf } from "../../datums/grid-location";
@@ -643,11 +643,11 @@ const runBaseFields: ProviderField[] = [
   {
     path: SPOOL_VALUE_KEY,
     label: "Spool number",
-    classes: PIPE_CLASS,
+    classes: RUN_CLASSES,
     valueType: "text",
     writer: locked("Assign segments together with routes.makeSpools."),
     group: "Identity",
-    read: (el) => (el.kind === "run_segment" && el.domain === "pipe" ? spoolOfSegment(el) : null),
+    read: (el) => (el.kind === "run_segment" && isSpoolDomain(el.domain) ? spoolOfSegment(el) : null),
   },
   {
     path: "material",

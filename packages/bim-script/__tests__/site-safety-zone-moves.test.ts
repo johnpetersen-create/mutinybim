@@ -103,3 +103,21 @@ describe("site-safety-zone-moves script helpers (#1541)", () => {
     })).rejects.toThrow(/typoOpt/);
   }, 60_000);
 });
+
+it("keeps a vehicle's actual segment records instead of a changing iterator", async () => {
+  const level = executeCommand(emptyModel(), { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+  if (!level.ok) throw new Error(level.error.message);
+  const m = units.m;
+  const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {}, async run(ctx) {
+    civil.createSafetyZone(ctx, { id: "walkway", name: "Walkway", level: "L1", kind: "pedestrian_route", outline: [{x:m(20),y:m(6)},{x:m(23),y:m(6)},{x:m(23),y:m(16)},{x:m(20),y:m(16)}], top:m(2.5), rules:[{subject:"machines",policy:"exclude"}], trigger:"always" });
+    const long = [{ kind: "straight" as const, length:m(-8) }], short = [{kind:"straight" as const,length:m(-0.5)}];
+    const drive = { kind:"vehicle" as const, levelId:"L1", vehicle:{wheelbase:m(3.8),maxSteerDeg:35,pieces:[{id:"body",x:[m(-1.2),m(4.6)] as const,y:[m(-1.25),m(1.25)] as const,z:[m(0.3),m(3)] as const}]}, start:{x:m(27),y:m(11),headingDeg:0}, segments:long };
+    let looks = 0;
+    const proxy = new Proxy(long,{ get(target,key,receiver){ if(key===Symbol.iterator) return () => (++looks <= 2 ? target : short)[Symbol.iterator](); return Reflect.get(target,key,receiver); } });
+    const ask = (segments: typeof long) => checks.safetyZones(ctx,{subject:{category:"machines"},motion:{...drive,segments}});
+    const actual = await ask(proxy), expected = await ask(long), shortAnswer = await ask(short);
+    ctx.report("iterator control",[actual.state,expected.state,shortAnswer.state,looks]);
+  } });
+  const dry = await dryRunScript(script,{slice:sliceModel(level.model,{all:true},[],FEATURES),values:{},scriptHash:"safety-vehicle-iterator"});
+  expect(dry.output.report?.find(r=>r.label==="iterator control")?.value).toEqual(["breached","breached","clear",0]);
+});

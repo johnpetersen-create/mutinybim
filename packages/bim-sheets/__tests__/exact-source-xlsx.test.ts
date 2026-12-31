@@ -255,4 +255,184 @@ describe("openExactSourceEvidence fail-closed digest gate & minimal extraction",
       code: "unsupported_digest",
     });
   });
+
+  test("enforces strict RFC 4180 CSV quote parsing (Dot QA fail-closed controls)", async () => {
+    const makeAnchor = (bytes: Uint8Array, range = "A1"): DocumentEvidenceAnchor => ({
+      assetRef: "schedule.csv",
+      digest: sha384(bytes),
+      reading: "direct",
+      locator: { kind: "worksheet_cells", sheet: "Clearances", range },
+    });
+
+    // Malformed: trailing character after closing quote ("A"B) must fail closed as parse_error, not yield "AB".
+    const trailingAfterQuote = Buffer.from('"A"B,900\n');
+    const trailingRes = await openExactSourceEvidence(makeAnchor(trailingAfterQuote, "A1"), trailingAfterQuote, { subtle });
+    expect(trailingRes).toMatchObject({ status: "unreadable", label: "Unreadable", code: "parse_error" });
+    expect(JSON.stringify(trailingRes)).not.toContain("900");
+
+    // Malformed: trailing space after closing quote ("A" ) must fail closed as parse_error.
+    const trailingSpace = Buffer.from('"A" ,900\n');
+    expect(await openExactSourceEvidence(makeAnchor(trailingSpace, "A1"), trailingSpace, { subtle })).toMatchObject({
+      status: "unreadable",
+      label: "Unreadable",
+      code: "parse_error",
+    });
+
+    // Malformed: unescaped quote inside unquoted field (abc"def) must fail closed as parse_error.
+    const unescapedQuote = Buffer.from('abc"def,900\n');
+    const unescapedRes = await openExactSourceEvidence(makeAnchor(unescapedQuote, "A1"), unescapedQuote, { subtle });
+    expect(unescapedRes).toMatchObject({ status: "unreadable", label: "Unreadable", code: "parse_error" });
+    expect(JSON.stringify(unescapedRes)).not.toContain("abc");
+
+    // Malformed: unterminated quoted field must fail closed as parse_error.
+    const unterminated = Buffer.from('"unclosed,900\n');
+    expect(await openExactSourceEvidence(makeAnchor(unterminated, "A1"), unterminated, { subtle })).toMatchObject({
+      status: "unreadable",
+      label: "Unreadable",
+      code: "parse_error",
+    });
+
+    // Valid RFC 4180 escaped quotes ("A""B" -> A"B), quoted commas, and empty quoted cells ("").
+    const validEscaped = Buffer.from('"A""B","Clearance, min",""\r\n900,925,SECRET\r\n');
+    const validRes = await openExactSourceEvidence(makeAnchor(validEscaped, "A1:C1"), validEscaped, { subtle });
+    expect(validRes).toMatchObject({
+      status: "verified",
+      excerpt: {
+        kind: "worksheet_cells",
+        format: "csv",
+        sheet: "Clearances",
+        range: "A1:C1",
+        cells: [
+          { cell: "A1", row: 1, column: 1, value: { kind: "text", raw: 'A"B' }, display: 'A"B' },
+          { cell: "B1", row: 1, column: 2, value: { kind: "text", raw: "Clearance, min" }, display: "Clearance, min" },
+          { cell: "C1", row: 1, column: 3, value: { kind: "blank" }, display: "" },
+        ],
+      },
+    });
+    expect(JSON.stringify(validRes)).not.toContain("SECRET");
+  });
+
+  test("verifies image_region (PNG, JPEG, GIF) and refuses tampered bytes, non-image bytes, and invalid regions", async () => {
+    const region = { left: 0.1, top: 0.2, right: 0.6, bottom: 0.8 } as const;
+
+    // Minimal valid PNG signature + IHDR chunk (320x240)
+    const png = new Uint8Array(24);
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 0);
+    const pngView = new DataView(png.buffer);
+    pngView.setUint32(16, 320, false);
+    pngView.setUint32(20, 240, false);
+
+    for (const digest of [sha256(png), sha384(png)]) {
+      const verified = await openExactSourceEvidence(
+        { assetRef: "detail.png", digest, reading: "direct", locator: { kind: "image_region", region } },
+        png,
+        { subtle },
+      );
+      expect(verified).toMatchObject({
+        status: "verified",
+        assetRef: "detail.png",
+        digest,
+        byteLength: png.length,
+        excerpt: { kind: "image_region", mimeType: "image/png", widthPx: 320, heightPx: 240, region },
+      });
+    }
+
+    // Minimal valid JPEG with SOF0 marker (640x480)
+    const jpeg = new Uint8Array([
+      0xff, 0xd8, // SOI
+      0xff, 0xc0, 0x00, 0x0b, // SOF0, length 11
+      0x08, // precision
+      0x01, 0xe0, // height = 480
+      0x02, 0x80, // width = 640
+      0x01, 0x01, 0x11, 0x00,
+      0xff, 0xd9, // EOI
+    ]);
+    expect(
+      await openExactSourceEvidence(
+        { assetRef: "photo.jpg", digest: sha384(jpeg), reading: "direct", locator: { kind: "image_region", region } },
+        jpeg,
+        { subtle },
+      ),
+    ).toMatchObject({
+      status: "verified",
+      excerpt: { kind: "image_region", mimeType: "image/jpeg", widthPx: 640, heightPx: 480, region },
+    });
+
+    // Minimal valid GIF89a (100x50)
+    const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x64, 0x00, 0x32, 0x00]);
+    expect(
+      await openExactSourceEvidence(
+        { assetRef: "diagram.gif", digest: sha256(gif), reading: "direct", locator: { kind: "image_region", region } },
+        gif,
+        { subtle },
+      ),
+    ).toMatchObject({
+      status: "verified",
+      excerpt: { kind: "image_region", mimeType: "image/gif", widthPx: 100, heightPx: 50, region },
+    });
+
+    // Tampered PNG refused as digest_mismatch
+    const tamperedPng = Uint8Array.from(png);
+    tamperedPng[23] = ((tamperedPng[23] ?? 0) ^ 1) & 0xff;
+    expect(
+      await openExactSourceEvidence(
+        { assetRef: "detail.png", digest: sha384(png), reading: "direct", locator: { kind: "image_region", region } },
+        tamperedPng,
+        { subtle },
+      ),
+    ).toMatchObject({ status: "unreadable", label: "Unreadable", code: "digest_mismatch" });
+
+    // Non-image bytes with matching digest refused as parse_error
+    const notImage = Buffer.from("not an image file");
+    expect(
+      await openExactSourceEvidence(
+        { assetRef: "fake.png", digest: sha384(notImage), reading: "direct", locator: { kind: "image_region", region } },
+        notImage,
+        { subtle },
+      ),
+    ).toMatchObject({ status: "unreadable", label: "Unreadable", code: "parse_error" });
+
+    // Invalid region bounds refused as invalid_locator
+    expect(
+      await openExactSourceEvidence(
+        {
+          assetRef: "detail.png",
+          digest: sha384(png),
+          reading: "direct",
+          locator: { kind: "image_region", region: { left: 0.8, top: 0.2, right: 0.2, bottom: 0.8 } },
+        },
+        png,
+        { subtle },
+      ),
+    ).toMatchObject({ status: "unreadable", label: "Unreadable", code: "invalid_locator" });
+
+    // Invalid PDF region bounds and invalid worksheet range refused as invalid_locator
+    const pdfBytes = readFileSync(path.join(fixtures, "g19-synthetic-drawing.pdf"));
+    expect(
+      await openExactSourceEvidence(
+        {
+          assetRef: "g19-synthetic-drawing.pdf",
+          digest: sha256(pdfBytes),
+          reading: "direct",
+          locator: { kind: "pdf_page", page: 1, region: { left: -0.1, top: 0, right: 0.5, bottom: 0.5 } },
+        },
+        pdfBytes,
+        { subtle },
+      ),
+    ).toMatchObject({ status: "unreadable", label: "Unreadable", code: "invalid_locator" });
+
+    const csvBytes = Buffer.from("A,B\n1,2\n");
+    expect(
+      await openExactSourceEvidence(
+        {
+          assetRef: "bad-range.csv",
+          digest: sha384(csvBytes),
+          reading: "direct",
+          locator: { kind: "worksheet_cells", sheet: "Clearances", range: "NOT_A_RANGE" },
+        },
+        csvBytes,
+        { subtle },
+      ),
+    ).toMatchObject({ status: "unreadable", label: "Unreadable", code: "invalid_locator" });
+  });
 });

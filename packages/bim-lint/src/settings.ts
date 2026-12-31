@@ -1,6 +1,19 @@
-import { MAX_CHECK_RULE_OVERRIDES, isReadonlyArray, lintSettingsElementId, lintSettingsEntrySchema, storedCheckRuleOverrides, type BimElement, type LintSettingsEntry, type LintSettingsLayer } from "@permitzip/bim-kernel";
-import type { LintConfig, Severity } from "./types";
-import { citesCodeClause, inspectLintRules, mergeRuleOverrides, ruleOverrideProblems, severityLowered, type RuleDef, type RuleOverride, type RuleOverrideMap, type RuleParamValue, type RuleSettingSource } from "./rules/registry";
+import {
+  CHECK_RULE_STAGES,
+  MAX_CHECK_RULE_OVERRIDES,
+  isReadonlyArray,
+  lintSettingsElementId,
+  lintSettingsEntrySchema,
+  lintSettingsFloorProblem,
+  storedCheckRuleOverrides,
+  type BimElement,
+  type CheckRuleStage,
+  type CheckRuleStageFloors,
+  type LintSettingsEntry,
+  type LintSettingsLayer,
+} from "@permitzip/bim-kernel";
+import { lintStageProblem, type LintConfig, type LintStage, type Severity } from "./types";
+import { citesCodeClause, inspectLintRules, mergeRuleOverrides, raiseSeverity, ruleOverrideProblems, severityLowered, type RuleDef, type RuleOverride, type RuleOverrideMap, type RuleParamValue, type RuleSettingSource } from "./rules/registry";
 
 /**
  * Per-rule settings in three layers, lowest first:
@@ -31,11 +44,45 @@ export function storedRuleOverrides(model: { readonly elements: Elements }): { r
 
 const isEmpty = (map: RuleOverrideMap | undefined): boolean => map === undefined || Object.keys(map).length === 0;
 
-/** Firm then project, with a stored "on" read as "as the ruleset says". */
+const hasFirmFloor = (firm: RuleOverride | undefined): boolean =>
+  Boolean(
+    firm &&
+      (firm.requireAvailable === true ||
+        (firm.stages !== undefined && CHECK_RULE_STAGES.some((s) => firm.stages?.[s] !== undefined))),
+  );
+
+/** Firm then project, with a stored "on" read as "as the ruleset says" and firm floors preserved as a lower bound. */
 function storedLayer(firm: RuleOverrideMap, project: RuleOverrideMap): RuleOverrideMap {
   const merged = mergeRuleOverrides(firm, project);
   const out: Record<string, RuleOverride> = {};
-  for (const [ruleId, override] of Object.entries(merged)) {
+  for (const [ruleId, raw] of Object.entries(merged)) {
+    const f = firm[ruleId];
+    const p = project[ruleId];
+    let override = raw;
+    // Defense in depth: even if a firm floor was raised after a project record existed, never weaken the firm floor at runtime.
+    if (f) {
+      let stages = override.stages;
+      if (f.stages && p?.stages) {
+        const clamped: Partial<Record<CheckRuleStage, Severity>> = { ...override.stages };
+        for (const s of CHECK_RULE_STAGES) {
+          const floor = f.stages[s];
+          const proj = p.stages[s];
+          if (floor !== undefined && proj !== undefined) clamped[s] = raiseSeverity(proj, floor);
+        }
+        stages = clamped;
+      }
+      const requireAvailable = f.requireAvailable === true ? true : override.requireAvailable;
+      const enabled = hasFirmFloor(f) && override.enabled === false ? undefined : override.enabled;
+      override = {
+        ...override,
+        ...(stages ? { stages } : {}),
+        ...(requireAvailable !== undefined ? { requireAvailable } : {}),
+      };
+      if (enabled === undefined) {
+        const { enabled: _ignored, ...rest } = override;
+        override = rest;
+      }
+    }
     if (override.enabled === true) {
       const { enabled: _on, ...rest } = override;
       out[ruleId] = rest;
@@ -46,24 +93,42 @@ function storedLayer(firm: RuleOverrideMap, project: RuleOverrideMap): RuleOverr
   return out;
 }
 
-// Keyed by the firm record's rules, then the project's, then the session's settings: an unchanged model and session give the same object back.
-const mergedCache = new WeakMap<object, WeakMap<object, WeakMap<object, LintConfig>>>();
+// Keyed by the firm record's rules, then the project's, then the session's settings, then the active stage: an unchanged model and session give the same object back.
+const mergedCache = new WeakMap<object, WeakMap<object, WeakMap<object, Map<string, LintConfig>>>>();
 
 /**
  * `config` with the model's stored settings under its own: what a check of
- * this model runs. Returns `config` itself when the model keeps none.
+ * this model runs. Returns `config` itself when the model keeps none and no
+ * new stage was supplied.
  */
-export function effectiveLintConfig(model: { readonly elements: Elements }, config: LintConfig): LintConfig {
+export function effectiveLintConfig(model: { readonly elements: Elements }, config: LintConfig, stage?: LintStage): LintConfig {
+  const stageProblem = lintStageProblem(stage);
+  if (stageProblem) throw new Error(stageProblem);
+  const configStageProblem = lintStageProblem(config.stage);
+  if (configStageProblem) throw new Error(configStageProblem);
+  const activeStage = stage ?? config.stage;
   const { firm, project } = storedRuleOverrides(model);
-  if (isEmpty(firm) && isEmpty(project)) return config;
+  if (isEmpty(firm) && isEmpty(project)) {
+    return activeStage === config.stage ? config : { ...config, ...(activeStage !== undefined ? { stage: activeStage } : {}) };
+  }
   let byProject = mergedCache.get(firm);
   if (!byProject) mergedCache.set(firm, (byProject = new WeakMap()));
   let byConfig = byProject.get(project);
   if (!byConfig) byProject.set(project, (byConfig = new WeakMap()));
-  const known = byConfig.get(config);
+  let byStage = byConfig.get(config);
+  if (!byStage) {
+    byStage = new Map<string, LintConfig>();
+    byConfig.set(config, byStage);
+  }
+  const stageKey = activeStage ?? "";
+  const known = byStage.get(stageKey);
   if (known) return known;
-  const merged: LintConfig = { ...config, rule_overrides: mergeRuleOverrides(storedLayer(firm, project), config.rule_overrides) };
-  byConfig.set(config, merged);
+  const merged: LintConfig = {
+    ...config,
+    ...(activeStage !== undefined ? { stage: activeStage } : {}),
+    rule_overrides: mergeRuleOverrides(storedLayer(firm, project), config.rule_overrides),
+  };
+  byStage.set(stageKey, merged);
   return merged;
 }
 
@@ -84,10 +149,21 @@ export function ruleSettingSources(model: { readonly elements: Elements } | null
   return out;
 }
 
+/** Per-stage severity floors patch for one rule. Set a stage to `null` to clear this layer's floor for that stage. */
+export interface RuleSettingStagePatch {
+  readonly author?: Severity | null;
+  readonly review?: Severity | null;
+  readonly issue?: Severity | null;
+}
+
 /** What to change on one rule in a stored layer. A part left out keeps what the layer has; `null` removes the layer's value, so the layer below (or the rule's default) applies. */
 export interface RuleSettingPatch {
   readonly enabled?: boolean | null;
   readonly severity?: Severity | null;
+  /** Per-stage severity floors (`author`, `review`, `issue`); raises severity only, never lowers it. `null` clears all stage floors in this layer. */
+  readonly stages?: RuleSettingStagePatch | null;
+  /** When true, a check emits an error finding if this rule cannot run (is unavailable). `null` inherits from the layer below. */
+  readonly requireAvailable?: boolean | null;
   readonly params?: Readonly<Record<string, RuleParamValue | null>>;
   /**
    * Why the rule departs from how it ships: the approval, variance or standard.
@@ -124,6 +200,8 @@ const isSettingsMap = (value: unknown): boolean => Object.prototype.toString.cal
 const noteTooLong = (value: string | null | undefined): boolean =>
   typeof value === "string" && !lintSettingsEntrySchema.shape.note.safeParse(value).success;
 const SEVERITIES: ReadonlySet<string> = new Set(["error", "warning", "info"]);
+const STAGES: ReadonlySet<string> = new Set(CHECK_RULE_STAGES);
+const PATCH_KEYS: ReadonlySet<string> = new Set(["enabled", "severity", "stages", "requireAvailable", "params", "note"]);
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 function patched(prior: RuleOverride | undefined, patch: RuleSettingPatch): RuleOverride | undefined {
@@ -132,8 +210,23 @@ function patched(prior: RuleOverride | undefined, patch: RuleSettingPatch): Rule
     if (value === null) delete params[name];
     else params[name] = value;
   }
+  let stages: CheckRuleStageFloors | undefined;
+  if (patch.stages === null) {
+    stages = undefined;
+  } else {
+    const nextStages: Partial<Record<CheckRuleStage, Severity>> = { ...(prior?.stages ?? {}) };
+    if (patch.stages) {
+      for (const name of CHECK_RULE_STAGES) {
+        const value = patch.stages[name];
+        if (value === null) delete nextStages[name];
+        else if (value !== undefined) nextStages[name] = value;
+      }
+    }
+    if (Object.keys(nextStages).length > 0) stages = nextStages;
+  }
   const enabled = patch.enabled === null ? undefined : (patch.enabled ?? prior?.enabled);
   const severity = patch.severity === null ? undefined : (patch.severity ?? prior?.severity);
+  const requireAvailable = patch.requireAvailable === null ? undefined : (patch.requireAvailable ?? prior?.requireAvailable);
   // A changed departure needs its own reason: the earlier note goes unless this patch gives one.
   const departureChanged = enabled !== prior?.enabled || severity !== prior?.severity;
   const given = typeof patch.note === "string" ? patch.note.trim() : undefined;
@@ -141,6 +234,8 @@ function patched(prior: RuleOverride | undefined, patch: RuleSettingPatch): Rule
   const next: RuleOverride = {
     ...(enabled !== undefined ? { enabled } : {}),
     ...(severity !== undefined ? { severity } : {}),
+    ...(stages ? { stages } : {}),
+    ...(requireAvailable !== undefined ? { requireAvailable } : {}),
     ...(Object.keys(params).length > 0 ? { params } : {}),
   };
   // A note alone sets nothing.
@@ -178,14 +273,28 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
       delete next[ruleId];
       continue;
     }
-    if (!isSettingsMap(patch)) return { ok: false, problem: `${ruleId} takes { enabled?, severity?, params?, note? } or null` };
-    const unknown = Object.keys(patch).find((key) => key !== "enabled" && key !== "severity" && key !== "params" && key !== "note");
-    if (unknown !== undefined) return { ok: false, problem: `${ruleId} has no setting "${unknown}" (use enabled, severity, params or note)` };
+    if (!isSettingsMap(patch)) return { ok: false, problem: `${ruleId} takes { enabled?, severity?, stages?, requireAvailable?, params?, note? } or null` };
+    const unknown = Object.keys(patch).find((key) => !PATCH_KEYS.has(key));
+    if (unknown !== undefined) return { ok: false, problem: `${ruleId} has no setting "${unknown}" (use enabled, severity, stages, requireAvailable, params or note)` };
     if (patch.note !== undefined && patch.note !== null && typeof patch.note !== "string") return { ok: false, problem: `${ruleId} note must be text` };
     if (noteTooLong(patch.note)) return { ok: false, problem: `${ruleId} note can have at most 240 characters` };
     if (patch.params !== undefined && !isSettingsMap(patch.params)) return { ok: false, problem: `${ruleId} params must be an object keyed by parameter name` };
     if (patch.severity !== undefined && patch.severity !== null && !SEVERITIES.has(patch.severity)) return { ok: false, problem: `${ruleId} severity is "error", "warning" or "info"; "${String(patch.severity)}" was given` };
     if (patch.enabled !== undefined && patch.enabled !== null && typeof patch.enabled !== "boolean") return { ok: false, problem: `${ruleId} enabled is true or false` };
+    if (patch.requireAvailable !== undefined && patch.requireAvailable !== null && typeof patch.requireAvailable !== "boolean") {
+      return { ok: false, problem: `${ruleId} requireAvailable is true, false or null` };
+    }
+    if (patch.stages !== undefined && patch.stages !== null) {
+      if (!isSettingsMap(patch.stages)) return { ok: false, problem: `${ruleId} stages must be an object with author, review or issue keys, or null` };
+      for (const [stageKey, stageVal] of Object.entries(patch.stages as Readonly<Record<string, unknown>>)) {
+        if (!STAGES.has(stageKey)) {
+          return { ok: false, problem: `${ruleId} stages has no stage "${stageKey}" (use "author", "review" or "issue")` };
+        }
+        if (stageVal !== undefined && stageVal !== null && (typeof stageVal !== "string" || !SEVERITIES.has(stageVal))) {
+          return { ok: false, problem: `${ruleId} stages.${stageKey} is "error", "warning", "info" or null; "${String(stageVal)}" was given` };
+        }
+      }
+    }
     // Validate the supplied values, leaving untouched parameters from newer add-ons intact.
     const supplied = patched(undefined, patch);
     const problem = supplied && ruleOverrideProblems(rule, supplied)[0];
@@ -205,6 +314,10 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
     next[ruleId] = merged;
   }
   if (Object.keys(next).length > MAX_CHECK_RULE_OVERRIDES) return { ok: false, problem: `at most ${MAX_CHECK_RULE_OVERRIDES} rules can carry settings in one layer` };
+  if (change.layer === "Project") {
+    const floorProblem = lintSettingsFloorProblem(storedCheckRuleOverrides(model.elements, "Firm"), next);
+    if (floorProblem) return { ok: false, problem: floorProblem };
+  }
   const changed = [...new Set([...Object.keys(stored), ...Object.keys(next)])].filter((id) => !sameJson(stored[id], next[id])).sort();
   const priorNote = record?.kind === "service_catalog" && "note" in record.entry && typeof record.entry.note === "string" ? record.entry.note : undefined;
   const note = change.note?.trim() || priorNote;
@@ -215,6 +328,8 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
     rulesOut[ruleId] = {
       ...(override.enabled !== undefined ? { enabled: override.enabled } : {}),
       ...(override.severity !== undefined ? { severity: override.severity } : {}),
+      ...(override.stages && Object.keys(override.stages).length > 0 ? { stages: { ...override.stages } } : {}),
+      ...(override.requireAvailable !== undefined ? { requireAvailable: override.requireAvailable } : {}),
       ...(override.params ? { params: Object.fromEntries(Object.entries(override.params).map(([k, v]) => [k, isReadonlyArray(v) ? [...v] : v])) } : {}),
       ...(override.note ? { note: override.note } : {}),
     };
@@ -229,6 +344,10 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
  * The caller saves the original record, never this validation subset.
  */
 export function ruleSettingsEntryProblem(model: { readonly elements: Elements }, rules: readonly RuleDef[], entry: LintSettingsEntry): string | null {
+  if (entry.name === "Project") {
+    const floorProblem = lintSettingsFloorProblem(storedCheckRuleOverrides(model.elements, "Firm"), entry.rules);
+    if (floorProblem) return floorProblem;
+  }
   const stored = storedCheckRuleOverrides(model.elements, entry.name);
   const changed = new Map<string, RuleSettingPatch>();
   for (const [id, setting] of Object.entries(entry.rules)) {
@@ -267,8 +386,10 @@ export function rulesTurnedOff(model: { readonly elements: Elements }, config: L
     if (off.has(rule.id) || config.rule_overrides?.[rule.id]?.enabled !== undefined) continue;
     const p = project[rule.id];
     const f = firm[rule.id];
-    // The project's "on" undoes the firm's "off"; the project's own "off" wins.
-    const layer = p?.enabled === false ? "project" : p?.enabled === undefined && f?.enabled === false ? "firm" : null;
+    // A rule with a firm stage floor or requireAvailable cannot be turned off by the project.
+    const projectDisabled = p?.enabled === false && !hasFirmFloor(f);
+    // The project's "on" undoes the firm's "off"; the project's own "off" wins when no firm floor holds.
+    const layer = projectDisabled ? "project" : p?.enabled === undefined && f?.enabled === false ? "firm" : null;
     if (!layer) continue;
     if (!inspectLintRules([rule], { ruleset: config.ruleset, disabled_rules: [] })[0]?.inRuleset) continue;
     const note = (layer === "project" ? p : f)?.note;
@@ -277,8 +398,16 @@ export function rulesTurnedOff(model: { readonly elements: Elements }, config: L
   return out;
 }
 
-/** True when `source` sets a severity on `ruleId` (a layer that only sets parameters didn't change a finding's severity). */
-export function severitySetBy(source: RuleSettingSource, ruleId: string, model: { readonly elements: Elements }, config: Pick<LintConfig, "rule_overrides">): boolean {
-  if (source === "session") return config.rule_overrides?.[ruleId]?.severity !== undefined;
-  return storedRuleOverrides(model)[source][ruleId]?.severity !== undefined;
+/** True when `source` sets a severity or active stage floor on `ruleId` (a layer that only sets parameters didn't change a finding's severity). */
+export function severitySetBy(
+  source: RuleSettingSource,
+  ruleId: string,
+  model: { readonly elements: Elements },
+  config: Pick<LintConfig, "rule_overrides" | "stage">,
+  stage: LintStage | undefined = config.stage,
+): boolean {
+  const override = source === "session" ? config.rule_overrides?.[ruleId] : storedRuleOverrides(model)[source][ruleId];
+  if (!override) return false;
+  if (override.severity !== undefined) return true;
+  return stage !== undefined && override.stages?.[stage] !== undefined;
 }

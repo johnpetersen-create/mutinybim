@@ -1,10 +1,29 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { canonicalJson, fineLengthText } from '@permitzip/bim-kernel'
+import { canonicalJson, fineLengthText, type Command, type ModelState } from '@permitzip/bim-kernel'
 import type { HollowMetalWallChange } from '@permitzip/bim-pack-architecture'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { WALL_COPY_CHANGED } from '../wall-change-revision'
 import type { SubmitCommand } from '../views-sheets/types'
+import type { WalkPartCatalogEntry } from './walk-live-edit'
+
+/** Optional live-edit capabilities inside Walk, backed by the editor's existing session and transaction pipeline. */
+export interface WalkLiveEditHost {
+  /** Current live model snapshot for reading element identity and editable properties. */
+  model(): ModelState | null
+  /** Available part types from the editor's existing catalog. */
+  partCatalog(): readonly WalkPartCatalogEntry[]
+  /** Render a non-mutating preview of a kernel command without changing the saved model. */
+  preview(command: Command): { readonly ok: true; readonly summary?: readonly string[] } | { readonly ok: false; readonly message: string }
+  /** Clear any active live preview and restore the saved model view. */
+  clearPreview(): void
+  /** Commit a confirmed Live Edit command through the editor's existing transaction, validation, authorization, and undo pipeline. */
+  submit(command: Parameters<SubmitCommand>[0], label: string, settled: (refused: string | null) => void): string | null
+  /** Undo via the editor's existing undo stack. Returns refusal text or null on success. */
+  undo(): string | null
+  /** Whether an undo entry is currently available. */
+  canUndo(): boolean
+}
 
 /** How a walk edits the model. Only an editor's page has one, and only for someone who may edit. */
 export interface WalkEdit {
@@ -18,6 +37,8 @@ export interface WalkEdit {
   reserve(): { active(): boolean; release(): void } | null
   /** The editor's own way to send an edit. Returns why it wasn't sent. `settled` hears null once the server has it, or why it doesn't. */
   submit(command: Parameters<SubmitCommand>[0], label: string, settled: (refused: string | null) => void): string | null
+  /** Opt-in Live Edit mode hooks (preview, discard, catalog, undo). Absent in legacy callers/read-only views. */
+  readonly live?: WalkLiveEditHost | null
 }
 
 const READY = 'Hold and pull toward you, or press + and −, to change this wall'

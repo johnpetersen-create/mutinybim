@@ -10,7 +10,7 @@ import { organizationOf, phasesCoexist } from "./organization/model";
 import { isOpeningAccessory, paramNamed, partFootprint } from "./parts";
 import { sampleWallProfileMm, wallBaseAtMm } from "./placement/wall-span";
 import { pointInOutline } from "./propose/perimeter";
-import { hostName, hostState, partBaseMm, SEATED_TOLERANCE_MM, standsOnRow, wallFaceFrame } from "./spatial";
+import { hostName, hostState, isWallEndSide, partBaseMm, SEATED_TOLERANCE_MM, standsOnRow, wallFaceFrame, wallFaceSpan } from "./spatial";
 import { elementsOfKind, isLiveElement } from "./store";
 import type { ModelState, PartInstance, PartTypeElement, Wall } from "./types";
 
@@ -52,7 +52,7 @@ const round = (v: number): number => Math.round(v * 1000) / 1000;
 /** A through-wall part declares the depth it crosses and has a body that reaches
  * the other face. Only a plain void can receive it, never a door or window. */
 function throughWall(type: PartTypeElement, part: PartInstance, wall: Wall): boolean {
-  if (part.host?.kind !== "wall_face") return false;
+  if (part.host?.kind !== "wall_face" || isWallEndSide(part.host.side)) return false;
   const depth = paramNamed(type.definition, "wall_depth");
   const reach = part.values.wall_depth;
   if (depth?.kind !== "length" || depth.unit !== "mm" || typeof reach !== "number" || Math.abs(reach - wall.thickness) > SEATED_TOLERANCE_MM) return false;
@@ -67,9 +67,19 @@ function wallMount(model: ModelState, part: PartInstance, wallLevelMm: number): 
   if (part.host?.kind !== "wall_face") return null;
   const wall = model.elements[part.host.elementId];
   if (wall?.kind !== "wall") return null;
-  const { stationMm } = part.host;
+  const { stationMm, side } = part.host;
   const lengthMm = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
-  const past = Math.max(-stationMm, stationMm - lengthMm);
+  if (isWallEndSide(side)) {
+    const past = Math.abs(stationMm) - wall.thickness / 2;
+    if (past > SEATED_TOLERANCE_MM) return { status: "detached", reason: "past_wall_end", byMm: round(past) };
+    const up = partBaseMm(model, part) - wallLevelMm;
+    const { baseMm, topMm } = sampleWallProfileMm(wall, side === "start" ? 0 : lengthMm, wall.height);
+    if (up - topMm > SEATED_TOLERANCE_MM) return { status: "detached", reason: "above_wall_top", byMm: round(up - topMm) };
+    if (baseMm - up > SEATED_TOLERANCE_MM) return { status: "detached", reason: "below_wall_base", byMm: round(baseMm - up) };
+    return null;
+  }
+  const span = wallFaceSpan(model.elements, wall, side);
+  const past = Math.max(span.minMm - stationMm, stationMm - span.maxMm);
   if (past > SEATED_TOLERANCE_MM) return { status: "detached", reason: "past_wall_end", byMm: round(past) };
   // `hostState` gives the wall's own level as its top. Heights here are from that level.
   const up = partBaseMm(model, part) - wallLevelMm;

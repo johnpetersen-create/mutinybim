@@ -27,7 +27,7 @@ export type {
   RafterBayPlanPoint, RafterBayReviewCode, RafterBayReviewReason, RafterBayStatus, RafterInsulationBaysPreview,
 };
 import type { Point3Spec } from "./kit-documents";
-import { measurePoints, isReadonlyArray, componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop, withMovedLineEnd, distanceToOutline, pointInOutline, segmentSpansInOutline, type SimilarSpaces } from "@permitzip/bim-kernel";
+import { measurePoints, isReadonlyArray, componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop, withMovedLineEnd, distanceToOutline, pointInOutline, segmentSpansInOutline, type SimilarDetails, type SimilarSpaces } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { buttFooting as buttFootingImpl, unbuttFooting as unbuttFootingImpl, type ButtFootingResult, type ButtFootingSpec, type UnbuttFootingResult, type UnbuttFootingSpec } from "./kit-footing-butt";
 import { assignFoundationType as assignFoundationTypeImpl, duplicateFoundationType as duplicateFoundationTypeImpl, foundationType as foundationTypeImpl, previewFoundationTypes as previewFoundationTypesImpl, renameFoundationType as renameFoundationTypeImpl, type FoundationTypeSpec } from "./kit-foundation-types";
@@ -90,7 +90,10 @@ import {
   hostLineOf,
   hostVoidsOf,
   openingCutOf,
+  openingBottomOffsetMm,
+  openingRunsPastTop,
   openingSillMm,
+  sillFromLevel,
   PARTS_PACK_VALUES_FEATURE,
   SPACES_PARAMETER_RATES_FEATURE,
   TILE_2FT_MM,
@@ -181,10 +184,12 @@ import {
   starterTypeRecord,
   surfacesAt,
   unitSystemOf,
+  isWallEndSide,
   linkedWallFrame,
   wallFaceFrame,
   wallFaceSideToward,
   wallStationOf,
+  type WallFaceSide,
   ZERO_TOTALS,
   type AnalyticalSurface,
   type AssemblyThermalSummary,
@@ -248,11 +253,13 @@ import { resolveSurfaceThermalAssembly, type AssemblySurface } from "@permitzip/
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { convert, isKind, measure, measureIn, qty, to as qtyIn, unitAllowed, type Measure, type UnitCode, type UnitFor } from "@permitzip/bim-units";
-import { placeAssetMembers, regenerateAssetMembers, type AssetEnvelopeReferenceOnly } from "./asset-basis-placement";
+import { placeAssetMembers, regenerateAssetMembers, type AssetEnvelopeReferenceOnly, type AssetEnvelopeWallReferenceOnly } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { setValueBasis, valueBasisResult } from "./kit-value-basis";
 import { similarSpaces, type SimilarSpacesSpec } from "./kit-similar-spaces";
 export type { SimilarSpacesSpec } from "./kit-similar-spaces";
+import { similarDetails, type SimilarDetailsSpec } from "./kit-similar-details";
+export type { SimilarDetailsSpec } from "./kit-similar-details";
 import { chunkElementIds, editElementValues } from "./output";
 import { glazingMaterialValue } from "./kit-material-spec";
 import { reviewSpaceRegionEditCarry, spaceRegionEditBasis, type SpaceRegionEditBasis, type SpaceRegionEditCarry } from "./kit-space-edit-carry";
@@ -1103,8 +1110,13 @@ export interface OpeningSpec {
   readonly along: Measure;
   readonly width?: Measure;
   readonly height?: Measure;
-  /** How high its bottom sits above the floor of its wall (a window's sill); the kernel refuses one that puts the head above the wall. */
+  /** How high its bottom sits above the base of its wall (a window's sill), or above the wall's level with `sillFrom: "level"`; refused where the opening would leave the wall. */
   readonly sill?: Measure;
+  /**
+   * What `sill` is measured from: `"wall_base"` (the default) or `"level"`. They differ on a wall that starts above or
+   * below its level: 900 mm above the level is 1500 mm above a base 600 mm below it. The sill is stored from the base.
+   */
+  readonly sillFrom?: SillFrom;
   /** Which face it opens to: 1 or -1 (the wall's left or right, looking from its start). */
   readonly side?: 1 | -1;
   readonly typeId?: string;
@@ -1124,6 +1136,9 @@ export interface OpeningSpec {
   readonly values?: Values;
   readonly id?: string;
 }
+
+/** What a sill is measured from: the base of its wall at the opening's centre, or the wall's level (heights of pipe and equipment are from the level too). */
+export type SillFrom = "wall_base" | "level";
 
 /** How far a hole reaches past the door or window in it, on each side. Each is 0 or more; an omitted side is 0. */
 export interface OpeningHoleReach {
@@ -1302,6 +1317,34 @@ function refuseOtherSillKeys(values: Values | undefined): void {
   }
 }
 
+function checkSillFrom(from: SillFrom | undefined): void {
+  if (from !== undefined && from !== "wall_base" && from !== "level") throw new Error(`sillFrom is "wall_base" or "level", not "${String(from)}".`);
+}
+
+/** A sill above the wall's level as the stored one, above the wall's base where the opening stands. */
+function sillAboveLevel(ctx: ScriptContext, call: string, wallId: string, opening: Omit<Parameters<typeof sillFromLevel>[1], "what">, what: string, sillMm: number): number {
+  return onWorking(ctx, call, (model) => {
+    const wall = model.elements[wallId];
+    if (wall?.kind !== "wall") throw new Error(`Only a wall has a base to measure from its level; ${wallId} is ${wall ? `a ${wall.kind.replace(/_/g, " ")}` : "not in what this script reads"}.`);
+    const answer = sillFromLevel(wall, { ...opening, what }, sillMm, unitSystemOf(model));
+    if ("problem" in answer) throw new Error(`${answer.problem}.`);
+    return answer.sillMm;
+  });
+}
+
+function storedSill(ctx: ScriptContext, openingType: string, spec: OpeningSpec, extraValues: Values | undefined): number {
+  const sillMm = mm(spec.sill as Measure, "Sill height");
+  if (spec.sillFrom !== "level") return sillMm;
+  const size = sizeMm({ width: spec.width, height: spec.height });
+  const type = spec.typeId ? onWorking(ctx, "sillFrom", (model) => model.elements[spec.typeId ?? ""]) : undefined;
+  const typed = type?.kind === "element_type" ? type.size : undefined;
+  const widthMm = size?.widthMm ?? typed?.widthMm;
+  const heightMm = size?.heightMm ?? typed?.heightMm;
+  if (widthMm === undefined || heightMm === undefined) throw new Error('Give the width and height with `sillFrom: "level"`, so the opening can be checked against its wall.');
+  const pastTop = { ...spec.values, ...extraValues }[OPENING_PAST_TOP_KEY] === true;
+  return sillAboveLevel(ctx, "sillFrom", spec.wall, { offsetMm: mm(spec.along, "Distance along the wall"), widthMm, heightMm, pastTop }, openingType.replace(/_/g, " "), sillMm);
+}
+
 function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, extraValues?: Values, resolvedSide?: 1 | -1): string {
   const command = openingCommand(ctx, openingType, spec, extraValues, resolvedSide);
   ctx.edit(command);
@@ -1310,11 +1353,13 @@ function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, ext
 
 function openingCommand(ctx: ScriptContext, openingType: string, spec: OpeningSpec, extraValues?: Values, resolvedSide?: 1 | -1): CreateHosted {
   refuseOtherSillKeys(spec.values);
+  checkSillFrom(spec.sillFrom);
+  if (spec.sillFrom !== undefined && spec.sill === undefined) throw new Error("`sillFrom` says what `sill` is measured from; give both.");
   const size = sizeMm({ width: spec.width, height: spec.height });
   const merged: Record<string, string | number | boolean> = {
     ...(spec.values ?? {}),
     ...(extraValues ?? {}),
-    ...(spec.sill ? { [OPENING_SILL_KEY]: mm(spec.sill, "Sill height") } : {}),
+    ...(spec.sill ? { [OPENING_SILL_KEY]: storedSill(ctx, openingType, spec, extraValues) } : {}),
     ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
     ...(spec.frameDepth ? { "architecture.frame_depth": mm(spec.frameDepth, "Frame depth") } : {}),
     ...(spec.external !== undefined ? { "architecture.is_external": spec.external } : {}),
@@ -1991,7 +2036,7 @@ const MAT_KEYS = knownOptionKeys<RebarMatSpec & { level: string }>({
 const SWEEP_OPTIONS = knownOptionKeys<Parameters<typeof building.sweep>[1]>({ level: true, points: true, closed: true, section: true, side: true, base: true, material: true, mark: true, id: true });
 const SWEEP_ALONG_WALL_OPTIONS = knownOptionKeys<Parameters<typeof building.sweepAlongWall>[2]>({ section: true, side: true, height: true, extend: true, material: true, mark: true, id: true });
 const OPENING_KEYS = {
-  wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
+  wall: true, along: true, width: true, height: true, sill: true, sillFrom: true, side: true, hole: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true, values: true, id: true,
 } as const satisfies Record<keyof OpeningSpec, true>;
 const CASED_OPENING_OPTIONS = knownOptionKeys<CasedOpeningSpec>(OPENING_KEYS);
@@ -2472,8 +2517,11 @@ export const building = {
   /**
    * Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit.
    * Optional `envelopes` outline floors and flat, shed or multi-plane covers by grid-station corners; each section
-   * then lists where it crosses them (`envelopeCuts`, one run per plane of a multi-plane cover). A concave cover,
-   * a notched plane, planes that meet at a step, or a provisional entry stays reference only.
+   * then lists where it crosses them (`envelopeCuts`, one run per plane of a multi-plane cover). Optional
+   * `envelopeWalls` declare perimeter or selected edge walls along declared envelope outlines (standing on a floor
+   * top or explicit base, and rising to a height, elevation, or declared cover underside); each section then lists
+   * where it crosses or runs along them (`envelopeWallCuts`). A concave cover, a notched plane, planes that meet at
+   * a step, or a provisional entry stays reference only.
    */
   previewAssetBasis(basis: AssetDesignBasis) {
     return generateAssetBasis(basis);
@@ -2483,12 +2531,14 @@ export const building = {
     return compareAssetBases(previous, revised);
   },
   /**
-   * Author fresh native datum lines, specified 3D member candidates, and a native slab or flat or shed roof
-   * for each placeable envelope, one roof per plane of a multi-plane cover such as a gable or hip
-   * (heights from model zero, stored as offsets from `level`); no approval of engineering.
-   * Roofs need the Architecture pack. Reference-only envelopes come back in `envelopeReferenceOnly` with the reason.
-   * With `previous` (the basis placed earlier), regenerate only the changed members in place under their
-   * stable IDs. `locked` IDs, such as a frame or annex, must come through unchanged or nothing is staged.
+   * Author fresh native datum lines, specified 3D member candidates, a native slab or flat or shed roof
+   * for each placeable envelope (one roof per plane of a multi-plane cover such as a gable or hip), and native walls
+   * along declared envelope edges (bound to a cover's underside when `top: { cover }` is used, so shed slopes and
+   * gable peaks follow the roof; heights from model zero, stored as offsets from `level`); no approval of engineering.
+   * Roofs need the Architecture pack. Reference-only envelopes and walls come back in `envelopeReferenceOnly` and
+   * `wallReferenceOnly` with the reason. With `previous` (the basis placed earlier), regenerate only the changed
+   * members in place under their stable IDs. `locked` IDs, such as a frame or annex, must come through unchanged or
+   * nothing is staged.
    */
   placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: {
     readonly level: string; readonly reviewedSha256: string; readonly previous?: AssetDesignBasis; readonly locked?: readonly string[];
@@ -2498,7 +2548,7 @@ export const building = {
     if (proof.sha256 !== spec.reviewedSha256) throw new ScriptRunError("The design basis changed since review. Preview the new revision before placing datum lines.");
     if (spec.previous) {
       const members = regenerateAssetMembers(ctx, generateAssetBasis(spec.previous), proof, levelOf(ctx, spec.level), spec.locked);
-      return { gridIds: [] as string[], placed: [] as string[], envelopes: [] as string[], envelopeReferenceOnly: [] as AssetEnvelopeReferenceOnly[], ...members, proof };
+      return { gridIds: [] as string[], placed: [] as string[], envelopes: [] as string[], envelopeReferenceOnly: [] as AssetEnvelopeReferenceOnly[], walls: [] as string[], wallReferenceOnly: [] as AssetEnvelopeWallReferenceOnly[], ...members, proof };
     }
     const levelId = levelOf(ctx, spec.level);
     const grids = assetDatumCommands(proof, levelId);
@@ -5121,23 +5171,29 @@ export const building = {
   /**
    * The sill a door, window or opening stands at above its wall's base, mm: its own `opening.sill_mm`, else its
    * type's, else 0 for a door and 900 mm for anything else. The hole, 3D, energy export and daylight all read it.
+   * `from: "level"` gives the same bottom above the wall's level instead, negative when it is below.
    */
-  openingSill(ctx: ScriptContext, openingId: string): number {
+  openingSill(ctx: ScriptContext, openingId: string, from: SillFrom = "wall_base"): number {
+    checkSillFrom(from);
     return onWorking(ctx, "building.openingSill", (model) => {
       const el = model.elements[openingId];
       if (el?.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
-      return openingSillMm(el, model.elements);
+      return from === "level" ? openingBottomOffsetMm(el, model.elements) : openingSillMm(el, model.elements);
     });
   },
   /**
    * Give a door, window or opening its own sill above its wall's base (stored as `opening.sill_mm`); null clears it,
    * so the opening takes its type's sill again, else the default. The kernel refuses a sill that puts the head above
-   * the wall.
+   * the wall. With `from: "level"` the sill given is above the wall's level, and is stored above its base.
    */
-  setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null): void {
+  setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null, from: SillFrom = "wall_base"): void {
+    checkSillFrom(from);
     const el = ctx.model.get(openingId);
     if (el.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
-    ctx.edit({ type: "set_element_values", elementIds: [openingId], values: { [OPENING_SILL_KEY]: sill === null ? null : mm(sill, "Sill height") } });
+    const sillMm = sill === null ? null : mm(sill, "Sill height");
+    const stored = sillMm === null || from === "wall_base" ? sillMm
+      : sillAboveLevel(ctx, "building.setOpeningSill", el.hostId, { offsetMm: el.offset, widthMm: el.width, heightMm: el.height, pastTop: openingRunsPastTop(el) }, el.openingType.replace(/_/g, " "), sillMm);
+    ctx.edit({ type: "set_element_values", elementIds: [openingId], values: { [OPENING_SILL_KEY]: stored } });
   },
   /** The hole a door, window or opening cuts in its wall, and how far it reaches past it on each side, mm. */
   openingHole(ctx: ScriptContext, openingId: string): OpeningHole {
@@ -5507,13 +5563,24 @@ export const building = {
     return opening(ctx, "window", spec, extra);
   },
   /**
-   * The model's other rooms ranked by how like one room they are, on the properties and weights you state:
-   * each match lists every property beside the query's with its closeness (0 to 1), names a property either room
-   * can't give as missing with the reason (it counts as no match), and lists the wall types, part types and open
-   * questions it has that the query hasn't. Needs reads: { all: true }. Saves nothing.
+   * The model's other rooms (and optionally linked IFC rooms with `includeLinked: true` or `linkedModelIds`) ranked
+   * by how like one room they are, on the properties and weights you state: each match lists every property beside
+   * the query's with its closeness (0 to 1), names a property either room can't give as missing with the reason
+   * (it counts as no match), compares walls, floor, slab/roof above and drawn ceilings under `assemblies`, and
+   * lists the wall types, part types and open questions it has that the query hasn't. Needs reads: { all: true }
+   * (plus linked: true when includeLinked is set). Saves nothing.
    */
   similarSpaces(ctx: ScriptContext, spec: SimilarSpacesSpec): SimilarSpaces {
     return similarSpaces(ctx, spec);
+  },
+  /**
+   * The model's other drafting detail views or drafting detail groups ranked by how like one detail they are, on
+   * the properties and weights you state (`components`, `categories`, `shapes`, `keynotes`, `tags`, `linkedTypes`,
+   * `discipline`, `scale`): every match explains each property's closeness (0 to 1) or `not_compared` status and
+   * missing reason. Needs reads: { all: true }. Saves nothing.
+   */
+  similarDetails(ctx: ScriptContext, spec: SimilarDetailsSpec): SimilarDetails {
+    return similarDetails(ctx, spec);
   },
   /**
    * Joins schedule rows (a finish or door schedule read from a specification)
@@ -6555,10 +6622,15 @@ const BEAM_MOUNT_OPTIONS = knownOptionKeys<BeamMountSpec>({ beam: true, station:
 export interface WallMountSpec {
   /** Wall element id to mount on. */
   readonly wall: string;
-  /** Distance along the wall from its start point toward its end. Omit when `at` or `toward` projects onto the wall. */
+  /**
+   * Distance along the wall from its start point toward its end (for long faces `1` / `-1`,
+   * extending past `0` or the wall's length along a joined outer corner), or lateral offset
+   * across the end face (for `"start"` / `"end"`, default `0` = centred). Omit when `at` or
+   * `toward` projects onto the wall, or when mounting centred on `"start"` / `"end"`.
+   */
   readonly along?: Measure;
-  /** Which finish face: `1` (left of wall start→end) or `-1` (right). Omit when `toward` or `at` chooses the room side. */
-  readonly side?: 1 | -1;
+  /** Which finish face: `1` (left of wall start→end), `-1` (right), `"start"` (start end face), or `"end"` (end face). Omit when `toward` or `at` chooses the room side. */
+  readonly side?: WallFaceSide;
   /** Any point inside the room the device should face (picks `side` automatically, and `along` if omitted and `at` is absent). */
   readonly toward?: PlanPoint;
   /** Extra standoff past the finish face into the room (default 0: flush on the finish face). */
@@ -6728,20 +6800,24 @@ function resolveWallMount(
     const raw = model.elements[onWall.wall];
     if (raw?.kind !== "wall") throw new ScriptRunError(`Wall "${onWall.wall}" wasn't found in the model (add walls to \`reads.kinds\` or create the wall first).`);
     const wall: Wall = raw;
+    if (onWall.side !== undefined && onWall.side !== 1 && onWall.side !== -1 && onWall.side !== "start" && onWall.side !== "end") {
+      throw new ScriptRunError(`onWall.side must be 1, -1, "start", or "end"; got ${JSON.stringify(onWall.side)}.`);
+    }
     const towardMm = onWall.toward ? planMm(onWall.toward, "Wall mount toward") : undefined;
     const stationRef = fallbackAt ?? towardMm;
     const sideRef = towardMm ?? fallbackAt;
-    const stationMm =
-      onWall.along !== undefined
+    const side: WallFaceSide = onWall.side ?? (sideRef ? wallFaceSideToward(wall, sideRef) : 1);
+    const stationMm = isWallEndSide(side)
+      ? (onWall.along !== undefined ? mm(onWall.along, "Offset across wall end") : 0)
+      : onWall.along !== undefined
         ? mm(onWall.along, "Distance along wall")
         : stationRef
-          ? wallStationOf(wall, stationRef).stationMm
+          ? wallStationOf(wall, stationRef, model.elements).stationMm
           : (() => {
               throw new ScriptRunError(`onWall for wall "${onWall.wall}" needs \`along\`, \`at\`, or \`toward\` to know where along the wall to mount.`);
             })();
-    const side: 1 | -1 = onWall.side ?? (sideRef ? wallFaceSideToward(wall, sideRef) : 1);
     const faceOffsetMm = onWall.offset !== undefined ? mm(onWall.offset, "Wall face offset") : 0;
-    const frame = wallFaceFrame(wall, stationMm, side, faceOffsetMm);
+    const frame = wallFaceFrame(wall, stationMm, side, faceOffsetMm, model.elements);
     const host: Extract<PartHost, { kind: "wall_face" }> = {
       kind: "wall_face",
       elementId: wall.id,
@@ -7085,12 +7161,12 @@ export const equipment = {
     partIds: string | readonly string[],
     onWall: WallMountSpec | "nearest" = "nearest",
     opts: { readonly maxDistance?: Measure } = {},
-  ): readonly { readonly partId: string; readonly wallId: string; readonly side: 1 | -1; readonly stationMm: number }[] {
+  ): readonly { readonly partId: string; readonly wallId: string; readonly side: WallFaceSide; readonly stationMm: number }[] {
     assertKnownOptions(opts, HOST_ON_WALL_OPTIONS, "equipment.hostOnWall");
     checkWallMount(onWall);
     const ids = typeof partIds === "string" ? [partIds] : [...partIds];
     const maxDistMm = opts.maxDistance ? mm(opts.maxDistance, "Max snap distance") : 1500;
-    const mounted: { readonly partId: string; readonly wallId: string; readonly side: 1 | -1; readonly stationMm: number }[] = [];
+    const mounted: { readonly partId: string; readonly wallId: string; readonly side: WallFaceSide; readonly stationMm: number }[] = [];
     for (const partId of ids) {
       const part = onWorking(ctx, "equipment.hostOnWall", (model) => {
         const el = model.elements[partId];
@@ -7191,7 +7267,11 @@ export const equipment = {
       control_type: "electrical.control_type",
       emergency_mode: "electrical.control_emergency_mode",
     };
-    const applyControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
+    // A script can catch a refusal. Validate the whole zone before staging
+    // the first change so a later override cannot leave an earlier switch reassigned.
+    const edits: Command[] = [];
+    const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
+    const planControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
       const split = onWorkingIfAny(ctx, (m) => {
         const part = m.elements[partId];
         if (!part) throw new ScriptRunError(`equipment.controlZone: element "${partId}" was not found. Make sure "part" is in reads.kinds.`);
@@ -7202,22 +7282,27 @@ export const equipment = {
         const instance: Record<string, string | number | boolean> = {};
         const pack: Record<string, string | number | boolean> = {};
         for (const [k, v] of Object.entries(candidate)) {
-          if (allowed.has(k)) {
-            instance[k] = v;
-          } else if (PACK_CONTROL_KEYS[k]) {
-            pack[PACK_CONTROL_KEYS[k] as string] = v;
+          const familyKey = allowed.has(k);
+          if (familyKey) instance[k] = v;
+          // Plan and schedule readers prefer a saved pack override. Keep an
+          // existing override in sync without creating one on every family.
+          const packKey = PACK_CONTROL_KEYS[k];
+          if (!packKey) continue;
+          const changesOverride = part.values[packKey] !== undefined && part.values[packKey] !== v;
+          if (changesOverride && !canWritePackValues) {
+            throw new ScriptRunError(`equipment.controlZone cannot update the saved control override on "${partId}". Reconnect to a server that supports part pack values.`);
           }
+          if (!familyKey || changesOverride) pack[packKey] = v;
         }
         return { instance, pack };
       }) ?? { instance: candidate, pack: {} as Record<string, string | number | boolean> };
       if (Object.keys(split.instance).length === 0 && Object.keys(split.pack).length === 0) {
         throw new ScriptRunError(`equipment.controlZone could not write control parameters to "${partId}".`);
       }
-      if (Object.keys(split.instance).length > 0) ctx.edit({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
-      const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
+      if (Object.keys(split.instance).length > 0) edits.push({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
       const needsPackForSwitchLeg = split.instance.switch_leg === undefined && split.pack["electrical.switch_leg"] !== undefined;
       if (Object.keys(split.pack).length > 0 && (canWritePackValues || needsPackForSwitchLeg)) {
-        ctx.edit({ type: "set_element_values", elementIds: [partId], values: split.pack });
+        edits.push({ type: "set_element_values", elementIds: [partId], values: split.pack });
       }
     };
     // Check all supplies before staging any controller or load edits. The slice
@@ -7242,16 +7327,16 @@ export const equipment = {
     });
     for (const c of spec.controllers) {
       const id = idOf(c);
-      applyControlValues(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
+      planControlValues(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
     }
     for (const { id, packState } of loads) {
-      applyControlValues(id, {
+      planControlValues(id, {
         switch_leg: leg,
         ...(spec.protocol ? { control_type: spec.protocol } : {}),
         ...(spec.emergencyMode !== undefined ? { emergency: spec.emergencyMode !== "none", emergency_mode: spec.emergencyMode } : {}),
       });
       if (packState) {
-        ctx.edit({
+        edits.push({
           type: "set_element_values",
           elementIds: [id],
           values: {
@@ -7261,5 +7346,6 @@ export const equipment = {
         });
       }
     }
+    for (const command of edits) ctx.edit(command);
   },
 };

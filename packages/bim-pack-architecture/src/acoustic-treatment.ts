@@ -1,7 +1,7 @@
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { z } from "zod";
 import {
-  clipPolygonToConvex, hostVoidsOf, localBounds, onMountingPlane, partDefinition, partGroupName, partHosting, partToWorld, placedGeometry,
+  clipPolygonToConvex, hostVoidsOf, isWallEndSide, localBounds, onMountingPlane, partDefinition, partGroupName, partHosting, partToWorld, placedGeometry,
   polygonBounds, sampleWallProfileMm, signedPolygonArea, wallBodyProfile, wallCutsOf, wallFaceFrame, type BimElement, type PartInstance, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 
@@ -106,7 +106,7 @@ function mountedBox(el: PartInstance, elements: Elements) {
   const mode = partHosting(el.typeId, def)?.mode;
   if (mode === "wall_face") {
     const face = el.host;
-    if (face?.kind !== "wall_face" || el.planeId || (face.faceOffsetMm ?? 0) !== 0 ||
+    if (face?.kind !== "wall_face" || isWallEndSide(face.side) || el.planeId || (face.faceOffsetMm ?? 0) !== 0 ||
         !near(min[1], gap) || !near(max[1], gap + depth) || !near(min[2], 0) || !near(max[2], length)) return null;
     const wall = elements[face.elementId];
     if (wall?.kind !== "wall" || wall.placement?.kind !== "line" || wall.placement.levelId !== el.levelId) return null;

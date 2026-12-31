@@ -59,6 +59,7 @@ export const DOWNSTREAM_ENDS: Record<Exclude<BimElement["kind"], `${string}.${st
   ifc_set: [],
   mesh_file: [],
   underlay_vectors: [],
+  review_assignment: [],
   question: [],
   ceiling: [],
   determination: [],

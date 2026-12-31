@@ -15,7 +15,7 @@ import { networkOf } from "../network";
 import type { PartCommand } from "../part-commands";
 import { devicePartOf } from "../requirements/anchor";
 import { linksOf } from "../routing/geometry";
-import { PARTS_WALL_FACE_HOST_FEATURE, wallFaceFrame } from "../spatial";
+import { isWallEndSide, PARTS_WALL_FACE_HOST_FEATURE, wallFaceFrame } from "../spatial";
 import { readonlyElementValues } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance, type Wall } from "../types";
 
@@ -122,7 +122,7 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
   if (source?.kind !== "part" || oldWall?.kind !== "wall" || newWall?.kind !== "wall") {
     return fail("element_not_found", "Read the selected native part and both walls before copying.");
   }
-  if (source.host?.kind !== "wall_face" || source.host.elementId !== oldWall.id || source.planned ||
+  if (source.host?.kind !== "wall_face" || isWallEndSide(source.host.side) || source.host.elementId !== oldWall.id || source.planned ||
     scoped(source) || source.planeId || source.curbMm !== undefined || source.positionId || source.clearances || source.mount || source.intakes ||
     Object.keys(source.connectorDispositions ?? {}).length || Object.keys(source.values).length) {
     return fail("unsupported_geometry", "Copy one placed native wall-face part at its type defaults, on the exact source wall. Hosted alterations, instance values and phased or grouped parts are not copied.", [source.id]);

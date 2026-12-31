@@ -21,6 +21,7 @@ import { convert, isUnitCode } from "@permitzip/bim-units";
 import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
 import { isPitchedOrLevel } from "../routing/pipe/gravity";
+import { PUMPED_SEGMENT_KEY } from "../connections/regimes/from-model";
 import { isGravity, pipeDesignSchema } from "../routing/pipe/design";
 import { accessoryIssue, hostedPipeIssues } from "../routing/pipe/run-checks";
 import { pipeTurnAngles } from "../routing/pipe/turn-angles";
@@ -2129,8 +2130,9 @@ const runSegment: ImportRuleDef = {
     const end = trade ? trimmedRunEnd(ctx, p, sweep.end, sweep.start) : sweep.end;
     const widthAxis = uprightWidthAxis(sweep, size);
     if (typeof widthAxis === "string") return fail(widthAxis);
+    const baseRec = base(ctx, p, level);
     const record: RunSegment = {
-      ...base(ctx, p, level),
+      ...baseRec,
       kind: "run_segment",
       domain,
       systemId: system.id,
@@ -2142,6 +2144,7 @@ const runSegment: ImportRuleDef = {
       branches: [],
       flow: 0,
       ...(widthAxis ? { widthAxis } : {}),
+      ...(p.runSizing?.pumped ? { values: { ...baseRec.values, [PUMPED_SEGMENT_KEY]: true } } : {}),
     };
     return { ok: true, records: [record] };
   },

@@ -5,7 +5,7 @@ import { necEdition } from "@permitzip/bim-calc";
 import { dedicatedSpaceZone } from "@permitzip/bim-pack-electrical";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { rect, resolved } from "../../bim-kernel/__tests__/part-mechanism-fixtures";
-import { blockFinding, LintEngine, lintEdit, type LintConfig } from "../src";
+import { blockFinding, LintEngine, lintEdit, type LinkedModelIndex, type LintConfig } from "../src";
 import { clearanceRules } from "../src/rules/packs/spatial";
 import { config, FT, Model, rulesFired, SUPPLY } from "./fixtures";
 
@@ -972,27 +972,37 @@ it.skip("invalidates cached obstacle solids when the mesh provider changes", asy
   }
 });
 
-// Known limit: M2, API level. Replacing the linked models is not an edit and has no changeset to report.
-it.skip("needs an explicit delta or reason for linked-obstacle refresh", () => {
+// Replacing the linked models is not an edit and has no changeset to report, so the next edit check says it happened.
+it("gives a reason once after a linked obstacle is replaced, and none when the same file is linked again", () => {
   const m = placed(moving(distantSlide({ param: "q", scale: 4000 })), 0);
   const engine = new LintEngine();
   engine.build(m.head, []);
   const beforeFull = fullClearances(engine);
   expect(beforeFull).toEqual([]);
-  engine.setLinked([{
-    modelId: "link-model", label: "Linked duct", discipline: "mep", storeys: [],
+  const linked = (modelId: string, y: number): LinkedModelIndex[] => [{
+    modelId, label: "Linked duct", discipline: "mep", storeys: [],
     elements: [{ globalId: "duct", name: "Linked duct", ifcClass: "IfcDuctSegment",
-      kind: "mep", storey: null, box: [-100, 4005, 35, 200, 4035, 65] }],
-  }]);
+      kind: "mep", storey: null, box: [-100, y, 35, 200, y + 30, 65] }],
+  }];
+  engine.setLinked(linked("link-v1", 4005));
   const afterFull = fullClearances(engine);
   expect(afterFull).toHaveLength(1); // possible contact; linked boxes aren't witnesses
-  const edit = lintEdit(engine, {
-    before: m.head, after: m.head, changedIds: [],
-    options: { config: config() }, budgetMs: 10_000,
-  });
-  // Desired API-level outcome: external invalidation is explicitly represented.
-  expect(edit.reason).toBeDefined();
-  // Today: new and resolved are empty with no reason; no changed body of ours schedules the owner.
+  const reason = (include_linked = true, budgetMs = 10_000, changedIds: string[] = []) => lintEdit(engine, {
+    before: m.head, after: m.head, changedIds,
+    options: { config: { ...config(), include_linked } }, budgetMs,
+  }).reason;
+  // A check that leaves linked models out, or runs out of time, doesn't use it up.
+  expect(reason(false)).toBeUndefined();
+  expect(reason(true, -1, Object.keys(m.head.elements))).toMatch(/budget/);
+  expect(reason()).toMatch(/^A linked model changed since the last edit check\./);
+  expect(reason()).toBeUndefined();
+  // The same file under another version id has the same bodies.
+  engine.setLinked(linked("link-v2", 4005));
+  expect(reason()).toBeUndefined();
+  engine.setLinked(linked("link-v3", 9000));
+  expect(reason()).toMatch(/^A linked model changed/);
+  engine.setLinked([]);
+  expect(reason()).toMatch(/^A linked model changed/);
 });
 
 // Known limit: M3, API level. A lint setting change has no before-configuration to compare against.
@@ -1037,4 +1047,59 @@ it.skip("does not report ok after postprocessing overruns the budget", () => {
     expect(edit.status).toBe("deferred"); // Today: "ok" at 2 ms.
     expect(edit.reason).toMatch(/budget/i);
   } finally { near.mockRestore(); time.mockRestore(); }
+});
+
+const relinkFixture = (modelId: string, linkId: string, y: number): LinkedModelIndex[] => [{
+  modelId, linkId, label: 'Linked duct', discipline: 'mep', storeys: [],
+  elements: [{ globalId: 'duct', name: 'Linked duct', ifcClass: 'IfcDuctSegment', kind: 'mep', storey: null, box: [-100, y, 35, 200, y + 30, 65] }],
+}];
+it('distinguishes new stable link identity from another version of the same link', () => {
+  const m = placed(moving(distantSlide({ param: 'q', scale: 4000 })), 0);
+  const engine = new LintEngine();
+  engine.build(m.head, relinkFixture('v1', 'A', 4005));
+  const reason = () => lintEdit(engine, { before: m.head, after: m.head, changedIds: [], options: { config: config() }, budgetMs: 10_000 }).reason;
+  engine.setLinked(relinkFixture('v2', 'A', 4005));
+  expect(reason()).toBeUndefined();
+  engine.setLinked(relinkFixture('v3', 'B', 4005));
+  expect(reason()).toMatch(/^A linked model changed/);
+});
+
+it("keeps the replacement received while a linked index rebuild is suspended", () => {
+  const m = placed(moving(distantSlide({ param: "q", scale: 4000 })), 0);
+  const engine = new LintEngine();
+  engine.build(m.head, relinkFixture("old", "A", 9000));
+  expect(fullClearances(engine)).toEqual([]);
+  const pause = () => {
+    const steps = engine.buildSteps(m.head, engine.linked);
+    // Cross the four-millisecond burst boundary at the first real yield.
+    let clock = 0;
+    const time = jest.spyOn(performance, "now").mockImplementation(() => {
+      clock += 5;
+      return clock;
+    });
+    try {
+      expect(steps.next().done).toBe(false);
+    } finally {
+      time.mockRestore();
+    }
+    return steps;
+  };
+  const steps = pause();
+  const replacement = relinkFixture("new", "A", 4005);
+  engine.setLinked(replacement);
+  while (!steps.next().done) { /* finish the suspended build */ }
+  expect(engine.linked[0]?.modelId).toBe("new");
+  expect(engine.linked).toEqual(replacement);
+  expect(fullClearances(engine)).toHaveLength(1);
+  const reason = () => lintEdit(engine, { before: m.head, after: m.head, changedIds: [], options: { config: config() }, budgetMs: 10_000 }).reason;
+  expect(reason()).toMatch(/^A linked model changed/);
+  expect(reason()).toBeUndefined();
+  // Removing the link mid-build must not revive its old obstacle either.
+  const removing = pause();
+  engine.setLinked([]);
+  while (!removing.next().done) { /* finish the suspended build */ }
+  expect(engine.linked).toEqual([]);
+  expect(fullClearances(engine)).toEqual([]);
+  expect(reason()).toMatch(/^A linked model changed/);
+  expect(reason()).toBeUndefined();
 });

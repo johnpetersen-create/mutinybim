@@ -142,7 +142,7 @@ export function mountAiSettings(root: HTMLElement): void {
     if (!settings) return;
     try {
       saveAiSettings(settings);
-      setStatus("ok", `Saved in this browser. The editor's Ask AI button now uses your ${providerName(settings)} key.`);
+      setStatus("ok", `Saved in this browser. Ask AI in the model menu now uses your ${providerName(settings)} key.`);
     } catch (err) {
       console.error("[mutinybim-web settings] saving the key in this browser failed", err);
       setStatus("error", "This browser wouldn't save the key (private browsing can block it). Nothing was sent anywhere.");

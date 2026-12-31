@@ -2,7 +2,7 @@ import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, i
 import { growAabb } from "../../geometry/convex";
 import { surfaceHoldsUp, type Surface } from "../../index-state";
 import { clip, feet } from "../format";
-import { bearsOnShell, containmentByWalls, outsideFootprint, standsOn, surfacesInBand } from "./footprint";
+import { bearsOnShell, containmentByWalls, outsideFootprint, partsReadingFloors, standsOn, surfacesInBand } from "./footprint";
 import { slabOpeningRules } from "./slab-openings";
 import { hostFinding } from "./spatial";
 
@@ -192,6 +192,7 @@ export const placementRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["part"],
     reads: ["wall", "room", "space"],
+    readersOf: partsReadingFloors,
     run: (ctx, el) => {
       const p = placed(ctx, el);
       // A slab or a member brought in from IFC as a part is building fabric, which this rule never checks: a balcony or a rafter's tail past the floor edge is not equipment.
@@ -252,6 +253,7 @@ export const placementRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["part"],
     reads: ["space"],
+    readersOf: partsReadingFloors,
     run: (ctx, el) => {
       const hosted = hostFinding(ctx, el);
       if (hosted !== undefined) {

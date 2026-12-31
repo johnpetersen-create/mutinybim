@@ -1,15 +1,16 @@
 # Conformance suite
 
 `mutiny conformance` runs one versioned list of checks against a pack, this
-build, or a model's IFC export. Each check passes or fails and says why. There
-is no score and no leaderboard. Every check is one the repository already runs
-in its own tests, packaged so a pack author or a downstream distribution can
-run it on their own work.
+build, a model's IFC export, or a sync protocol server. Each check passes or
+fails and says why. There is no score and no leaderboard. Every check is one
+the repository already runs in its own tests, packaged so a pack author or a
+downstream distribution can run it on their own work.
 
 ```sh
 node packages/bim-cli/bin/mutiny.mjs conformance --profile pack --target ./my-pack
 node packages/bim-cli/bin/mutiny.mjs conformance --profile kit
 node packages/bim-cli/bin/mutiny.mjs conformance --profile interchange --json
+node packages/bim-cli/bin/mutiny.mjs conformance --profile protocol --target ws://127.0.0.1:3095/sync
 ```
 
 It prints one line per check, then a summary with the suite version:
@@ -78,6 +79,26 @@ reads it back with the IFC package's own reader.
 
 The independent IfcOpenShell checker in [IFC-INTERCHANGE.md](IFC-INTERCHANGE.md)
 is example-specific and needs Python, so it is not part of this profile.
+
+### protocol
+
+Connects a scripted WebSocket peer to a sync server (`--target <ws-url>`, or
+`http://`/`https://` normalized to `ws://`/`wss://`) and verifies wire
+handshake, feature negotiation, tolerant reads, and error recovery without
+mutating the model. Without `--target`, starts an ephemeral loopback
+`@permitzip/bim-sync` server on `127.0.0.1:0`, runs every check against it, and
+tears it down before exiting.
+
+| Check | What it runs |
+| --- | --- |
+| `protocol:handshake-hello` | Sends `hello` with the current `clientProtocol()`, reassembles `welcome` (or `welcome_part`), and checks the model shape, `protocol.version`, and baseline features (`ack:unknown_message`, `schema:record_version`). |
+| `protocol:feature-negotiation` | Verifies an unknown optional feature is tolerated and not echoed back, an out-of-range protocol version is refused with a structured error rather than welcomed, and a minimal peer without `model:welcome_parts` never receives `welcome_part`. |
+| `protocol:tolerant-extra-fields` | Sends `hello` and `heartbeat` with harmless extra future fields and checks the server ignores them and stays healthy on the same connection. |
+| `protocol:tolerant-read-roundtrip` | Exercises read round-trips (`sync`, `undo_history` when advertised, `heartbeat`) carrying extra future metadata, and verifies open add-on probe records/pins survive wire `welcome` intact on the ephemeral server. |
+| `protocol:malformed-message-recovery` | Sends an unknown message type, a malformed known message, and invalid JSON, checking structured coded `error` replies (`unknown_message`, `invalid_message`, `invalid_json`) with `"type":"error"` first on the wire, then confirms recovery on the same connection and a fresh peer. |
+
+`--only` selects specific protocol checks by full id (`protocol:handshake-hello`)
+or short name (`handshake-hello`).
 
 ## Versions
 

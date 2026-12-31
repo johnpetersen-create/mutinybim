@@ -70,7 +70,42 @@ with an error raises `ToolError` with its words.
   the same call again to read its ending, as the tool asks. That joins the same
   apply, so it never lands twice. Pass `wait=False` to get the pending answer.
 
-## Worked example
+## Save an export
+
+A read-only script that calls `documents.exportModel` (or `ctx.export`) returns
+its files in `result["exported_files"]`. `exported_files(result)` extracts that
+list, `save_export(result, destination, ...)` saves one file atomically, and
+`save_exports(result, directory, ...)` saves every file in the batch:
+
+```python
+with CoreClient("http://127.0.0.1:3333/mcp") as bim:
+    source = bim.reference(example="metrics-package")["source"]
+    result = bim.run(source, model_id="demo")
+    saved = bim.save_export(result, "out/starter-metrics.json")
+    print(saved.path, saved.size_bytes, saved.digest_verified, saved.digest)
+```
+
+Safety defaults:
+
+- **Explicit selection:** if a script produced multiple exports, `save_export`
+  refuses to guess until you disambiguate with `format=...`, `file_name=...`,
+  or 0-based `index=...`.
+- **Digest verification (`verify_digest=True`):** verifies the server's
+  `sha384:` (or `sha512:` / legacy `sha256:`) digest before writing anything to
+  disk, and fails closed with `ExportError` on weak (`md5`/`sha1`), malformed,
+  or mismatched digests. When the server sends no digest, `saved.digest_verified`
+  is `False`.
+- **Same-origin, no-redirect downloads:** `download_url` fetches allow only
+  `http`/`https` on the exact origin of the configured MCP endpoint, reuse the
+  client's headers and timeout, and refuse HTTP redirects. Local `file_path`
+  exports are read automatically only for stdio or loopback servers (pass
+  `allow_local_path=True` to opt in on a shared filesystem).
+- **Safe atomic writes:** saving into a directory strictly validates the
+  server-supplied `file_name` against path traversal, refuses to overwrite an
+  existing file unless `overwrite=True`, and writes via a temporary file +
+  atomic rename so a failed fetch or digest check leaves nothing behind.
+
+## Worked examples
 
 `examples/preview_print_proof.py` connects, reads the model summary, takes the
 `print-proof` example from `bim_script_reference`, checks it, previews it and
@@ -78,7 +113,15 @@ prints its report. With `--apply` it requires interactive approval and asks
 you in the terminal first.
 
 ```bash
-python clients/python/examples/preview_print_proof.py --url http://127.0.0.1:3333/mcp --model demo
+python3 clients/python/examples/preview_print_proof.py --url http://127.0.0.1:3333/mcp --model demo
+```
+
+`examples/save_export.py` runs the read-only `metrics-package` example from
+`bim_script_reference` and saves its verified JSON export to disk with
+`save_export`:
+
+```bash
+python3 clients/python/examples/save_export.py --url http://127.0.0.1:3333/mcp --model demo --out starter-metrics.json
 ```
 
 ## Tests

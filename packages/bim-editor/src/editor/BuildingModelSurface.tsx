@@ -161,6 +161,7 @@ const SelectionPanel = dynamic(() => import('./SelectionPanel').then((m) => m.Se
 const GroupProperties = dynamic(() => import('./GroupProperties').then((m) => m.GroupProperties), { ssr: false, loading: () => <LoadingLine label="Loading selection properties…" /> })
 const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false, loading: () => <LoadingLine label="Loading structural settings…" /> })
 const ElementOrganizationFields = dynamic(() => import('./organization/ElementOrganizationFields').then((m) => m.ElementOrganizationFields), { ssr: false, loading: () => <LoadingLine label="Loading groups and phases…" /> })
+const ValueBasisSection = dynamic(() => import('./basis/ValueBasisSection').then((m) => m.ValueBasisSection), { ssr: false, loading: () => <LoadingLine label="Loading value basis…" /> })
 const LoadsBreakdownPopover = dynamic(() => import('./loads/LoadsBreakdownPopover').then((m) => m.LoadsBreakdownPopover), { ssr: false, loading: () => <LoadingLine label="Loading loads…" /> })
 const OriginOverlay = dynamic(() => import('./orientation/OriginOverlay').then((m) => m.OriginOverlay), {
   ssr: false,
@@ -263,7 +264,8 @@ import { VIEW_TYPE_LABEL, isDrawingOnlyView, newId, sameOpen, type CreatableView
 import { useSheetPager } from './views-sheets/SheetPager'
 import { DocumentTabBar } from './views-sheets/DocumentTabBar'
 import { closeOpenTab, documentTabText, openItemKey, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
-import { useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
+import { photoCommand, walkPicture, type WalkPhotos } from './views-sheets/project-photos'
+import { usePictureTarget, useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
 import { addOns, loadAddOns } from '../contracts/building-model/add-ons'
 
 import { MemoRibbon, useStableCommands, useStableRibbonTabs } from './ribbon/stable-ribbon'
@@ -307,6 +309,7 @@ import { typingInField } from './input/typing-in-field'
 import { MeetButton } from './meet/MeetButton'
 import { useGuestLink } from './meet/use-guest-link'
 import { useWalk, useWalking } from './walk/use-walk'
+import { ConstructionCost } from './cost/ConstructionCost'
 import { WalkShell } from './walk/WalkShell'
 import { pinWalkWallPull, wallPullRefusal } from './wall-change-revision'
 import { place3dView } from './walk/show-view-3d'
@@ -506,6 +509,8 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   const [renderExportOpen, setRenderExportOpen] = useState(false)
   const [siteContextOpen, setSiteContextOpen] = useState(false)
   const [decalPlacementOpen, setDecalPlacementOpen] = useState(false)
+  /** Opt-in interactive plan overlay of design risk buckets (#2282); off by default and never shown on sheets or prints. */
+  const [showRiskOverlay, setShowRiskOverlay] = useState(false)
   useEffect(() => {
     const q = viewer?.getRenderQuality?.()
     if (q) setRenderQualityState(q)
@@ -1329,9 +1334,10 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       } else if (view.viewType === 'three_d') {
         // The 3D crop box itself is applied by useCrop3d.
         // Where this person left this view last, else the view's own camera (what prints).
-        await place3dView(viewer, current, view, { levels: shown.levels, camera: cameraFor(view.id), cancelled: () => placement.cancelled })
+        await place3dView(viewer, current, view, { levels: shown.levels, camera: props.walkPhoto ? null : cameraFor(view.id), cancelled: () => placement.cancelled })
         if (!placement.cancelled && startsGameWalk(view)) {
           viewer.setGameWalk?.(true)
+          if (props.walkPhoto && !viewer.restoreWalkPhoto(props.walkPhoto.pose)) toast.error('Unable to return to this photo in the current walk.')
         }
       }
     }
@@ -1619,9 +1625,12 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       setVerticalViewTool(null)
       // Equipment picked on a live diagram stays picked in the plan or 3D (and the other way): the diagram is the model.
       // Keep the selected part and its travel overlay when switching between live model cameras.
+      // Keep the native selection when opening Versions or Schedule hub tabs so Versions saved stage playback sees the selected elements (#2350).
       const travelView = item.kind === 'model' || (nextDisplay === 'model' && (view?.viewType === 'floor_plan' || view?.viewType === 'ceiling_plan' || view?.viewType === 'three_d'))
       const keepTravel = travelView && sessionRef.current?.viewer?.hasTravelGhost()
-      if (!keepSelection && !keepTravel && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
+      const keepForHub = (item.kind === 'hub' && (item.section === 'versions' || item.section === 'schedule')) ||
+        (requested.kind === 'hub' && (requested.section === 'versions' || requested.section === 'schedule'))
+      if (!keepSelection && !keepTravel && !keepForHub && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
       setPlaceLevel(null)
       setReturnSheet(null)
     },
@@ -1675,7 +1684,56 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       return wallPullRefusal(command, confirmed.revision, session.syncChannel())
         ?? session.editPausedReason() ?? session.submitCommand(command, label, settled)
     },
+    live: {
+      model: () => modelForWallPull(switchModelId, sessionRef.current, currentModel()) ?? currentModel(),
+      partCatalog: () => sessionRef.current?.partCatalog() ?? [],
+      preview: (command: Parameters<SubmitCommand>[0]) => {
+        const session = sessionRef.current
+        if (!session) return { ok: false as const, message: "Live editing isn't connected, so changes can't be previewed." }
+        return session.previewLiveEdit(command)
+      },
+      clearPreview: () => { sessionRef.current?.clearLiveEditPreview() },
+      submit: (command: Parameters<SubmitCommand>[0], label: string, settled: Settled) => {
+        const session = sessionRef.current
+        if (!session) return "Live editing isn't connected, so changes can't be saved."
+        return session.editPausedReason() ?? session.submitCommand(command, label, settled)
+      },
+      undo: () => (sessionRef.current ? sessionRef.current.undo() : "Live editing isn't connected, so nothing can be undone."),
+      canUndo: () => Boolean(sessionRef.current?.undoState().undo),
+    },
   } : null, [mayEditInWalk, switchModelId, currentModel, modelStore])
+  const photoTarget = usePictureTarget(sheetImages, JSON.stringify([projectId, walkModelId, pageBranch, walk.view?.id]), mayEditInWalk)
+  const photoViews = useMemo(() => (index?.views ?? [])
+    .filter(v => v.viewType === 'three_d' && v.props?.walkPhoto && !v.props.workingFor && !v.deleted)
+    .sort((a, b) => b.name.localeCompare(a.name)), [index])
+  const album: WalkPhotos = {
+    images: sheetImages,
+    views: photoViews,
+    open: view => {
+      if (openView?.id === view.id && view.props?.walkPhoto) {
+        if (!viewer?.restoreWalkPhoto(view.props.walkPhoto.pose)) toast.error('Unable to return to this photo in the current walk.')
+      } else openItem({ kind: 'view', id: view.id }, 'model')
+    },
+    save: mayEditInWalk ? async (pose, frame) => {
+      const session = sessionRef.current
+      const stamp = new Date().toISOString().replace('T', ' ').replace('Z', ' UTC')
+      const name = `Walk ${stamp}`
+      const source = openView && model ? resolveViewProps(model.elements, openView).props
+        : { ...freeDisplay, ...freeCategoryProps, ...(level !== 'all' && { level }) }
+      const blob = await frame
+      if (!session || !photoTarget() || session !== sessionRef.current) throw new Error('Reopen the original project to save this photo.')
+      const file = new File([blob], name.replace(/[:. ]/g, '-') + '.png', { type: 'image/png' })
+      const image = await walkPicture(file, picturesPort ? sheetImages.upload : undefined)
+      const orphan = image.fileId ? ' The PNG remains in project files.' : ''
+      if (!photoTarget() || session !== sessionRef.current) throw new Error('The walk changed before its location was saved.' + orphan)
+      const command = photoCommand(name, { pose, image }, source)
+      await new Promise<void>((resolve, reject) => {
+        const settled = (error: string | null) => error ? reject(new Error(error + orphan)) : resolve()
+        const refused = session.submitCommand(command, 'Save walk photo', settled)
+        if (refused) settled(refused)
+      })
+    } : undefined,
+  }
   // Read once a light that shows lamps is on, or a game, which can bring its own light.
   useModelLamps(viewer, model, viewLight.value.preset !== 'no_shadows' || walk.games.on !== null)
   const invite = useGuestLink(host.data.guestLink, pageBranch, openView?.viewType === 'three_d' ? openView.id : null)
@@ -4237,6 +4295,16 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
           }
         : null
     })(),
+    riskOverlay: {
+      open: showRiskOverlay,
+      available: open.kind === 'view' && openView?.viewType === 'floor_plan',
+      toggle: () => {
+        if (open.kind === 'view' && openView?.viewType === 'floor_plan' && viewDisplay !== 'drawing') {
+          setViewDisplay('drawing')
+        }
+        setShowRiskOverlay((on) => !on)
+      },
+    },
     showPressure: () => {
       if (!revealControl(surfaceRef.current, '[data-testid="run-pressure"], [data-testid="run-pressure-unavailable"]', { focus: false })) {
         toast.info("No pressure to show: this piece isn't on a duct system with a fan yet.")
@@ -4250,7 +4318,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     toggleBoxFilter: (c) => setBoxFilter((prev) => ({ ...prev, [c]: !prev[c] })),
     coordination: { open: () => openItem({ kind: 'hub', section: 'coordination' }) },
     history: {
-      openVersions: () => openItem({ kind: 'hub', section: 'versions' }),
+      openVersions: () => openItem({ kind: 'hub', section: 'versions' }, undefined, true, true),
       openResponsibilities: () => openItem({ kind: 'hub', section: 'governance' }),
       ...(syncChannel ? { openCopies: () => setHistoryDialog('copies') } : {}),
       ...(host.data.changeOrders ? { openChangeOrders: () => openItem({ kind: 'hub', section: 'change-orders' }) } : {}),
@@ -4383,6 +4451,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   })
   const headerStatus = (
     <div className="flex shrink-0 items-center gap-2">
+      <ConstructionCost key={authorityModelId ?? projectId} store={modelStore} projectId={projectId} room={walk.meet.room} />
       <MeetButton meet={walk.meet} panelOpen={walk.panelOpen} onTogglePanel={walk.panelOpen ? walk.closePanel : walk.openPanel} />
       {/* Guests keep walking when a meeting ends, so the way to close their link stays in sight. */}
       {invite?.link && !walk.meet.room && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" disabled={invite.busy} title="Guests can still walk in this building. This puts them out." onClick={invite.end}>End guest link</Button>}
@@ -5211,11 +5280,48 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                 void sessionRef.current?.clearSelection()
                 toast.info(`Hidden category "${catInfo.label}" in this view.`)
               }
+              const currentGreyed = openView?.props?.halftoneElementIds ?? []
+              const allSelectedGreyed = authoredIds.length > 0 && authoredIds.every((id) => currentGreyed.includes(id))
+              const greyBlocked =
+                authoredIds.length === 0
+                  ? 'Select a model element to grey it.'
+                  : !openView
+                    ? 'Open a saved view to set greyed (halftone) elements.'
+                    : !canEdit
+                      ? blockedReason
+                      : null
+              const greyElementRun = () => {
+                if (authoredIds.length === 0 || !openView) return
+                const next = allSelectedGreyed
+                  ? currentGreyed.filter((id) => !authoredIds.includes(id))
+                  : [...currentGreyed, ...authoredIds.filter((id) => !currentGreyed.includes(id))]
+                const verb = allSelectedGreyed ? 'restore' : 'grey'
+                const refusal = submitWithUndo(
+                  { type: 'set_view_properties', viewId: openView.id, props: { halftoneElementIds: next } },
+                  `${verb} ${authoredIds.length === 1 ? 'element' : `${authoredIds.length} elements`} in ${openView.name}`,
+                )
+                if (refusal) {
+                  toast.error(refusal)
+                  return
+                }
+                toast.info(
+                  allSelectedGreyed
+                    ? (authoredIds.length === 1 ? 'Restored to ink in this view.' : `Restored ${authoredIds.length} elements to ink in this view.`)
+                    : (authoredIds.length === 1 ? 'Greyed (halftone) in this view.' : `Greyed ${authoredIds.length} elements in this view.`),
+                )
+              }
               return {
                 hideElement: {
                   label: authoredIds.length > 1 ? `Hide ${authoredIds.length} elements in this view` : 'Hide in this view',
                   blocked: hideBlocked,
                   run: hideElementRun,
+                },
+                greyElement: {
+                  label: allSelectedGreyed
+                    ? (authoredIds.length > 1 ? `Restore ${authoredIds.length} greyed elements` : 'Restore from greyed (ink)')
+                    : (authoredIds.length > 1 ? `Grey ${authoredIds.length} elements in this view` : 'Grey in this view (halftone)'),
+                  blocked: greyBlocked,
+                  run: greyElementRun,
                 },
                 hideCategory: {
                   label: catInfo ? `Hide category (${catInfo.label}) in this view` : 'Hide category in this view',
@@ -5551,6 +5657,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                 onPlanPointer={setSheetPlanPointer}
                 suppressHint={Boolean(toolHint || dragHint || blocker)}
                 scalarHeatmap={activeScalarHeatmap}
+                riskOverlay={open.kind === 'view' && openView?.viewType === 'floor_plan' ? { open: showRiskOverlay, onToggle: () => setShowRiskOverlay((on) => !on) } : null}
                 onPreviewBusyChange={setSheetPreviewBusy}
                 onFontsLoadingChange={setSheetNoteFontsLoading}
                 onOpenTagStyles={(styleId, sampleElementId) => setTagStylesOpen({ styleId, sampleElementId })}
@@ -5581,6 +5688,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                         phaseFields={viewPhaseFields(view)}
                         onOpenTextStyles={() => setTextStylesOpen(true)}
                         elements={shownModel.elements}
+                        selectedElementIds={selectedIds}
                         onSelectElement={(id) => modelEdit?.select(id)}
                         schedule={extra}
                         diagram={
@@ -5623,6 +5731,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                       phaseFields={viewPhaseFields(inspectedView)}
                       onOpenTextStyles={() => setTextStylesOpen(true)}
                       elements={shownModel.elements}
+                      selectedElementIds={selectedIds}
                       onSelectElement={(id) => modelEdit?.select(id)}
                       schedule={workflows.viewProperties(inspectedView)}
                       diagram={
@@ -5921,7 +6030,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               onUseArchitectLevels={() => setLevelRequest('architect')}
             />
           )}
-          <WalkShell walk={walk} edit={walkEdit} shown={live3dOpen} units={unitSystem} link={meetLink} invite={invite} assistant={{ projectId: assistantProjectId, modelId: authorityModelId ?? '' }} />
+          <WalkShell walk={walk} album={album} edit={walkEdit} shown={live3dOpen} units={unitSystem} link={meetLink} invite={invite} assistant={{ projectId: assistantProjectId, modelId: authorityModelId ?? '' }} />
           {!gameWalking && toolHint && !dragHint && !blocker && (
             <ToolHintBar text={toolHint} tone={toolHint === refusal ? 'warning' : 'info'} style={propertiesOpen ? { right: propertiesWidth + 24 } : undefined} />
           )}
@@ -6227,6 +6336,23 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                       {(shown) => shown && <DiagramProperties model={shown} view={openView} selectedIds={selectedIds} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onSelect={(id) => modelEdit?.select(id)} />}
                     </ModelFromStore>
                   )}
+                  {selection.kind === 'authored' && (
+                    <ModelFromStore store={modelStore}>
+                      {(shown) =>
+                        shown && (
+                          <ValueBasisSection
+                            key={`basis:${selection.element.id}`}
+                            model={shown}
+                            elementId={selection.element.id}
+                            canEdit={canEdit}
+                            blockedReason={blockedReason}
+                            serverFeatures={sessionRef.current?.serverFeatures()}
+                            submit={submitWithUndo}
+                          />
+                        )
+                      }
+                    </ModelFromStore>
+                  )}
                   {(selection.kind === 'authored' || selection.kind === 'group') && (
                     <ModelFromStore store={modelStore}>
                       {(shown) =>
@@ -6277,6 +6403,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                     phaseFields={viewPhaseFields(inspectedView)}
                     crop3d={inspectedView.viewType === 'three_d' ? crop3dControls : undefined}
                     elements={model?.elements}
+                    selectedElementIds={selectedIds}
                     onSelectElement={(id) => void sessionRef.current?.selectElement(id)}
                     schedule={workflows.viewProperties(inspectedView)}
                   />

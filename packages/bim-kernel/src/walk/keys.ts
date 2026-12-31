@@ -55,3 +55,6 @@ export const WALK_PHOTO_KEY = { code: "Digit4", label: "4" } as const;
 
 /** Pick an endpoint at the center of the view. */
 export const WALK_MEASURE_KEY = { code: "Digit5", label: "5" } as const;
+
+/** Save a photo and a position to the shared model, only with edit access. */
+export const WALK_PROJECT_PHOTO_KEY = { code: "Digit6", label: "6" } as const;

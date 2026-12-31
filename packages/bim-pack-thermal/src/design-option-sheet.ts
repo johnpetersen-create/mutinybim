@@ -28,6 +28,8 @@ import {
 export const DESIGN_OPTION_SHEET_ID = "mech.design_option_comparison";
 export const DESIGN_OPTION_SHEET_KEYS = Array.from({ length: MAX_DESIGN_OPTIONS }, (_, i) => `option${i + 1}`);
 export const DESIGN_OPTION_SHEET_COST_REASON = "Prices are private to the company that owns them and a shared sheet has no reader. Price the options with your own book through checks.compareOptions.";
+export const DESIGN_OPTION_SHEET_CARBON_REASON = "Carbon factors are supplied by the caller and not stored in the model. Compare embodied carbon with your own factor source through checks.compareOptions.";
+export const DESIGN_OPTION_SHEET_MAINTENANCE_REASON = "Maintenance rates are private and not stored in the model, and no compared option carries handover care. Compare annual maintenance through checks.compareOptions.";
 const NOT_COMPARED = "not compared";
 
 const cell = (text: string): string => text.replace(/\s*\|\s*/g, " / ").replace(/\s+/g, " ").trim();
@@ -69,6 +71,21 @@ function readBlockOptions(options: Readonly<Record<string, unknown>> | undefined
   return { overlays, unread };
 }
 
+function formatCarbonCell(r: DesignOptionRow, fallback: string): string {
+  if (!r.carbon) return fallback;
+  return `${num(r.carbon.totalKgCo2e, 0)} kgCO2e (${num(r.carbon.totalTCo2e, 2)} t)`;
+}
+
+function formatMaintenanceCell(r: DesignOptionRow, fallback: string): string {
+  const m = r.maintenance;
+  if (!m) return fallback;
+  if (m.annualCost) return `${m.annualCost.currency} ${num(m.annualCost.totalMinorPerYr / 100, 0)}/yr`;
+  const parts: string[] = [];
+  if (m.coverage.assetsWithTasks > 0) parts.push(`${num(m.annualTaskEvents, 1)} tasks/yr`);
+  if (m.annualReplacementCycles !== null) parts.push(`${num(m.annualReplacementCycles, 2)} repl/yr`);
+  return parts.length > 0 ? parts.join(", ") : fallback;
+}
+
 function sideBySide(cmp: DesignOptionComparison, metric: boolean): CalcSheetTableSection {
   const all = [cmp.baseline, ...cmp.rows];
   const why = (r: DesignOptionRow, m: DesignOptionMetric) => (r.notCompared.some((n) => n.metric === m) ? NOT_COMPARED : "—");
@@ -82,8 +99,8 @@ function sideBySide(cmp: DesignOptionComparison, metric: boolean): CalcSheetTabl
     ["Elements changed", ...all.map((r) => (r.option === BASELINE_OPTION_ID ? "—" : String(r.changedIds.length)))],
     ["Quantity changes", ...all.map((r) => (r.option === BASELINE_OPTION_ID ? "—" : r.quantities === undefined ? why(r, "quantities") : r.quantities.length === 0 ? "none (values only)" : `${r.quantities.length} lines`))],
     ["First cost", ...all.map((r) => (r.cost ? `${r.cost.currency} ${num(r.cost.totalMinor / 100, 0)}` : why(r, "cost")))],
-    ["Embodied carbon", ...all.map((r) => why(r, "carbon"))],
-    ["Maintenance per year", ...all.map((r) => why(r, "maintenance"))],
+    ["Embodied carbon", ...all.map((r) => formatCarbonCell(r, why(r, "carbon")))],
+    ["Maintenance per year", ...all.map((r) => formatMaintenanceCell(r, why(r, "maintenance")))],
   ];
   return { title: "Options side by side", headers: ["Metric", ...all.map((r) => cell(r.label))], rows };
 }
@@ -115,7 +132,13 @@ export function designOptionSheetSpec(model: ModelState, request: CalcSheetBuild
   }
   let cmp: DesignOptionComparison;
   try {
-    cmp = compareDesignOptions(model, { options: overlays, metrics: [...DESIGN_OPTION_METRICS], costNotGivenReason: DESIGN_OPTION_SHEET_COST_REASON });
+    cmp = compareDesignOptions(model, {
+      options: overlays,
+      metrics: [...DESIGN_OPTION_METRICS],
+      costNotGivenReason: DESIGN_OPTION_SHEET_COST_REASON,
+      carbonNotGivenReason: DESIGN_OPTION_SHEET_CARBON_REASON,
+      maintenanceNotGivenReason: DESIGN_OPTION_SHEET_MAINTENANCE_REASON,
+    });
   } catch (err) {
     return { refused: err instanceof Error ? err.message : String(err) };
   }
@@ -132,7 +155,12 @@ export function designOptionSheetSpec(model: ModelState, request: CalcSheetBuild
     {
       title: "Ranked per metric, lowest first (no blended score)",
       headers: ["Metric", "Order"],
-      rows: [["Site energy use intensity", order(cmp.rankedBy.energy)], ["First cost", order(cmp.rankedBy.cost)]],
+      rows: [
+        ["Site energy use intensity", order(cmp.rankedBy.energy)],
+        ["First cost", order(cmp.rankedBy.cost)],
+        ["Embodied carbon", order(cmp.rankedBy.carbon)],
+        ["Maintenance per year", order(cmp.rankedBy.maintenance)],
+      ],
     },
     {
       title: "Same basis: one model revision for every column",

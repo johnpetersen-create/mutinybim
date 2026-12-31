@@ -537,6 +537,9 @@ function carryHydronicPlantLoads({ elements, tree, systemKind, neighbours, own, 
     const conn = connectorDefOf(def, connId);
     if (!conn || conn.domain !== "pipe" || conn.flowDirection === "out") continue;
 
+    // A second plant on the return is another end of the circuit, not a load on it. The coils already put its water there.
+    if (isHydronicReturnKind(conn.systemKind) && connectorRoleOf(elements, part, connId) === "source") continue;
+
     // Parallel inlets on one return tree share the same supply circuit. Its total
     // says nothing about each leg's share. Leave those loads to their own ports.
     if (isHydronicReturnKind(conn.systemKind) && conn.flowDirection === "in" && def.connectors.some(other =>

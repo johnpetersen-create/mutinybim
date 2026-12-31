@@ -12,7 +12,10 @@ import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settin
 import { activeLintRules } from "./rules";
 import { elementName, elementShape, openingVoidBox } from "./shapes";
 import { finish, inPacksOf, packsOf, type Steps } from "./turns";
-import type { Finding, LintConfig, LinkedGap, LinkedModelIndex, LinkedRef } from "./types";
+import { lintStageProblem, type Finding, type LintConfig, type LintStage, type LinkedGap, type LinkedModelIndex, type LinkedRef } from "./types";
+
+/** The `subject` of an error finding emitted when a rule with `requireAvailable: true` cannot run on the model. */
+export const RULE_UNAVAILABLE_SUBJECT = "rule_unavailable";
 
 const NO_PARAMS: RuleContext["params"] = Object.freeze({});
 
@@ -66,6 +69,8 @@ export interface LintRunOptions {
    * holds is refused, so a misspelt id is never read as "no findings".
    */
   readonly onlyRules?: readonly string[];
+  /** Optional check stage (`author`, `review`, `issue`) to apply per-stage severity floors (raise-only). */
+  readonly stage?: LintStage;
 }
 
 export interface LintScope {
@@ -133,6 +138,17 @@ export function findingOnLevel(f: Finding, model: ModelState, level: string): bo
 /** The parts' shapes as `model` reads them: a mesh file can be loaded for one model and not another. */
 const geometryOf = (model: ModelState): string => withDefaultModelStatePacks(model, partGeometryEpoch);
 
+/** Whether two sets of linked models are the same links with the same bodies. Another version of a link that moved nothing is. */
+function sameLinked(a: readonly LinkedModelIndex[], b: readonly LinkedModelIndex[]): boolean {
+  if (a === b) return true;
+  const same = (x: unknown, y: unknown): boolean => x === y || JSON.stringify(x) === JSON.stringify(y);
+  return a.length === b.length && a.every((was, i) => {
+    const now = b[i];
+    return now !== undefined && was.linkId === now.linkId && was.discipline === now.discipline && was.partlyRead === now.partlyRead && same(was.storeys, now.storeys) &&
+      (was.elements === now.elements || (was.elements.length === now.elements.length && was.elements.every((el, k) => same(el, now.elements[k]))));
+  });
+}
+
 export class LintEngine {
   private state: IndexState | null = null;
   /** The parts' shapes the index last read (`partGeometryEpoch`). */
@@ -155,6 +171,9 @@ export class LintEngine {
   /** The add-ons in force when it was indexed. */
   private packs: unknown = null;
   private linkedModels: readonly LinkedModelIndex[] = [];
+  private linkUpdates = 0;
+  private linkedRead = false;
+  private linkedChanged = false;
 
   /** `rules`: a fixed list (tests, a panel). Absent: the built-in rules plus the pack set in force's, read on every run. */
   constructor(private readonly fixedRules: readonly RuleDef[] | null = null) {}
@@ -226,16 +245,20 @@ export class LintEngine {
    * two. Parts it doesn't touch keep the bodies read there. The index and its findings are the same as without it.
    */
   *buildSteps(model: ModelState, linked: readonly LinkedModelIndex[] = [], before?: { readonly engine: LintEngine; readonly changedIds: ReadonlySet<string> }): Steps<void> {
+    const linkUpdates = this.linkUpdates;
     const geometry = geometryOf(model);
     const state = new IndexState(model.elements);
     const read = before?.engine.state ? { state: before.engine.state, changedIds: before.changedIds } : undefined;
     yield* timedSteps("index a model for checks", elementCount(model.elements), inPacksOf(model, state.buildSteps(linked, read)));
+    // A replacement received during a pause is newer than the links this build started with.
+    const latest = this.linkUpdates === linkUpdates ? linked : this.linkedModels;
+    if (latest !== linked) state.setLinked(latest);
     this.current = model;
     this.state = state;
     // Shapes that arrived while it was being built are read when the next check starts.
     this.heldGeometry = geometry;
     this.packs = packsOf(model);
-    this.linkedModels = linked;
+    this.holdLinked(latest);
   }
 
   /** Read again the parts whose shape files loaded since. The model says nothing of it. */
@@ -248,8 +271,22 @@ export class LintEngine {
 
   /** Replace the linked models' read-only elements. */
   setLinked(linked: readonly LinkedModelIndex[]): void {
-    this.linkedModels = linked;
+    this.linkUpdates++;
+    this.holdLinked(linked);
     this.state?.setLinked(linked);
+  }
+
+  private holdLinked(linked: readonly LinkedModelIndex[]): void {
+    if (this.linkedRead && !sameLinked(this.linkedModels, linked)) this.linkedChanged = true;
+    this.linkedRead = true;
+    this.linkedModels = linked;
+  }
+
+  /** Whether the linked models changed since this was last asked. A changed link is not an edit, so no edit's ids name it. */
+  takeLinkedChange(): boolean {
+    const changed = this.linkedChanged;
+    this.linkedChanged = false;
+    return changed;
   }
 
   /** For a caller with other work to do: takes most of the first `advance`'s work ahead of it, in small steps. */
@@ -424,8 +461,11 @@ export class LintEngine {
   }
 
   private *runModel(model: ModelState, state: IndexState, scope: LintScope, given: LintRunOptions): Steps<Finding[]> {
+    const stage = given.stage ?? given.config.stage;
+    const stageProblem = lintStageProblem(stage);
+    if (stageProblem) throw new Error(stageProblem);
     // The firm's and the project's rule settings travel with the model: merged here, under the caller's own, so every caller checks alike.
-    const config = effectiveLintConfig(model, given.config);
+    const config = effectiveLintConfig(model, given.config, stage);
     const opts = config === given.config ? given : { ...given, config };
     const avail = { model, partial: opts.partial, scopedEdit: scope.pairsFrom !== undefined, linked: this.linkedFor(config), hasNativeCeilings: state.hasNativeCeilings() };
     const only = opts.onlyRules ? new Set(opts.onlyRules) : null;
@@ -436,13 +476,33 @@ export class LintEngine {
     }
     const on = rulesFor(this.rules, opts.config);
     const softened = new Set(on.map((r) => r.id).filter((id) => !only || only.has(id)));
-    const rules = on.filter((r) => (r.softens ? softened.has(r.softens) || only?.has(r.id) : !only || only.has(r.id)) && (!r.available || r.available(avail) === null));
+    const selected = on.filter((r) => (r.softens ? softened.has(r.softens) || only?.has(r.id) : !only || only.has(r.id)));
+    const rules: RuleDef[] = [];
+    const requiredUnavailable: Array<{ readonly rule: RuleDef; readonly reason: string }> = [];
+    for (const r of selected) {
+      const reason = r.available ? r.available(avail) : null;
+      if (reason === null) {
+        rules.push(r);
+      } else if (config.rule_overrides?.[r.id]?.requireAvailable === true) {
+        requiredUnavailable.push({ rule: r, reason });
+      }
+    }
     const found = new Map<string, Finding>();
     // Who speaks for a pair: only a rule that this run will really call on that obstacle.
     const subjects = new Set<string>();
     const settling = rules.filter((r) => r.settles && r.scope === "element");
     const settlers = (obstacle: BimElement) => !subjects.has(obstacle.id) ? [] : settling.filter((r) => (!r.kinds || r.kinds.some((k) => k === obstacle.kind)) && (!r.pairsOnly || !scope.pairsFrom || scope.pairsFrom.includes(obstacle.id)));
     const ctx: RuleContext = this.context(model, state, opts, rules, settlers, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
+    for (const { rule: r, reason } of requiredUnavailable) {
+      ctx.emit({
+        rule: r.id,
+        severity: "error",
+        elementIds: [],
+        subject: RULE_UNAVAILABLE_SUBJECT,
+        at: { level: "", x_ft: 0, y_ft: 0, z_ft: 0, hasPoint: false },
+        message: `Required rule "${r.id}" could not run: ${reason}`.slice(0, 160),
+      });
+    }
     const tick = () => {
       if (opts.deadline !== undefined && performance.now() > opts.deadline) throw new LintDeadline();
     };
@@ -610,7 +670,7 @@ export class LintEngine {
     // A finding whose severity a setting changed says so, and by whom: a departure from the shipped rule is never silent.
     if (out.some((f) => f.severityFrom !== undefined)) {
       const sources = ruleSettingSources(model, given.config);
-      out = out.map((f) => (f.severityFrom === undefined ? f : { ...f, setBy: (sources[f.rule] ?? []).filter((s) => severitySetBy(s, f.rule, model, given.config)) }));
+      out = out.map((f) => (f.severityFrom === undefined ? f : { ...f, setBy: (sources[f.rule] ?? []).filter((s) => severitySetBy(s, f.rule, model, given.config, stage)) }));
     }
     out.sort((a, b) => {
       const order = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -650,14 +710,14 @@ export class LintEngine {
     const all = yield* this.runSteps({ box: null, documents: [], changed: [], all: true }, opts);
     if (!opts.level) return all;
     const level = opts.level;
-    return all.filter((f) => findingOnLevel(f, model, level));
+    return all.filter((f) => f.subject === RULE_UNAVAILABLE_SUBJECT || findingOnLevel(f, model, level));
   }
 
   /** Which rules this configuration runs, and which can't run on this model yet (and why). */
-  availability(given: LintConfig, { partial }: Pick<LintRunOptions, "partial"> = {}): RuleAvailability[] {
+  availability(given: LintConfig, { partial, stage }: Pick<LintRunOptions, "partial" | "stage"> = {}): RuleAvailability[] {
     const model = this.current;
     return this.inModelPacks(() => {
-      const config = model ? effectiveLintConfig(model, given) : given;
+      const config = model ? effectiveLintConfig(model, given, stage) : given;
       return rulesFor(this.rules, config).map((r) => {
         const reason = model && r.available ? r.available({ model, partial, linked: this.linkedFor(config), hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
         const skipped = model && reason === null ? ruleNotChecked(r, model) : null;
