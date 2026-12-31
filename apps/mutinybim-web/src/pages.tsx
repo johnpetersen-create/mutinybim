@@ -9,6 +9,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
 import { StorageCard, UploadCard, type UploadListing } from "./upload-views";
 import type { Usage } from "./uploads";
+import { assistantAnchor, labels as permissionLabels, groups as permissionGroups, type Choices } from "./assistant-permissions";
 import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
@@ -1631,12 +1632,42 @@ function Code({ children }: { children: ReactNode }) {
 }
 
 export interface ConnectView {
+  readonly choices?: ReadonlyMap<string, Choices>;
   readonly models: readonly ModelRow[];
   readonly keys: readonly AgentKeyRow[];
   readonly assistants: readonly AssistantGrantRow[];
   readonly newKey: string | null;
   /** Labels of the linked hosts' models this person has turned on (assistants see those too). */
   readonly linkedLabels?: readonly string[];
+}
+
+function PermissionForm({ assistant, choices }: { assistant: AssistantGrantRow; choices: Choices | undefined }) {
+  if (!choices) return null;
+  return (
+    <form method="post" className="w-full border-t border-(--mutiny-border) pt-3" action={`/connect/assistants/${assistant.id}/permissions`}>
+      <input type="hidden" name="previous" value={choices.version} />
+      <p className="mb-3 font-semibold">Allow without asking<span className="sr-only"> for {assistant.client_name}</span></p>
+      <div className="grid gap-4 md:grid-cols-2">
+        {Object.entries(permissionGroups).map(([title, keys]) => (
+          <fieldset key={title} className="flex min-w-0 flex-col gap-2">
+            <legend className="mb-2 font-semibold">{title}</legend>
+            {keys.map(key => (
+              <label key={key} className="flex cursor-pointer items-baseline gap-2">
+                <input type="checkbox" name="allow" value={key} defaultChecked={choices.allowed.includes(key)} />
+                {permissionLabels[key]}
+              </label>
+            ))}
+          </fieldset>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm">Save permissions</Button>
+        <span className="text-(--mutiny-muted)">
+          {choices.allowed.length ? `Saved permissions (${choices.allowed.length}). Uncheck and save to ask again.` : "No standing permissions saved."}
+        </span>
+      </div>
+    </form>
+  );
 }
 
 export function connectPage(config: WebConfig, user: UserRow, view: ConnectView, flash?: Flash): string {
@@ -1647,7 +1678,7 @@ export function connectPage(config: WebConfig, user: UserRow, view: ConnectView,
   const command = `node packages/bim-mcp/bin/mutinybim-mcp.mjs --http --model-server "${syncUrl}?key=${newKey ?? "<your agent key>"}" ${modelArgs}`;
   return page(
     <>
-      <PageTitle lede="Claude, ChatGPT, Grok, Cursor or any assistant that speaks the Model Context Protocol (MCP) can read and change your models. Every change it proposes asks you first, and models shared with you to view stay view-only. You pay your AI provider; this app pays nothing and sees nothing of your AI account.">Connect your own assistant</PageTitle>
+      <PageTitle lede="Claude, ChatGPT, Grok, Cursor or any assistant that speaks the Model Context Protocol (MCP) can read and change your models. Choose what each assistant can do without asking. View-only access still prevents model edits. You pay your AI provider; this app pays nothing and sees nothing of your AI account.">Connect your own assistant</PageTitle>
       {newKey ? (
         <Card className="border-(--mutiny-selection) bg-(--mutiny-accent-subtle)" role="status">
           <CardTitle className="text-base">Your new agent key</CardTitle>
@@ -1689,20 +1720,21 @@ export function connectPage(config: WebConfig, user: UserRow, view: ConnectView,
           Only 21 tools remain genuine host steps (rendering view/sheet images, printing PDFs, issuing sets, firm and schedule libraries, Autodesk Docs, and lint settings). Turn on a family with <Code>bim_enable_pack</Code> only when you need one of those host steps — or, for clients that do not dynamically refresh tool lists (such as Claude remote connectors), connect directly to <Code>{`${config.origin}/packs/<family>/mcp`}</Code> (for example <Code>{`${config.origin}/packs/model/mcp`}</Code> for rendering/printing).
         </CardDescription>
         <CardDescription>
-          When your assistant can't ask you itself, its changes wait on <a href="/approvals">Approvals</a> until you press Approve. Its scripts run here in a sealed box with no network; a script only previews until you approve what it does.
+          When a change needs approval and your assistant can't ask you itself, it waits on <a href="/approvals">Approvals</a> until you press Approve. Its scripts run here in a sealed box with no network; previews never make changes.
         </CardDescription>
         {view.linkedLabels && view.linkedLabels.length > 0 ? <CardDescription>Assistants you connect here also see your {view.linkedLabels.join(" and ")}.</CardDescription> : null}
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Assistants signed in</CardTitle>
+          <CardTitle id="assistant-permissions" className="scroll-mt-24">Assistants signed in</CardTitle>
+          <CardDescription>Choose once per connection. Only allow actions you trust this assistant to perform across your models. Unchecked actions ask every time. If a request combines actions, each one must be checked to skip review.</CardDescription>
         </CardHeader>
         {assistants.length === 0 ? (
           <CardDescription>None yet. After you press Allow in your assistant, it is listed here, and you can sign it out.</CardDescription>
         ) : (
           <ul className="flex flex-col gap-2" data-testid="assistant-list">
             {assistants.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2 text-sm">
+              <li key={a.id} id={assistantAnchor(a.id)} className="scroll-mt-24 target:ring-2 target:ring-(--mutiny-selection) flex flex-wrap items-center gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2 text-sm">
                 <span className="min-w-0 flex-1">
                   <strong>{a.client_name}</strong> <span className="text-(--mutiny-muted)">signed in {formatWhen(a.created_at)} · {a.last_used_at ? `last used ${formatWhen(a.last_used_at)}` : "not used yet"}</span>
                 </span>
@@ -1711,6 +1743,7 @@ export function connectPage(config: WebConfig, user: UserRow, view: ConnectView,
                     Sign out
                   </Button>
                 </ConfirmForm>
+                <PermissionForm assistant={a} choices={view.choices?.get(a.id)} />
               </li>
             ))}
           </ul>
@@ -1810,7 +1843,7 @@ export function assistantConsentPage(_config: WebConfig, user: UserRow, consent:
           {consent.shared > 0 ? ` and the ${consent.shared} shared with you` : ""}.
         </li>
         <li>It can see your companies, your roles and how you share models with them.</li>
-        <li>It can propose changes. Every change asks you first, and models shared with you to view stay view-only.</li>
+        <li>New connections ask before making changes. You can give this assistant standing permissions on Connect. View-only access still prevents model edits.</li>
         <li>Only with your approval can it create a model, change company access or publish a public showcase.</li>
         </>}
         <li>{cli ? "It can’t share or delete models." : "It can’t delete models."} Your password, settings and AI keys stay private.</li>
@@ -1911,6 +1944,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
   return page(
     <>
       <PageTitle lede="Review a request and its exact scope before choosing what happens next.">Approvals</PageTitle>
+      <p><a href="/connect#assistant-permissions">Choose what assistants can do without asking</a></p>
       {unavailable && <p role="alert">Project checkpoints are unavailable. <a href="/approvals">Reload approvals</a></p>}
       {(more || navigation?.back) && <nav aria-label="Project requests" className="flex flex-wrap items-center gap-3">
         {navigation?.back && <Button asChild variant="outline"><a href="/approvals">Back to first requests</a></Button>}
@@ -2037,6 +2071,7 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
             <>{item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.</>
           )}
         </CardDescription>
+        {!linked && !proposal && <CardDescription><a href="/connect#assistant-permissions">Set permissions for future requests</a></CardDescription>}
       </CardHeader>
       {outdated ? <Alert variant="destructive" role="status" data-testid={standing?.state === "conflict" ? "approval-conflict" : "approval-stale"}>{outdated}</Alert> : null}
       {saved ? <Alert role="status" data-testid="approval-already-saved">{item.outcome}</Alert> : null}

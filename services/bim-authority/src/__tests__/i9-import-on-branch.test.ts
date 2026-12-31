@@ -508,9 +508,11 @@ describe("i9 import service", () => {
     const valid = await waitForReport(await service.start("site-1", login, request, "test"));
     expect(valid.status).toBe("done");
     expect(valid.report?.pipeSlopeReview?.groups.map((row) => row.status)).toEqual(["planned", "planned"]);
-    expect(valid.landed).toBeGreaterThan(prior.landed);
-    const branch = await host.open(valid.branch?.modelId ?? "");
-    const elements = Object.values((await branch?.sequencer.head())?.elements ?? {});
+    const elementsOf = async (run: typeof valid) => Object.values((await (await host.open(run.branch?.modelId ?? ""))?.sequencer.head())?.elements ?? {});
+    const elements = await elementsOf(valid);
+    // Without the review, the destination's own rule finds two drains too flat: they land with their slope at import.
+    const marked = (rows: typeof elements) => rows.filter((row) => row.kind === "run_segment" && row.provenance?.ifcSlopeAtImport !== undefined).length;
+    expect([marked(await elementsOf(prior)), marked(elements)]).toEqual([2, 0]);
     expect(elements.filter((row) => row.kind === "mep_system" && row.design?.pipe?.slopes?.length)).toHaveLength(2);
     expect(await host.main.store.head()).toEqual(before);
   });

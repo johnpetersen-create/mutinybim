@@ -41,6 +41,32 @@ function withDrains(m: ModelState): ModelState {
 const kinds = (m: ModelState, kind: string) => sheetProof(m, "s-1").findings.filter((f) => f.kind === kind);
 
 describe("sheetProof", () => {
+  it("reports the overlap of two printed legends once and leaves separated tables clear", () => {
+    const legend = (m: ModelState, itemId: string, y: number) => run(m, {
+      type: "add_field_block", itemId, sheetId: "s-1", at: { x: 50, y },
+      block: { title: itemId, template: itemId, table: { kind: "legend", includeSystems: false, includeParts: true } },
+    });
+    const base = legend(withDrains(sheetWithPlan()), "fixtures", 40);
+    const crowded = legend(base, "devices", 45);
+    const hits = kinds(crowded, "collision");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.ids).toEqual(expect.arrayContaining(["fixtures", "devices"]));
+    expect(hits[0]?.message).toMatch(/Legend/);
+    expect(sheetProof(crowded, "s-1", { labelsOnly: true }).counts.collision).toBe(0);
+    expect(sheetProof(crowded, "s-1", { overlapToleranceMm: 100 }).counts.collision).toBe(0);
+    expect(kinds(legend(base, "devices", 220), "collision")).toEqual([]);
+
+    // Measure the real legend, so changing its font or line height cannot
+    // silently turn this into a test of two disjoint boxes.
+    const box = buildSheetSceneFor(base, "s-1", { projectName: "Test" }).itemBounds?.["fixtures"];
+    if (!box) throw new Error("missing printed legend");
+    for (const depth of [0, 0.2, 0.4, 0.6, 1]) {
+      const pair = legend(base, "devices", box.y + box.h - depth);
+      expect(sheetProof(pair, "s-1").counts.collision).toBe(depth > 0.3 ? 1 : 0);
+      expect(sheetProof(pair, "s-1", { overlapToleranceMm: 0.8 }).counts.collision).toBe(depth > 0.8 ? 1 : 0);
+    }
+  });
+
   it.each([false, true])("draws once per viewport on cold and warm proof (labelsOnly=%s)", (labelsOnly) => {
     let m = withDrains(sheetWithPlan());
     for (const id of ["fd-1", "fd-2"]) {

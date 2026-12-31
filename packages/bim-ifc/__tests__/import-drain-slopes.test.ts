@@ -5,13 +5,15 @@
  * millimetre, finer than the grid a drawn run is stored on, and the slope check allows for rounding only on that grid:
  * so about half of such drains were refused as under their least slope. The import now puts the two end heights of a
  * drain the check would refuse on that grid, when the same check then takes it (`import/drain-slopes.ts`). A drain
- * short of it by more than about 0.002 mm of fall is refused as before, and nothing else moves.
+ * short of it by more than about 0.002 mm of fall keeps its ends as read, and comes in marked as too flat
+ * (`import-flat-drains.test.ts`).
  */
 import {
   landImport, planIfcImport, slopeInPerFt, validateModel,
   type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment,
 } from "@permitzip/bim-kernel";
 import * as drainSlopes from "../../bim-kernel/src/import/drain-slopes";
+import * as flatDrains from "../../bim-kernel/src/import/flat-drains";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { exportIfc, exportIfcOntoBase, IfcBaseRefusal, readIfcSource } from "../src";
 import { hostModel, strictDrainSlopeHost, type IfcText } from "./i9-fixtures";
@@ -144,10 +146,11 @@ describe("a drain at exactly its least slope", () => {
     expect(r.planned("At minimum")?.links.end?.elementId).toBe(r.planned("Unchanged")?.id);
     expect(r.run("Unchanged")).toBeDefined();
     if (connectorToleranceMm === 0.5) {
-      expect(r.run("At minimum")).toBeUndefined();
+      // Its ends stay as read, a hair too flat, so it comes in as a flat drain does (`import-flat-drains.test.ts`).
+      expect(r.run("At minimum")?.provenance?.ifcSlopeAtImport).toBeCloseTo(0.25, 6);
       expect(r.plan.report.notes.join()).toContain("preserve connections");
       expect(r.planned("At minimum")?.start.z).toBeCloseTo(top[2], 6);
-      expect(r.run("Unchanged")?.links.start).toBeFalsy();
+      expect(r.run("Unchanged")?.links.start?.elementId).toBe(r.run("At minimum")!.id);
     } else {
       expect(r.plan.report.notes.join()).not.toContain("preserve connections");
       expect(r.run("Unchanged")?.links.start?.elementId).toBe(r.run("At minimum")!.id);
@@ -278,37 +281,34 @@ function forty(fall: number, inch: Inch, source: (s: ImportSource) => ImportSour
     const run = r.planned(`Drain ${i}`)!;
     return Math.abs(run.start.z - high[2]) < 2e-6 && Math.abs(run.end.z - low[2]) < 2e-6;
   });
-  return { came: drawn.filter((_, i) => r.run(`Drain ${i}`)).length, asRead, reasons: r.landed.dropped.map((x) => x.reason), system: r.plan.records.find((x) => x.kind === "mep_system") };
+  return { came: drawn.filter((_, i) => r.run(`Drain ${i}`)).length, marked: drawn.filter((_, i) => r.run(`Drain ${i}`)?.provenance?.ifcSlopeAtImport !== undefined).length, asRead, system: r.plan.records.find((x) => x.kind === "mep_system") };
 }
 
 describe("which least slope", () => {
-  it.each<[string, number, Inch]>([["2 in. a little under 1/4", 0.2499 / 12, 2], ["4 in. a little under 1/8", 0.1249 / 12, 4], ["2 in. at half its least", 0.125 / 12, 2]])("still refuses a drain under it, its ends as read: %s", (_what, fall, inch) => {
+  it.each<[string, number, Inch]>([["2 in. a little under 1/4", 0.2499 / 12, 2], ["4 in. a little under 1/8", 0.1249 / 12, 4], ["2 in. at half its least", 0.125 / 12, 2]])("leaves the ends of a drain under it as read, and marks it: %s", (_what, fall, inch) => {
     const r = forty(fall, inch);
-    expect(r.came).toBe(0);
-    expect(r.asRead).toBe(true);
-    expect(r.reasons.every((why) => /slopes .* drains need at least/.test(why))).toBe(true);
+    expect(r).toMatchObject({ came: 40, marked: 40, asRead: true });
   });
 
-  it("leaves a level drain level, and refused", () => {
+  it("leaves a level drain level, and marks it", () => {
     const r = forty(0, 2);
-    expect(r).toMatchObject({ came: 0, asRead: true });
-    expect(r.reasons[0]).toMatch(/is level; .* drains need at least/);
+    expect(r).toMatchObject({ came: 40, marked: 40, asRead: true });
   });
 
   it("leaves a steeper drain as read", () => {
-    expect(forty(0.3 / 12, 2)).toMatchObject({ came: 40, asRead: true });
+    expect(forty(0.3 / 12, 2)).toMatchObject({ came: 40, marked: 0, asRead: true });
   });
 
   it("is 1/16 from 8 in. up, and not under it", () => {
-    expect(forty(SIXTEENTH, 8)).toMatchObject({ came: 40 });
-    expect(forty(0.0624 / 12, 8)).toMatchObject({ came: 0, asRead: true });
-    expect(forty(SIXTEENTH, 6)).toMatchObject({ came: 0, asRead: true });
+    expect(forty(SIXTEENTH, 8)).toMatchObject({ came: 40, marked: 0 });
+    expect(forty(0.0624 / 12, 8)).toMatchObject({ came: 40, marked: 40, asRead: true });
+    expect(forty(SIXTEENTH, 6)).toMatchObject({ came: 40, marked: 40, asRead: true });
   });
 
   it("is the project's own when it has one: 3 in. at 1/4", () => {
     const host = strictDrainSlopeHost(hostModel());
-    expect(forty(QUARTER, 3, undefined, host).came).toBe(40);
-    expect(forty(EIGHTH, 3, undefined, host)).toMatchObject({ came: 0, asRead: true });
+    expect(forty(QUARTER, 3, undefined, host)).toMatchObject({ came: 40, marked: 0 });
+    expect(forty(EIGHTH, 3, undefined, host)).toMatchObject({ marked: 40, asRead: true });
   });
 
   it("is the system's own when it has one", () => {
@@ -317,7 +317,7 @@ describe("which least slope", () => {
     const steep = forty(0.3 / 12, 2, own(0.3), undefined, { reviewedPipeSlopeGroups });
     expect(steep.system).toMatchObject({ design: { pipe: { slopes: [{ maxNominalIn: 12, inPerFt: 0.3 }] } } });
     expect(steep.came).toBe(40);
-    expect(forty(QUARTER, 2, own(0.3), undefined, { reviewedPipeSlopeGroups })).toMatchObject({ came: 0, asRead: true });
+    expect(forty(QUARTER, 2, own(0.3), undefined, { reviewedPipeSlopeGroups })).toMatchObject({ marked: 40, asRead: true });
     expect(forty(EIGHTH, 2, own(0.125), undefined, { reviewedPipeSlopeGroups }).came).toBe(40);
   });
 
@@ -326,7 +326,7 @@ describe("which least slope", () => {
     const r = forty(QUARTER, 4, grease);
     expect(r.system).toMatchObject({ systemKind: "grease_waste" });
     expect(r.came).toBe(40);
-    expect(forty(EIGHTH, 4, grease)).toMatchObject({ came: 0, asRead: true });
+    expect(forty(EIGHTH, 4, grease)).toMatchObject({ marked: 40, asRead: true });
   });
 
   it("isn't asked of a water pipe, which keeps its ends as read", () => {
@@ -403,10 +403,12 @@ describe("writing it out again", () => {
   it("stops on a bend imported before this without its drain, and names it", () => {
     const text = pairs();
     const earlier = jest.spyOn(drainSlopes, "settleDrainSlopes").mockReturnValue(0);
+    const flat = jest.spyOn(flatDrains, "keepFlatDrains").mockReturnValue(null);
     const { model } = importInto(hostModel(), text);
     expect(runsOf(model).length).toBeLessThan(12);
     expect(onto(model, text)).toBe(text);
     earlier.mockRestore();
+    flat.mockRestore();
     const why = refusal(model, text);
     expect(why).toMatch(/another version of MutinyBIM/);
     expect(why).toMatch(/IfcPipeFitting "Bend \d".*ports/);

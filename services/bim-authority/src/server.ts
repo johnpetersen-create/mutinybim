@@ -60,6 +60,7 @@ import { loadConfig, servedModelId, type ServedModels } from "./config";
 import { OPENING_ELSEWHERE, RECONNECTING, REFRESHING_SIGN_IN, REVOKED, WRONG_MODEL } from "./messages";
 import { connect, LeaseHeldError, loadHeadTimed, PostgresCommitStore, type QuerySql } from "./pg-store";
 import { PgBranchRegistry, loadBranchHead, type BaseSource } from "./pg-branches";
+import { storedCoordinationElements } from "./pg-coordination-elements";
 import { PgCoordinationStore } from "./pg-coordination";
 import { PgLineageStore } from "./lineages/store";
 import { PgLineageCheckpointStore, lineageCheckpointer } from "./lineages/checkpoints";
@@ -556,6 +557,12 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
     modelId,
     registry: branchRegistry,
     coordination: pgCoordination,
+    coordinationElements: async (line, ids) => {
+      const source = line === ROOT_LINEAGE_ID ? baseModelId : branchModelId(baseModelId, line);
+      const live = await models.get(source)?.sequencer.head();
+      if (!live) return storedCoordinationElements(sql, baseModelId, source, ids);
+      return Object.fromEntries(ids.map(id => [id, live.elements[id] ?? null]));
+    },
     history: ownHistory,
     mergeInto,
     reverseMerge,

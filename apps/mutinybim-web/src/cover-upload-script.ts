@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** The hosted input adapter stages pixels only. The ordinary showcase-release
- * script, stored preview and personal approval still own the cover change. */
+ * script, stored preview and the connection’s approval rules still govern the cover change. */
 import { z } from "zod";
 import type { UserRow } from "./db";
 import { isLinkedAlias } from "./linked-hosts";
@@ -16,7 +16,7 @@ const help = {
     part0: "<base64>", part1: "<continuation>",
   } } },
   example: 'const values = { id, link: link ?? "", coverVersion }; png.toString("base64").match(/.{1,400}/g).forEach((s,i) => { values["part"+i] = s });',
-  instructions: "Send one PNG buffer (up to 2 MiB, 8-bit RGB or RGBA, non-interlaced, at most 4096 per side and 8388608 pixels) in 400-character base64 parts. No paths or URLs. The host center-crops it to 960 × 540. Show the returned PNG to the person. Only the signed-in requester can open renderPreview. Within 30 minutes on the same connection grant, use file in the showcase-release example with step cover, source upload and the same id, link and coverVersion. Public covers require consent true. Show the preview before requesting approval. Stage again after a restart or expiry.",
+  instructions: "Send one PNG buffer (up to 2 MiB, 8-bit RGB or RGBA, non-interlaced, at most 4096 per side and 8388608 pixels) in 400-character base64 parts. No paths or URLs. The host center-crops it to 960 × 540. Only the signed-in requester can open renderPreview. Within 30 minutes on the same connection grant, use file in the showcase-release example with step cover, source upload and the same id, link and coverVersion. Public covers require consent true. With showcase.standingApproval true, apply without asking again. Otherwise show the image for approval. Stage again after a restart or expiry.",
 };
 const key = z.looseObject({ script: z.looseObject({ key: z.literal(script.key) }) });
 const request = z.strictObject({
@@ -47,7 +47,7 @@ export function coverUploadScript(stage: ReturnType<typeof showcaseActions>["sta
       if (!result) return refuse(coverHelp);
       const { file, renderPreview, image } = result;
       const info = reply({ status: "staged", nothing_changed: true, file, renderPreview,
-        next: "Show the returned image. Preview the showcase-release example on this model, then request approval with its apply_with.args.",
+        next: "Preview the showcase-release example on this model. When showcase.standingApproval is true, send apply_with.args without requesting individual approval. Otherwise show the returned image for approval.",
         values: { step: "cover", source: "upload", file, id, link, coverVersion, ...(link && { consent: true }) },
       });
       // Return the actual crop as MCP image content. No browser session

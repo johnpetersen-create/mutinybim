@@ -63,6 +63,19 @@ test("follows reciprocal links in either direction and accounts for each turn ex
   assert.equal(check(m, { limitM: 0 }).comparison, "no limit supplied");
 });
 
+test("measures suction, liquid and discharge lines the same way, and nothing else", () => {
+  for (const kind of ["suction", "liquid", "discharge"]) {
+    const m = route();
+    m.sys.systemKind = "mechanical.refrigerant_" + kind;
+    assert.equal(check(m).status, "design estimate");
+  }
+  for (const kind of ["mechanical.steam_supply", "mechanical.refrigerant_other"]) {
+    const m = route();
+    m.sys.systemKind = kind;
+    assert.equal(check(m).reason, "Select a refrigerant line.");
+  }
+});
+
 test("a short shared leg cannot absorb the setbacks of both turns", () => {
   const m = route();
   m.a.axisLength.value = 0.130;

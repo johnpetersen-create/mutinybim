@@ -196,6 +196,7 @@ export class InMemoryBranchHost {
       return { history: opened.history, branch };
     };
     const service = new BranchService({
+      coordinationElements: (id, ids) => host.coordinationElements(id, ids),
       modelId, registry, coordination, history: storeHistory(store), historyOfBranch, head: () => sequencer.head(), mergeInto: InMemoryBranchHost.mergeIntoVia(served), reverseMerge: InMemoryBranchHost.reverseMergeVia(served),
       // A separate review book must retire stale approvals or refuse to reopen.
       ...(mergeSource || lineageOptions.reopenReview ? { reopenReview: lineageOptions.reopenReview ?? null } : {}),
@@ -455,6 +456,45 @@ export class InMemoryBranchHost {
     return [...out.values()];
   }
 
+  /** Resolve watched ids without opening every dormant copy after a restart. */
+  private async coordinationElements(id: string, ids: readonly string[]) {
+    const base = await this.baseModelId();
+    const source = id === MAIN_LINE_ID ? base : branchModelId(base, id);
+    const open = await this.ifOpen(source);
+    if (open) {
+      const head = await open.sequencer.head();
+      return Object.fromEntries(ids.map(key => [key, head.elements[key] ?? null]));
+    }
+    const chain = await this.chainOf(source);
+    if (!chain) throw new Error("The coordination source is unavailable.");
+    const found = new Map<string, BimElement | null>();
+    const wanted = new Set(ids);
+    let at: number | undefined;
+    for (const { lineage } of chain) {
+      const pin = lineage.parent?.revision;
+      if (at !== undefined && pin !== undefined && at <= pin) continue;
+      const modelId = lineageModelId(base, lineage);
+      const served = await this.ifOpen(modelId);
+      if (served) {
+        const history = storeHistory(served.store);
+        const rest = await history.elementsAt(at ?? await history.headRevision(), [...wanted]);
+        return { ...rest, ...Object.fromEntries(found) };
+      }
+      // The newest edit of a watched id wins. Inherit the rest at this copy's pin.
+      const own = this.ownLog.get(modelId) ?? [];
+      for (let i = own.length - 1; i >= 0 && wanted.size; i--) {
+        const edit = own[i];
+        if (!edit) throw new Error("The coordination history is incomplete.");
+        if (at !== undefined && edit.revision > at) continue;
+        for (const el of edit.elements) if (wanted.delete(el.id)) found.set(el.id, el);
+        for (const key of edit.removedIds ?? []) if (wanted.delete(key)) found.set(key, null);
+      }
+      if (!wanted.size) break;
+      at = pin;
+    }
+    return Object.fromEntries(found);
+  }
+
   /** A copy's line (its head and its history over its whole chain). */
   async line(lineageId: string): Promise<{ readonly head: () => Promise<ModelState>; readonly history: HistoryReader }> {
     const served = await this.servedLineage(lineageId);
@@ -617,6 +657,7 @@ export class InMemoryBranchHost {
       modelId,
       registry: this.registry,
       coordination: this.coordination,
+      coordinationElements: (id, ids) => this.coordinationElements(id, ids),
       history: ownHistory,
       main: parentHistory,
       historyOfBranch: async (branchId: string) => {

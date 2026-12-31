@@ -438,7 +438,8 @@ The **Sheets** tab has:
   filled in once and printed on every sheet.
 - **Print set**: the whole set to one PDF, a page per sheet, at scale.
 - **Issue set**: checks the set against its last print, adds the revision
-  row and issues it.
+  row and issues it. If the model check finds errors, or couldn't finish,
+  tick its box to issue anyway.
 - **Export IFC**: the saved model as an IFC 4.3 file for other BIM and
   coordination software.
 

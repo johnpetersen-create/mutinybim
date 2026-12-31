@@ -9,8 +9,9 @@
 // For cover, use id, coverVersion and link from status (leave link blank for a
 // private release). Use auto to regenerate or render with a saved PNG id.
 // For a new PNG, see bim_script_reference({ search: "cover-upload" }).
-// Stage it with host.cover-upload, review renderPreview and pass the returned
-// file UUID with source upload. Only the approved change updates the cover.
+// Stage it with host.cover-upload and pass the file UUID with source upload.
+// When showcase.standingApproval is true, send apply_with.args unchanged
+// without asking again. Otherwise show renderPreview for approval.
 import { defineScript, rendering } from "@permitzip/bim-script";
 
 export default defineScript({

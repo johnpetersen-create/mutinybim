@@ -1,8 +1,9 @@
+import { serviceById } from "../services/registry";
 import { connectionTypeOf } from "../catalog/model";
 import { connectionLoadKind } from "../catalog/connection-field-point";
 import { partDisciplines } from "../connections/trades";
 import { loadPointTotals, partConnectionTypeName } from "../load-points/model";
-import { paramValue, resolveConnectors, type SystemKind } from "../parts";
+import { livePartType, paramValue, resolveConnectors, type SystemKind } from "../parts";
 import { loadIndexOf } from "../requirements/load-index";
 import type { BimElement, Discipline, PartInstance } from "../types";
 import type { ZonePurpose } from "./types";
@@ -31,10 +32,14 @@ function statedPositive(value: unknown): boolean {
 
 /** True when the part has an air or heating/cooling side in the connection model. */
 export function hasThermalSide(elements: Elements, part: PartInstance): boolean {
-  const type = elements[part.typeId];
-  const def = type?.kind === "part_type" ? type.definition : null;
+  const def = livePartType(elements, part)?.definition;
   if (def) {
-    for (const c of resolveConnectors(def, part.values)) if (c.domain === "duct" || THERMAL_SYSTEMS.has(c.systemKind)) return true;
+    for (const c of resolveConnectors(def, part.values)) {
+      const service = serviceById(c.systemKind);
+      if (service?.thermalSide !== undefined) {
+        if (service.thermalSide && service.asSystem && service.connector === c.domain) return true;
+      } else if (c.domain === "duct" || THERMAL_SYSTEMS.has(c.systemKind)) return true;
+    }
     if (statedPositive(paramValue(def, part.values, "airflow_cfm"))) return true;
     const cls = paramValue(def, part.values, "load_class");
     if (typeof cls === "string" && THERMAL_LOAD_CLASSES.has(cls)) return true;

@@ -249,8 +249,9 @@ function formFromLinks(model: ModelState, mark: string): typeof EMPTY_FT {
   const link = first ? model.elements[first] : null
   if (!row || link?.kind !== 'service_link') return { ...EMPTY_FT, mark }
   const poles = feederRowPoles(model.elements, row)
+  const draft = row.conductors ?? row.suggestedConductors
   return {
-    ...EMPTY_FT, mark, ...row.conductors, sets: String(row.conductors?.sets ?? 1),
+    ...EMPTY_FT, mark, ...draft, sets: String(draft?.sets ?? 1),
     ratingA: String(electricalLinkDesign(link)?.ratingA ?? ''), poles: String(poles ?? ''),
   }
 }
@@ -280,7 +281,8 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
   const [form, setForm] = useState(() => initial ? formFromFeeder(initial) : initialMark ? formFromLinks(model, initialMark) : EMPTY_FT)
   const [editing, setEditing] = useState<string | null>(initial?.mark ?? null)
   const sourceMark = editing ?? initialMark
-  const count = sourceMark ? feederTypeByMark(model.elements, sourceMark)?.feederIds.length ?? 0 : null
+  const sourceRow = sourceMark ? feederTypeByMark(model.elements, sourceMark) : null
+  const count = sourceMark ? sourceRow?.feederIds.length ?? 0 : null
   const [sizeFor, setSizeFor] = useState('')
   const [lengthFt, setLengthFt] = useState('')
   const [sizing, setSizing] = useState<string | null>(null)
@@ -382,6 +384,13 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
       {count !== null && (
         <FieldDescription>
           {count} {count === 1 ? 'feeder uses' : 'feeders use'} {sourceMark}. Individual conductor overrides are kept.
+        </FieldDescription>
+      )}
+      {sourceRow?.conflictingConductors && (
+        <FieldDescription role="alert">
+          {sourceRow.suggestedConductors
+            ? 'Some feeders have no conductor sizes. Check the suggested set before saving this shared type.'
+            : 'Linked feeders have different conductors. Choose a set for this shared type before saving.'}
         </FieldDescription>
       )}
       {poleWarning && <FieldDescription role="alert">{poleWarning}</FieldDescription>}

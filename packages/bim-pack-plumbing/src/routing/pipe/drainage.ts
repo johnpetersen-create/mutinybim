@@ -224,6 +224,9 @@ export function drainMinSlope(read: PipeSlopeRead, system: SlopedSystem, nominal
   return large && !LARGE_DRAIN_KINDS.has(system.systemKind) ? Math.max(byCode ?? 0, LARGE_DRAIN_USUAL_IN_PER_FT) : byCode;
 }
 
+/** Fall an edit can lose, mm, only by storing both ends of a drain to a thousandth. */
+const STORED_FALL_MM = 0.002;
+
 /** Slope a gravity drain needs, or the reason it falls short. */
 export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   const system = systemOf(elements, seg);
@@ -231,6 +234,13 @@ export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   const inches = nominalInOf(seg.size);
   const need = leastSlopeFor(elements, system, inches);
   const has = slopeInPerFt(seg);
+  // A later change to the system minimum must not erase the imported floor.
+  const came = seg.provenance?.ifcSlopeAtImport;
+  if (came !== undefined) {
+    const plan = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
+    return ((came - has) * plan) / 12 <= STORED_FALL_MM ? null
+      : `The ${runLabel(elements, seg)} slopes ${inPerFtLabel(has)}; it came in from its file at ${inPerFtLabel(came)}, and an edit can't make it flatter than that. ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;
+  }
   const grade = slopeAssessment(seg, need);
   // The routing command checks an explicit input before drawing. An ambiguous
   // pair of rounded endpoints is drawable, but sizing withholds the higher

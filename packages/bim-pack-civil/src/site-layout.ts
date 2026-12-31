@@ -37,6 +37,7 @@ export const SITE_LAYOUT_CLASS = {
 
   // Landscaping beds (outlined zones)
   landscapeBed: "civil.landscape_bed",
+  irrigationZone: "civil.irrigation_zone",
 
   // Point-placed site layout, E&SC & landscaping elements (3D/2D parts)
   adaCurbRamp: "civil.ada_curb_ramp",
@@ -63,6 +64,7 @@ export const SITE_LAYOUT_ZONE_CLASSES: readonly SiteLayoutClassId[] = [
   SITE_LAYOUT_CLASS.escStockpile,
   SITE_LAYOUT_CLASS.escSeedingZone,
   SITE_LAYOUT_CLASS.landscapeBed,
+  SITE_LAYOUT_CLASS.irrigationZone,
 ];
 
 /** Part-backed site furnishings, E&SC BMP structures, and plantings. */
@@ -88,6 +90,7 @@ export const CIVIL_SITE_ZONE_PURPOSES: readonly ZonePurposeDef[] = [
   { id: SITE_LAYOUT_CLASS.escLod, label: "Limit of disturbance (LOD)", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_LOD" } },
   { id: SITE_LAYOUT_CLASS.escStockpile, label: "Topsoil stockpile", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_STOCKPILE" } },
   { id: SITE_LAYOUT_CLASS.escSeedingZone, label: "E&SC seeding / mulch zone", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_SEEDING" } },
+  { id: SITE_LAYOUT_CLASS.irrigationZone, label: "Irrigation zone", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_IRRIGATION_ZONE" } },
   { id: SITE_LAYOUT_CLASS.landscapeBed, label: "Landscape bed", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_LANDSCAPE_BED" } },
 ];
 
@@ -192,6 +195,7 @@ export const CIVIL_SITE_LAYOUT_CLASSES: readonly PackClass[] = [
   { id: SITE_LAYOUT_CLASS.escLod, label: "Limit of disturbance (LOD)", discipline: "civil", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_LOD" }, recognize: byClassOrPurpose(SITE_LAYOUT_CLASS.escLod), description: "E&SC Limit of Disturbance boundary defining total disturbed acreage" },
   { id: SITE_LAYOUT_CLASS.escStockpile, label: "Topsoil stockpile", discipline: "civil", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_STOCKPILE" }, recognize: byClassOrPurpose(SITE_LAYOUT_CLASS.escStockpile), description: "Temporary topsoil stockpile area (TS) during construction clearing and grading" },
   { id: SITE_LAYOUT_CLASS.escSeedingZone, label: "E&SC seeding / mulch zone", discipline: "civil", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_SEEDING" }, recognize: byClassOrPurpose(SITE_LAYOUT_CLASS.escSeedingZone), description: "Temporary or permanent seeding and mulching stabilization zone (TS/PS/MU)" },
+  { id: SITE_LAYOUT_CLASS.irrigationZone, label: "Irrigation zone", discipline: "civil", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_IRRIGATION_ZONE" }, recognize: byClassOrPurpose(SITE_LAYOUT_CLASS.irrigationZone), description: "Area served by irrigation devices, independent of zoning open-space calculations" },
   { id: SITE_LAYOUT_CLASS.landscapeBed, label: "Landscape bed", discipline: "civil", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_LANDSCAPE_BED" }, recognize: byClassOrPurpose(SITE_LAYOUT_CLASS.landscapeBed), description: "Interior parking, peripheral parking, street buffer, or foundation landscape bed" },
   { id: SITE_LAYOUT_CLASS.adaCurbRamp, label: "ADA curb ramp", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "SITE_ADA_CURB_RAMP" }, recognize: byPartClass(SITE_LAYOUT_CLASS.adaCurbRamp), description: "Accessible curb ramp with detectable warning surface" },
   { id: SITE_LAYOUT_CLASS.dumpsterEnclosure, label: "Dumpster enclosure", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "SITE_DUMPSTER_ENCLOSURE" }, recognize: byPartClass(SITE_LAYOUT_CLASS.dumpsterEnclosure), description: "Screened refuse dumpster pad and masonry/steel enclosure" },

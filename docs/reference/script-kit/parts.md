@@ -1323,7 +1323,7 @@ Lists the exact registered `systemKind` IDs accepted by connectors, routes, and 
 systemKinds(domain?: string): readonly RegisteredSystemKind[]
 ```
 
-Topics: steam, steam supply, steam condensate return, mechanical.steam_supply, mechanical.steam_condensate_return, transfer air, mechanical.transfer_air, systemKind, system kind, system kinds, services, compressed_air, vacuum, process_water, connector, parts.systemKinds
+Topics: refrigerant, suction, liquid, discharge, steam, steam supply, steam condensate return, mechanical.steam_supply, mechanical.steam_condensate_return, transfer air, mechanical.transfer_air, systemKind, system kind, system kinds, services, compressed_air, vacuum, process_water, connector, parts.systemKinds
 
 <details><summary>Example script</summary>
 

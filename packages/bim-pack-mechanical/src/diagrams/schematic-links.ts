@@ -1,6 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { BimElement, DiagramLinkEdge, ElementId, UnitSystem } from "@permitzip/bim-kernel";
+import { serviceById, type BimElement, type DiagramLinkEdge, type ElementId, type UnitSystem } from "@permitzip/bim-kernel";
 import { mechanicalLogicalLinks, type MechanicalLogicalLink } from "../connections/couplings";
+
+// Established diagram abbreviations can differ from a plan's inline labels.
+const SCHEMATIC_CODE: Readonly<Record<string, string>> = {
+  supply_air: "SA",
+  return_air: "RA",
+  exhaust_air: "EA",
+  outside_air: "OA",
+  relief_air: "RLA",
+  transfer_air: "TA",
+  "mechanical.transfer_air": "TA",
+  chilled_water_supply: "CWS",
+  chilled_water_return: "CWR",
+  heating_water_supply: "HWS",
+  heating_water_return: "HWR",
+  hydronic_supply: "HYS",
+  hydronic_return: "HYR",
+  condensate: "CD",
+  refrigerant: "REF",
+};
+
+/** Routed pipes and logical links must use the same code on both schematics. */
+export function schematicServiceCode(systemKind: string): string {
+  return serviceById(systemKind)?.lineCode || SCHEMATIC_CODE[systemKind] || systemKind.toUpperCase().slice(0, 4);
+}
 
 interface SchematicLink {
   readonly entry: MechanicalLogicalLink;

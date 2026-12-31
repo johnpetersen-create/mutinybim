@@ -129,7 +129,7 @@ export function showcaseActions({ bookings, origin, db, models, revisionOf, file
     return image;
   }
 
-  async function cover(user: UserRow, model: string, request: Cover | Upload, apply: boolean, recheck: () => Promise<void>, grantId?: string) {
+  async function cover(user: UserRow, model: string, request: Cover | Upload, apply: boolean, recheck: () => Promise<void>, grantId?: string, checkPermission?: () => void) {
     const delegated = request.id === request.link;
     if (delegated && request.source === "render") throw unavailable();
     const item = await lookupCover(user, model, request);
@@ -176,6 +176,7 @@ export function showcaseActions({ bookings, origin, db, models, revisionOf, file
     await confirm();
     // Read the exact staged pixels after the last await, including expiry.
     if (request.source === "upload" && !("pixels" in request)) image = stagedImage();
+    checkPermission?.();
     const result = releases.setCover(item, image, request.source !== "auto");
     if (!result) throw new ReleaseRefusal(409, "Snapshot storage is full. Remove an old snapshot and try again.");
     if (staged) uploads.drop(staged);
@@ -183,13 +184,13 @@ export function showcaseActions({ bookings, origin, db, models, revisionOf, file
   }
 
   async function run(user: UserRow, model: string, revision: number, request: ShowcaseRequest,
-    apply: boolean, recheck: () => Promise<void>, grantId?: string): Promise<Record<string, unknown>> {
+    apply: boolean, recheck: () => Promise<void>, grantId?: string, checkPermission?: () => void): Promise<Record<string, unknown>> {
     const { action } = request;
     const stale = new ReleaseRefusal(409, "The snapshot or access changed. Reload releases and check again.");
     if (action === "cover") return cover(user, model, request, apply, async () => {
       if (request.source === "upload" && await revisionOf(model, model) !== revision) throw stale;
       await recheck();
-    }, grantId);
+    }, grantId, checkPermission);
     if (action === "status") {
       const access = await db.accessTo(user.id, model);
       if (access && access.access !== "owner") {

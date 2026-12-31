@@ -31,6 +31,7 @@ import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
 import { type AsDrawn, keptDrawnNote, levelledNote, levelNearRun, levelWithoutLoss, recordLevelled, type LevelledRuns } from "./level-runs";
 import { settleDrainSlopes } from "./drain-slopes";
+import { keepFlatDrains } from "./flat-drains";
 import { lineFromShape } from "./round-tube";
 import { slopedRunsNote } from "./run-slopes";
 import { closeLinks } from "./links";
@@ -999,6 +1000,8 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
   const square = squareNearRuns(records, replace, opts.model.settings.connectorToleranceMm, fileJoins);
   // Drains at exactly their least slope, once their ends are final (`drain-slopes.ts`).
   settleDrainSlopes(records, opts.model, replace, note);
+  const flat = keepFlatDrains(records, opts.model, replace);
+  if (flat) note(flat);
   if (square.count > 0) note(`${square.count === 1 ? "1 run the file draws" : `${square.count} runs the file draws`} within ${SQUARE_DEG}° of straight up and down, or of a 45° heading in plan, ${square.count === 1 ? "was" : "were"} set square, no end moved more than the model's connector tolerance`);
   const proven = source.products.filter((p) => {
     const record = lineFromShape(p) ? convertedRecord(p.sourceId) : null;
