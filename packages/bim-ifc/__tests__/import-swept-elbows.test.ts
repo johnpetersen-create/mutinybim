@@ -7,6 +7,7 @@
  *
  * Fails before the change: every such elbow stayed linked.
  */
+import { mitredTube } from "@permitzip/bim-first-party/seed";
 import { keptSetsCurrent, keptSetsOf, landImport, pipeSpec, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, exportIfcOntoBase, importIfc } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
@@ -686,5 +687,56 @@ describe("such an elbow off the level", () => {
     const ends = runs.map((r) => [r.start, r.end]);
     expect(ends).toHaveLength(2);
     expect(ends).toEqual(expect.arrayContaining([[near(plus(at, times(into, -1000))), near(at)], [near(at), near(plus(at, times(out, 1000)))]]));
+  });
+});
+
+describe("such an elbow near a flexible duct", () => {
+  /** A flexible duct drawn as a tube round `line`, named flexible by its type, with an opening at each end. */
+  function flexible(t: IfcText, line: readonly P3[]) {
+    const { positionsMm, indices } = mitredTube(line.map(([x, y, z]) => ({ x, y, z })), 200);
+    const triples = (list: ArrayLike<number>, write: (n: number) => string) => Array.from({ length: list.length / 3 }, (_, i) => `(${[0, 1, 2].map((k) => write(list[3 * i + k]!)).join(",")})`).join(",");
+    const points = t.add("IFCCARTESIANPOINTLIST3D", `(${triples(positionsMm, (n) => n.toFixed(5))})`);
+    const mesh = t.add("IFCTRIANGULATEDFACESET", `#${points},$,.T.,(${triples(indices, (n) => String(n + 1))}),$`);
+    const id = t.product("Level 1", "IFCDUCTSEGMENT", "Flex", [0, 0, 0], t.body([mesh], "Body", "Tessellation"), "$");
+    t.type("IFCDUCTSEGMENTTYPE", "Flex Duct Round", [id]);
+    t.pset("Mechanical", [id], SUPPLY);
+    return { id, ports: [port(t, id, "1", line[0]!, [0, -1, 0]), port(t, id, "2", line.at(-1)!, [80 / Math.hypot(80, 130), 130 / Math.hypot(80, 130), 0])] };
+  }
+  /** Leaves (1000, y) along +y and bends towards +x. */
+  const from = (y: number): readonly P3[] => [[1000, y, 3000], [1000, y + 150, 3000], [1040, y + 300, 3000], [1120, y + 430, 3000]];
+  const near = ([x, y, z]: P3) => ({ x: expect.closeTo(x, 2), y: expect.closeTo(y, 2), z: expect.closeTo(z, 2) });
+  const flexOf = (p: ReturnType<typeof plan>) => segments(p).find((s) => s.flex);
+
+  it("comes in beside one: the straight duct between them is drawn on to the elbow and stays joined to the flexible one", () => {
+    const line = from(1000), t = start();
+    const a = duct(t, "A", [0, 0, 3000], [850, 0, 3000]), straight = duct(t, "B", [1000, 150, 3000], [1000, 1000, 3000]);
+    const f = elbow(t, [1000, 0, 3000]), soft = flexible(t, line);
+    for (const [x, y] of [[a.ports[1], f.ports[0]], [f.ports[1], straight.ports[0]], [straight.ports[1], soft.ports[0]]]) join(t, x!, y!);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([]);
+    expect(fittings(p).map((f) => [f.fittingType, f.position])).toEqual([["elbow", AT]]);
+    const { dropped, model } = all(() => landImport(hostModel(), p.records));
+    expect(dropped).toEqual([]);
+    expect(validateModel(model)).toEqual([]);
+    const runs = Object.values(model.elements).filter((e): e is RunSegment => e.kind === "run_segment");
+    const b = runs.find((r) => !r.flex && r.end.y === 1000)!, bent = runs.find((r) => r.flex)!;
+    expect([b.start, b.end]).toEqual([AT, near([1000, 1000, 3000])]);
+    expect(b.links.end?.elementId).toBe(bent.id);
+    expect(bent.flex!.path).toHaveLength(line.length - 2);
+  });
+
+  it("stays linked when one of its own openings is on one, and moves neither duct's end", () => {
+    const line = from(150), t = start();
+    const a = duct(t, "A", [0, 0, 3000], [850, 0, 3000]);
+    const f = elbow(t, [1000, 0, 3000]), soft = flexible(t, line);
+    join(t, a.ports[1]!, f.ports[0]!);
+    join(t, f.ports[1]!, soft.ports[0]!);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([NOT_READ]);
+    expect(fittings(p)).toEqual([]);
+    expect(segments(p).filter((s) => !s.flex).map((s) => [s.start, s.end])).toEqual([[{ x: 0, y: 0, z: 3000 }, { x: 850, y: 0, z: 3000 }]]);
+    const bent = flexOf(p)!;
+    const ends = [bent.start, bent.end].sort((u, v) => u.y - v.y);
+    expect(ends).toEqual([near(line[0]!), near(line.at(-1)!)]);
   });
 });
