@@ -347,7 +347,7 @@ export interface CivilClearVisionReview {
   readonly bandMm: { readonly bottom: number; readonly top: number };
   readonly findings: readonly CivilClearVisionFinding[];
   readonly unassessed: readonly { readonly id: string; readonly kind: string; readonly mark: string | null; readonly reason: CivilClearVisionGap }[];
-  /** Elements whose body couldn't be read, wherever they stand. */
+  /** Elements whose body couldn't be read, wherever they stand, except a fitting with no shape too far from the triangle for its size to reach it. */
   readonly unread: readonly string[];
   /** Standard trees and shrubs standing outside the triangle with no stored spread, so whether they reach in isn't known. They don't change the status. */
   readonly outsideNoSpread: readonly string[];
