@@ -28,15 +28,26 @@ const whyRefused = (model: ModelState, keepOriginal: boolean): string[] => {
 };
 const withoutRecord = (model: ModelState): ModelState => ({ ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([, el]) => String(el.kind) !== "ifc_import")) });
 
-const now = () => importInto(hostModel(), text);
+type Reads = (landed: ModelState) => ModelState;
+const asLanded: Reads = (m) => m;
+const now = (reads = asLanded) => importInto(hostModel(), text, "v1", undefined, {}, reads);
 /** The same import as landing left it before marks were renewed: each record has the mark it was planned with. */
-const older = () => {
+const older = (reads = asLanded) => {
   const planned = new Map(now().plan.records.map((r) => [r.id, markOf(r)]));
-  return importInto(hostModel(), text, "v1", undefined, {}, (m) => ({ ...m, elements: Object.fromEntries(Object.entries(m.elements).map(([id, el]) => {
+  return importInto(hostModel(), text, "v1", undefined, {}, (m) => reads({ ...m, elements: Object.fromEntries(Object.entries(m.elements).map(([id, el]) => {
     const mark = planned.get(el.id);
     return [id, mark && "provenance" in el && el.provenance ? { ...el, provenance: { ...el.provenance, ifcSetsOf: mark } } as BimElement : el];
   })) }));
 };
+/** The property sets several objects use, stored on each of them, as a version that read fewer of the objects did. */
+const storedOnEach: Reads = (m) => ({ ...m, elements: Object.fromEntries(Object.entries(m.elements).map(([id, el]) => {
+  if (!("provenance" in el) || !el.provenance?.ifcSets) return [id, el];
+  const ifcSets = el.provenance.ifcSets.map((entry) => {
+    const shared = "shared" in entry ? m.elements[entry.shared] : undefined;
+    return shared && "set" in shared ? shared.set : entry;
+  });
+  return [id, { ...el, provenance: { ...el.provenance, ifcSets } } as BimElement];
+})) });
 const neighbours = (made: ReturnType<typeof now>) => {
   const planned = new Map(made.plan.records.map((r) => [r.id, r]));
   return Object.values(made.model.elements).filter((el) => {
@@ -62,6 +73,18 @@ describe.each([["this version", now], ["a version before marks were renewed", ol
       expect(textOfBytes(out.bytes)).toBe(text);
       expect(out.report.missing).toEqual([]);
     }
+  });
+
+  it("comes back byte for byte when its property sets were stored on each object, and stops when one was edited", () => {
+    const { model } = make(storedOnEach);
+    const [near] = neighbours(make(storedOnEach));
+    if (near?.kind !== "run_segment") throw new Error("no neighbour");
+    const sets = near.provenance?.ifcSets ?? [];
+    expect(sets.length).toBeGreaterThan(0);
+    expect(sets.some((entry) => "shared" in entry)).toBe(false);
+    const edited = { ...model, elements: { ...model.elements, [near.id]: { ...near, provenance: { ...near.provenance, ifcSets: sets.map((entry) => ({ ...entry, name: "Mine" })) } } as BimElement } };
+    for (const m of [model, withoutRecord(model)]) expect(textOfBytes(back(m).bytes)).toBe(text);
+    for (const m of [edited, withoutRecord(edited)]) for (const keep of [false, true]) expect(whyRefused(m, keep).length).toBeGreaterThan(0);
   });
 
   it("comes back byte for byte after its level was renamed", () => {
