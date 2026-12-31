@@ -1,6 +1,6 @@
 import {
   clipPolygonToConvex, componentBaseMm, componentHeightMm, componentPlanOutline, convexHull2D, distanceToOutline, elementValues,
-  expectsBody, keepsOwnHeight, levelOf, outlineGeometry, pointInOutline, querySurfaceElevation, roundBore, sightBodyOf, sizeHeight, sizeWidth, storedComponentHeightMm,
+  expectsBody, keepsOwnHeight, levelOf, outlineGeometry, pointInOutline, querySurfaceElevation, roundBore, runSizeSchema, sightBodyOf, sizeHeight, sizeWidth, storedComponentHeightMm,
   type BimElement, type ModelState, type Point3, type SightBody, type Vec2,
 } from "@permitzip/bim-kernel";
 import type { PackReadDef } from "@permitzip/bim-pack/runtime";
@@ -148,7 +148,10 @@ const SHAPELESS_REACH = 10;
  */
 function fittingClearOf(el: BimElement, box: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }): boolean {
   if (el.kind !== "run_fitting" || el.family || el.ports.length === 0) return false;
-  const reach = SHAPELESS_REACH * Math.max(...el.ports.map((port) => Math.max(sizeWidth(port.size), sizeHeight(port.size)))) + (el.insulation?.thicknessMm ?? 0);
+  const insulation = el.insulation?.thicknessMm ?? 0;
+  // A size that is missing or isn't above 0 says nothing about its reach.
+  if (!(insulation >= 0) || !el.ports.every((port) => runSizeSchema.safeParse(port.size).success)) return false;
+  const reach = SHAPELESS_REACH * Math.max(...el.ports.map((port) => Math.max(sizeWidth(port.size), sizeHeight(port.size)))) + insulation;
   const points = [el.position, ...el.ports.map((port) => port.position)];
   // A comparison with a number that isn't there is false, so a damaged record is never ruled out.
   return points.every((p) => p.x + reach < box.x0) || points.every((p) => p.x - reach > box.x1)

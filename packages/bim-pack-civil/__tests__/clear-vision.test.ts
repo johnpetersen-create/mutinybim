@@ -167,9 +167,22 @@ describe("clear-vision triangle", () => {
     expect(seen(elbow(-1_999, 2_000))).toEqual(open);
     expect(seen(elbow(-2_001, 2_000))).toEqual(clear);
     expect(seen(elbow(-2_001, 2_000, { insulation: { kind: "wrap", thicknessMm: 50 } }))).toEqual(open);
+    // The same on the other axis, and by the larger side of a rectangular opening.
+    expect(seen(elbow(2_000, -1_999))).toEqual(open);
+    expect(seen(elbow(2_000, -2_001))).toEqual(clear);
+    const sized = (x: number, size: unknown): BimElement => {
+      const el = elbow(x, 2_000);
+      return el.kind === "run_fitting" ? ({ ...el, ports: el.ports.map((port) => ({ ...port, size })) } as unknown as BimElement) : el;
+    };
+    expect(seen(sized(-3_999, { shape: "rect", width: 200, height: 400 }))).toEqual(open);
+    expect(seen(sized(-4_001, { shape: "rect", width: 200, height: 400 }))).toEqual(clear);
     // Nothing says how far these reach.
     expect(seen(elbow(60_000, 60_000, { ports: [] }))).toEqual(open);
     expect(seen(elbow(NaN, NaN))).toEqual(open);
+    for (const size of [undefined, null, {}, { shape: "round", diameter: 0 }, { shape: "round", diameter: -200 }, { shape: "round", diameter: NaN }, { shape: "rect", width: 200 }, { shape: "rect", width: 200, height: -400 }]) {
+      for (const x of [2_000, -60_000]) expect(seen(sized(x, size))).toEqual(open);
+    }
+    for (const thicknessMm of [-5_000, NaN]) expect(seen(elbow(2_000, 2_000, { insulation: { kind: "wrap", thicknessMm } }))).toEqual(open);
   });
 
   it("leaves out what the caller names, and lists it", () => {
