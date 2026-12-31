@@ -1,6 +1,7 @@
 import { branchApprovalsOf, branchReviewRulesOf, canonicalJson, COMMISSIONING_RESULTS_FEATURE, COORDINATION_POLICY_MANAGER_ONLY, coordinationPolicyEquals, coordinationPolicyOf, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, isModelSetupRecordId, modelSetupOf, resolveModelSetup, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, sameBranchReviewRules, UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { missingAddOnsMessage, type Pack } from "@permitzip/bim-kernel/packs";
-import { decideWithUpgrades } from "./upgrade-policy";
+import { decideWithUpgrades, savedGroundRole } from "./upgrade-policy";
+import { PROTOCOL_FEATURES } from "./protocol-version";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
 import { PipelineBrokenError, StaleLeaseError, keyReusedOutcome, mergeHistory, withoutCommandDigest, type CommitOutcome, type CommitStore, type StoreHeadSnapshot } from "./store";
 import { commandDigest } from "./command-digest";
@@ -456,6 +457,16 @@ export class Sequencer {
           if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
           if (this._upgradePolicy(INSTALL_STATUS_FEATURE)) break;
           return { ok: false, error: { code: request.command.type === "undo" ? "undo_refused" : "invalid_value", message: "This changes recorded installation progress. Update the connected apps first.", elementIds: [next.id] } };
+        }
+        // Check the actual authoring delta, including undo and branch landings.
+        // A writer that never saw the role cannot intentionally clear it.
+        for (const next of decision.changeset.elements) {
+          const role = savedGroundRole(next);
+          const before = savedGroundRole(head.elements[next.id]);
+          if (role === before) continue;
+          const feature = PROTOCOL_FEATURES.linksGroundRole;
+          if (this._upgradePolicy(feature) && (request.command.type === "undo" || (server.writerReads ?? UNKNOWN_WRITER)(feature))) continue;
+          return { ok: false, error: { code: request.command.type === "undo" ? "undo_refused" : "invalid_value", message: "Update the connected apps before changing a conductor ground role.", elementIds: [next.id] } };
         }
         for (const next of decision.changeset.elements) {
           const prior = head.elements[next.id];

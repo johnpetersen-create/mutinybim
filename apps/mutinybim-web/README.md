@@ -620,7 +620,16 @@ They have seven days to accept. With email off, tell them to check My models.
 
 In **Roles and permissions**, everyone can compare the four roles. A confirmed
 owner can change the checkboxes and save for current and future members.
-Each organization has its own settings. The owner always has full access.
+Each organization has its own settings. Owners always have full organization access.
+
+On hosted PostgreSQL, a database operator can designate another owner by
+adding an existing membership to `organization_co_owners` using the exact
+`team_id` and `user_id`. Both owners can configure roles and appoint admins.
+The primary owner remains the contact shown on invitations. This does not
+transfer models, change model access, or duplicate the membership. Only a
+database operator can revoke that designation. Deleting the matching row
+restores the underlying role and individual permissions. Removing a membership
+also clears its designation, so rejoining never restores ownership.
 
 | Permission | Admin by default | Manager by default | Member by default |
 | --- | --- | --- | --- |
@@ -630,7 +639,7 @@ Each organization has its own settings. The owner always has full access.
 | Publish showcases for the organization | No | Yes | No |
 | Manage covers for published company showcases | No | No | No |
 
-Only the owner appoints, demotes or removes admins. Owners and admins manage
+Only owners can appoint, demote or remove admins. Owners and admins manage
 other role assignments and can revise library items. All members can add new items. With removal enabled,
 admins can remove non-admins. Others with removal can remove ordinary members
 without extra permissions. Losing invitation rights cancels pending invitations

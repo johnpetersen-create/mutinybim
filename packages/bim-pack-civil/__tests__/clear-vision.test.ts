@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision, type Vec2 } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-pack";
 import { CIVIL_CLEAR_VISION_READ, CIVIL_PACK, DECIDUOUS_TREE_TYPE, IMPORT_LANDXML_SURFACES, LANDSCAPE_PART_TYPE_ID, SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, SITE_PLANT_TYPE_ID, landscapePartType, reviewClearVision, type ClearVisionQuery, type ClearVisionReview } from "../src";
 
@@ -137,6 +137,58 @@ describe("clear-vision triangle", () => {
     expect(check(25, 0)).toMatchObject({ status: "intrusions", findings: [{ from: "ground" }], unassessed: [{ reason: "no_ground" }] });
     expect(check(35, 0)).toMatchObject({ status: "intrusions", findings: [{ from: "ground", inBandMm: { bottom: 800, top: 2000 } }], unassessed: [] });
     expect(check(35, 2)).toMatchObject({ status: "clear", findings: [], unassessed: [] });
+  });
+
+  it("rules out a fitting with no shape only where no usual bend of its size reaches the triangle", () => {
+    // As an import lands an elbow: no library body, both openings at its centre.
+    const elbow = (x: number, y: number, more: object = {}, diameter = 200): BimElement => ({
+      id: "bend", version: 0, authoredRev: {}, partition: { level: "Level 1", zone: "Z1", discipline: "mechanical" }, provenance: {},
+      kind: "run_fitting", domain: "duct", systemId: "s", levelId: "L1", fittingType: "elbow", angleDeg: 90, position: { x, y, z: 1500 },
+      ports: [{ id: "a", direction: { x: -1, y: 0, z: 0 } }, { id: "b", direction: { x: 0, y: 1, z: 0 } }]
+        .map((port) => ({ ...port, position: { x, y, z: 1500 }, size: { shape: "round", diameter } })),
+      ...more,
+    } as unknown as BimElement);
+    const seen = (el: BimElement) => {
+      const model = build([]);
+      const r = withPackSet(SET, () => reviewClearVision({ ...model, elements: { ...model.elements, [el.id]: el } }, FLAT));
+      if ("refused" in r) throw new Error(r.refused);
+      return [r.status, r.unread];
+    };
+    const open = ["unresolved", ["bend"]];
+    const clear = ["clear", []];
+    expect(seen(elbow(60_000, 60_000))).toEqual(clear);
+    expect(seen(elbow(2_000, 2_000))).toEqual(open);
+    // A 200 mm duct elbow with a radius of 1.5 diameters ends 300 mm from its centre.
+    expect(seen(elbow(-250, 2_000))).toEqual(open);
+    // A 27 mm conduit bend with a radius of 7 diameters ends 189 mm from its centre.
+    expect(seen(elbow(-180, 2_000, { domain: "conduit" }, 27))).toEqual(open);
+    expect(seen(elbow(-271, 2_000, { domain: "conduit" }, 27))).toEqual(clear);
+    // Ten times its opening is taken as its reach, and its insulation adds to it.
+    expect(seen(elbow(-1_999, 2_000))).toEqual(open);
+    expect(seen(elbow(-2_001, 2_000))).toEqual(clear);
+    expect(seen(elbow(-2_001, 2_000, { insulation: { kind: "wrap", thicknessMm: 50 } }))).toEqual(open);
+    // The same on the other axis, and by the larger side of a rectangular opening.
+    expect(seen(elbow(2_000, -1_999))).toEqual(open);
+    expect(seen(elbow(2_000, -2_001))).toEqual(clear);
+    const sized = (x: number, size: unknown): BimElement => {
+      const el = elbow(x, 2_000);
+      return el.kind === "run_fitting" ? ({ ...el, ports: el.ports.map((port) => ({ ...port, size })) } as unknown as BimElement) : el;
+    };
+    expect(seen(sized(-3_999, { shape: "rect", width: 200, height: 400 }))).toEqual(open);
+    expect(seen(sized(-4_001, { shape: "rect", width: 200, height: 400 }))).toEqual(clear);
+    // Nothing says how far these reach.
+    expect(seen(elbow(60_000, 60_000, { ports: [] }))).toEqual(open);
+    expect(seen(elbow(NaN, NaN))).toEqual(open);
+    expect(seen(elbow(NaN, 60_000))).toEqual(open);
+    expect(seen(elbow(-60_000, Infinity))).toEqual(open);
+    expect(seen(elbow(60_000, 60_000, { insulation: { kind: "wrap" } }))).toEqual(open);
+    const remote = elbow(60_000, 60_000);
+    if (remote.kind !== "run_fitting") throw new Error("Expected a fitting");
+    expect(seen({ ...remote, ports: remote.ports.map((p) => ({ ...p, position: { ...p.position, x: NaN } })) })).toEqual(open);
+    for (const size of [undefined, null, {}, { shape: "round", diameter: 0 }, { shape: "round", diameter: -200 }, { shape: "round", diameter: NaN }, { shape: "rect", width: 200 }, { shape: "rect", width: 200, height: -400 }]) {
+      for (const x of [2_000, -60_000]) expect(seen(sized(x, size))).toEqual(open);
+    }
+    for (const thicknessMm of [-5_000, NaN]) expect(seen(elbow(2_000, 2_000, { insulation: { kind: "wrap", thicknessMm } }))).toEqual(open);
   });
 
   it("leaves out what the caller names, and lists it", () => {

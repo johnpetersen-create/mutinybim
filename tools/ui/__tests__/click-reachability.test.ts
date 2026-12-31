@@ -825,6 +825,17 @@ describe("in-page DOM probes in JSDOM (read-only, zero clicks)", () => {
     document.body.innerHTML = "";
   });
 
+  it("keeps built-in approval markers when callers supply additional markers", () => {
+    document.body.innerHTML = '<section data-mutiny-approval="card"><button>Apply</button></section>';
+    const button = document.querySelector("button")!;
+    for (const approvalMarkerAttrs of [[], ["data-team-approval"]]) {
+      const hit = collectHitStackProbe(document, { x: 10, y: 20 }, {
+        approvalMarkerAttrs, elementsFromPoint: () => [button, document.body],
+      });
+      expect(approvalUnderPoint(hit).code).toBe("approval_under_point");
+    }
+  });
+
   it("collectHitStackProbe detects toast over Apply button, 3-level approval ancestor, and open shadow root", () => {
     document.body.innerHTML = `
       <div id="toast" role="status">Saved draft</div>

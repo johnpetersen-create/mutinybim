@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Internal projection of an accepted study. No external result ingestion.
+import { hvacBalance } from "./live-hvac.mjs";
 import { centreM as patchCentre, patches } from "./room-faces.mjs";
 
 const sum = numbers => numbers.reduce((a,b) => a+b,0);
@@ -64,11 +65,17 @@ export function faceLedger(runs,originM,dimensionsM,limits) {
     const wallOutJ = sum(faces.map(f => Math.max(0,-f.toAirJ)));
     const storedJ = air.storageJ;
     const terminalJ = air.ventilation?.netJ ?? 0;
-    if (!(Math.abs(terminalJ/durationS-(envelope.terminalW ?? 0))<=1e-6)) throw Error("Terminal heat readback differs.");
+    let hvac;
+    if (envelope.hvac || step.appliedHVAC) {
+      if (!air.ventilation || envelope.terminalW !== undefined) throw Error("Ambiguous HVAC delivery.");
+      hvac = hvacBalance(step.appliedHVAC,envelope.hvac,air.ventilation,durationS);
+    } else if (!(Math.abs(terminalJ/durationS-(envelope.terminalW ?? 0))<=1e-6)) {
+      throw Error("Terminal heat readback differs.");
+    }
     const unexplainedJ = gainsJ+terminalJ+wallInJ-wallOutJ-storedJ;
     energyCheck([gainsJ,wallInJ,wallOutJ,storedJ,unexplainedJ,air.residualJ]);
     if (Math.abs(unexplainedJ+air.residualJ)>1e-5) throw Error("Room storage accounting changed.");
-    return {stepId,startS:air.start,endS:air.end,gainsJ,...(air.ventilation && {terminalJ}),wallInJ,wallOutJ,storedJ,unexplainedJ,faces};
+    return {stepId,startS:air.start,endS:air.end,gainsJ,...(air.ventilation && {terminalJ}),...(hvac && {hvac}),wallInJ,wallOutJ,storedJ,unexplainedJ,faces};
   });
   const review = intervals.flatMap(row => row.faces.filter(f => f.review).map(f => ({
     stepId:row.stepId,patch:f.patch,id:f.id,mesh:f.mesh.review,time:f.time.review,

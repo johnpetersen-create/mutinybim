@@ -2213,9 +2213,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "feeder-schedule",
     title: "Feeder schedule",
-    builds: "Lists the two feeders using F225 and updates their shared description on Showcase E-101. Add a remarks column in Edit template to see the change.",
+    builds: "Lists the two feeders using F225 on Showcase E-101, reports the recorded ground role and updates their shared description. Add a remarks column in Edit template to see the change.",
     fixture: "showcase",
-    topics: ["edit feeder type", "feeder schedule", "save_catalog_entry", "electrical catalog", "remarks"],
+    topics: ["edit feeder type", "feeder schedule", "save_catalog_entry", "electrical catalog", "remarks", "ground role", "SSBJ", "EGC"],
   },
   {
     name: "electrical-room",
@@ -3117,6 +3117,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["civil", "site plan", "colour", "color", "line weight", "parcel colour", "contours", "fills", "hatching", "civil graphics", "coloured lines", "drafting colour", "civilSite", "categoryOverrides", "setSitePlanGraphics"],
   },
   {
+    name: "sprinkler-head-inlets",
+    title: "Sprinkler heads joined to a wet branch",
+    builds: "Places generic pendent, upright and sidewall heads from the library on a wet main, joins a branch to each inlet, then gives an older head with no port its inlet and joins that too. Generic shapes, no ratings. See Showcase FP-611.",
+    topics: ["sprinkler head", "generic sprinkler", "pendent", "upright", "sidewall", "missing connector", "sprinkler inlet", "FP-611"],
+  },
+  {
     name: "fp-minimum-demand",
     title: "Minimum demand at a wet sprinkler outlet",
     builds: "Declares a synthetic sprinkler using metric K and pressure, connects it to a wet branch and places its live per-outlet schedule on FP-901. See Showcase FP-601 for unrated and suppression cases.",
@@ -3243,6 +3249,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "NDS-2024 timber column buckling (CP) and combined bending (Eq. 3.9-3)",
     builds: "Runs struct.nds_timber_column via structural.ndsTimberColumnCheck across sawn lumber (6x6 DF-Larch No. 1 ASD snow), glulam (6.75x12 24F-V4 DF beam-column wind), LRFD wet-service biaxial bending failure, and excessive slenderness (le/d > 50, §3.7.1.4), then places a live calculation sheet block on a new sheet via structural.ndsTimberColumnBlock + documents.placeCalcBlock.",
     topics: ["structural calc", "timber column", "wood column", "glulam column", "sawn lumber", "column buckling", "column stability", "CP", "NDS-2024", "Eq. 3.7-1", "Eq. 3.9-3", "combined axial and bending", "biaxial bending", "slenderness", "ASD", "LRFD", "structural.ndsTimberColumnCheck", "structural.ndsTimberColumnBlock", "struct.nds_timber_column", "calc block"],
+  },
+  {
+    name: "rc-beam-torsion",
+    title: "ACI 318-19 RC beam combined torsion and shear (§22.7)",
+    builds: "Runs struct.rc_beam_torsion via structural.rcBeamTorsion for equilibrium canopy spandrel torsion, compatibility torsion redistributed to phi*Tcr (§22.7.3.2), undersized concrete crushing failure (§22.7.7.1), and negligible low torsion below phi*Tth (§22.7.4), then places side-by-side SP-1 and SP-2 live calculation blocks on sheet S-797 via structural.rcBeamTorsionBlock + documents.placeCalcBlock.",
+    topics: ["structural calc", "concrete beam torsion", "rc beam torsion", "spandrel beam", "torsion", "combined torsion and shear", "ACI 318", "ACI 318-19", "22.7", "threshold torsion", "cracking torsion", "compatibility torsion", "equilibrium torsion", "closed stirrups", "thin-walled tube", "longitudinal torsional steel", "structural.rcBeamTorsion", "structural.rcBeamTorsionBlock", "struct.rc_beam_torsion", "calc block"],
   },
   {
     name: "lateral-wind-diaphragm-shearwall",

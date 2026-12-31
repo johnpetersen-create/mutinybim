@@ -25,7 +25,12 @@ export default defineScript({
       ctx.report("No edits", "Open Showcase to edit F225 on the HP-1 and LP-1 feeders.");
       return;
     }
-    // Change only the description. Keep both raceways and the sizing basis.
+    // Read the recorded role. An absent role on a legacy set stays absent.
+    const wires = "conductors" in entry ? entry.conductors : undefined;
+    const role = wires && typeof wires === "object" && "groundRole" in wires ? wires.groundRole : undefined;
+    ctx.report("F225 ground role", role === "egc" ? "EGC" : role === "ssbj" ? "SSBJ" : "Unspecified");
+    ctx.label("Update the F225 feeder remarks");
+    // Change only the description. Keep the conductor set, both raceways and the sizing basis.
     ctx.note({ publicNote: "Update the remarks on the shared Showcase feeder type." });
     ctx.edit({ type: "save_catalog_entry", entry: { ...entry, type: "feeder_type", description: "Panel feeders to HP-1 and LP-1" } });
   },

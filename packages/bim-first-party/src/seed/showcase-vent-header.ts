@@ -233,7 +233,7 @@ export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly Pip
       viewId: VENT_HEADER_RISER,
       name: "Sanitary riser, stacks 1 to 3",
       viewType: "detail",
-      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["sanitary"], hidden: [...otherDrainSystems, ...ventEnds] } } },
+      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["sanitary"], showLoads: false, hidden: [...otherDrainSystems, ...ventEnds] } } },
     },
     { type: "create_sheet", sheetId: VENT_HEADER_SHEET, number: "P-111", name: "VENT HEADER JOINING THREE STACKS", discipline: "plumbing", group: "Plumbing", sortOrder: 611 },
     { type: "place_viewport", viewportId: "vp-p109-vent-header-elev", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_ELEVATION, center: { x: 240, y: 340 }, scale: 24 },

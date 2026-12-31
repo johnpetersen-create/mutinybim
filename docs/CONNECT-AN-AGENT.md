@@ -589,6 +589,13 @@ the tools keep each script it sends and give it a short id:
 | `script: { id, replace: [{ old, new }] }` | A fix after an error. `old` is exact text that is in the script once (`all: true` changes every place). A replacement that isn't found, or is found more than once, changes nothing and says which one. The answer carries the changed script's own id. |
 | `script: { key, version }` | A script saved in the library. |
 
+Clients that cache tool forms should repeat `tools/list` after a server
+version change or `notifications/tools/list_changed`. A server that keeps
+scripts sends one refresh notice if a client starts with a script reference,
+check or preview before listing tools. Refresh the whole form so the client
+can preserve the script id, branch, linked revisions and approval fields.
+This notification cannot update a statically registered connector.
+
 If a reply contains `script_id` but your connector only offers `source` or
 `key`, refresh its tool definitions. Check `tools/list` on a fresh connection
 to the same server. The `script` input on the check, run, apply and save tools

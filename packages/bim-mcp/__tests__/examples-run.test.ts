@@ -2881,6 +2881,11 @@ describe("examples: every showcase script runs through the core tools", () => {
     });
     expect((report["Flex"] as { points: number }).points).toBeGreaterThan(3);
     expect((report["Flex"] as { lengthMm: number }).lengthMm).toBeGreaterThan(Math.hypot(1200, 600, 500));
+    // The same curve, proven from a tube with no axis.
+    expect(report["Flex drawn as a tube"]).toMatchObject({
+      globalId: "2mEsHfLeXdUcT0dQX3x8vU", diameterMm: expect.closeTo(203.2, 3), lengthMm: expect.closeTo((report["Flex"] as { lengthMm: number }).lengthMm, 2),
+      joined: { start: { elementId: "imp.showcase-ifc-flex.2mEsHrIgIdDuCt0dQX3x8v", port: "end" }, end: null },
+    });
     expect(report["Rigid duct"]).toBe("A rigid run: no curve to read.");
   }, 120_000);
 

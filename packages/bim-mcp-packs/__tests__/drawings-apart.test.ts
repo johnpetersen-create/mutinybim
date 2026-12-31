@@ -28,6 +28,7 @@ describe("the opt-in drawing tools, apart", () => {
   const renderers = new ViewRenderers({ timeoutMs: 110_000 });
   const models = startInMemoryModelServer();
   let model: ModelState;
+  let someParts: string[];
   let dir: string;
   let drop: (() => void) | undefined;
   const stored: Buffer[] = [];
@@ -35,6 +36,7 @@ describe("the opt-in drawing tools, apart", () => {
   beforeAll(async () => {
     await loadSolidEngine();
     model = createShowcaseDemoModel("drawings");
+    someParts = Object.values(model.elements).filter((e) => e.kind === "part").slice(0, 3).map((e) => String(e.id));
     await models.seed(model);
     dir = mkdtempSync(join(tmpdir(), "drawings-apart-"));
   }, 120_000);
@@ -68,20 +70,30 @@ describe("the opt-in drawing tools, apart", () => {
     expect(localRenderToolsHost(dir).drawings).toBe(savedDrawingsApart);
   });
 
-  it("answers the same, picture for picture and byte for byte", async () => {
-    const someParts = Object.values(model.elements).filter((e) => e.kind === "part").slice(0, 3).map((e) => String(e.id));
-    for (const [name, args] of [
-      ["bim_render_view_image", { view: "view-mech-l1", highlight_ids: [...someParts, "nothing"], focus_ids: someParts }],
-      ["bim_render_view_image", { view: "view-mech-l1", region_ft: { min: { x: 0, y: 0 }, max: { x: 30, y: 20 } }, focus_ids: someParts }],
-      ["bim_render_view_image", { view: "view-3d-studio-table", max_px: 700 }],
-      ["bim_render_sheet_image", { sheet: "M-101", highlight_ids: someParts, monochrome: true }],
-      ["bim_render_sheet_image", { sheet: "M-101", region_in: { min: { x: 1, y: 1 }, max: { x: 12, y: 9 } } }],
-    ] as const) {
-      const here = await tool(name, savedDrawingsHere)(args);
-      const apart = await tool(name, renderers)(args);
-      expect(here.content.map((c) => c.type)).toEqual(["text", "image"]);
-      expect(apart).toEqual(here);
-    }
+  // Give each local/worker pair its own clock so a slow comparison points to the affected drawing.
+  const sameImage = async (name: string, args: Record<string, unknown>) => {
+    const here = await tool(name, savedDrawingsHere)(args);
+    const apart = await tool(name, renderers)(args);
+    expect(here.content.map((c) => c.type)).toEqual(["text", "image"]);
+    expect(apart).toEqual(here);
+  };
+
+  it("matches a highlighted mechanical plan", () =>
+    sameImage("bim_render_view_image", { view: "view-mech-l1", highlight_ids: [...someParts, "nothing"], focus_ids: someParts }), 120_000);
+
+  it("matches a cropped mechanical plan", () =>
+    sameImage("bim_render_view_image", { view: "view-mech-l1", region_ft: { min: { x: 0, y: 0 }, max: { x: 30, y: 20 } }, focus_ids: someParts }), 120_000);
+
+  it("matches the 3D table view", () =>
+    sameImage("bim_render_view_image", { view: "view-3d-studio-table", max_px: 700 }), 120_000);
+
+  it("matches a highlighted monochrome sheet", () =>
+    sameImage("bim_render_sheet_image", { sheet: "M-101", highlight_ids: someParts, monochrome: true }), 120_000);
+
+  it("matches a cropped sheet", () =>
+    sameImage("bim_render_sheet_image", { sheet: "M-101", region_in: { min: { x: 1, y: 1 }, max: { x: 12, y: 9 } } }), 120_000);
+
+  it("matches the mechanical plan PDF byte for byte", async () => {
     stored.length = 0;
     const here = await tool("bim_print_view_pdf", savedDrawingsHere)({ view: "view-mech-l1" });
     const apart = await tool("bim_print_view_pdf", renderers)({ view: "view-mech-l1" });

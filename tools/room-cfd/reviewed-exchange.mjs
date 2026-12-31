@@ -8,6 +8,7 @@ import { asElementId, computeAnalysisInputFingerprint } from "@permitzip/bim-ker
 import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-pack-thermal/src/airflow/room-exchange-grid.ts";
 import { roomMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
 import { extractRoomShell } from "../../packages/bim-pack-mechanical/src/airflow/room-shell.ts";
+import { checkLiveCase } from "./live-hvac.mjs";
 import { faceLedger } from "./face-ledger.mjs";
 import { cavityBenchmark } from "./cavity.mjs";
 import { solveWindow } from "./coupled-window.mjs";
@@ -29,7 +30,7 @@ const protocol = {
 };
 
 function snapshot(plan,current) {
-  const {model,spaceId,caseId,epJSON,terminals,epw = null} = current();
+  const {model,spaceId,caseId,epJSON,terminals,liveHVAC,epw = null} = current();
   const {spec} = plan;
   if (spaceId !== spec.spaceId || caseId !== spec.caseId || model.revision !== plan.revision ||
       !model.elements[spaceId] || !epJSON || Buffer.byteLength(JSON.stringify(epJSON)) > 2_000_000 ||
@@ -48,7 +49,11 @@ function snapshot(plan,current) {
       dimensionsM[i] !== plan.dimensionsM[i] || originM[i] !== plan.originM[i])) throw Error("Rebuild the room plan.");
   if ((spec.withTerminals ?? false) !== (terminals !== undefined)) throw Error("Terminal mode differs from the plan.");
   checkTerminals(terminals,mesh);
-  const active = terminals === undefined ? {} : {terminals,protocol:{...protocol,version:2,
+  checkLiveCase(liveHVAC,terminals);
+  const active = liveHVAC ? {terminals,liveHVAC,protocol:{...protocol,version:3,
+    scope:"One sensible ideal loads system. Live nodes replace both nominal flows and supply temperature. Research only.",
+    hvac:"Check 0.005 K, 0.00001 kg/s and 0.05 W convergence. Compare CFD and native heat within 5% or 0.1 W."
+  }} : terminals === undefined ? {} : {terminals,protocol:{...protocol,version:2,
     scope:"Dry opaque room with balanced prescribed terminals, laminar air. Passive parent excludes terminal heat. Research only."}};
   const receipt = {modelId:model.modelId,revision:model.revision,spec,originM,dimensionsM,counts,cells,
     protocol,epJSON,epw,...active};
@@ -72,9 +77,14 @@ export function sensitivity(first,second) {
     if (!!a.air.ventilation !== !!ventilation) throw Error("Terminal configuration changed.");
     const terminalFraction = ventilation ? Math.abs(ventilation.netJ-a.air.ventilation.netJ)/
       Math.max(0.05*b.durationS,Math.abs(ventilation.netJ)) : 0;
-    if (!Number.isFinite(terminalFraction)) throw Error("Incomplete terminal comparison.");
-    return {stepId:b.stepId,...(ventilation && {terminalFraction}), faceDeltaJ, heatFraction:delta/Math.max(0.05*b.durationS,total),
-      temperatureK:Math.max(Math.abs(b.air.meanK-a.air.meanK),Math.abs(b.envelope.airK-a.envelope.airK),
+    if (!!a.envelope.hvac !== !!b.envelope.hvac) throw Error("HVAC configuration changed.");
+    const hvacFraction = b.envelope.hvac ? Math.max(
+      Math.abs(a.envelope.hvac.massFlowKgS-b.envelope.hvac.massFlowKgS)/Math.max(1e-5,b.envelope.hvac.massFlowKgS),
+      Math.abs(a.envelope.hvac.sensibleW-b.envelope.hvac.sensibleW)/Math.max(0.05,Math.abs(b.envelope.hvac.sensibleW))) : 0;
+    if (!Number.isFinite(hvacFraction+terminalFraction)) throw Error("Incomplete terminal comparison.");
+    return {stepId:b.stepId,...(ventilation && {terminalFraction}),...(b.envelope.hvac && {hvacFraction}), faceDeltaJ, heatFraction:delta/Math.max(0.05*b.durationS,total),
+      temperatureK:Math.max(...(b.envelope.hvac ? [Math.abs(a.envelope.hvac.temperatureK-b.envelope.hvac.temperatureK),
+        Math.abs(a.envelope.hvac.returnK-b.envelope.hvac.returnK)] : []),Math.abs(b.air.meanK-a.air.meanK),Math.abs(b.envelope.airK-a.envelope.airK),
         ...patches.map(p => Math.abs(b.envelope.faces[p].temperatureK-a.envelope.faces[p].temperatureK)))};
   });
   if (!differences.length || differences.length !== second.steps.length ||
@@ -97,8 +107,8 @@ async function verifyWindow(input,signal) {
   const airDifferenceK = Math.max(...runs.flatMap(r => r.steps.map(s => Math.abs(s.air.meanK-s.envelope.airK))));
   const diagnostics = {reference,mesh,time,airDifferenceK};
   if (airDifferenceK > protocol.airDifferenceK ||
-      mesh.some(s => Math.max(s.heatFraction,s.terminalFraction ?? 0) > protocol.meshFraction || s.temperatureK > protocol.refinementK) ||
-      time.some(s => Math.max(s.heatFraction,s.terminalFraction ?? 0) > protocol.timeFraction || s.temperatureK > protocol.refinementK)) {
+      mesh.some(s => Math.max(s.heatFraction,s.terminalFraction ?? 0,s.hvacFraction ?? 0) > protocol.meshFraction || s.temperatureK > protocol.refinementK) ||
+      time.some(s => Math.max(s.heatFraction,s.terminalFraction ?? 0,s.hvacFraction ?? 0) > protocol.timeFraction || s.temperatureK > protocol.refinementK)) {
     return {mode:"one-way",qualified:false,parent:refined.parent,diagnostics,reason:"Room sensitivity or mean air check failed."};
   }
   const ledger = faceLedger(runs,input.originM,input.dimensionsM,protocol);
@@ -106,12 +116,12 @@ async function verifyWindow(input,signal) {
 }
 
 async function run(receipt,signal) {
-  const {epJSON:model,epw,spec,dimensionsM,originM,terminals} = receipt;
+  const {epJSON:model,epw,spec,dimensionsM,originM,terminals,liveHVAC} = receipt;
   const dir = await mkdtemp(join(tmpdir(),"mutiny-weather-"));
   try {
     const weather = epw === null ? undefined : join(dir,"case.epw");
     if (weather) await writeFile(weather,epw,{mode:0o600});
-    return await verifyWindow({model,weather,spec,dimensionsM,originM,terminals,protocol:receipt.protocol},signal);
+    return await verifyWindow({model,weather,spec,dimensionsM,originM,terminals,liveHVAC,protocol:receipt.protocol},signal);
   } finally {
     await rm(dir,{recursive:true,force:true});
   }

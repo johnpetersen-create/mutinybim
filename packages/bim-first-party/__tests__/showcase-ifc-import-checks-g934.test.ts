@@ -39,6 +39,11 @@ it("keeps the imported examples out of the campus wall inventory and quantity ta
   }
 });
 
+it("explains the omitted wall profile on the sheet instead of inventing solid material", () => {
+  expect(model.elements["imp.showcase-ifc-checks.0cHeCkWaLlBoUnD0dQX3x7"]).toBeUndefined();
+  expect(JSON.stringify(model.elements["note-g934-ifc-import-checks"])).toContain("W-CHK-3 stays linked because only the outside size");
+});
+
 it("draws all six checked objects in the plan", () => {
   const { primitives } = buildViewScene(model, "view-g934-ifc-import-checks-plan", [], { traceSources: true }).scene;
   const drawn = new Set(primitives.filter((p) => p.kind !== "text").map((p) => p.source?.elementId));

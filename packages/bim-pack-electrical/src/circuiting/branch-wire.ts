@@ -48,6 +48,7 @@ export function branchWireForVoltageDrop(model: ModelState, link: ServiceLink, p
   if (!sizeCircuitInput.shape.voltage_v.safeParse(output.lineToLine).success) return { refused: "Check this branch separately. Circuit sizing only covers systems up to 1000 V." };
   const design = electricalLinkDesign(link);
   const old = design?.conductors;
+  if (old?.groundRole === "ssbj") return { refused: "A supply-side bonding jumper cannot be sized as an equipment grounding conductor." };
   if (design?.feederType || (old && old.sets !== 1)) return { refused: "Check the ground separately for a wire type or parallel sets." };
   if (!ratingA || !sizeCircuitInput.shape.ocpd_a.safeParse(ratingA).success) return { refused: "Enter the breaker rating in whole amps from 1 to 6000 to size the equipment ground." };
   if ((material !== "cu" && material !== "al") || (old && old.material !== "cu" && old.material !== "al")) {
@@ -72,6 +73,6 @@ export function branchWireForVoltageDrop(model: ModelState, link: ServiceLink, p
   // Carry the panel's one-pole neutral into takeoff and fill. Keep an independent size.
   const lineToNeutral = link.members.length > 0 && link.source.positions.length === 1 && output.lineToNeutral !== null;
   const neutralSize = neutral ? (neutral === before ? phase : old?.neutralSize) : (lineToNeutral ? phase : undefined);
-  const conductors = { sets: 1, material, phaseSize: phase, ...(neutralSize ? { neutralSize } : {}), groundSize } satisfies ConductorSet;
+  const conductors = { sets: 1, material, phaseSize: phase, ...(neutralSize ? { neutralSize } : {}), groundSize, ...(old?.groundRole && { groundRole: old.groundRole }) } satisfies ConductorSet;
   return { conductors, edition: nec.edition, minimum, tableGround: ground.tableSize };
 }

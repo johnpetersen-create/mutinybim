@@ -6,7 +6,7 @@
  * building drain, by slope, and Table 710.1(2) for floor branches and stacks.
  */
 import { asElementId, type DiagramEdge, type DiagramNode, type OneLineItem, type RiserLevel } from "@permitzip/bim-kernel";
-import { layoutDwvRiser } from "../src";
+import { layoutDwvRiser, layoutPipingRiser } from "../src";
 
 const FT = 304.8;
 const texts = (items: readonly OneLineItem[]) => items.flatMap((i) => (i.shape === "text" ? i.lines.map((l) => l.text) : []));
@@ -75,4 +75,19 @@ it.each([true, false])("uses the actual 4-inch stack and 3-inch branch regardles
 
 it.each(['3.9"', 'DN105', 'DN127', '4 1/2" PVC', 'DN80.5'])("does not assign a table limit to an ambiguous or unlisted %s label", (drain) => {
   expect(riser({ drain, slope: at(0.25) }).join()).not.toMatch(/\/ [\d,]+ DFU/);
+});
+
+it.each([[true, false], [false, false], [true, true], [false, true]])("keeps fixture marks separate from pipe loads (compact %s, merged %s)", (compact, merged) => {
+  const basin = node("BASIN-42", "terminal", 1, { feed: edge("trap", '2"', 4) });
+  const main = node("main", "branch", 1, { feed: edge("main", '4"', 4), children: [basin] });
+  const root = node("root", "source", 1, { children: [main] });
+  const levels = [{ id: asElementId("L1"), name: "Ground", elevationMm: 0 }];
+  function fixture(showFixtureLoads?: boolean) {
+    const { items } = (merged ? layoutDwvRiser : layoutPipingRiser)([root], levels, { compact, ...(showFixtureLoads === undefined ? {} : { showFixtureLoads }), labels: ["size", "load"] });
+    expect(texts(items).some(t => t.includes("4 DFU"))).toBe(true);
+    return texts(items.filter(i => i.shape === "text" && i.role === "equipment" && i.nodeId === basin.id));
+  }
+  expect(fixture()).toEqual(["BASIN-42", "4 DFU"]);
+  expect(fixture(true)).toEqual(fixture());
+  expect(fixture(false)).toEqual(["BASIN-42"]);
 });

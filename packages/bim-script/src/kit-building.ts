@@ -209,6 +209,7 @@ import {
   unitSystemOf,
   isWallEndSide,
   linkedWallFrame,
+  withLinkedWallMount,
   wallFaceFrame,
   wallFaceSideToward,
   wallStationOf,
@@ -242,6 +243,7 @@ import {
   type NativeSubsystemRecipe,
   type ParsedThermalValue,
   type PartHost,
+  type LinkedWallHost,
   type OccupantsBasis,
   type PinnedSpaceUse,
   type SpaceOccupancy,
@@ -6776,9 +6778,9 @@ export interface PlaceSpec {
    */
   readonly onWall?: WallMountSpec | "nearest";
   /**
-   * Mounts flush on a linked IFC wall finish face (`{ linkedModelId?, globalId?, toward?, maxDistance?, offset? }`
+   * Mounts flush on a linked IFC wall finish face (`{ linkedModelId?, globalId?, toward?, maxDistance?, offset?, frontAxis? }`
    * or `"nearest"` to snap `at` to the closest linked IFC wall on this level). Orients the part perpendicular to
-   * the linked wall face (`+Y` into the room) and stores a `linked_wall_face` host.
+   * the linked wall face (family front into the room, normally `+Y`) and stores a `linked_wall_face` host.
    */
   readonly onLinkedWall?: LinkedWallPlaceSpec | "nearest";
   /**
@@ -6905,6 +6907,8 @@ function resolveWallMount(
 }
 
 export interface LinkedWallPlaceSpec {
+  /** Local family direction that faces the room. Defaults to +y. */
+  readonly frontAxis?: LinkedWallHost["frontAxis"];
   /** Linked model placement id (or modelId) from `ctx.model.linkedModels()` / `ctx.model.linkedWalls()`. Omit to search all loaded linked models. */
   readonly linkedModelId?: string;
   /** Specific linked wall IFC GlobalId to host on; omit to snap to the nearest linked wall face. */
@@ -6918,13 +6922,13 @@ export interface LinkedWallPlaceSpec {
 }
 
 const LINKED_WALL_PLACE_OPTIONS = knownOptionKeys<LinkedWallPlaceSpec>({
-  linkedModelId: true, globalId: true, toward: true, maxDistance: true, offset: true,
+  linkedModelId: true, globalId: true, toward: true, maxDistance: true, offset: true, frontAxis: true,
 });
 
 function checkLinkedWallMount(onLinkedWall: LinkedWallPlaceSpec | "nearest"): void {
   if (onLinkedWall === "nearest") return;
   if (typeof onLinkedWall !== "object" || onLinkedWall === null) {
-    throw new ScriptRunError(`onLinkedWall must be "nearest" or an object ({ linkedModelId?, globalId?, toward?, maxDistance?, offset? }); got ${JSON.stringify(onLinkedWall)}.`);
+    throw new ScriptRunError(`onLinkedWall must be "nearest" or an object ({ linkedModelId?, globalId?, toward?, maxDistance?, offset?, frontAxis? }); got ${JSON.stringify(onLinkedWall)}.`);
   }
   assertKnownOptions(onLinkedWall, LINKED_WALL_PLACE_OPTIONS, "onLinkedWall");
   if (onLinkedWall.linkedModelId !== undefined && !onLinkedWall.linkedModelId.trim()) {
@@ -6966,15 +6970,20 @@ function resolveLinkedWallMount(
     const scope = spec.linkedModelId ? ` in "${spec.linkedModelId}"` : "";
     throw new ScriptRunError(`No linked wall face${scope} within ${lengthText(maxDistanceMm, onWorkingIfAny(ctx, unitSystemOf))} of the placement point. Include linked: true in reads and check the level, wall, and maxDistance.`);
   }
-  const host: Extract<PartHost, { kind: "linked_wall_face" }> = faceOffsetMm
-    ? { ...snap.host, faceOffsetMm }
-    : snap.host;
+  const host = linkedMount(snap.host, spec.frontAxis, faceOffsetMm);
   const frame = linkedWallFrame(host);
   return { host, position: frame.position, rotationDeg: frame.rotationDeg };
 }
 
-interface LinkedMountOptions { readonly linkedModelId: string; readonly globalId?: string; readonly toward?: PlanPoint; readonly maxDistance?: Measure }
-const LINKED_MOUNT_OPTIONS = knownOptionKeys<LinkedMountOptions>({ linkedModelId: true, globalId: true, toward: true, maxDistance: true });
+function linkedMount(host: LinkedWallHost, axis: LinkedWallHost["frontAxis"], faceOffsetMm: number | undefined): LinkedWallHost {
+  if (axis !== undefined && axis !== "+y" && axis !== "+x" && axis !== "-x" && axis !== "-y") {
+    throw new ScriptRunError("Choose the family’s front axis (+x, -x, +y or -y) for the side that faces the room.");
+  }
+  return withLinkedWallMount(host, { frontAxis: axis, faceOffsetMm });
+}
+
+interface LinkedMountOptions extends Omit<LinkedWallPlaceSpec, "offset" | "linkedModelId"> { readonly linkedModelId: string }
+const LINKED_MOUNT_OPTIONS = knownOptionKeys<LinkedMountOptions>({ frontAxis: true, linkedModelId: true, globalId: true, toward: true, maxDistance: true });
 
 const HOST_ON_WALL_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof equipment.hostOnWall>[3]>>({ maxDistance: true });
 const CONTROL_ZONE_OPTIONS = knownOptionKeys<Parameters<typeof equipment.controlZone>[1]>({ leg: true, controllers: true, loads: true, protocol: true, emergencyMode: true });
@@ -7301,7 +7310,9 @@ export const equipment = {
       const snap = snapToLinkedWallFace(part.position, walls.filter(w => w.baseMm <= z && z < w.topMm),
         { maxDistanceMm, ...(preferred ? { preferRoomSidePoint: preferred } : {}) });
       if (!snap) throw new ScriptRunError(`No linked wall face in "${opts.linkedModelId}" within ${lengthText(maxDistanceMm, onWorkingIfAny(ctx, unitSystemOf))} of "${partId}" at its mounting height. Check the link instance, wall and room side.`);
-      return { partId, host: snap.host, distanceMm: snap.distanceMm };
+      const previous = part.host?.kind === "linked_wall_face" ? part.host : undefined;
+      const host = linkedMount(snap.host, opts.frontAxis ?? previous?.frontAxis, previous?.faceOffsetMm);
+      return { partId, host, distanceMm: snap.distanceMm };
     });
     return seats.map(({ partId, host, distanceMm }) => {
       ctx.edit({ type: "set_part_host", ids: [partId], host, seat: true });

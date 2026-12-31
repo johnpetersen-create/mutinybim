@@ -3845,6 +3845,42 @@ export interface RcBeamResult {
 }
 export interface RcBeamCheckResult { readonly calc: "struct.rc_beam"; readonly status: RcBeamStatus; readonly detail: RcBeamResult; readonly calculation: RunResult }
 export interface RcBeamBlockResult { readonly template: "struct.rc_beam"; readonly options: Readonly<Record<string, string | number>> }
+export type RcBeamTorsionType = "equilibrium" | "compatibility";
+export type RcBeamTorsionStatus = "PASS" | "FAIL" | "INCOMPLETE";
+export type RcBeamTorsionSectionType = "rectangular" | "l_spandrel" | "t_beam";
+export interface RcBeamTorsionSpec {
+  readonly mark?: string; readonly web_width_in: number; readonly total_depth_in: number; readonly effective_depth_in: number;
+  readonly clear_cover_in?: number; readonly stirrup_bar_dia_in?: number; readonly flange_width_in?: number; readonly flange_thickness_in?: number; readonly flange_sides?: 1 | 2;
+  readonly fc_psi: number; readonly lambda_concrete?: number; readonly fyt_psi?: number; readonly fyl_psi?: number; readonly theta_deg?: number; readonly vc_reduction_factor?: number;
+  readonly vu_kips: number; readonly tu_kip_ft: number; readonly torsion_type?: RcBeamTorsionType;
+  readonly provided_stirrup_spacing_in?: number; readonly provided_stirrup_leg_area_in2?: number; readonly provided_al_in2?: number;
+  readonly provided_al_bar_dia_in?: number; readonly provided_al_spacing_in?: number; readonly material_source?: string;
+}
+export interface RcBeamTorsionBlockSpec extends RcBeamTorsionSpec { readonly title?: string }
+export interface RcBeamTorsionResult {
+  readonly status: RcBeamTorsionStatus; readonly overall_pass: boolean; readonly failed_checks: readonly string[]; readonly mark: string | null;
+  readonly section_type: RcBeamTorsionSectionType; readonly web_width_in: number; readonly total_depth_in: number; readonly effective_depth_in: number;
+  readonly clear_cover_in: number; readonly stirrup_bar_dia_in: number; readonly flange_sides: number; readonly flange_thickness_in: number | null;
+  readonly flange_width_input_in: number | null; readonly effective_flange_overhang_in: number; readonly flange_overhang_limit_in: number | null; readonly flange_overhang_capped: boolean;
+  readonly a_cp_in2: number; readonly p_cp_in: number; readonly x1_in: number; readonly y1_in: number; readonly a_oh_in2: number; readonly p_h_in: number; readonly a_o_in2: number;
+  readonly fc_psi: number; readonly sqrt_fc_eff_psi: number; readonly sqrt_fc_capped: boolean; readonly lambda_concrete: number;
+  readonly fyt_input_psi: number; readonly fyt_eff_psi: number; readonly fyt_capped: boolean; readonly fyl_input_psi: number; readonly fyl_eff_psi: number; readonly fyl_capped: boolean;
+  readonly theta_deg: number; readonly cot_theta: number; readonly phi: number; readonly vu_kips: number; readonly tu_kip_ft: number; readonly torsion_type: RcBeamTorsionType;
+  readonly t_th_kip_ft: number; readonly phi_t_th_kip_ft: number; readonly torsion_can_be_neglected: boolean;
+  readonly t_cr_kip_ft: number; readonly phi_t_cr_kip_ft: number; readonly redistribution_applied: boolean; readonly tu_design_kip_ft: number;
+  readonly vc_kips: number; readonly phi_vc_kips: number; readonly shear_stress_psi: number; readonly torsion_stress_psi: number;
+  readonly combined_stress_psi: number; readonly max_allowable_stress_psi: number; readonly section_crushing_dc: number; readonly section_size_ok: boolean;
+  readonly at_per_s_req_in2_per_in: number; readonly av_per_s_req_in2_per_in: number; readonly av_plus_2at_per_s_strength_in2_per_in: number;
+  readonly av_plus_2at_per_s_min_in2_per_in: number; readonly av_plus_2at_per_s_req_in2_per_in: number;
+  readonly provided_stirrup_spacing_in: number | null; readonly provided_stirrup_leg_area_in2: number | null; readonly av_plus_2at_per_s_prov_in2_per_in: number;
+  readonly transverse_steel_dc: number; readonly transverse_steel_ok: boolean; readonly s_max_torsion_in: number; readonly s_max_shear_in: number; readonly s_max_in: number;
+  readonly stirrup_spacing_required: boolean; readonly stirrup_spacing_ok: boolean;
+  readonly al_strength_in2: number; readonly al_min_in2: number; readonly al_req_in2: number; readonly provided_al_in2: number; readonly longitudinal_steel_dc: number;
+  readonly min_al_bar_dia_in: number; readonly max_al_perimeter_spacing_in: number; readonly al_bar_dia_ok: boolean | null; readonly al_spacing_ok: boolean | null; readonly longitudinal_steel_ok: boolean;
+  readonly governing_dc: number; readonly material_source: string;
+}
+export interface RcBeamTorsionCheckResult { readonly calc: "struct.rc_beam_torsion"; readonly status: RcBeamTorsionStatus; readonly detail: RcBeamTorsionResult; readonly calculation: RunResult }
+export interface RcBeamTorsionBlockResult { readonly template: "struct.rc_beam_torsion"; readonly title: string; readonly options: Readonly<Record<string, string | number>> }
 export type NdsTimberColumnMemberType = "sawn_lumber" | "glulam" | "scl";
 export type NdsTimberColumnDesignBasis = "ASD" | "LRFD";
 export type NdsTimberColumnPresetId = "df_larch_no1" | "df_larch_no2" | "sp_no1" | "sp_no2" | "hf_no1" | "spf_no1" | "glulam_24f_v4_df" | "glulam_24f_v8_df" | "glulam_24f_v3_sp" | "psl_2_0e";
@@ -8401,6 +8437,20 @@ export interface AnchorAssemblyRead {
 }
 export type PartTypeDefinition = Extract<EditCommand, { type: "save_part_types" }> extends { types: (infer T)[] } ? (T extends { definition: infer D } ? D : never) : never;
 export type FpDeviceKind = "sprinkler" | "suppression";
+export interface FpInletSpec {
+  readonly kind: FpDeviceKind;
+  /** The end of the head's thread, in the part's own frame (x front, y left, z up). */
+  readonly at: readonly [Measure, Measure, Measure];
+  /** The way the inlet looks, toward its pipe: "top" for a pendent, "bottom" for an upright. */
+  readonly facing: ConnectorAtSpec["facing"];
+  /** The inlet's nominal pipe size. */
+  readonly size: Measure;
+  /** Default "fire_protection_wet". */
+  readonly service?: "fire_protection_wet" | "fire_protection_dry";
+  /** The chosen head's own ratings. Left out, they stay unknown. */
+  readonly k?: Measure;
+  readonly minPressure?: Measure;
+}
 type PartSection = NonNullable<PartTypeDefinition["sections"]>[number];
 type PartSectionLink = NonNullable<PartTypeDefinition["sectionLinks"]>[number];
 type PartSchematic = NonNullable<PartTypeDefinition["schematic"]>;
@@ -10685,7 +10735,7 @@ export interface BeamMountSpec { readonly beam: string; readonly station: Measur
 /** Wall-face placement (long faces 1 | -1 including joined outer corners, or end faces "start" | "end"). A type's wall_recess_offset shifts its pocket vertically, leaving the placement height unchanged. */
 export interface WallMountSpec { readonly wall: string; readonly along?: Measure; readonly side?: 1 | -1 | "start" | "end"; readonly toward?: PlanPoint; readonly offset?: Measure }
 /** Linked IFC wall-face placement for equipment.place(ctx, { ..., onLinkedWall }). */
-export interface LinkedWallPlaceSpec { readonly linkedModelId?: string; readonly globalId?: string; readonly toward?: PlanPoint; readonly maxDistance?: Measure; readonly offset?: Measure }
+export interface LinkedWallPlaceSpec { readonly frontAxis?: "+x" | "-x" | "+y" | "-y"; readonly linkedModelId?: string; readonly globalId?: string; readonly toward?: PlanPoint; readonly maxDistance?: Measure; readonly offset?: Measure }
 export interface CalloutBoundarySpec { readonly from?: PlanPoint; readonly to?: PlanPoint; readonly polygon?: readonly PlanPoint[]; readonly head?: PlanPoint; readonly showLabel?: boolean; readonly syncViewCrop?: boolean }
 export type TextStyleRole = "part_mark" | "link_label" | "tag" | "dimension" | "note" | "space_label" | "view_title";
 export interface CircuitGraphicsSettingsSpec {
@@ -20945,7 +20995,7 @@ export interface CivilClearVisionReview {
   readonly bandMm: { readonly bottom: number; readonly top: number };
   readonly findings: readonly CivilClearVisionFinding[];
   readonly unassessed: readonly { readonly id: string; readonly kind: string; readonly mark: string | null; readonly reason: CivilClearVisionGap }[];
-  /** Elements whose body couldn't be read, wherever they stand. */
+  /** Elements whose body couldn't be read, wherever they stand, except a fitting with no shape too far from the triangle for its size to reach it. */
   readonly unread: readonly string[];
   /** Standard trees and shrubs standing outside the triangle with no stored spread, so whether they reach in isn't known. They don't change the status. */
   readonly outsideNoSpread: readonly string[];

@@ -9,7 +9,7 @@ import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-p
 import { boxMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
 
 import { faceAxis, patches } from "./room-faces.mjs";
-import { compilePorts, portDictionary, portMonitors, portVelocity, terminalBudget } from "./terminal-ports.mjs";
+import { compilePorts, operatingPorts, portDictionary, portMonitors, portVelocity, terminalBudget } from "./terminal-ports.mjs";
 export { patches };
 
 const run = promisify(execFile);
@@ -176,7 +176,7 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   }
 
   let start = 0, airK = initialK, pending, busy = false;
-  async function trial({ temperatureK, internalW, durationS, steps }) {
+  async function trial({ temperatureK, internalW, durationS, steps, hvac }) {
     if (busy) throw Error("One trial at a time.");
     pending = undefined;
     if (!Number.isSafeInteger(durationS) || durationS < 1 || durationS > 3600 ||
@@ -185,8 +185,9 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
         !patches.every(p => temperatureK[p] === null || temperature(temperatureK[p]))) throw Error("Check thermal boundaries.");
     const dt = durationS/steps, end = start+durationS;
     if (end > 172800) throw Error("Limit a study to 48 hours.");
+    const operating = operatingPorts(ports,hvac);
     const bc = boundaries(p => temperatureK[p] === null ? "type zeroGradient;" :
-      "type fixedValue; value uniform "+temperatureK[p]+";",ports,p => p.kind==="supply"
+      "type fixedValue; value uniform "+temperatureK[p]+";",operating,p => p.kind==="supply" && p.flowM3s>0
         ? "type fixedValue; value uniform "+p.temperatureK+";" : "type zeroGradient;");
     busy = true;
     try {
@@ -204,10 +205,18 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
       const source = start ? (await readFile(file,"utf8")).split("boundaryField")[0]+bc :
         field("T","temperature",initialK,bc);
       await writeFile(file,source);
+      if (hvac !== undefined) {
+        // Replace the boundary values on every retry. Preserve the exact
+        // accepted interior velocity field, including on a restart.
+        const velocity = join(cwd,String(start),"U");
+        const parts = (await readFile(velocity,"utf8")).split("boundaryField");
+        if (parts.length !== 2) throw Error("Invalid velocity checkpoint.");
+        await writeFile(velocity,parts[0]+boundaries(() => "type noSlip;",operating,portVelocity));
+      }
       const log = await execute("foamRun");
       const series = await readFile(join(cwd,"postProcessing","heat",String(start),"wallHeatFlux.dat"),"utf8");
       const energyJ = integrateHeat(series,solidAreas,start,dt,steps);
-      const ventilation = ports.length ? await terminalBudget(cwd,ports,start,dt,steps) : undefined;
+      const ventilation = ports.length ? await terminalBudget(cwd,operating,start,dt,steps) : undefined;
       // Decimal substeps can make Foundation write 119.999999999997 for 120.
       // Require one matching endpoint and normalize its clock for the next run.
       const matches = (await readdir(cwd)).filter(n => Math.abs(Number(n)-end) < 1e-7);
