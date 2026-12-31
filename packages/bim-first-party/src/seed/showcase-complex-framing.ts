@@ -29,15 +29,18 @@ export const SHAPED_FLOORS_SHEET = "sheet-s647-shaped-floors";
 export const RAKED_WALL_SHEET = "sheet-s648-raked-wall";
 export const SLOPED_MEMBERS_SHEET = "sheet-s651-sloped-members";
 export const SLOPED_MEMBERS_GROUP = "group-s651-sloped-members";
+/** Kept apart: load arrows and footings would crowd the framing plan. Its schedule is on S-651. */
+export const SLOPED_LOADS_GROUP = "group-s651-sloped-loads";
+export const SLOPED_FOOTINGS = ["s651-f1", "s651-f2", "s651-f3", "s651-f4", "s651-f5", "s651-f6"] as const;
 export const ROOF_SHAPES_GROUP = "group-s646-roof-shapes";
 export const SHAPED_FLOORS_GROUP = "group-s647-shaped-floors";
 export const RAKED_WALL_GROUP = "group-s648-raked-wall";
-export const COMPLEX_FRAMING_GROUPS = [ROOF_SHAPES_GROUP, SHAPED_FLOORS_GROUP, RAKED_WALL_GROUP, SLOPED_MEMBERS_GROUP] as const;
+export const COMPLEX_FRAMING_GROUPS = [ROOF_SHAPES_GROUP, SHAPED_FLOORS_GROUP, RAKED_WALL_GROUP, SLOPED_MEMBERS_GROUP, SLOPED_LOADS_GROUP] as const;
 export const COMPLEX_FRAMING_IDS = {
   gambrel: "s646-gambrel-framing", mansard: "s646-mansard-framing", dutchHip: "s646-dutch-hip-framing",
   curved: "s647-curved-framing", ramp: "s647-ramp-framing",
   roof: "s648-roof-framing", wall: "s648-side-framing", transfer: "s648-transfer", face: "s648-face", cheek: "s648-cheek",
-  tied: "s651-tied-framing", hip: "s651-hip-framing",
+  tied: "s651-tied-framing", hip: "s651-hip-framing", hipPath: "s651-hip-path",
 } as const;
 const ids = COMPLEX_FRAMING_IDS;
 
@@ -179,6 +182,21 @@ function sloped(): Command[] {
   ];
 }
 
+/** The hip roof's load path and the footings it ends on. */
+function slopedLoads(): Command[] {
+  const footing = (n: 1 | 2 | 3 | 4 | 5 | 6, p: P, size: P): Command => ({
+    type: "create_element", elementId: SLOPED_FOOTINGS[n - 1], levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement: { kind: "point", position: at(p[0], TIED_Y + p[1]), rotationDeg: 0 },
+    size: { widthMm: Math.round(size[0] * IN), depthMm: Math.round(size[1] * IN) }, values: { "struct.footing_thickness_mm": Math.round(10 * IN), mark: `HF${n}` },
+  } as Command);
+  return [
+    // Strips under the four walls, the ends' between the long ones', and a pad under each ridge post.
+    footing(1, [504, 2.75], [300, 20]), footing(2, [504, 189.25], [300, 20]), footing(3, [362.75, 96], [20, 166.5]), footing(4, [645.25, 96], [20, 166.5]), footing(5, [456, 96], [24, 24]), footing(6, [552, 96], [24, 24]),
+    set(ids.hipPath, GRAVITY_TRANSFER_CATEGORY, GRAVITY_TRANSFER_CLASS, [336, TIED_Y - 24], [12, 12], present(ok(transferSettingValues({
+      framing: [ids.hip], roofLoads: { dead: { psf: 15, source: "Synthetic: on plan" }, snow: { psf: 25, source: "Synthetic: on plan" } },
+    })))),
+  ];
+}
+
 /** S-651's designs, worked out on the model as built. */
 export function showcaseSlopedDesigns(m: ModelState): { readonly commands: readonly Command[]; readonly tie: string; readonly hip: string } {
   const code = ndsCodeOfRecord(m.elements);
@@ -216,7 +234,7 @@ export function showcaseSlopedDesigns(m: ModelState): { readonly commands: reado
 }
 
 export function showcaseComplexFraming(): readonly Command[] {
-  const parts = [[ROOF_SHAPES_GROUP, "S-646 Roof Shapes", roofs()], [SHAPED_FLOORS_GROUP, "S-647 Shaped Floors", floors()], [RAKED_WALL_GROUP, "S-648 Raked Wall and Dormer Loads", shed()], [SLOPED_MEMBERS_GROUP, "S-651 Sloped Roof Members", sloped()]] as const;
+  const parts = [[ROOF_SHAPES_GROUP, "S-646 Roof Shapes", roofs()], [SHAPED_FLOORS_GROUP, "S-647 Shaped Floors", floors()], [RAKED_WALL_GROUP, "S-648 Raked Wall and Dormer Loads", shed()], [SLOPED_MEMBERS_GROUP, "S-651 Sloped Roof Members", sloped()], [SLOPED_LOADS_GROUP, "S-651 Hip Roof Loads and Footings", slopedLoads()]] as const;
   return parts.flatMap(([groupId, name, commands]): Command[] => [
     ...commands,
     { type: "create_group", groupId, name, description: `Synthetic framing shown only on ${name.slice(0, 5)}.`, defaultVisibility: "hide" },
@@ -250,10 +268,12 @@ export function showcaseComplexFramingSheets(m: ModelState): readonly Command[] 
     port(D, "view-s651-tied", 95, 120), port(D, "view-s651-pair", 120, 280), port(D, "view-s651-hip", 105, 420),
     block("calc-s651-pair", D, 240, 24, ids.tied, "RAFTER PAIR AND ITS TIE (SYNTHETIC)", WOOD_DESIGN_SHEET_ID, { member: designs.tie }),
     block("calc-s651-hip", D, 440, 24, ids.hip, "HIP RAFTER (SYNTHETIC)", WOOD_DESIGN_SHEET_ID, { member: designs.hip }),
+    block("calc-s651-path", D, 640, 24, ids.hipPath, "HIP ROOF TO ITS FOOTINGS, 384 SQ FT ON PLAN (NOT A DESIGN)", GRAVITY_TRANSFER_SHEET_ID, { memberRows: 0 }),
     note("note-s651-basis", D, 24, 510, 200, "RAFTERS THAT PUSH", [
       "1. RUNS, RISE, SPACING, SIZES AND THE TIES' HEIGHTS COME FROM THE FRAMING. LOADS, DESIGN VALUES AND CONNECTION CAPACITIES ARE STATED.",
       "2. THE RIDGE BOARD HOLDS NOTHING UP: EACH PAIR IS CHECKED WITH ITS TIE. THE HIP STANDS ON THE RIDGE BEAM'S POST.",
-      "3. A SAVED DESIGN READS STALE WHEN THE ROOF, THE FRAMING OR A CODE OF RECORD CHANGES.",
+      "3. EACH PLANE OF THE HIP ROOF CARRIES ITS OWN AREA, SO THE PATH'S LOADS ADD UP TO THE PLAN'S 384 SQ FT.",
+      "4. A SAVED DESIGN READS STALE WHEN THE ROOF, THE FRAMING OR A CODE OF RECORD CHANGES.",
       "SYNTHETIC. NOT FOR CONSTRUCTION.",
     ]),
     plan("view-s646-gambrel", "Gambrel Roof Framing", ROOF_SHAPES_GROUP, "Level 1", 96, [-24, -24], [504, 312]),

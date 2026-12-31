@@ -78,8 +78,10 @@ export const CONFORMANCE_PROBES = {
   for (;;) n++;
 } });\n`,
   output: `${HEADER}${PART}export default defineScript({ kind: "part", reads: {}, parameters: { bytes: { type: "number", label: "bytes" } }, run(ctx, v) {
-  const pad = "x".repeat(380);
-  const n = Math.ceil(v.bytes / 400) + 50;
+  // Count UTF-8 bytes, as the runner does. Three bytes per character keep
+  // the number of part definitions low enough to isolate the output limit.
+  const pad = "木".repeat(380);
+  const n = Math.floor(v.bytes / (3 * pad.length)) + 1;
   for (let i = 0; i < n; i++) ctx.parts.define("probe-" + i, part(pad, i));
 } });\n`,
 } as const;

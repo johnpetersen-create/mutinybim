@@ -1,5 +1,5 @@
 import "../../bim-calc/src";
-import { buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, evaluateSchedule, fieldText, formTable, formatFieldTemplate, renderTagStyleLines, sceneToSvg, type FormScheduleDefinition, type FormScheduleKind, type ModelState } from "../src";
+import { buildSheetSceneFor, builtinPartTypes, builtinFormTemplate, evaluateFormSchedule, evaluateSchedule, fieldText, formTable, formatFieldTemplate, renderTagStyleLines, sceneToSvg, type FormScheduleDefinition, type FormScheduleKind, type ModelState } from "../src";
 import { CONNECTED_LOAD_ONLY, electricalRulesById } from "@permitzip/bim-pack-electrical";
 import { referenceBuilding, type Building } from "./fixtures/electrical-building";
 
@@ -144,7 +144,36 @@ describe("panel schedule (form) of the example building", () => {
     expect(total(form, "PHASE A")).toMatch(/kVA/);
     expect(total(form, "SPARES / SPACES")).toBe("0 / 31");
     expect(form.footer).toBe("Demand: NEC 2023 Article 220");
-    expect(form.notes).toContain("[G] GFCI breaker");
+    expect(form.notes).toContain("[G] GFCI device");
+  });
+
+  it("distinguishes the supply limit from spare amperes in both distribution layouts", () => {
+    const b = referenceBuilding();
+    for (const [kind, id, limit] of [["panel", "l1", "208 A"], ["switchboard", "mdp", "800 A"]] as const) {
+      const form = evaluateFormSchedule(b.head, def(kind, id));
+      expect(total(form, "CAPACITY LIMIT")).toMatch(new RegExp(`^${limit} `));
+      expect(form.totals.map(t => t.label)).not.toContain("AVAILABLE CAPACITY");
+    }
+  });
+
+  it("marks a GFCI device from its default or override without inferring a GFCI breaker", () => {
+    const b = referenceBuilding();
+    const type = builtinPartTypes().find(t => t.id === "builtin:gfci-receptacle@1")!;
+    b.ok({ type: "place_part", partId: "g", typeId: type.id, partType: type.definition, levelId: "lvl-1", position: { x: 12000, y: 100 }, mark: "R-G" });
+    b.ok({ type: "create_service_link", linkId: "g-branch", sourceId: "l1", positions: [19], members: [{ elementId: "g" }], electrical: { ratingA: 20 } });
+    const d = def("panel", "l1");
+    const printed = () => evaluateFormSchedule(b.head, d);
+    expect(left(printed(), 9, "NOTES")).toBe("[G]");
+    expect(left(printed(), 0, "NOTES")).not.toContain("[G]");
+    for (const gfci of [false, true]) {
+      b.ok({ type: "set_parameters", id: "g", scope: "instance", values: { gfci } });
+      expect(left(printed(), 9, "NOTES")).toBe(gfci ? "[G]" : "");
+    }
+    const legend = (text: string) => evaluateFormSchedule(b.head, {
+      ...d, template: { ...d.template, notes: [{ mark: "G", when: "gfci", text }] },
+    }).notes;
+    expect(legend("GFCI breaker")).toEqual(["[G] GFCI device"]);
+    expect(legend("See protection schedule")).toEqual(["[G] See protection schedule"]);
   });
 
   it("kitchen demand at L1 uses L1's own count; at MDP the count of every kitchen item below it", () => {

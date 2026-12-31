@@ -7310,7 +7310,7 @@ export default defineScript({
     summary: "Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`\"supply_air\"`, `\"domestic_cold_water\"`, `\"compressed_air\"`, `\"vacuum\"`, `\"process_water\"`, `\"other\"`, …), optionally filtered by connector domain (`\"duct\"`, `\"pipe\"`, `\"electrical\"`). Works in both part scripts and edit scripts.",
     signature: "systemKinds(domain?: string): readonly RegisteredSystemKind[]",
     example: part(`    const pipeKinds = parts.systemKinds("pipe");\n    const b = parts.part("Air Receiver", { type: "80 gal", category: "mechanical_equipment" });\n    b.cylinder({ diameter: units.in(24), length: units.in(60), axis: "z" });\n    b.connector("right", { id: "ca", label: "Compressed air", domain: "pipe", systemKind: pipeKinds.some((k) => k.id === "compressed_air") ? "compressed_air" : "other", shape: "round", diameter: units.in(1), endType: "plumbing_gas.threaded" });\n    ctx.parts.define("acme.receiver.80", b.build());`),
-    topics: ["steam", "steam supply", "steam condensate return", "mechanical.steam_supply", "mechanical.steam_condensate_return", "transfer air", "mechanical.transfer_air", "systemKind", "system kind", "system kinds", "services", "compressed_air", "vacuum", "process_water", "connector", "parts.systemKinds"],
+    topics: ["refrigerant", "suction", "liquid", "discharge", "steam", "steam supply", "steam condensate return", "mechanical.steam_supply", "mechanical.steam_condensate_return", "transfer air", "mechanical.transfer_air", "systemKind", "system kind", "system kinds", "services", "compressed_air", "vacuum", "process_water", "connector", "parts.systemKinds"],
   },
   {
     name: "parts.starterTypes",
@@ -9127,10 +9127,10 @@ export default defineScript({
   },
   {
     name: "plumbing.drainFall",
-    summary: "Read signed downstream pipe fall using explicit upstream and downstream ends. Compare geometry to a sourced design and the design separately to a supplied minimum. Vertical runs have no horizontal ratio.",
+    summary: "Read signed downstream pipe fall using explicit upstream and downstream ends. Compare geometry to a sourced design and the design separately to a supplied minimum. Vertical runs have no horizontal ratio. `importedRatio` is the slope an IFC file drew a drain at when that is under what its system asks for (example `ifc-flat-drain`): the drain comes in as drawn, and an edit can change its slope, but never to flatter than that.",
     signature: "drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport",
     example: kitExampleSource("signed-drain-fall"),
-    topics: ["signed fall", "downstream", "upstream", "drain slope", "pipe fall", "design fall", "reverse slope", "check pipe slope against minimum", "minimum drain slope"],
+    topics: ["signed fall", "downstream", "upstream", "drain slope", "pipe fall", "design fall", "reverse slope", "check pipe slope against minimum", "minimum drain slope", "imported drain slope", "flat drain from IFC", "level drain"],
   },
   {
     name: "plumbing.outfallReport",
@@ -10324,6 +10324,13 @@ export default defineScript({
     topics: ["path network", "walkway", "sidewalk", "hardscape", "running slope", "cross slope", "loose end", "path junction", "paving area", "paving quantity", "C-149"],
   },
   {
+    name: "civil.irrigationPlan",
+    summary: "Reads an irrigation plan from the parts and pipes in the model and the product figures you state. Name each zone (a zone with an outline), its valve (a placed part with two or more pipe connectors and a pipe joined to each end; a head on the side a connector declares as in is not on that valve), its heads (placed parts, each throwing along its own rotation) or its drip lines (pipe runs), and give flow, radius, arcDeg, emitterFlow, emitterSpacing and runMinutes with a source. For each head and drip line it follows the joined pipes and gives feed: connected, other_valve, no_valve, loose, not_reached or not_checked. For each zone it gives demandLPerMin, litresPerRun, overSupply against the stated supply, the time the controller runs it, and where the throw lands: covered, uncovered, overlap (two heads or more) and outside, looked at on a grid and hidden behind walls. keepClear lists pipes too near a wall, slab, zone or part, seen from above. A figure you leave out is listed under unknown and its total is null; nothing is assumed. notVerified always lists what this doesn't check: pressure, pipe sizes, even watering, backflow protection and local approval. When a head moves, its joined pipe follows in the model, so read again. Set reads: { all: true }. Edits nothing.",
+    signature: "irrigationPlan(ctx: ScriptContext, spec: IrrigationPlanSpec): IrrigationPlan",
+    topics: ["irrigation", "irrigation zone", "sprinkler head spacing", "lawn sprinkler", "drip irrigation", "emitter", "irrigation valve", "irrigation controller", "watering schedule", "spray coverage", "C-141"],
+    example: kitExampleSource("irrigation-plan"),
+  },
+  {
     name: "civil.plantSpread",
     summary: "Where plants' stored mature spreads (the Mature spread (ft) value) overlap each other or cross a parcel line, in mm, with the parcel sides crossed. Pairs that just meet are listed as touching. Plants with no usable spread are listed as unassessed with the reason, never guessed from the symbol or species. An overlap is information, not a violation: no planting rule is applied. Narrow the selection with plantIds or parcelIds if there are more than 5000 plants, parcels, overlapping or touching pairs, or parcel crossings. The read refuses oversized results and never reports partial totals. Changes nothing (civil.plant_spread).",
     signature: "plantSpread(ctx: ScriptContext, spec?: CivilPlantSpreadSpec): CivilPlantSpreadReview",
@@ -10648,7 +10655,7 @@ export default defineScript({
   },
   {
     name: "branches.dependOn",
-    summary: "Record an explicit assumption and model-element dependency (optional specific fields such as `[\"values.weight\"]`, optional `dependentElementIds`, and plain-language `assumption`). When that element changes on another branch or Main, MutinyBIM deterministically emits a structured change notice with previous value, new value, and your recorded assumption—even if you disconnect and return later.",
+    summary: "Record an explicit assumption and model-element dependency (optional specific fields such as `[\"values.weight\"]`, optional `dependentElementIds`, and plain-language `assumption`). Read `branches.coordination(ctx).dependencies` to compare watched values with readable open branches and Main, even if a notice was missed. Each stale dependency lists `differences` by source with previous and current values. Check `unchecked` before relying on a comparison. Preview the edit again if an assumption changes before saving.",
     signature: "dependOn(ctx: ScriptContext, spec: BranchDependOnSpec): void",
     example: layout(`    branches.dependOn(ctx, {\n      elementId: "rtu-3",\n      fields: ["values.weight", "position"],\n      assumption: "Roof support framing sized for 10,800 lb operating weight",\n    });`, "{ coordination: true }"),
     searchPhrases: ["record dependency between branches", "watch element weight change", "track design assumption across branches", "notify me when equipment changes", "cross discipline dependency"],
@@ -10736,7 +10743,7 @@ export default defineScript({
   },
   {
     name: "branches.modelAccess",
-    summary: 'Prepare arguments for a separate hosted bim_run_script call. The helper itself reads no account data and changes nothing. Send { model_id: "new", script: { key: "host.model-access", version: "1" }, values: { action: "status" } } to list organizations. To create, use "new" with { action: "create", requestId: freshUUID, name, start: "blank" | "sample" }. Reuse the same UUID and values on retry. Leave the model private or add both organization (UUID) and grant ("view" or "edit"). As owner, use the Main model id for status to see current grants, then { action: "share", organization, previous, grant } with previous from status and grant "none" to remove access. Review each change and apply only with approval. Check status again. Sharing with a company is separate from publishing a showcase.',
+    summary: 'Prepare arguments for a separate hosted bim_run_script call. The helper itself reads no account data and changes nothing. Send { model_id: "new", script: { key: "host.model-access", version: "1" }, values: { action: "status" } } to list organizations. To create, use "new" with { action: "create", requestId: freshUUID, name, start: "blank" | "sample" }. Reuse the same UUID and values on retry. Leave the model private or add both organization (UUID) and grant ("view" or "edit"). As owner, use the Main model id for status to see current grants, then { action: "share", organization, previous, grant } with previous from status and grant "none" to remove access. On hosted Connect choose standing permissions per assistant. When standingApproval is true apply the preview unchanged without asking again. Check status again. Sharing with a company is separate from publishing a showcase.',
     signature: "modelAccess(ctx: ScriptContext, request: ModelAccessRequest, modelId?: string): ModelAccessCall",
     example: layout(`    ctx.report("Arguments for hosted bim_run_script", branches.modelAccess(ctx, { action: "status" }));`, "{}"),
     topics: ["model-access", "host.model-access", "model access", "company", "organizations", "sharing"],
@@ -11118,11 +11125,11 @@ export default defineScript({
   },
   {
     name: "rendering.showcaseRelease",
-    summary: "On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it. Use one request per layout script. Save with a fresh requestId UUID (reuse for retries), title and optional description, organization UUID, project slug and same-revision PDF file id. Set a cover with action cover, id, link (null for private) and coverVersion from status. Use source render with a same-revision PNG file id from covers, or auto without a file. For a custom PNG, search bim_script_reference for cover-upload. Stage the image with host.cover-upload, review renderPreview, then use source upload with the returned file UUID. Public covers require consent set to true. With company cover permission, delegated status shows only active company listings. Use the public UUID for both id and link and source auto or upload. Only the owner can choose a stored render or change publication. Publish with the release id and explicit consent. Set listed for the Mutiny homepage and portfolio for the credited company feed independently. Both false still makes a public embed. Withdraw with the release id and current public link UUID. Preview saves nothing. Apply only after checking the release, drawings and destinations. See the showcase-release example for each step.",
+    summary: "On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it. Use one request per layout script. Save with a fresh requestId UUID (reuse for retries), title and optional description, organization UUID, project slug and same-revision PDF file id. Set a cover with action cover, id, link (null for private) and coverVersion from status. Use source render with a same-revision PNG file id from covers, or auto without a file. For a custom PNG, search bim_script_reference for cover-upload. Stage the image with host.cover-upload, review renderPreview, then use source upload with the returned file UUID. Public covers require consent set to true. With company cover permission, delegated status shows only active company listings. Use the public UUID for both id and link and source auto or upload. Only the owner can choose a stored render or change publication. Publish with the release id and explicit consent. Set listed for the Mutiny homepage and portfolio for the credited company feed independently. Both false still makes a public embed. Withdraw with the release id and current public link UUID. Preview saves nothing. Check the release, drawings and destinations. When showcase.standingApproval is true, apply with the exact apply_with.args without asking again. Only the person can set standing permissions under Connect. See the showcase-release example for each step.",
     signature: "showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void",
     example: layout(`    rendering.showcaseRelease(ctx, { action: "status" });`, "{}"),
     topics: ["publish showcase", "unpublish showcase", "withdraw release", "embed code", "company portfolio", "save private snapshot", "make public", "release status", "walkthrough", "homepage", "iframe", "drawings", "public link"],
-    searchPhrases: ["list on homepage", "show on homepage", "feature on homepage", "showcase cover", "cover image", "showcase thumbnail", "showcase poster", "upload cover", "cover-upload", "custom showcase image"],
+    searchPhrases: ["list on homepage", "show on homepage", "feature on homepage", "showcase cover", "cover image", "showcase thumbnail", "showcase poster", "upload cover", "cover-upload", "custom showcase image", "standing approval", "automatic cover approvals"],
   },
   {
     name: "rendering.showcaseSnapshot",

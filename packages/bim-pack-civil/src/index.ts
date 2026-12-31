@@ -45,6 +45,7 @@ export * from "./esc";
 export * from "./landscaping";
 export * from "./plant-spread";
 export * from "./area-ground";
+export * from "./irrigation";
 export * from "./swept-path";
 export { SWEPT_PATH_FLUSH_MM, SWEPT_PATH_OVERHEAD_MM, type SweptSolidCounts } from "./swept-path-solids";
 export * from "./swept-path-terrain";

@@ -52,6 +52,8 @@ const assignmentSchema: z.ZodType<CoordinationAssignment> = z.looseObject({
   updatedAt: z.string(),
 });
 
+const fieldChange = z.looseObject({ field: z.string(), previous: z.unknown(), current: z.unknown() });
+
 const dependencySchema: z.ZodType<CoordinationDependency> = z.looseObject({
   id: z.string().min(1),
   seq: z.number().int().min(1),
@@ -69,6 +71,10 @@ const dependencySchema: z.ZodType<CoordinationDependency> = z.looseObject({
   assumption: z.string(),
   baseline: z.record(z.string(), z.unknown()).optional(),
   status: z.enum(["active", "stale", "resolved"]),
+  differences: z.array(z.looseObject({
+    sourceBranchId: z.string(), sourceBranchName: z.string(), changes: z.array(fieldChange),
+  })).optional(),
+  unchecked: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -87,7 +93,7 @@ const noticeSchema: z.ZodType<CoordinationNotice> = z.looseObject({
   elementId: z.string().optional(),
   elementMark: z.string().optional(),
   elementKind: z.string().optional(),
-  changes: z.array(z.looseObject({ field: z.string(), previous: z.unknown(), current: z.unknown() })).optional(),
+  changes: z.array(fieldChange).optional(),
   summary: z.string(),
   assumption: z.string().optional(),
   inferred: z.boolean().optional(),

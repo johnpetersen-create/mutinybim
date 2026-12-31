@@ -300,7 +300,7 @@ function splitRun(model: ModelState, cmd: Extract<StretchCommand, { type: "split
 
 // ------------------------------------------------------------------ resize a stretch
 
-const ELBOW_FITTING_TYPE = "elbow" as const;
+export const ELBOW_FITTING_TYPE = "elbow" as const;
 const BODY_FITTINGS: ReadonlySet<RunFitting["fittingType"]> = new Set([ELBOW_FITTING_TYPE, "offset", "cap"]);
 const TAP_FITTING_TYPE = "tap" as const;
 const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set([TAP_FITTING_TYPE, "tee", "wye"]);
@@ -961,6 +961,8 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       },
       branches: [],
       ...(seg.insulation ? { insulation: seg.insulation } : {}),
+      // The jog of a drain an import brought in too flat may stay as flat as it was.
+      ...(seg.provenance?.ifcSlopeAtImport !== undefined ? { provenance: { ifcSlopeAtImport: seg.provenance.ifcSlopeAtImport } } : {}),
     };
     // When the blocked neighbor is an unhosted 2-port 90° elbow whose other port is perpendicular to `uJog`
     // (e.g. a horizontal branch meeting a vertical riser elbow down to an anchored unit), re-aim that existing

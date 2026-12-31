@@ -146,10 +146,15 @@ export function abandonedRunSignal(): AbortSignal | undefined {
   return current.getStore()?.abandoned.signal;
 }
 
-/** The call also read questions on these lines: a replay needs them readable too. */
+/** The call also read these lines (questions, watched values): a replay needs them readable too. */
 export function pinApplyLines(lines: readonly string[]): void {
   const running = current.getStore();
-  if (running?.access && !running.access.lines) running.access = { ...running.access, lines };
+  if (running?.access) running.access = { ...running.access, lines: [...new Set([...(running.access.lines ?? []), ...lines])] };
+}
+
+/** The lines this call's answer needs readable, for any other cache that keeps the answer. */
+export function pinnedApplyLines(): readonly string[] {
+  return current.getStore()?.access?.lines ?? [];
 }
 
 /** Inside an apply: what it waits for now (the gate and the edit say it). */

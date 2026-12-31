@@ -798,3 +798,31 @@ describe("rebalance prefers moving the smaller circuit", () => {
     expect(plan?.after.map((p) => p.va)).toEqual([540, 180, 180]);
   });
 });
+
+it("does not print one feeder's conductors as the common set of a conflicting uncatalogued mark", () => {
+  const b = referenceDistribution();
+  const set = F225.conductors;
+  b.ok({ type: "edit_service_link", linkId: "f-h1", electrical: { feederType: "TEMP", conductors: set } });
+  b.ok({ type: "edit_service_link", linkId: "f-t1", electrical: { feederType: "temp", conductors: { ...set, material: "al" } } });
+  const read = (field: string) => feederTypeField(b.head.elements, "TEMP", field).text;
+  expect(read("feeders")).toBe("2");
+  expect(read("conductors")).toBe("Check feeder conductors");
+  expect(read("conductors_bracketed")).toBe("Check feeder conductors");
+  expect(read("material")).toBe("");
+  expect(feederTypeByMark(b.head.elements, "TEMP")?.conductors).toBeUndefined();
+  expect(feederTypeByMark(b.head.elements, "TEMP")?.suggestedConductors).toBeUndefined();
+  b.ok({ type: "edit_service_link", linkId: "f-t1", electrical: { feederType: "temp", conductors: set } });
+  expect(read("conductors")).toBe("4#4/0, #4 G");
+  expect(read("material")).toBe("CU");
+});
+
+it.each(["f-h1", "f-t1"])("does not fill in a missing conductor set on %s from another feeder", (missingId) => {
+  const b = referenceDistribution();
+  for (const linkId of ["f-h1", "f-t1"]) b.ok({ type: "edit_service_link", linkId, electrical: { feederType: "TEMP" } });
+  expect(feederTypeByMark(b.head.elements, "TEMP")?.conflictingConductors).toBeUndefined();
+  const specifiedId = missingId === "f-h1" ? "f-t1" : "f-h1";
+  b.ok({ type: "edit_service_link", linkId: specifiedId, electrical: { conductors: F225.conductors } });
+  expect(feederTypeField(b.head.elements, "TEMP", "conductors").text).toBe("Check feeder conductors");
+  expect(feederTypeByMark(b.head.elements, "TEMP")?.conductors).toBeUndefined();
+  expect(feederTypeByMark(b.head.elements, "TEMP")?.suggestedConductors).toEqual(F225.conductors);
+});

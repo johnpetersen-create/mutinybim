@@ -159,7 +159,7 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
   },
 } : {}
 const localHost = { ...editor, data: { ...withoutUnsavedRecords(editor.data), ...ifcBackgrounds, ...uploadPorts } }
-const approvals = new Approvals()
+const approvals = new Approvals(data.modelId)
 const host = {
   ...localHost,
   data: {

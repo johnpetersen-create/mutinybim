@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import {
   asElementId,
   asRevision,
+  compareCoordinationBaseline,
   coordinationOwnerKey,
   coordinationPolicyOf,
   DEFAULT_COORDINATION_POLICY,
@@ -57,6 +58,17 @@ describe("bim-kernel cross-branch coordination (#2793)", () => {
     const src = readFileSync(resolve(__dirname, "../src/branches/coordination.ts"), "utf8");
     const forbidden = /\b(hvac|mechanical|electrical|plumbing|structural|sprinkler|duct|pipe|beam|rtu|crah|panelboard|busway|receptacle|conduit)\b/i;
     expect(src.match(forbidden)).toBeNull();
+  });
+
+  it("compares just the watched values, including first assignment, clearing and removal", () => {
+    const part = makePart("p", "P", "L1", "alpha", { load: 12 });
+    const compare = (before: Record<string, unknown>) => compareCoordinationBaseline(before, part, ["values.load", "values.limit"]);
+    expect(compare({ "values.load": 12, mark: "old" })).toEqual([]);
+    expect(compare({ "values.limit": 20 })).toEqual([
+      { field: "values.load", previous: null, current: 12 },
+      { field: "values.limit", previous: 20, current: null },
+    ]);
+    expect(compareCoordinationBaseline({}, undefined)).toEqual([{ field: "existence", previous: "present", current: "removed" }]);
   });
 
   it("keys ownership by stable accountId + agentLabel so display-name renames keep control", () => {

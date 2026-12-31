@@ -78,6 +78,19 @@ async function shed(hole: boolean): Promise<ModelState> {
   })).model;
 }
 
+/** The hip roof roof-framing-model.test.ts frames: 30 ft x 20 ft, 6 in 12, 2x6 rafters at 24 in. on four walls; 10 psf dead. */
+async function hip(hole: boolean): Promise<ModelState> {
+  return (await run(empty(), (ctx) => {
+    building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    const w = (id: string, a: [number, number], b: [number, number]) => building.wall(ctx, { id, level: "L1", from: { x: inch(a[0]), y: inch(a[1]) }, to: { x: inch(b[0]), y: inch(b[1]) }, thickness: inch(5.5), height: inch(96) });
+    w("wS", [0, 2.75], [360, 2.75]); w("wN", [0, 237.25], [360, 237.25]); w("wW", [2.75, 0], [2.75, 240]); w("wE", [357.25, 0], [357.25, 240]);
+    building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: ft(0) }, { x: ft(30), y: ft(0) }, { x: ft(30), y: ft(20) }, { x: ft(0), y: ft(20) }], form: "hip", slopeRise: 0.5, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(96 + 5.5 * Math.sqrt(1.25) - 1.5),
+      ...(hole ? { holes: [[{ x: inch(160), y: inch(40) }, { x: inch(192), y: inch(40) }, { x: inch(192), y: inch(88) }, { x: inch(160), y: inch(88) }]] } : {}) });
+    structural.frameRoof(ctx, { roof: "RF", rafterSize: "2x6", spacing: inch(24), supports: ["wS-1", "wN-1", "wW-1", "wE-1"], hipSize: "2x8", ridge: { kind: "board", size: "2x8" }, headerPlies: 2, trimmerPlies: 2, id: "RFF" });
+    structural.gravityTransfer(ctx, { id: "GT", framing: ["RFF"], roofLoads: { dead: { psf: 10, source: "test: stated dead load" } } });
+  })).model;
+}
+
 describe("gravity load transfer from the model", () => {
   it("carries every stated load of the house to its footings: totals worked by hand", () => {
     const r = readOf(built);
@@ -390,6 +403,8 @@ describe("gravity load transfer from the model", () => {
     expect(text).not.toMatch(/\blb\b|kip|plf|psf| ft\b|\d"|\d'/);
     expect(text).toMatch(/kPa/);
     expect(text).toMatch(/kN|N\b/);
+    // A blank heading is dropped when the table is drawn, which once put each total under the next load's name.
+    expect(sections.filter((s) => s.headers.some((h) => !h.trim())).map((s) => s.title)).toEqual([]);
     expect(sections.map((s) => s.title)).toEqual(expect.arrayContaining(["Stated loads (horizontal projection)", "Foundation reactions", "Equilibrium (applied = foundations + other analyses + no support)"]));
   });
 
@@ -485,6 +500,29 @@ describe("gravity load transfer from the model", () => {
       expect(twice.complete).toBe(false);
       expect(lb(twice.result.equilibrium.applied.dead)).toBe(0);
     });
+  });
+
+  it("gives each plane of a hip roof its own area and no more: total and walls by hand, with a skylight and without", async () => {
+    // 30 ft x 20 ft on plan, 10 psf: 600 ft2, 6,000 lb. The long planes are trapezoids of (30 + 10) / 2 x 10 = 200 ft2 each,
+    // the ends triangles of 20 x 10 / 2 = 100 ft2. Counted past the hips, the jacks once made far more of it.
+    const all = readOf(await hip(false));
+    expect(lb(all.result.equilibrium.applied.dead)).toBeCloseTo(6_000, 0);
+    expect(Math.abs(lb(all.result.equilibrium.residual.dead))).toBeLessThan(0.01);
+    const planes = new Map<string, number>();
+    for (const n of all.nodes) if (n.kind === "span" && lb(n.ownLoad.dead) > 0) { const f = /-(f\d+)/.exec(n.label)?.[1] ?? n.label; planes.set(f, (planes.get(f) ?? 0) + lb(n.ownLoad.dead)); }
+    expect([...planes.values()].sort((x, y) => x - y)).toEqual([1_000, 1_000, 2_000, 2_000].map((x) => expect.closeTo(x, 0)));
+    // The end walls match. The long ones don't quite: the end jacks are laid out from the south, not from the middle.
+    const wall = (r: GravityTransferRead, id: string) => lb(r.result.walls.find((w) => w.id === id)?.received.dead ?? 0);
+    // All four hip feet sit equally on intersecting walls at the drawing's
+    // precision. The two long walls are listed first at those corners.
+    const hips = all.nodes.flatMap((n) => n.kind === "span" && /^H[1-4]$/.test(n.label) ? [n.supports[0]] : []);
+    expect(hips.map((support) => support.kind === "node" ? support.id : null).sort()).toEqual(["wN-1", "wN-1", "wS-1", "wS-1"]);
+    expect(wall(all, "wW-1")).toBeCloseTo(wall(all, "wE-1"), 0);
+    expect(["wS-1", "wN-1", "wW-1", "wE-1"].reduce((sum, id) => sum + wall(all, id), 0)).toBeCloseTo(6_000, 0);
+    // Less a 32 in. x 48 in. skylight in the south plane, 10.667 ft2: 5,893.3 lb.
+    const cut = readOf(await hip(true));
+    expect(lb(cut.result.equilibrium.applied.dead)).toBeCloseTo(5_893.33, 0);
+    expect(Math.abs(lb(cut.result.equilibrium.residual.dead))).toBeLessThan(0.01);
   });
 
   it("shares a point load over deck between the members either side, and never across an opening: from a script and from the saved model", async () => {

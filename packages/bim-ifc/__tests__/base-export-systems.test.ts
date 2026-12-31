@@ -49,11 +49,19 @@ const readFile = (text: string): ImportSource => readIfcFile(text, sha384(text),
 const pipesOf = (model: ModelState) => elementsOfKind(model.elements, "run_segment").length;
 const kindsIn = (model: ModelState) => elementsOfKind(model.elements, "mep_system").map((s) => s.systemKind).sort();
 
-/** A model holding an import of `source`, with the import's record or without. */
-function importOf(source: ImportSource, record: boolean): ModelState {
+/** A record as an import made it before a drain could keep a slope flatter than its system asks for: such a drain is then refused. */
+function withoutSlopeAtImport(r: BimElement): BimElement {
+  if (r.kind !== "run_segment" || r.provenance?.ifcSlopeAtImport === undefined) return r;
+  const { ifcSlopeAtImport: _, ...provenance } = r.provenance;
+  return { ...r, provenance };
+}
+
+/** A model holding an import of `source`, with the import's record or without. `older`: as made before level drains came in. */
+function importOf(source: ImportSource, record: boolean, older = false): ModelState {
   return all(() => {
     const host = hostModel();
-    const { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
+    const planned = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" }).records;
+    const records = older ? planned.map(withoutSlopeAtImport) : planned;
     // Landing left the mark it was planned with on what lost a joint.
     const unrenewed = jest.spyOn(renewedMarks, "withMarkRenewed").mockImplementation((_planned, next) => next);
     const landed = landImport(host, records).model;
@@ -73,7 +81,7 @@ function olderImport(text: string, kind: string | null, record: boolean): ModelS
   const source: ImportSource = kind === null
     ? { ...now, products: now.products.filter((p) => !members.includes(p.sourceId)), groups: now.groups.filter((g) => g !== group) }
     : { ...now, groups: now.groups.map((g) => (g === group ? { ...g, stated: { classId: null, ...g.stated, systemKind: kind } } : g)) };
-  return importOf(source, record);
+  return importOf(source, record, true);
 }
 
 /** What writing the model back onto its file gives: the file as it was, with what the report warns of, or the objects that stop it. */

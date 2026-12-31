@@ -736,7 +736,7 @@ export default defineScript({
 
 ## branches.dependOn
 
-Record an explicit assumption and model-element dependency (optional specific fields such as `["values.weight"]`, optional `dependentElementIds`, and plain-language `assumption`). When that element changes on another branch or Main, MutinyBIM deterministically emits a structured change notice with previous value, new value, and your recorded assumption—even if you disconnect and return later.
+Record an explicit assumption and model-element dependency (optional specific fields such as `["values.weight"]`, optional `dependentElementIds`, and plain-language `assumption`). Read `branches.coordination(ctx).dependencies` to compare watched values with readable open branches and Main, even if a notice was missed. Each stale dependency lists `differences` by source with previous and current values. Check `unchecked` before relying on a comparison. Preview the edit again if an assumption changes before saving.
 
 ```ts
 dependOn(ctx: ScriptContext, spec: BranchDependOnSpec): void
@@ -1078,7 +1078,7 @@ export default defineScript({
 
 ## branches.modelAccess
 
-Prepare arguments for a separate hosted bim_run_script call. The helper itself reads no account data and changes nothing. Send { model_id: "new", script: { key: "host.model-access", version: "1" }, values: { action: "status" } } to list organizations. To create, use "new" with { action: "create", requestId: freshUUID, name, start: "blank" | "sample" }. Reuse the same UUID and values on retry. Leave the model private or add both organization (UUID) and grant ("view" or "edit"). As owner, use the Main model id for status to see current grants, then { action: "share", organization, previous, grant } with previous from status and grant "none" to remove access. Review each change and apply only with approval. Check status again. Sharing with a company is separate from publishing a showcase.
+Prepare arguments for a separate hosted bim_run_script call. The helper itself reads no account data and changes nothing. Send { model_id: "new", script: { key: "host.model-access", version: "1" }, values: { action: "status" } } to list organizations. To create, use "new" with { action: "create", requestId: freshUUID, name, start: "blank" | "sample" }. Reuse the same UUID and values on retry. Leave the model private or add both organization (UUID) and grant ("view" or "edit"). As owner, use the Main model id for status to see current grants, then { action: "share", organization, previous, grant } with previous from status and grant "none" to remove access. On hosted Connect choose standing permissions per assistant. When standingApproval is true apply the preview unchanged without asking again. Check status again. Sharing with a company is separate from publishing a showcase.
 
 ```ts
 modelAccess(ctx: ScriptContext, request: ModelAccessRequest, modelId?: string): ModelAccessCall

@@ -1,4 +1,5 @@
 import { areaGround, type CivilAreaGroundReview, type CivilAreaGroundSpec } from "./kit-area-ground";
+import { readIrrigationPlan, type IrrigationPlan, type IrrigationPlanSpec } from "./kit-irrigation";
 import { ELEMENT_LABEL_MAX_LENGTH, elementsOfKind, explicitGroupMemberIds, isReadonlyArray, optionPieces, type Command, type PackCommand, type Vec2, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { valueBasisProblem } from "@permitzip/bim-kernel/basis";
 import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassingFit, type CompareMassingSpec, type MassingComparison, type MassingFit, type MassingFitSpec } from "./kit-massing";
@@ -3382,6 +3383,14 @@ export const civil = {
    */
   areaGround(ctx: ScriptContext, spec: CivilAreaGroundSpec): CivilAreaGroundReview {
     return areaGround(ctx, spec);
+  },
+
+  /**
+   * An irrigation plan from the pipes and parts in the model and the product figures you state: what each valve feeds,
+   * each zone's flow, where the throw lands, the controller's times, and pipes too near what you name. Changes nothing.
+   */
+  irrigationPlan(ctx: ScriptContext, spec: IrrigationPlanSpec): IrrigationPlan {
+    return readIrrigationPlan(ctx, spec);
   },
 
   /** Runs kinematic swept-path analysis for a preset or custom vehicle (`civil.swept_path`). */

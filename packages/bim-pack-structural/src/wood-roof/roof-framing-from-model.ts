@@ -57,7 +57,7 @@ export interface RoofFramingRead {
   readonly openings: readonly { readonly id: string; readonly headerPlies: number; readonly trimmerPlies: number }[];
   /** The roof's planes as framed: id, slope (rise over run) and uphill direction in plan. */
   readonly facets: readonly { readonly id: string; readonly slope: number; readonly uphillDeg: number }[];
-  /** Roofs framed together: where each plane carries the roof's load, and where another roof is built over it. */
+  /** Roofs framed together, or one roof with hips or valleys: where each plane carries the roof's load, and where another roof is built over it. */
   readonly areas?: readonly RoofLoadedArea[];
   /** Each whole plane the deck lies on, with the openings cut in it: what is sheathed. Absent when the planes can't be read. */
   readonly deck?: readonly { readonly facet: RoofFacetInput; readonly holes: readonly (readonly Vec2[])[] }[];
@@ -277,6 +277,9 @@ export function readRoofHost(elements: Elements, ids: readonly string[], valley:
     if (kinds.includes("hip")) needsHips = true;
     if (kinds.includes("valley")) needsValleys = true;
   }
+  // Past a hip or valley the rafters turn, so nothing there stops a jack's strip: each carries its own plane and no more.
+  // A gable's or shed's rafters all run one way, and stop each other's.
+  if (!joined && (needsHips || needsValleys)) for (const f of facets) areas.push({ hostId: roof.id, facetId: f.id, loaded: [f.outline], covered: [] });
   if (needsValleys && !joined && roofs.some((r) => hasSlopeZones(r.roof))) return { problem: `Roof ${roof.id} falls to its drains in slope zones: they meet in valleys, which are not framed here. Frame it by hand.` };
   const facetsOfHole = (n: number): readonly string[] => {
     const prefix = facetPrefix(holesBy.findIndex((list) => list.includes(holes[n] ?? [])));
@@ -353,7 +356,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
     const others = [...new Set(twins)].filter((t) => t.id !== el.id);
     if (others.length) all.push({ code: "framed-twice", severity: "warning", message: `Roof ${roof.id} also has roof framing set(s) ${others.map((t) => t.id).join(", ")}, which frame nothing. Delete them.` });
     const dependsOn = [...new Set([...ids, ...hosted, ...s.supports, ...corners, ...s.trusses, ...others.map((t) => t.id)])].filter((id) => id !== el.id && !!elements[id]);
-    return { ...base, facets: facetInfo, deck, ...(joined ? { areas } : {}), members, findings: all, complete: isComplete(all), duplicateOf: null, stale, dependsOn, signature, ...extra };
+    return { ...base, facets: facetInfo, deck, ...(areas.length ? { areas } : {}), members, findings: all, complete: isComplete(all), duplicateOf: null, stale, dependsOn, signature, ...extra };
   };
 
   if (s.system === "trusses") {

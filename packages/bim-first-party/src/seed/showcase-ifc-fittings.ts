@@ -15,6 +15,8 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
  *   it comes in because the arc runs from one of its openings to the other, on the ducts' ends.
  * - A 2 in. PVC drain falling exactly 1/4 in. per ft, the least its system takes, with every digit the file has: it
  *   comes in, its end heights put on the grid a drawn drain is stored on.
+ * - Beside it, the same drain at 1/16 in. per ft, flatter than its system takes: it comes in as drawn, with its slope
+ *   at import. An edit can change its slope, but never to flatter than it came in.
  *
  * Read through the kernel's own import path (`planIfcImport` → `landImport`), as the IFC reader hands the products
  * over. Synthetic, in its own group, shown only on G-937.
@@ -47,6 +49,7 @@ const G = {
   elbow: "3fItTiNgElBoW0dQX3x8vU",
   elbowOut: "3fItTiNgElBoWoUt0dQX3x",
   drain: "3fItTiNgDrAiN0dQX3x8vU",
+  flatDrain: "3fItTiNgFlAtDrAiN0dQX3",
 } as const;
 const id = (g: string) => `imp.${SOURCE_KEY}.${g}`;
 export const IFC_FITTINGS_TRUNK_ID = id(G.trunk);
@@ -57,8 +60,9 @@ export const IFC_FITTINGS_ELBOW_ID = id(G.elbow);
 /** The supply system the import lands the ducts in: kept off the Showcase's air schematics, as other demo systems are. */
 export const IFC_FITTINGS_SYSTEM_ID = id(SYSTEM);
 export const IFC_FITTINGS_DRAIN_ID = id(G.drain);
+export const IFC_FITTINGS_FLAT_DRAIN_ID = id(G.flatDrain);
 export const IFC_FITTINGS_DRAIN_SYSTEM_ID = id(DRAIN_SYSTEM);
-/** Every element the sheet's import lands: the four ducts and their four fittings, the two upright ducts, the elbow and its two ducts, and the drain. */
+/** Every element the sheet's import lands: the four ducts and their four fittings, the two upright ducts, the elbow and its two ducts, and the two drains. */
 export const IFC_FITTINGS_IDS = Object.values(G).map(id);
 
 /** Far east, north of G-917's walls and slab. */
@@ -138,10 +142,11 @@ function elbowProduct(): ImportProduct {
 /** The drain's ends (local mm): 4.8 m of plan at 1/4 in. per ft, the high end at a height no grid of a thousandth holds. */
 const DRAIN_HIGH = [1200, -1700, 2900.000333] as const;
 const DRAIN_PLAN_MM = 4800.07;
-const DRAIN_FALL_MM = DRAIN_PLAN_MM / 48;
+/** The flat drain's high end, 500 mm south of the other's: room for the size label between them. */
+const FLAT_DRAIN_HIGH = [1200, -2200, 2900] as const;
 
-function drainProduct(): ImportProduct {
-  const drain = product(G.drain, "IfcDuctSegment", "Drain 2 at 1/4 per ft", tube(DRAIN_HIGH, { x: DRAIN_PLAN_MM, y: 0, z: -DRAIN_FALL_MM }, 30.1625), []);
+function drainProduct(globalId: string, name: string, high: readonly [number, number, number], fall: number): ImportProduct {
+  const drain = product(globalId, "IfcDuctSegment", name, tube(high, { x: DRAIN_PLAN_MM, y: 0, z: -DRAIN_PLAN_MM * fall }, 30.1625), []);
   return {
     ...drain, entity: "IfcPipeSegment", groupIds: [DRAIN_SYSTEM],
     properties: { MutinyBIM_Run: { diameter: 50.8, material: "pvc" } }, material: "PVC DWV, schedule 40", runSizing: { nominalMm: 50.8, material: "pvc" },
@@ -174,8 +179,8 @@ export function ifcFittingsSource(): ImportSource {
     product(G.elbowOut, "IfcDuctSegment", "Supply 200 north", tube([CORNER[0], CORNER[1] + BEND, Z], { x: 0, y: 1500, z: 0 }, 100), [port(p(G.elbowOut, 1), p(G.elbow, 2)), port(p(G.elbowOut, 2), null)]),
   ];
   const system: ImportGroup = { sourceId: SYSTEM, entity: "IfcDistributionSystem", name: "Mechanical Supply Air 1", predefinedType: null, objectType: "Supply Air", memberIds: ducts.map((x) => x.sourceId), madeFrom: "the system name its pieces carry in their Revit property sets" };
-  const sanitary: ImportGroup = { sourceId: DRAIN_SYSTEM, entity: "IfcDistributionSystem", name: "Sanitary 937", predefinedType: "WASTEWATER", objectType: null, memberIds: [G.drain], stated: { systemKind: "sanitary", classId: null } };
-  return { id: SOURCE_KEY, label: "G-937 duct fittings (synthetic IFC)", disciplines: ["mechanical", "plumbing"], storeys: [{ sourceId: STOREY, name: "Level 1", elevationMm: 0 }], groups: [system, sanitary], products: [...ducts, drainProduct()], unreadable: [] };
+  const sanitary: ImportGroup = { sourceId: DRAIN_SYSTEM, entity: "IfcDistributionSystem", name: "Sanitary 937", predefinedType: "WASTEWATER", objectType: null, memberIds: [G.drain, G.flatDrain], stated: { systemKind: "sanitary", classId: null } };
+  return { id: SOURCE_KEY, label: "G-937 duct fittings (synthetic IFC)", disciplines: ["mechanical", "plumbing"], storeys: [{ sourceId: STOREY, name: "Level 1", elevationMm: 0 }], groups: [system, sanitary], products: [...ducts, drainProduct(G.drain, "Drain 2 at 1/4 per ft", DRAIN_HIGH, 1 / 48), drainProduct(G.flatDrain, "Flat drain 2 at 1/16 per ft", FLAT_DRAIN_HIGH, 1 / 192)], unreadable: [] };
 }
 
 /** The Showcase with the ducts and fittings landed as the importer lands them. */
@@ -189,12 +194,12 @@ export function showcaseIfcFittings(model: ModelState): ModelState {
   return landed.model;
 }
 
-/** Sheet G-937: the trunk in elevation under the note (its level heads to its right), the ducts in plan, and the drain in its own plan over its note, shown only here. */
+/** Sheet G-937: the trunk in elevation under the note (its level heads to its right), the ducts in plan, and the drains in their own plan over their note, shown only here. */
 export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
   const landed = IFC_FITTINGS_IDS.filter((elementId) => model.elements[elementId]);
   const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
   return [
-    { type: "create_group", groupId: GROUP, name: "G-937 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs, risers, an elbow and a drain from a synthetic IFC file; shown only on G-937.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: GROUP, name: "G-937 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs, risers, an elbow and two drains from a synthetic IFC file; shown only on G-937.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId: GROUP, ids: landed },
     {
       type: "create_view", viewId: PLAN, name: "Imported duct fittings: plan", viewType: "floor_plan",
@@ -207,8 +212,8 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       props: { scale: 50, discipline: "mechanical", groupDisplay: { [GROUP]: "show" }, section: { start: at(0, -1000), end: at(8000, -1000), depthMm: 2000, direction: 1 } },
     },
     {
-      type: "create_view", viewId: DRAIN_PLAN, name: "Imported drain: plan", viewType: "floor_plan",
-      crop: { min: at(800, -2100), max: at(6400, -1300) },
+      type: "create_view", viewId: DRAIN_PLAN, name: "Imported drains: plan", viewType: "floor_plan",
+      crop: { min: at(800, -2450), max: at(6400, -1450) },
       props: { level: "Level 1", scale: 50, discipline: "plumbing", groupDisplay: { [GROUP]: "show" } },
     },
     { type: "create_sheet", sheetId: SHEET, number: "G-937", name: "IMPORTED DUCT FITTINGS", discipline: "general", group: "Coordination", sortOrder: 937, titleBlock: "ansi_b_mutinybim" },
@@ -228,8 +233,8 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
     {
       type: "create_text_note", itemId: "note-g937-ifc-fittings-drain", ownerId: SHEET, at: { x: 19, y: 184 }, width: 118, textSize: 2.6,
       paragraphs: [
-        { runs: [{ text: "A DRAIN AT ITS LEAST SLOPE", bold: true }] },
-        { runs: [{ text: "This PVC drain has a 1:48 slope, the minimum for its size. The import rounds both end heights to 0.001 mm. A drain below the minimum by more than the rounding allowance is refused." }] },
+        { runs: [{ text: "DRAINS AT AND UNDER THE LEAST SLOPE", bold: true }] },
+        { runs: [{ text: "Upper: a PVC drain at 1:48, the minimum for its size. Lower: one the file draws at 1:192. It comes in as drawn, and no edit can make it flatter than that. Script: ifc-flat-drain." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-drain", sheetId: SHEET, viewId: DRAIN_PLAN, center: { x: 77, y: 168 }, scale: 50, title: "none" },

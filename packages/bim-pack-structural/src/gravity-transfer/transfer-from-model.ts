@@ -776,9 +776,9 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
     return { g, d, n, s1, c: dot(g.p0, n), sMin: dot(g.p0, d), t0, t1, ridgeBoard, sa, sb, s0r: 0, s1r: s1 };
   });
   const parallel = (a: Pre, b: Pre) => Math.abs(a.d.x * b.d.y - a.d.y * b.d.x) <= 0.02;
-  /** Roofs framed together overlap in plan: only rafters of one plane share its area. */
+  /** Roofs framed together overlap in plan, and strips run on past a hip: only rafters of one plane share its area. */
   const sameLayer = (a: Pre, b: Pre) => !outlines.get(a.g.setId)?.areas || a.g.facetId === b.g.facetId;
-  /** Where a joined roof's rafter ends on a hip, valley or ridge, its plane's own edge ends its load. */
+  /** Where a rafter of a roof read by its planes ends on a hip, valley or ridge, its plane's own edge ends its load. */
   const atPlaneEdge = (p: Pre, t: Pre["t0"]) => !!outlines.get(p.g.setId)?.areas && t.target.kind === "node" && (t.allToA === true || ["hip_rafter", "valley_rafter", "valley_plate", "ridge_beam"].includes(groupById0.get(t.target.id)?.role ?? ""));
   const areaMember = (p: Pre) => (p.g.set === "floor" ? FLOOR_AREA_ROLES : ROOF_AREA_ROLES).has(p.g.role);
   const bySetPre = new Map<string, Pre[]>();

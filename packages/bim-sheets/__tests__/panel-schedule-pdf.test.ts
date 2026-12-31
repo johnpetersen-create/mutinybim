@@ -41,6 +41,7 @@ describe("panel schedule printed to PDF", () => {
   it("prints the golden page", async () => {
     const { content, texts } = await printL1();
     expect(texts).toEqual(expect.arrayContaining(["PANEL L1", "0.54", "SPACE", "Demand: NEC 2023 Article 220", "12.24 kVA   34 A"]));
+    expect(texts).toEqual(expect.arrayContaining(["CAPACITY LIMIT", "[G] GFCI device"]));
     expect(content).toMatchSnapshot();
   });
 

@@ -139,8 +139,11 @@ test("a model nobody uses is let go, and its memory comes back", async () => {
 
 test("40 models opened in turn stay under a set heap", async () => {
   const bytes = 3 * MiB;
-  await Promise.all(Array.from({ length: 40 }, (_, i) => bigFile(`m-many-${1000 + i}`, bytes)));
-  await collected();
+  // Do not include 40 simultaneous JSON writes in the real-heap baseline.
+  // If the write buffers are reclaimed during the loop they can mask the
+  // entire cost of opening the models and the warning is never exercised.
+  for (let i = 0; i < 40; i++) await bigFile(`m-many-${1000 + i}`, bytes);
+  await gone();
   const start = getHeapStatistics().used_heap_size;
   // 60 % of this is what they may take together. All 40 take more than twice as much.
   const limit = 96 * MiB;
@@ -154,6 +157,7 @@ test("40 models opened in turn stay under a set heap", async () => {
   }
   expect(most).toBeLessThan(limit);
   expect(lines("warn", "memory is filling up").length).toBeGreaterThan(0);
+  expect(letGoLines().length).toBeGreaterThan(0);
   expect(letGoLines().every(({ why }) => why === "memory")).toBe(true);
 }, 120_000);
 

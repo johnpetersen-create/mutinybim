@@ -5,6 +5,7 @@ import { stampNewElements } from "../organization/rules";
 import { MESH_FILE_KIND } from "../part-model/mesh-file";
 import { draftElements } from "../store";
 import { carryRevision } from "../revision-carry";
+import { flatDrainOverlaps, openedModelIssues, overlappingFlatDrains } from "./flat-drains";
 import { hasKeptSets } from "./kept-sets";
 import type { BimElement, ElementId, ModelState } from "../types";
 import { landingRecord, restoreRunEnds } from "./extension-origins";
@@ -13,7 +14,7 @@ import { provenanceOf } from "./source-of";
 import { validateModel } from "../validate";
 import { isProjectAssetRecord } from "../materials/project";
 import { peerReads } from "../elements/feature";
-import { ROUTING_PIPE_HEADINGS_FEATURE } from "../routing/types";
+import { ROUTING_IMPORT_SLOPE_FEATURE, ROUTING_PIPE_HEADINGS_FEATURE } from "../routing/types";
 import { BEAMS_END_CUTS_FEATURE, COLUMNS_HEAD_CUT_FEATURE, WALLS_CUTS_FEATURE } from "../contract-features";
 import { hasBeamEndCuts } from "../elements/beam-prism";
 import { CONSTRUCTION_STAGES_FEATURE } from "../qto/types";
@@ -62,6 +63,9 @@ function importPolicyRefusal(r: BimElement): { code: "invalid_value" | "unsuppor
   if (r.kind === "beam" && hasBeamEndCuts(r) && !peerReads(BEAMS_END_CUTS_FEATURE)) {
     return { code: "unsupported_geometry", message: "This model server does not store beam plan end cuts yet. Nothing changed.", elementIds: [r.id] };
   }
+  if (r.kind === "run_segment" && r.provenance?.ifcSlopeAtImport !== undefined && !peerReads(ROUTING_IMPORT_SLOPE_FEATURE)) {
+    return { code: "unsupported_geometry", message: "It is level or flatter than its system asks for, and this model server does not take such drains from a file yet. Nothing changed.", elementIds: [r.id] };
+  }
   if (r.kind !== "mep_system" || r.design?.pipe?.planHeadings === undefined) return undefined;
   if (r.domain !== "pipe" || (r.design.pipe.planHeadings !== "any" && r.design.pipe.planHeadings !== null)) {
     return { code: "invalid_value", message: "Invalid pipe plan headings. Nothing changed.", elementIds: [r.id] };
@@ -92,6 +96,11 @@ export function landImportChunk(model: ModelState, records: readonly BimElement[
   if (touched.length === 0) return { ok: false, error: { code: "invalid_value", message: "Nothing to import in this part of the model. Nothing changed.", elementIds: [] } };
   const result = finish(reader, working, touched, [], () => []);
   if (!result.ok) return result;
+  const landing = new Set(touched);
+  const opened = openedModelIssues(result.model.elements, landing, result.model.settings)[0];
+  if (opened) return { ok: false, error: { code: "invalid_value", message: opened.message, elementIds: [...opened.elementIds] } };
+  const overlapping = overlappingFlatDrains(result.model.elements, landing)[0];
+  if (overlapping) return { ok: false, error: { code: "invalid_value", message: overlapping.reason, elementIds: [overlapping.id] } };
   // The plan starts runs at zero. Only after the whole joined group lands do we know
   // what each run carries. Keep that baseline apart from its shape and source values.
   const landed = result.model.elements;
@@ -134,10 +143,12 @@ function joinedIds(r: BimElement): ElementId[] {
  * each other and a chunk is checked as it lands, so a chunk holding one side
  * alone would be refused, and no revision is left with a half-made join.
  * Joined records that outnumber `size` land whole, as one chunk over size.
+ * Flat drains that overlap a run land with it too, so the check on them sees both; `into` is the model they land on.
  */
-export function importChunks(records: readonly BimElement[], size: number = IMPORT_CHUNK_SIZE): BimElement[][] {
+export function importChunks(records: readonly BimElement[], size: number = IMPORT_CHUNK_SIZE, into?: ModelState["elements"]): BimElement[][] {
   const out: BimElement[][] = [];
-  if (!records.some(isJoined)) {
+  const overlapping = flatDrainOverlaps(records, into);
+  if (overlapping.length === 0 && !records.some(isJoined)) {
     for (let i = 0; i < records.length; i += size) out.push(records.slice(i, i + size));
     return out;
   }
@@ -157,16 +168,16 @@ export function importChunks(records: readonly BimElement[], size: number = IMPO
     }
     return r;
   };
+  const together = (i: number, j: number | undefined) => {
+    if (j === undefined) return;
+    const a = root(i);
+    const b = root(j);
+    if (a !== b) parent[Math.min(a, b)] = Math.max(a, b);
+  };
   records.forEach((r, i) => {
-    if (!isJoined(r)) return;
-    for (const id of joinedIds(r)) {
-      const j = at.get(id);
-      if (j === undefined) continue;
-      const a = root(i);
-      const b = root(j);
-      if (a !== b) parent[Math.min(a, b)] = Math.max(a, b);
-    }
+    if (isJoined(r)) for (const id of joinedIds(r)) together(i, at.get(id));
   });
+  for (const [a, b] of overlapping) together(at.get(a) ?? 0, at.get(b));
   const groups = new Map<number, BimElement[]>();
   records.forEach((r, i) => {
     const g = root(i);
@@ -282,7 +293,29 @@ export function importRefusals(model: ModelState, records: readonly BimElement[]
   for (const issue of validateModel(derived.model)) {
     for (const id of spareHosts(kept, issue.elementIds)) if (mine.has(id)) refuse(id, issue.message);
   }
-  return out;
+  // Flat drains last. Which way a level one flows, and which of them overlap with no joint between them, depend on what
+  // is refused so far, so what is left is asked again until nothing more is. Each round refuses something or is the last.
+  for (;;) {
+    kept = landable(records, refused);
+    if (!kept.some((r) => r.kind === "run_segment" && r.provenance?.ifcSlopeAtImport !== undefined)) return out;
+    const asked = refused.size;
+    const ids = kept.map((r) => r.id);
+    const landing = new Set(ids);
+    const together: Record<string, BimElement> = draftElements(model.elements);
+    for (const r of kept) together[r.id] = landingRecord(r);
+    for (const issue of openedModelIssues(together, landing, model.settings)) {
+      for (const id of spareHosts(kept, issue.elementIds)) if (landing.has(id)) refuse(id, issue.message);
+    }
+    if (refused.size > asked) continue;
+    for (const { id, reason } of overlappingFlatDrains(together, landing)) refuse(id, reason);
+    if (refused.size > asked) continue;
+    // The model at work, with its flow trees, names what it refuses now that the rest is gone.
+    stampNewElements(model, together, ids);
+    for (const issue of validateModel(recomputeDerivedAfter(model, together, ids).model)) {
+      for (const id of spareHosts(kept, issue.elementIds)) if (landing.has(id)) refuse(id, issue.message);
+    }
+    if (refused.size === asked) return out;
+  }
 }
 
 /** The records that would land once `refused` are set aside: without them, a served-from link fed from one, what can't land without them, and the joins to all of those. */
@@ -330,7 +363,7 @@ export function landImport(model: ModelState, records: readonly BimElement[], op
   const dependents: ImportSetAside[] = [];
   const droppedIds = new Set<ElementId>();
   const retries = opts.retries ?? IMPORT_RETRIES;
-  for (const chunk of importChunks(records, opts.size)) {
+  for (const chunk of importChunks(records, opts.size, model.elements)) {
     for (const lost of linksLostWith(chunk, droppedIds)) {
       droppedIds.add(lost.id);
       dropped.push(lost);

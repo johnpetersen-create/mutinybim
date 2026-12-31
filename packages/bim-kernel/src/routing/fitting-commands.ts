@@ -445,6 +445,8 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   }
 
   const tailId = newId(ctx, "s");
+  // The new pieces of a drain an import brought in too flat may stay as flat as it was.
+  const cameFlat = seg.provenance?.ifcSlopeAtImport === undefined ? {} : { provenance: { ifcSlopeAtImport: seg.provenance.ifcSlopeAtImport } };
   const port = (id: string, position: RunPoint, direction: RunPoint, link: { elementId: ElementId; port: string }): RunPort => ({ id, position: round3(position), direction: dir3(direction), size: seg.size, link });
   let headLink: { elementId: ElementId; port: string };
   let tailStartLink: { elementId: ElementId; port: string };
@@ -477,7 +479,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
       ...chooseFitting(system, "elbow", seg.domain, [seg.size], angle, undefined).fields,
     });
     put(ctx, elbow(e1, P, port("a", P, scale3(u, -1), { elementId: seg.id, port: "end" }), port("b", P, leg, { elementId: midId, port: "start" })));
-    put(ctx, { ...base, ...(seg.values ? { values: seg.values } : {}), id: midId, kind: "run_segment", start: P, end: Q, size: seg.size, links: { start: { elementId: e1, port: "b" }, end: { elementId: e2, port: "a" } }, branches: [], flow: 0 });
+    put(ctx, { ...base, ...(seg.values ? { values: seg.values } : {}), ...cameFlat, id: midId, kind: "run_segment", start: P, end: Q, size: seg.size, links: { start: { elementId: e1, port: "b" }, end: { elementId: e2, port: "a" } }, branches: [], flow: 0 });
     put(ctx, elbow(e2, Q, port("a", Q, scale3(leg, -1), { elementId: midId, port: "end" }), port("b", Q, u, { elementId: tailId, port: "start" })));
     headLink = { elementId: e1, port: "a" };
     tailStartLink = { elementId: e2, port: "b" };
@@ -487,6 +489,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
     ...base,
     ...(seg.values ? { values: seg.values } : {}),
     ...(seg.widthAxis ? { widthAxis: seg.widthAxis } : {}),
+    ...cameFlat,
     id: tailId,
     kind: "run_segment",
     start: Q,
