@@ -184,6 +184,7 @@ export * from "./commands/levels";
 export * from "./routing/types";
 export * from "./routing/rules";
 export * from "./routing/geometry";
+export { barrelOverlapMm, type RunCylinder } from "./routing/cylinder-overlap";
 export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamiliesOf, doubleFamilyFor, isDoubleBranch, singleFamilyOf } from "./routing/hosted-double";
 export * from "./routing/topology";
 export { previewRunDelete, type RunDeleteKept, type RunDeleteOpening, type RunDeletePiece, type RunDeletePreview, type RunDeleteTag } from "./routing/delete-preview";

@@ -1,4 +1,5 @@
-import { add3, dot3, len3, scale3, sub3, unit3 } from "../routing/geometry";
+import { barrelOverlapMm, type RunCylinder } from "../routing/cylinder-overlap";
+import { add3, len3, scale3, sub3 } from "../routing/geometry";
 import { levelElevationOf } from "../routing/levels-across";
 import { nominalInOf, slopeInPerFt } from "../routing/pipe/gravity";
 import { leastSlopeFor, pipeSegmentIssues } from "../routing/pipe/run-checks";
@@ -24,8 +25,6 @@ import type { PlannedFitting } from "./extension-origins";
 type Elements = Readonly<Record<string, BimElement>>;
 /** How deep two runs may overlap and still only touch, mm: what the clash check takes as contact. */
 const TOUCH_MM = 0.1;
-
-const cross3 = (a: RunPoint, b: RunPoint): RunPoint => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
 
 const isFlatDrain = (el: BimElement | undefined): el is RunSegment => el?.kind === "run_segment" && el.provenance?.ifcSlopeAtImport !== undefined;
 
@@ -71,7 +70,7 @@ export function keepFlatDrains(records: readonly BimElement[], model: ModelState
   return `${count === 1 ? "1 drain is" : `${count} drains are`} level or flatter than ${count === 1 ? "its system asks" : "their systems ask"} for. ${count === 1 ? "If it comes in, it keeps" : "The ones that come in keep"} the file's slope, and no edit can make ${count === 1 ? "it" : "one"} flatter than it came in. Check that the file means ${count === 1 ? "it" : "them"}`;
 }
 
-interface Barrel { readonly run: RunSegment; readonly mid: RunPoint; readonly along: RunPoint; readonly half: number; readonly r: number; readonly lo: RunPoint; readonly hi: RunPoint }
+interface Barrel extends RunCylinder { readonly run: RunSegment; readonly lo: RunPoint; readonly hi: RunPoint }
 
 function barrel(elements: Elements, run: RunSegment): Barrel | null {
   const v = sub3(run.end, run.start);
@@ -81,40 +80,6 @@ function barrel(elements: Elements, run: RunSegment): Barrel | null {
   const mid = add3(scale3(add3(run.start, run.end), 0.5), { x: 0, y: 0, z: levelElevationOf(elements, run.levelId) });
   const reach = { x: Math.abs(v.x) / 2 + r, y: Math.abs(v.y) / 2 + r, z: Math.abs(v.z) / 2 + r };
   return { run, mid, along: scale3(v, 1 / length), half: length / 2, r, lo: sub3(mid, reach), hi: add3(mid, reach) };
-}
-
-/**
- * How deep two round, square-ended runs overlap, mm: the least width they share seen along any direction, 0 or less
- * when they are apart. Tried along the directions that decide it for most pairs, then narrowed from the best of them.
- */
-export function barrelOverlapMm(a: Omit<Barrel, "run" | "lo" | "hi">, b: Omit<Barrel, "run" | "lo" | "hi">, enough = -Infinity): number {
-  const d = sub3(b.mid, a.mid);
-  const reach = (c: typeof a, n: RunPoint): number => {
-    const k = Math.min(1, Math.abs(dot3(c.along, n)));
-    return c.half * k + c.r * Math.sqrt(1 - k * k);
-  };
-  const at = (n: RunPoint): number => reach(a, n) + reach(b, n) - Math.abs(dot3(d, n));
-  const w = cross3(a.along, b.along);
-  const tries = [a.along, b.along, w, cross3(a.along, w), cross3(b.along, w), d, cross3(a.along, cross3(a.along, d)), cross3(b.along, cross3(b.along, d)), add3(a.along, b.along), sub3(a.along, b.along)]
-    .filter((n) => len3(n) > 1e-6).map(unit3).map((n) => ({ n, mm: at(n) })).sort((x, y) => x.mm - y.mm);
-  let least = Infinity;
-  for (const start of tries.slice(0, 4)) {
-    let best = start;
-    for (let step = 0.3; step > 1e-5; ) {
-      if (Math.min(least, best.mm) <= enough) return Math.min(least, best.mm);
-      const side = unit3(cross3(best.n, Math.abs(best.n.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 }));
-      const up = cross3(best.n, side);
-      const from = best;
-      for (let i = 0; i < 8; i++) {
-        const n = unit3(add3(from.n, add3(scale3(side, step * Math.cos((i * Math.PI) / 4)), scale3(up, step * Math.sin((i * Math.PI) / 4)))));
-        const mm = at(n);
-        if (mm < best.mm) best = { n, mm };
-      }
-      if (best === from) step /= 2;
-    }
-    least = Math.min(least, best.mm);
-  }
-  return least;
 }
 
 /** The axis along which these stand furthest apart for their length, so that a sweep along it meets the fewest. */
@@ -230,13 +195,26 @@ export function overlappingFlatDrains(elements: Elements, landing: ReadonlySet<E
     const [[ja, la], [jb, lb]] = [loses(a), loses(b)];
     return (ja - jb || (Math.abs(la - lb) < 0.01 ? 0 : la - lb)) <= 0 ? a : b;
   };
+  // Keep the sorted pair order for deterministic reasons. Visiting only the
+  // neighbours of a rejected run keeps the second pass linear in the pair count.
+  const neighbours = new Map<ElementId, RunSegment[]>();
+  const remember = (id: ElementId, other: RunSegment) => {
+    const list = neighbours.get(id);
+    if (list) list.push(other);
+    else neighbours.set(id, [other]);
+  };
   const out = new Set<ElementId>();
-  for (const [a, b] of pairs) if (!out.has(a.id) && !out.has(b.id)) out.add(first(a, b).id);
+  for (const [a, b] of pairs) {
+    remember(a.id, b);
+    remember(b.id, a);
+    if (!out.has(a.id) && !out.has(b.id)) out.add(first(a, b).id);
+  }
   // One left out for a run that then went for another pair can stay after all.
-  for (const id of [...out].reverse()) if (pairs.every(([a, b]) => (a.id !== id && b.id !== id) || out.has(a.id === id ? b.id : a.id))) out.delete(id);
+  for (const id of [...out].reverse()) {
+    if (neighbours.get(id)?.every((other) => out.has(other.id))) out.delete(id);
+  }
   return [...out].map((id) => {
-    const pair = pairs.find(([a, b]) => (a.id === id && !out.has(b.id)) || (b.id === id && !out.has(a.id)));
-    const other = pair && (pair[0].id === id ? pair[1] : pair[0]);
+    const other = neighbours.get(id)?.find((run) => !out.has(run.id));
     return { id, reason: `It is level or flatter than its system asks for, and overlaps the ${other ? runLabel(elements, other) : "next pipe"} with no fitting between them in this model. The model would show that as a clash, so this one stays on the linked model` };
   });
 }

@@ -220,19 +220,19 @@ export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   const inches = nominalInOf(seg.size);
   const need = leastSlopeFor(elements, system, inches);
   const has = slopeInPerFt(seg);
+  // A later change to the system minimum must not erase the imported floor.
+  const came = seg.provenance?.ifcSlopeAtImport;
+  if (came !== undefined) {
+    const plan = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
+    return ((came - has) * plan) / 12 <= STORED_FALL_MM ? null
+      : `The ${runLabel(elements, seg)} slopes ${inPerFtLabel(has)}; it came in from its file at ${inPerFtLabel(came)}, and an edit can't make it flatter than that. ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;
+  }
   const grade = slopeAssessment(seg, need);
   // The routing command checks an explicit input before drawing. An ambiguous
   // pair of rounded endpoints is drawable, but sizing withholds the higher
   // table column and asks for verification.
   if (grade !== "below") return null;
   const name = runLabel(elements, seg);
-  // A drain an import brought in too flat may stay as flat as the file draws it, no flatter.
-  const came = seg.provenance?.ifcSlopeAtImport;
-  if (came !== undefined) {
-    const plan = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
-    return ((came - has) * plan) / 12 <= STORED_FALL_MM ? null
-      : `The ${name} slopes ${inPerFtLabel(has)}; it came in from its file at ${inPerFtLabel(came)}, and an edit can't make it flatter than that. ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;
-  }
   return has < 1e-3
     ? `The ${name} is level; ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}. Slope it (set_slope), or change the system's slope rule`
     : `The ${name} slopes ${inPerFtLabel(has)}; ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;

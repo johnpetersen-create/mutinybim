@@ -1,13 +1,11 @@
 /**
  * @jest-environment node
  *
- * The import leaves out a flat drain by its own measure of how deep two pipes overlap (`import/flat-drains.ts` in the
- * kernel). It has to agree with the clash check's, or the import would let a clash in or leave out a drain for nothing.
+ * The kernel's round-run overlap used by IFC must agree with the clash check's independent measure.
  */
-import { barrelOverlapMm } from "../../bim-kernel/src/import/flat-drains";
+import { barrelOverlapMm, type BimElement, type RunSegment } from "@permitzip/bim-kernel";
 import { roundRunSolid } from "../src/shapes";
 import { penetration } from "../src/geometry/convex";
-import type { BimElement, RunSegment } from "@permitzip/bim-kernel";
 
 type P = { x: number; y: number; z: number };
 const elements = { L: { id: "L", kind: "level", name: "L", elevationMm: 0 } } as unknown as Record<string, BimElement>;

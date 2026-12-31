@@ -224,6 +224,16 @@ describe("editing one", () => {
     for (const z of [0.01, 5, 31.25]) expect(ending(z)).toEqual([expect.stringMatching(/it came in from its file at 1\/16" per ft, and an edit can't make it flatter than that\. 2" Sanitary 1 drains need at least 1\/4" per ft$/)]);
   });
 
+  it("keeps the imported slope when the system minimum is later relaxed", () => {
+    const r = flat(2 * SIXTEENTH);
+    const { id: segmentId, systemId } = r.run("Drain")!;
+    const changed = edited(r.model, { type: "set_system_design", systemId,
+      design: { pipe: { slopes: [{ maxNominalIn: 1000, inPerFt: 0.0625 }] } } });
+    // The system now allows 1/16, but this particular drain arrived at 1/8.
+    expect(refused(changed, { type: "set_slope", segmentId, inPerFt: 0.0625 })).toMatch(/it came in from its file at 1\/8"/);
+    expect(validateModel(edited(changed, { type: "set_slope", segmentId, inPerFt: 0.25 }))).toEqual([]);
+  });
+
   it("moves, splits and jogs with every piece as flat as it was", () => {
     const r = flat(0);
     const segmentId = r.id("Drain");
