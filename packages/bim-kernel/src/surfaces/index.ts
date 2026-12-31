@@ -41,3 +41,9 @@ export {
   measureFloorJunctionClearance, measureWallTopSlabClearance, slabCutKinds, slabMaterialProblem,
   type FloorJunctionClearance, type FloorJunctionWitness, type WallTopSlabClearance, type WallTopSlabWitness,
 } from "./floor-junction-clearance";
+export {
+  measureFloorContactCoverage,
+  type FloorContactBindingKind, type FloorContactCoverageOptions, type FloorContactCoverageResult,
+  type FloorContactEnd, type FloorContactFace, type FloorContactIntent, type FloorContactSpanRange,
+  type FloorContactStatus, type FloorContactWitness, type UnsupportedContactKind, type UnsupportedContactSpan,
+} from "./floor-contact-span";

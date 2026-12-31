@@ -855,6 +855,8 @@ export interface RoofDrainageSpec {
   readonly addedArea?: Measure;
   /** Instead of the storm system's design rainfall. */
   readonly rainfallInPerHr?: number;
+  /** The top of the parapet above the roof's lowest point. Water stands no deeper than this, and to it when there is no overflow. */
+  readonly parapetHeight?: Measure;
 }
 export interface RoofDrainageReview {
   readonly roof: string;
@@ -870,9 +872,20 @@ export interface RoofDrainageReview {
   }[];
   /** Depth of water when this overflow starts to run: at the lowest primary drain (zero or less: it runs first), and at the roof's lowest point. */
   readonly overflows: readonly { readonly id: string; readonly mark: string; readonly kind: "drain" | "scupper"; readonly standsAtDrain: Measure | null; readonly deepest: Measure | null }[];
+  /**
+   * The water with every drain blocked and only the named scuppers running. A null depth is unknown, and `unknown` says why.
+   * `depth` is at the roof's lowest point and `load` is its weight. `rainfallInPerHr` is the rate used, the highest where drains differ.
+   */
+  readonly standingWater: {
+    readonly flow: Measure | null; readonly rainfallInPerHr: number | null; readonly depth: Measure | null; readonly load: Measure | null;
+    readonly heldBy: "scuppers" | "parapet" | null;
+    /** `aboveSill` is the water over that sill. A weir runs part full, an orifice is covered, and dry means the water is below it. */
+    readonly scuppers: readonly { readonly id: string; readonly sizedBy: string; readonly aboveSill: Measure; readonly runs: "weir" | "orifice" | "dry" }[];
+    readonly unknown: string | null;
+  };
   readonly problems: readonly {
     readonly problem: "no_drain" | "no_overflow" | "not_on_roof" | "area_missing" | "area_from_type" | "area_short" | "area_over" | "overflow_area_short"
-      | "role_not_stated" | "not_piped" | "shared_system" | "inlet_unknown" | "overflow_too_low" | "above_low_point" | "no_rainfall";
+      | "role_not_stated" | "not_piped" | "shared_system" | "inlet_unknown" | "overflow_too_low" | "above_low_point" | "no_rainfall" | "over_parapet";
     readonly elementIds: readonly string[]; readonly message: string;
   }[];
   readonly notChecked: readonly string[];
@@ -943,7 +956,7 @@ const AIR_LOOP_OPTIONS = knownOptionKeys<CompressedAirLoopSpec>({
 });
 const HOT_WATER_LOOP_OPTIONS = knownOptionKeys<HotWaterLoopSpec>({ heater: true, maxLength: true, maxVolume: true, source: true });
 const TRAP_ARM_OPTIONS = knownOptionKeys<TrapArmSpec>({ fixtures: true });
-const ROOF_DRAINAGE_OPTIONS = knownOptionKeys<RoofDrainageSpec>({ roof: true, drains: true, scuppers: true, excludeOpenings: true, addedArea: true, rainfallInPerHr: true });
+const ROOF_DRAINAGE_OPTIONS = knownOptionKeys<RoofDrainageSpec>({ roof: true, drains: true, scuppers: true, excludeOpenings: true, addedArea: true, rainfallInPerHr: true, parapetHeight: true });
 
 export type ManageStackSpec =
   | { readonly action: "name" | "create"; readonly stacks: readonly StackEntrySpec[] }

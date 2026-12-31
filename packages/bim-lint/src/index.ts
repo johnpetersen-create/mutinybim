@@ -79,6 +79,16 @@ export { compareSharedSiteClashes } from "./shared-site-clashes";
 export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, ProposalCheckReuse, SHEET_PROOF_SEVERITY, changedSheets, keptProposalChecks, mergeProposalChecks, mergeProposalChecksAsync, mergeProposalChecksSchema, proposalChecksNeverRan, unfinishedProposalChecks, mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals, type MergeCheckScope, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks, type ProposalCheckInput, type ProposalCheckRunner } from "./proposal-checks";
 export { RULESETS, type Ruleset } from "./rulesets";
 export { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE } from "./rules/packs/duplicate-proximity";
+export {
+  evaluateWallSlabContact,
+  type EvaluateWallSlabContactOptions,
+  type WallSlabContactItem,
+  type WallSlabContactReport,
+  type WallSlabContactRequirement,
+  type WallSlabContactSummary,
+  type WallSlabContactUnsupportedSpan,
+  type WallSlabContactWitness,
+} from "./rules/packs/wall-floor-junctions";
 export { UNSUPPORTED_RUN_RULE, DEFAULT_MAX_UNSUPPORTED_SPAN_MM } from "./rules/packs/unsupported-run";
 export { CEILING_NO_STRUCTURE_ABOVE_RULE, DEFAULT_MAX_STRUCTURE_REACH_MM } from "./rules/packs/ceiling-structure-above";
 export {

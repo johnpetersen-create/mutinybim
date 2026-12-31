@@ -32,12 +32,13 @@ import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SHELL_CROSSINGS_IDS } from "../src/seed/showcase-shell-crossings";
 import { STUD_SPACE_IDS } from "../src/seed/showcase-stud-space";
 import { HUNG_PANELS_IDS } from "../src/seed/showcase-hung-panels";
-import { fittingBody, drawingCaps, activeClassRegistry, crossCheckUnderlayPair, resolveLatestUnderlay, spaceRoleOf, openingBottomOffsetMm, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, setProof, explainPlanVisibility, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { fittingBody, drawingCaps, activeClassRegistry, crossCheckUnderlayPair, openingReviewSchedule, resolveLatestUnderlay, spaceRoleOf, openingBottomOffsetMm, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, setProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord, discoverBuildingGeometry, readSurfacePonding } from "@permitzip/bim-pack-civil";
 import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, collectPlacedLuminaires, ELECTRICAL_SCRIPT_READS, evaluateEgressPhotometrics, evaluateNormalPhotometrics, modelCodeOutsideNec, outageFrom, standbyReport, circuitServing, circuitTextMismatch } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
+import { explainPlanVisibility } from "@permitzip/bim-kernel";
 import { pipeSystemReport, plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { SHOWCASE_LOAD_PATH_WARNINGS } from "./showcase-precast-weights";
@@ -1714,7 +1715,7 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
-  it("places A-1263's wall opening from the DXF line on A-OPENING and refuses the wall face and the arc", () => {
+  it("places A-1263's wall opening from the DXF line on A-OPENING, records its review with interface request and owners, and refuses the wall face and the arc", () => {
     const opening = model.elements["a1263-opening"];
     if (opening?.kind !== "opening") throw new Error("Missing A-1263 opening");
     // 1100 mm wide and centred 2950 mm along: the A-OPENING line from 2400 to 3500 mm, not a typed size.
@@ -1722,13 +1723,31 @@ describe("createShowcaseDemoModel", () => {
     expect(opening.values).toMatchObject({ "opening.cad_underlay": "a1263-arch-dxf", "opening.cad_layer": "A-OPENING",
       "opening.cad_line": "2400,0 3500,0" });
     expect(model.elements["a1263-not-placed"]).toBeUndefined();
+    const reviewSchedule = openingReviewSchedule(model, ["a1263-arch-dxf"]);
+    expect(reviewSchedule.accepted).toContainEqual(expect.objectContaining({
+      reviewId: "a1263-opening-review",
+      openingId: "a1263-opening",
+      owner: "Architecture",
+      sleeveOwner: "Mechanical contractor",
+      firestopOwner: "Firestop subcontractor",
+      interfaceRequest: expect.objectContaining({
+        equipmentId: "a1263-ahu",
+        widthMm: 1100,
+        heightMm: 1100,
+        diameterMm: null,
+        toleranceMm: 25,
+      }),
+    }));
     const sheet = active.find((el) => el.kind === "sheet" && el.number === "A-1263");
     if (!sheet) throw new Error("Missing A-1263");
     const svg = sceneToSvg(buildSheetSceneFor(model, sheet.id, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain(drawingCaps("Placed: OP-1, 1100 mm wide"));
     expect(svg).toContain(drawingCaps("which is not one of the named opening layers"));
-    // The rejection wraps across SVG text runs when the drawing prints in capitals.
+    // Long lines and table cells wrap across SVG text runs when the drawing prints in capitals.
     const printed = flat(svg);
+    expect(printed).toContain(drawingCaps("Mechanical contractor"));
+    expect(printed).toContain(drawingCaps("Firestop subcontractor"));
+    expect(printed).toContain(drawingCaps("Reviewed openings — interface & ownership"));
     expect(printed).toContain(drawingCaps("as an arc or polyline does"));
     expect(printed).toContain(drawingCaps("Not placed, one chord of the arc on A-OPENING: The line continues into another line on an opening layer, as an arc or polyline does. Only a single straight line places an opening."));
     expect(sheetProof(model, sheet.id, { projectName: "Showcase" }).findings).toHaveLength(0);

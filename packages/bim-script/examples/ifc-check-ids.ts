@@ -8,15 +8,17 @@
  * script can't open files). It answers pass, fail or not checked, and names
  * each failing element by its GlobalId and by the model element it came from.
  *
- * It checks one IFC4X3_ADD2 specification with required rooted-entity
- * applicability and literal Name, text property, classification, material, or
- * partOf requirements. Unsupported rules (such as XSD pattern restrictions)
- * are "not_checked" with the reason, never a pass.
+ * It checks one IFC4X3_ADD2 specification with rooted-entity applicability
+ * (including numeric minOccurs/maxOccurs) and Name, text property,
+ * classification, material, or partOf facets using literal values or supported
+ * XSD restrictions (enumeration, anchored pattern, numeric bounds, length).
+ * Unsupported XSD facets (such as fractionDigits) are "not_checked" with the
+ * reason, never a pass.
  *
  * On a model with walls or openings the script checks the existing doors
  * without edits, using the checks printed on Showcase sheet G-944.
  * On an empty model it creates a sample level, wall and two doors and checks
- * property, Name, partOf, classification, and an unsupported pattern rule.
+ * property, Name, partOf, classification, xs:pattern, and an unsupported facet.
  * Run with npm run example -- ifc-check-ids or add --showcase to check G-944.
  */
 import { building, defineScript, ifc, units } from "@permitzip/bim-script";
@@ -66,6 +68,11 @@ const PATTERN_NAME = doorIds("Every door name matches a pattern", `
           <name><simpleValue>Name</simpleValue></name>
           <value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value>
         </attribute>`);
+const UNSUPPORTED_FACET = doorIds("Unsupported XSD fractionDigits facet", `
+        <attribute>
+          <name><simpleValue>Name</simpleValue></name>
+          <value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:fractionDigits value="2"/></xs:restriction></value>
+        </attribute>`);
 
 export default defineScript({
   kind: "layout",
@@ -85,8 +92,8 @@ export default defineScript({
 
     // Every document uses the same IFC export. No edits between checks.
     const checks = sample
-      ? [["New work", NEW_WORK], ["In storey", IN_STOREY], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME]] as const
-      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["In storey", IN_STOREY], ["Has material", HAS_MATERIAL], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME]] as const;
+      ? [["New work", NEW_WORK], ["In storey", IN_STOREY], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME], ["Unsupported facet", UNSUPPORTED_FACET]] as const
+      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["In storey", IN_STOREY], ["Has material", HAS_MATERIAL], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME], ["Unsupported facet", UNSUPPORTED_FACET]] as const;
     for (const [name, ids] of checks) {
       const result = ifc.checkIds(ctx, ids);
       const spec = result.specs[0];

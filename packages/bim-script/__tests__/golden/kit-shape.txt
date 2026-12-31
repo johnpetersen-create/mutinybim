@@ -421,6 +421,7 @@ checks.uses :: uses(ctx: ScriptContext, asks: readonly UseCheckSpec[]): Promise<
 checks.validateFloorFinishCoverage :: validateFloorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverageValidationSpec): FloorFinishCoverageValidation
 checks.vehicleSteer :: vehicleSteer(input: VehicleSteerInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: VehicleSteerWitnessCheck }>
 checks.verificationCoverage :: verificationCoverage(ctx: ScriptContext, spec?: VerificationCoverageSpec): VerificationCoverageReport
+checks.wallSlabContact :: wallSlabContact(ctx: ScriptContext, spec: WallSlabContactSpec): WallSlabContactReport
 checks.whichChanged :: whichChanged<T>(ctx: ScriptContext, spec: { groups: Record<string, readonly string[]>; result: (ctx: ScriptContext) => T; before?: T; tolerance?: number }): WhichChangedReport<T>
 civil.addCadSurveyPipe :: addCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyNewPipeSpec): CivilCadSurveyNewPipe
 civil.alignment :: alignment(ctx: ScriptContext, spec: AlignmentSpec): string
@@ -483,8 +484,8 @@ civil.roadGround :: roadGround(ctx: ScriptContext, spec: RoadGroundSpec): RoadGr
 civil.roadNetwork :: roadNetwork(ctx: ScriptContext): RoadNetwork
 civil.roadPoints :: roadPoints(ctx: ScriptContext, spec: RoadPointsSpec): RoadPoints
 civil.roadReport :: roadReport(ctx: ScriptContext, spec: RoadReportSpec): RoadReport
-civil.safetyZoneSeries :: safetyZoneSeries(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[]; from?: string; to?: string }): SafetyZoneSeries
-civil.safetyZones :: safetyZones(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[] }): SafetyZoneSet
+civil.safetyZoneSeries :: safetyZoneSeries(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[]; fallHazards?: SafetyZoneFallHazardsSpec; from?: string; to?: string }): SafetyZoneSeries
+civil.safetyZones :: safetyZones(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[]; fallHazards?: SafetyZoneFallHazardsSpec }): SafetyZoneSet
 civil.sanitaryHydraulics :: sanitaryHydraulics(ctx: ScriptContext, spec: CivilSanitaryHydraulicsSpec): RunResult
 civil.scaleFigure :: scaleFigure(ctx: ScriptContext, spec: CivilScaleFigureSpec): PlacedPart
 civil.setSitePlanGraphics :: setSitePlanGraphics(ctx: ScriptContext, view: string, spec: CivilSitePlanGraphicsSpec): string
@@ -624,6 +625,7 @@ documents.addSubmittal :: addSubmittal(ctx: ScriptContext, spec: { readonly id?:
 documents.alignReferenceRevision :: alignReferenceRevision(ctx: ScriptContext, spec: AlignReferenceRevisionSpec): ReferenceRevisionAlignment
 documents.alignmentGuides :: alignmentGuides(ctx: ScriptContext, sheet: string): { columns: readonly number[]; clearColumns: readonly { readonly left: number; readonly right: number }[]; rows: readonly number[]; columnCenters: readonly number[]; rowCenters: readonly number[]; headerRows: readonly number[] } | null
 documents.applyBcfImport :: applyBcfImport(ctx: ScriptContext, file: Uint8Array | string, opts?: { projectId?: string; topics?: readonly string[] }): BcfImportApplied
+documents.applyCitedPdfHeadings :: applyCitedPdfHeadings(ctx: ScriptContext, spec: ApplyCitedPdfHeadingsSpec): ApplyCitedPdfHeadingsResult
 documents.applyDecisionTemplate :: applyDecisionTemplate(ctx: ScriptContext, template: DecisionTemplateItem, spec: { readonly id?: string; readonly subject?: { readonly kind: "model" | "space" | "zone" | "element"; readonly id?: string }; readonly value?: string | number | boolean; readonly decidedBy: string; readonly decidedAt?: string; readonly firmPartyId?: string; readonly publicNote?: string; readonly links?: readonly RecordLink[]; readonly evidence?: readonly DocumentEvidenceAnchor[] }): string
 documents.applyNativeStageDateRebase :: applyNativeStageDateRebase(ctx: ScriptContext, input: unknown, reviewedDigest: string): NativeStageDateRebaseReview
 documents.applyViewTemplate :: applyViewTemplate(ctx: ScriptContext, viewRef: string | readonly string[], templateRef: string | null, opts?: DetachViewTemplateOptions): void
@@ -772,6 +774,7 @@ documents.profileView :: profileView(ctx: ScriptContext, spec: ProfileViewInputS
 documents.projectIntakeBoard :: projectIntakeBoard(input: unknown, version?: 'v1'): ProjectIntakeBoardV1; projectIntakeBoard(input: unknown, version: 'v2'): ProjectIntakeBoardV2
 documents.proofSet :: proofSet(ctx: ScriptContext, spec?: { sheets?: readonly string[]; projectName?: string; labelsOnly?: boolean; kinds?: readonly SetProofKind[]; maxFindings?: number }): ProofSetReport
 documents.proofSheet :: proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; kinds?: readonly SheetProofKind[]; maxFindings?: number }): ProofSheetReport
+documents.proposeCitedPdfHeadings :: proposeCitedPdfHeadings(ctx: ScriptContext, spec: ProposeCitedPdfHeadingsSpec): CitedPdfHeadingsProposal
 documents.proposeInstallSequence :: proposeInstallSequence(ctx: ScriptContext, spec: ProposeInstallSequenceSpec): InstallSequenceProposal
 documents.readDrawingSchedule :: readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead
 documents.readDrawingTags :: readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead

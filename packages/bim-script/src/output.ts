@@ -83,7 +83,7 @@ export const MAX_SCRIPT_BCF_TOPICS = MAX_BCF_TOPICS;
 /** At most this many points in one layout point file. */
 export const MAX_SCRIPT_LAYOUT_POINTS = 5000;
 
-/** One site safety zone of a `site-zones-geojson` file (`civil.safetyZones`): outlines in model millimetres, floor range as project elevations in mm. */
+/** One site safety zone of a `site-zones-geojson` file (`civil.safetyZones`): closed outlines (`polygons`) or open polylines (`lines`) in model millimetres, floor range as project elevations in mm. */
 export type ScriptSiteZone = SiteZoneFeature;
 
 /** At most this many zones in one site zone file. */
@@ -94,6 +94,7 @@ export function scriptSiteZoneCopy(z: ScriptSiteZone): ScriptSiteZone {
   return {
     id: z.id, name: z.name, kind: z.kind, levelId: z.levelId, levelName: z.levelName,
     polygons: z.polygons.map((ring) => ring.map((p) => ({ x: p.x, y: p.y }))),
+    ...(z.lines !== undefined ? { lines: z.lines.map((line) => line.map((p) => ({ x: p.x, y: p.y }))) } : {}),
     bottomMm: z.bottomMm, topMm: z.topMm,
     ...(z.window ? { window: { ...(z.window.from !== undefined ? { from: z.window.from } : {}), ...(z.window.to !== undefined ? { to: z.window.to } : {}) } } : {}),
     ...(z.stage ? { stage: { id: z.stage.id, name: z.stage.name } } : {}),
@@ -548,13 +549,16 @@ const exportRequestSchema = z
       kind: z.enum(SITE_ZONE_KINDS),
       levelId: z.string().min(1).max(200),
       levelName: z.string().max(200),
-      polygons: z.array(z.array(z.object({ x: z.number().finite(), y: z.number().finite() }).strict()).min(3).max(MAX_SITE_ZONE_VERTICES)).min(1).max(500),
+      polygons: z.array(z.array(z.object({ x: z.number().finite(), y: z.number().finite() }).strict()).min(3).max(MAX_SITE_ZONE_VERTICES)).max(500),
+      lines: z.array(z.array(z.object({ x: z.number().finite(), y: z.number().finite() }).strict()).min(2).max(MAX_SITE_ZONE_VERTICES)).max(500).optional(),
       bottomMm: z.number().finite(),
       topMm: z.number().finite().nullable(),
       window: z.object({ from: z.string().max(40).optional(), to: z.string().max(40).optional() }).strict().optional(),
       stage: z.object({ id: z.string().min(1).max(200), name: z.string().max(200) }).strict().optional(),
       sourceIds: z.array(z.string().min(1).max(200)).min(1).max(500),
-    }).strict()).min(1).max(MAX_SCRIPT_SITE_ZONES).optional(),
+    }).strict().refine((z) => (z.polygons.length > 0) !== ((z.lines?.length ?? 0) > 0), {
+      message: "Each zone must carry either polygons or lines, not both and not neither.",
+    })).min(1).max(MAX_SCRIPT_SITE_ZONES).optional(),
     questions: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_SCRIPT_BCF_TOPICS).optional(),
     findings: bcfFindingInputsSchema.optional(),
     // Checked in full by metricSetProblem where the add-ons are in force; here only its outer shape and size.

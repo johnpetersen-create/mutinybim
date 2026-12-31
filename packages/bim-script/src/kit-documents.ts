@@ -541,7 +541,27 @@ import { recordEvidenceRows, type RecordEvidenceList } from "@permitzip/bim-kern
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { conflictOf, conflictQuestionText, conflictRefs, conflictTable, type ConflictSpec, type ConflictTable } from "./conflicts";
 export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from "./conflicts";
-import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
+import {
+  openingReviewSchedule,
+  planPreparedOpeningReview,
+  prepareOpeningReviewPlan,
+  type OpeningInterfaceCenterMm,
+  type OpeningInterfaceCenterSpec,
+  type OpeningInterfaceRequestSpec,
+  type OpeningReviewSchedule,
+  type OpeningReviewSpec,
+  type ReviewedOpeningInterfaceRequest,
+  type ReviewedOpeningRow,
+} from "./opening-review";
+export type {
+  OpeningInterfaceCenterMm,
+  OpeningInterfaceCenterSpec,
+  OpeningInterfaceRequestSpec,
+  OpeningReviewSchedule,
+  OpeningReviewSpec,
+  ReviewedOpeningInterfaceRequest,
+  ReviewedOpeningRow,
+};
 import { type IssuedAgainRow, ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { underlayControlReview, validateUnderlayControlReviewSpec, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
 export type {
@@ -556,6 +576,24 @@ export type {
 import { asMeasure, planOpeningFromCad, type OpeningFromCadResult, type OpeningFromCadSpec } from "./underlay-opening";
 import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
+import {
+  applyCitedPdfHeadingsStage,
+  assertApplyCitedPdfHeadingsOptions,
+  assertProposeCitedPdfHeadingsOptions,
+  proposeCitedPdfHeadingsRead,
+  type ApplyCitedPdfHeadingsResult,
+  type ApplyCitedPdfHeadingsSpec,
+  type ProposeCitedPdfHeadingsSpec,
+} from "./underlay-cited-headings";
+export type {
+  ApplyCitedPdfHeadingsResult,
+  ApplyCitedPdfHeadingsSpec,
+  CitedLegendApplySpec,
+  CitedLegendEntryInput,
+  CitedScheduleApplySpec,
+  CitedScheduleHeadingInput,
+  ProposeCitedPdfHeadingsSpec,
+} from "./underlay-cited-headings";
 import {
   joinPlanTagsAndFixtures,
   READ_DRAWING_TAGS_OPTIONS,
@@ -7679,8 +7717,9 @@ export const documents = {
   },
   /** Stages a Storybook opening review using the normal model approval path. Does not cut or resize the opening. */
   recordOpeningReview(ctx: ScriptContext, spec: OpeningReviewSpec): string {
-    const id = spec.id ?? ctx.id("opening-review");
-    const command = onWorking(ctx, "documents.recordOpeningReview", (model) => planOpeningReview(model, id, spec));
+    const { id: requestedId, kernelSpec } = prepareOpeningReviewPlan(spec);
+    const id = requestedId ?? ctx.id("opening-review");
+    const command = onWorking(ctx, "documents.recordOpeningReview", (model) => planPreparedOpeningReview(model, id, kernelSpec));
     ctx.edit(command);
     return id;
   },
@@ -10524,6 +10563,30 @@ export const documents = {
   /** Read the body of a linked vector schedule by source column boundaries. */
   readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead {
     return onWorking(ctx, "documents.readDrawingSchedule", model => readDrawingSchedule(model, drawingRef, spec));
+  },
+  /**
+   * Propose schedule column headings and legend entries from a cited linked vector PDF page, with
+   * exact page citations and coordinates. Read-only: stages nothing and refuses raster or text-less PDFs.
+   */
+  proposeCitedPdfHeadings(ctx: ScriptContext, spec: ProposeCitedPdfHeadingsSpec) {
+    assertProposeCitedPdfHeadingsOptions(spec);
+    return onWorking(ctx, "documents.proposeCitedPdfHeadings", (model) => proposeCitedPdfHeadingsRead(model, spec));
+  },
+  /**
+   * Stage creating a cited static schedule table and/or cited legend table (and optional sheet placement)
+   * from a linked vector PDF page in one atomic reviewable script batch. Supports human overrides of headings
+   * and legend entries; never writes to native model quantities or bypasses approval.
+   */
+  applyCitedPdfHeadings(ctx: ScriptContext, spec: ApplyCitedPdfHeadingsSpec): ApplyCitedPdfHeadingsResult {
+    assertApplyCitedPdfHeadingsOptions(spec);
+    const model = onWorking(ctx, "documents.applyCitedPdfHeadings", (m) => {
+      if (spec.sheet !== undefined) resolveSheetElement(ctx, m, spec.sheet);
+      return m;
+    });
+    return withWorkingEdits(ctx, "documents.applyCitedPdfHeadings", () => applyCitedPdfHeadingsStage(ctx, model, spec, {
+      staticTable: (c, s) => documents.staticTable(c, s),
+      place: (c, sheetRef, viewRef, at) => documents.place(c, sheetRef, viewRef, at),
+    }));
   },
   /**
    * Reads the straight pipes in a PCF (piping component file) the script

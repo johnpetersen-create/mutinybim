@@ -1061,7 +1061,7 @@ describe("@permitzip/bim-pack-thermal Track B1: offline 8,760-hr EPW catalog, an
       },
       selectors: [
         {
-          where: { kind: "opening" },
+          where: { kind: "opening", classId: "arch.window" },
           values: {
             "architecture.thermal_transmittance": 1.35,
             "architecture.shgc": 0.24,

@@ -115,3 +115,10 @@ it("refuses misspelled submittal page pin options before reading the model", () 
     current: { submittalId: "SUB-1", revision: "1", lines: [{ id: "1", typeId: "T-1" }], pages: [badPage] },
   })).toThrow(/"digset".*"digest"/);
 });
+
+it("refuses misspelled fallHazards options on civil.safetyZones and civil.safetyZoneSeries before reading the model", () => {
+  const script = ctx as unknown as kit.ScriptContext;
+  const bad = { guardHieght: kit.units.in(42), minDrop: kit.units.in(30) } as unknown as kit.SafetyZoneFallHazardsSpec;
+  expect(() => kit.civil.safetyZones(script, { fallHazards: bad })).toThrow(/"guardHieght".*"guardHeight"/);
+  expect(() => kit.civil.safetyZoneSeries(script, { fallHazards: bad })).toThrow(/"guardHieght".*"guardHeight"/);
+});

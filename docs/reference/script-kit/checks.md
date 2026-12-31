@@ -39,6 +39,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.insulationFit`](#checksinsulationfit): Check a selected insulation and lining pair over a convex plan outline on the insulation top or underside.
 - [`checks.stairArrival`](#checksstairarrival): Read a native stair by ID.
 - [`checks.stairContinuity`](#checksstaircontinuity): Check both the lower entry (first flight start at z0) and upper exit (last flight exit at z1, accounting for the intentional final rise) of a native straight, L-shape, or U-shape stair against their named horizontal slabs (including authored holes) or explicit exemptions.
+- [`checks.wallSlabContact`](#checkswallslabcontact): Check continuous wall-to-slab support/contact coverage across an explicit station span (`"full"` or `{ from, to }`) for one `(wall, slab)` target or a batch (`requirements`), distinguishing explicitly required contact (`intent: "contact_required"`, default) from ordinary elevation binding (`intent: "elevation_only"`, which reports `status: "not_required"` with informational overhang/opening measurements instead of false-positive failures).
 - [`checks.verificationCoverage`](#checksverificationcoverage): Enumerate per-connection verification coverage (`pass`, `fail`, `unknown`, `not_applicable`) before any finding or severity filtering, so zero findings never silently certifies an unmeasured, unbound, disabled, or unsupported connection.
 - [`checks.partialApplyPlan`](#checkspartialapplyplan): Keep some of a proposal's changes and drop the rest: runs the commands in memory on the working model, then checks the kept changes alone the way the editor's review queue does before applying them. missingDependencies names each kept change that needs a dropped one (a door in a new wall, a tag on a new part, joined pieces of run): keep both or drop both. ok is true only when the reduced change also passes the kernel's validation; same is true when every change is kept.
 - [`checks.blockingInputs`](#checksblockinginputs): Count, per missing input, how many of a run's results it holds back, and name the one to ask for first.
@@ -1711,6 +1712,44 @@ export default defineScript({
       ctx.note({ publicNote: "Verified stair entry and exit landing continuity and verification coverage before and after a 50 mm upper gap." });
     }
     ctx.label("Verify stair entry and exit landing continuity with verification coverage");
+  },
+});
+```
+
+</details>
+
+## checks.wallSlabContact
+
+Check continuous wall-to-slab support/contact coverage across an explicit station span (`"full"` or `{ from, to }`) for one `(wall, slab)` target or a batch (`requirements`), distinguishing explicitly required contact (`intent: "contact_required"`, default) from ordinary elevation binding (`intent: "elevation_only"`, which reports `status: "not_required"` with informational overhang/opening measurements instead of false-positive failures). Evaluates slab outer edges (`beyond_edge`), authored slab openings (`over_opening`), and vertical clearance against `tolerance` (`vertical_gap`, default 1/2 in.) for either wall `"base"` or `"top"`. Returns exact unsupported intervals (`startMm`, `endMm`, `lengthMm`, `kind`, `maxGapMm`, display-unit `summary`), `requiredLengthMm`, `supportedLengthMm`, `unsupportedLengthMm`, `coverageRatio`, witnesses with coordinates/stations/gaps formatted in model display units, and fail-closed `status: "not_verified"` on missing elements/levels, sloped slabs, invalid rings, or hosted slab cutters. Strictly read-only. Declare `reads: { levels: true, kinds: ["wall", "slab"] }` (or `{ all: true }` when slab cutters are registered).
+
+```ts
+wallSlabContact(ctx: ScriptContext, spec: WallSlabContactSpec): WallSlabContactReport
+```
+
+Topics: wall slab contact, wall-slab contact, contact span, support span, wall overhang, beyond edge, over opening, vertical gap, elevation binding, elevation_only, contact_required, coverage ratio, unsupported span, bearing span, wall base support, slab opening, slab edge
+
+Search phrases: wall slab contact span, wall slab overhang gap, required contact span vs elevation binding, wall over slab opening
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "slab"] },
+  parameters: {},
+  run(ctx) {
+    const slab = building.floor(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }, { x: units.ft(20), y: units.ft(14) }, { x: units.ft(0), y: units.ft(14) }], thickness: units.in(8) });
+    const supported = building.wall(ctx, { level: "L1", from: { x: units.ft(2), y: units.ft(2) }, to: { x: units.ft(18), y: units.ft(2) }, thickness: units.in(6), height: units.ft(10), base: "slab below" });
+    const wing = building.wall(ctx, { level: "L1", from: { x: units.ft(2), y: units.ft(10) }, to: { x: units.ft(24), y: units.ft(10) }, thickness: units.in(6), height: units.ft(10) });
+    const report = checks.wallSlabContact(ctx, {
+      requirements: [
+        { wall: supported, slab, span: "full", intent: "contact_required" },
+        { wall: wing, slab, span: { from: units.ft(0), to: units.ft(18) }, intent: "contact_required" },
+        { wall: wing, slab, span: "full", intent: "elevation_only" },
+      ],
+    });
+    ctx.report("Wall-slab contact coverage", report);
   },
 });
 ```

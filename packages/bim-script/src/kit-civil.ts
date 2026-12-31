@@ -1811,9 +1811,10 @@ function siteConstraintIn(rule: CivilSiteConstraint) {
 export const civil = {
   /**
    * Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with
-   * `site_safety.zone` (restricted, hazard, muster, level_boundary), with its outlines, its floor range from its levels,
-   * its time window and where it is in the saved survey system. Write them with
-   * `documents.exportModel(ctx, { format: "site-zones-geojson", zones })`.
+   * `site_safety.zone` (restricted, hazard, muster, level_boundary), plus optional unguarded fall-hazard
+   * edges (`fallHazards: { guardHeight, minDrop, ... }`) as linear `kind: "hazard"` zones (`LineString` in
+   * GeoJSON), with its outlines/polylines, its elevation range, its time window and where it is in the saved
+   * survey system. Write them with `documents.exportModel(ctx, { format: "site-zones-geojson", zones })`.
    */
   safetyZones(ctx: ScriptContext, spec: SafetyZonesSpec = {}): SafetyZoneSet {
     return safetyZones(ctx, spec);

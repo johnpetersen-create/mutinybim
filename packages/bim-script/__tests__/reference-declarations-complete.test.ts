@@ -222,6 +222,8 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["PlanReadWindow", "Same<K.PlanReadWindow, G.PlanReadWindow>"],
   ["PlanRead", "Same<K.PlanRead, G.PlanRead>"],
   ["PlanFrame", "Same<K.PlanFrame, G.PlanFrame>"],
+  ["SafetyZoneFallHazardsSpec", "Same<K.SafetyZoneFallHazardsSpec, R.SafetyZoneFallHazardsSpec>"],
+  ["ScriptSiteZone", "Same<K.ScriptSiteZone, R.ScriptSiteZone>"],
   ["ReadPlanFrame", "Same<K.ReadPlanFrame, R.ReadPlanFrame>"],
   ["PlanReadNearestLabel", "Same<K.PlanReadNearestLabel, R.PlanReadNearestLabel>"],
   ["PlanReadTag", "Same<K.PlanReadTag, R.PlanReadTag>"],
@@ -231,6 +233,10 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["PlanReadFixtures", "Same<K.PlanReadFixtures, R.PlanReadFixtures>"],
   ["PlanReadSummary", "Same<K.PlanReadSummary, R.PlanReadSummary>"],
   ["RegisteredPlanReport", "Same<K.RegisteredPlanReport, ReturnType<typeof R.documents.readPlan>>"],
+  ["WallSlabContactSpec", "Same<K.WallSlabContactSpec, R.WallSlabContactSpec>"],
+  ["WallSlabContactRequirementSpec", "Same<K.WallSlabContactRequirementSpec, R.WallSlabContactRequirementSpec>"],
+  ["WallSlabContactReport", "Same<K.WallSlabContactReport, R.WallSlabContactReport>"],
+  ["WallSlabContactItem", "Same<K.WallSlabContactItem, R.WallSlabContactItem>"],
 ];
 
 describe("kitDeclarations() types the helpers' options and results (#289)", () => {

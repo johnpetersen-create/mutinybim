@@ -271,15 +271,27 @@ describe("#275 private notes and strict provenance through the core tools", () =
   it("SH-25: the shared-only-draft example runs as sent, with the reads it declares, and drafts without the private note", async () => {
     const env = await openShowcase({ includePrivateNotes: true });
     try {
-      const { text, body: run } = await callJson(env.client, "bim_run_script", { model_id: env.modelId, script: { source: KIT_EXAMPLE_SOURCES["shared-only-draft"] ?? "" } });
-      expect(run.status).toBe("reported");
-      expect(text).not.toContain(RPZ_PRIVATE);
-      expect(text).toContain("IPC 608.15.2");
-      const reports = run.report as Array<{ label: string; value: unknown }>;
-      expect(Number(reports.find((r) => r.label === "Private notes this draft could not see")?.value)).toBeGreaterThan(0);
-      expect(reports.find((r) => r.label === "Private notes in the draft")?.value).toBe(0);
+      const source = KIT_EXAMPLE_SOURCES["shared-only-draft"] ?? "";
+      const allTexts: string[] = [];
+      let start: number | null = 0;
+      for (let guard = 0; start !== null && guard < 10; guard += 1) {
+        const { text, body: run } = await callJson(env.client, "bim_run_script", {
+          model_id: env.modelId,
+          script: { source },
+          ...(start > 0 ? { values: { start } } : {}),
+        });
+        expect(run.status).toBe("reported");
+        expect(text).not.toContain(RPZ_PRIVATE);
+        allTexts.push(text);
+        const reports = run.report as Array<{ label: string; value: unknown }>;
+        expect(Number(reports.find((r) => r.label === "Private notes this draft could not see")?.value)).toBeGreaterThan(0);
+        expect(reports.find((r) => r.label === "Private notes in the draft")?.value).toBe(0);
+        const page = reports.find((r) => r.label === "Draft page")?.value as { next?: number | null } | undefined;
+        start = typeof page?.next === "number" && page.next > start ? page.next : null;
+      }
+      expect(allTexts.join("\n")).toContain("IPC 608.15.2");
     } finally {
       await env.close();
     }
-  });
+  }, 60_000);
 });

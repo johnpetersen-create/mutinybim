@@ -57,12 +57,21 @@ describe("reads: { sharedOnly: true }", () => {
   test("the shared-only-draft example drafts RPZ-1 from its public note and counts what it could not see", async () => {
     const reads = example.manifest.reads;
     expect(reads).toMatchObject({ sharedOnly: true });
-    const ran = await runScript(example, { slice: sliceModel(model, reads, [], [], {}, { includePrivateNotes: false }), values: {}, scriptHash: "shared-only-draft" });
-    const report = Object.fromEntries((ran.report ?? []).map((r) => [r.label, r.value]));
-    expect(JSON.stringify(report)).toContain("IPC 608.15.2");
-    expect(JSON.stringify(report)).not.toContain("Internal QA");
-    expect(report["Private notes this draft could not see"]).toBe(decisionNotes().notes);
-    expect(report["Private notes in the draft"]).toBe(0);
+    const sharedSlice = sliceModel(model, reads, [], [], {}, { includePrivateNotes: false });
+    const allPages: string[] = [];
+    let start: number | null = 0;
+    while (start !== null) {
+      const ran = await runScript(example, { slice: sharedSlice, values: start === 0 ? {} : { start }, scriptHash: "shared-only-draft" });
+      const report = Object.fromEntries((ran.report ?? []).map((r) => [r.label, r.value]));
+      const serialized = JSON.stringify(report);
+      expect(serialized).not.toContain("Internal QA");
+      expect(report["Private notes this draft could not see"]).toBe(decisionNotes().notes);
+      expect(report["Private notes in the draft"]).toBe(0);
+      allPages.push(serialized);
+      const next = (report["Draft page"] as { next?: number | null } | undefined)?.next;
+      start = typeof next === "number" ? next : null;
+    }
+    expect(allPages.join("\n")).toContain("IPC 608.15.2");
     // A host that ignores the declaration and sends a privileged slice is still refused.
     const privateSlice = sliceModel(model, { ...reads, sharedOnly: false }, [], [], {}, { includePrivateNotes: true });
     await expect(runScript(example, { slice: privateSlice, values: {}, scriptHash: "shared-only-draft" }))
