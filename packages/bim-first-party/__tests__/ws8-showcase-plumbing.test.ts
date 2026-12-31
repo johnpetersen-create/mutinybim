@@ -16,6 +16,7 @@
  *    hyperlinks in SVG and PDF exports).
  */
 
+import { IFC_PIPE_CHOICES_HOT_WATER_SYSTEM } from "../src/seed/showcase-ifc-pipe-choices";
 import { WALL_HEAD_SYSTEM } from "../src/seed/showcase-wall-openings";
 import { RUN_PARTS_FAMILIES, RUN_PARTS_STORM_SYSTEM, RUN_PARTS_WATER_SYSTEMS } from "../src/seed/showcase-run-parts";
 import { ifgcEdition } from "@permitzip/bim-calc";
@@ -336,7 +337,7 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
           "sys-s650-large", "sys-s649-drain", "sys-s649-drain-b", "imp.showcase-ifc-fittings.showcase-ifc-fittings-sanitary",
           "imp.showcase-ifc-pitched-reducer.showcase-ifc-pitched-reducer-sanitary", "sys-p117-sanitary", "sys-p151-angles", "sys-p153-unequal",
           ROUTE_PROPOSALS.systemId, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, "sys-p112-cutback",
-          DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, ...RUN_PARTS_WATER_SYSTEMS, RUN_PARTS_STORM_SYSTEM, WALL_HEAD_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES],
+          DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, ...RUN_PARTS_WATER_SYSTEMS, RUN_PARTS_STORM_SYSTEM, WALL_HEAD_SYSTEM, IFC_PIPE_CHOICES_HOT_WATER_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES],
       });
     }
 
