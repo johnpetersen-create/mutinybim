@@ -56,7 +56,9 @@ export function revitSystemOf(own: readonly Property[], inherited: readonly Prop
 /** A product's "System Type" as Revit writes it, its own before its type's; null when it has none, or two that disagree. */
 export function revitSystemTypeOf(own: readonly Property[], inherited: readonly Property[]): string | null {
   const word = systemWord(own, "System Type");
-  return (word === undefined ? systemWord(inherited, "System Type") : word) ?? null;
+  const type = word === undefined ? systemWord(inherited, "System Type") : word;
+  // The same placeholder or list on both products is no evidence they share one system type.
+  return type && !NO_SYSTEM.test(type) && !type.includes(",") ? type : null;
 }
 
 /** Whether a product's "System Classification" is stated, its own or its type's. Without one, `revitSystemOf` goes by its "System Type". */

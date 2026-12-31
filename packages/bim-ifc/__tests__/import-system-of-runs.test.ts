@@ -249,6 +249,14 @@ describe("a piece stays in the system its own words make", () => {
     expect(linkedReasons(p)).toEqual([DIFFERENT_SYSTEM]);
   });
 
+  it.each(["None", "Undefined", "Domestic Hot Water, Domestic Cold Water"])("when a shared system type is ambiguous: %s", (type) => {
+    const run: Words = ["DHW 1", "Domestic Hot Water", type];
+    const t = oneBend(run, run, ["DHW 1", "Domestic Cold Water", type]);
+    const p = plan(t);
+    expect(count(p, "run_fitting")).toBe(0);
+    expect(linkedReasons(p)).toEqual([DIFFERENT_SYSTEM]);
+  });
+
   it("when no pipe of its name gives a system type; one that does settles it", () => {
     const untyped: Words = ["DHW 1", "Domestic Hot Water", null];
     const t = oneBend(untyped, untyped, MISCLASSED);
