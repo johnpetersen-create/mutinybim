@@ -84,7 +84,7 @@ import { showcaseSubmittalRevisionsSheet } from "./showcase-submittal-revisions"
 import { showcaseLongLeadTimeline } from "./showcase-long-lead-timeline";
 import { showcaseRunBillOfMaterials } from "./showcase-run-bill-of-materials";
 import { showcaseAssetRegister } from "./showcase-asset-register";
-import { showcaseInspectionChecklist, showcaseStageGridChecklist } from "./showcase-inspection-checklist";
+import { showcaseChecklistRollup, showcaseInspectionChecklist, showcaseStageGridChecklist } from "./showcase-inspection-checklist";
 import { showcaseCommissioningSheet } from "./showcase-commissioning";
 import { showcaseInstallProgress } from "./showcase-install-progress";
 import { showcaseSpoolSheets } from "./showcase-spool-sheets";
@@ -11353,6 +11353,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSiteSafetySeries(H1));
   // G-988 (#2291): Building B's recorded installs against the 4D plan on 2026-12-20, as a live progress block.
   m = runCmds(m, showcaseInstallProgress(m));
+  // G-968 (#2286, feeding #2291): Building B's checklist rollup by level and construction stage, using the same live records.
+  m = runCmds(m, showcaseChecklistRollup());
   // M-620 to M-622 (#2293): the data hall supply header in prefab spools, one live sheet per spool with its cut list.
   m = runCmds(m, showcaseSpoolSheets(m));
   // G-990 (#2284): Building B split into five bid packages by CSI code, with a live coverage check (one gap on purpose).

@@ -1,6 +1,6 @@
 import { unitSystemOf, type UnitSystem } from "./display-units";
 import { detailItemBounds } from "./annotation/detailing";
-import { noteCornersInModel } from "./annotation/text-note";
+import { noteAlignColumnFor, noteAlignGroupColumns, noteCornersInModel } from "./annotation/text-note";
 import { CHART_SIZE_MM } from "./charts/definition";
 import { DEFAULT_DETAIL_SCALE, resolveViewProps, type DrawingItem, type ViewProps } from "./documents";
 import { profileLayoutMetrics } from "./drawing/profile-view";
@@ -55,6 +55,8 @@ export function drawnContentExtent(items: readonly DrawingItem[], scale: number,
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
+  const ownerId = items[0]?.ownerId;
+  const alignColumns = ownerId ? noteAlignGroupColumns(items, ownerId, units) : undefined;
   for (const item of items) {
     for (const p of item.points) {
       minX = Math.min(minX, p.x);
@@ -63,7 +65,7 @@ export function drawnContentExtent(items: readonly DrawingItem[], scale: number,
       maxY = Math.max(maxY, p.y);
     }
     // A note's printed box (and leader) at the view's scale.
-    for (const c of noteCornersInModel(item, scale)) {
+    for (const c of noteCornersInModel(item, scale, units, noteAlignColumnFor(item, alignColumns))) {
       minX = Math.min(minX, c.x);
       minY = Math.min(minY, c.y);
       maxX = Math.max(maxX, c.x);

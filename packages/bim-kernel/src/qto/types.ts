@@ -1,5 +1,5 @@
 import { defineExtensionPoint } from "../packs/contract";
-import type { BimElement, ModelElementBase } from "../types";
+import type { BimElement, ImportProvenance, ModelElementBase } from "../types";
 
 /**
  * Quantities, classification, construction stages and the cost slots
@@ -155,6 +155,7 @@ export interface ConstructionStageElement extends ModelElementBase {
   readonly kind: "construction_stage";
   readonly stage: ConstructionStageBody;
   readonly schemaVersion?: number;
+  readonly provenance?: ImportProvenance;
 }
 
 // ── Cost slots (reserved; no prices are built in round 7) ──────────────────

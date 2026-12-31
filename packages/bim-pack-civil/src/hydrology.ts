@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 import type { CivilCitation } from "./citations";
 import { runoffCoefficientProblem, runoffCoefficientRow, RUNOFF_COEFFICIENTS } from "./runoff";
+import { TIME_OF_CONCENTRATION_REFERENCES } from "./reference-cases";
 
 /**
  * Stormwater hydrology utilities:
@@ -701,5 +702,6 @@ export const TIME_OF_CONCENTRATION_CALC = defineCalc({
   needsModel: false,
   input: timeOfConcentrationInput,
   example: TIME_OF_CONCENTRATION_EXAMPLE,
+  references: TIME_OF_CONCENTRATION_REFERENCES,
   run: (input) => runTimeOfConcentration(input),
 });

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { checklistScheduleDefinition, type ChecklistTemplate, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { CHECKLIST_ROLLUP_SHEET_ID, checklistRollupSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
+import { INSTALL_PROGRESS_MEP_STAGE, INSTALL_PROGRESS_ON, INSTALL_PROGRESS_SHELL_STAGE } from "./showcase-install-progress";
 
 export const INSPECTION_CHECKLIST_SHEET = "sheet-g986-inspection-checklist";
 export const INSPECTION_CHECKLIST_VIEW = "view-g986-inspection-checklist";
@@ -81,5 +83,56 @@ export function showcaseStageGridChecklist(model: ModelState): readonly Command[
       ],
     },
     { type: "place_viewport", viewportId: "vp-g967-stage-grid-checklist", sheetId: SHEET, viewId: STAGE_GRID_CHECKLIST_VIEW, center: { x: 178, y: 150 }, title: "none" },
+  ];
+}
+
+export const CHECKLIST_ROLLUP_SHEET = "sheet-g968-checklist-rollup";
+export const CHECKLIST_ROLLUP_BLOCK = "calc-g968-checklist-rollup";
+export const CHECKLIST_ROLLUP_ON = INSTALL_PROGRESS_ON;
+
+/**
+ * The template G-968 rolls up: Building B's architectural walls and mechanical
+ * equipment across its Shell and MEP construction stages, read as of
+ * `CHECKLIST_ROLLUP_ON` using the same illustrative installStatus records as G-988.
+ */
+export const CHECKLIST_ROLLUP_TEMPLATE: ChecklistTemplate = {
+  name: "Building B shell and MEP inspection rollup",
+  filter: {
+    classes: ["struct.beam", "struct.column", "arch.wall", "mep.mechanical_equipment"],
+    stages: [INSTALL_PROGRESS_SHELL_STAGE, INSTALL_PROGRESS_MEP_STAGE],
+  },
+  items: ["Installed as shown", "Clearances verified", "Tagged"],
+};
+
+/**
+ * G-968 (#2286, feeding #2291): a live inspection checklist rollup by level
+ * and construction stage. The block stores only the template and cutoff day,
+ * never counts: recording an element installed or inspected, moving it,
+ * reassigning its stage, or undoing that redraws the sheet. Run after
+ * `showcaseInstallProgress` has recorded Building B's illustrative status.
+ */
+export function showcaseChecklistRollup(): readonly Command[] {
+  const SHEET = CHECKLIST_ROLLUP_SHEET;
+  return [
+    { type: "create_sheet", sheetId: SHEET, number: "G-968", name: "CHECKLIST ROLLUP", discipline: "general", group: "General", sortOrder: 968, titleBlock: "ansi_b_mutinybim" },
+    {
+      type: "create_text_note", itemId: "note-g968-checklist-rollup", ownerId: SHEET, at: { x: 19, y: 20 }, width: 318, textSize: 2.3,
+      paragraphs: [
+        { runs: [{ text: `INSPECTION CHECKLIST ROLLUP BY LEVEL AND CONSTRUCTION STAGE ON ${CHECKLIST_ROLLUP_ON}, READ LIVE FROM THE MODEL.`, bold: true }] },
+        { runs: [{ text: "Rolls up Building B's steel framing, walls and mechanical equipment across its Shell and MEP stages: total elements, total checks, installed, inspected and not-yet-inspected counts and percents by level, by stage, and by level and stage. Counts reflect each element's recorded installed/inspected status (the illustrative records on G-988); per-check pass/fail records are not stored in the model yet." }] },
+        { runs: [{ text: "The block stores only the template and day: record another element installed or inspected, or undo it, and this sheet redraws. Run it: documents.checklistRollup reads the same tables; documents.checklistRollupBlock places this live block." }] },
+      ],
+    },
+    {
+      type: "add_field_block", itemId: CHECKLIST_ROLLUP_BLOCK, sheetId: SHEET, at: { x: 19, y: 58 }, textSize: 1.5,
+      block: {
+        template: "Checklist rollup",
+        title: `CHECKLIST ROLLUP AS OF ${CHECKLIST_ROLLUP_ON} (LIVE)`,
+        calc: {
+          template: CHECKLIST_ROLLUP_SHEET_ID,
+          options: { ...checklistRollupSheetOptions({ template: CHECKLIST_ROLLUP_TEMPLATE, on: CHECKLIST_ROLLUP_ON }) },
+        },
+      },
+    },
   ];
 }

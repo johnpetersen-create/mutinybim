@@ -1,5 +1,6 @@
 import { recordsOfKinds, sha384Digest, type BimElement, type Component, type ADDON_HOSTED_ELEMENT_KINDS, type ElementKind, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
+import type { PolicyContext, PolicyDependency } from "@permitzip/bim-kernel/policy";
 import type { Aabb, PairMeasure } from "../geometry/convex";
 import { isKnownRulePack, type ConstructabilityCategory, type Finding, type LintConfig, type LinkedGap, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
 import type { BodyRecord, IndexState, Surface } from "../index-state";
@@ -53,6 +54,13 @@ export interface RuleContext {
   readonly editedByAgent: boolean;
   /** Project name the title block should print, when the caller knows it. */
   readonly projectName: string | null;
+  /**
+   * Optional read-only firm/project policy snapshot (lookup tables, design
+   * limits, lifecycle stage). Absent when the host did not attach a library;
+   * policy-dependent rules must treat absence as unavailable rather than
+   * silently passing.
+   */
+  readonly policy?: PolicyContext;
   /**
    * This rule's parameters as they apply now: each declared default
    * (`RuleDef.params`), then the firm's, the project's and the session's
@@ -169,6 +177,11 @@ export interface RuleDef {
    * column. Element-scope rules only.
    */
   readonly reads?: readonly LintElementKind[];
+  /**
+   * Policy topics this rule reads (`RuleContext.policy`), so hosts know which
+   * rules to recheck when firm/project policy changes.
+   */
+  readonly policyDeps?: PolicyDependency;
   /** The records this subject uses, including missing named targets. Used to load scoped previews and match indirect edits without changing a finding's identity. */
   dependencyIds?(model: ModelState, subject: BimElement): readonly string[];
   /** Check the inputs of a named rule before finding its subjects. A missing system may itself be an incomplete read. */

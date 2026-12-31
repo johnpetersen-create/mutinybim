@@ -7,6 +7,7 @@ import { ASHRAE_CURVES, BUILDING_TYPES, LEGACY_FIT_CITE, readCurve, type DemandC
 import type { CalcIssue, CalcStep, CalcValue, Citation, CodeEdition } from "@permitzip/bim-calc";
 import { greaseFixturesPipedTo, type PipedGreaseFixture } from "./grease-fixtures";
 import { curveById, DEMAND_CURVE_IDS } from "./settings";
+import { GREASE_INTERCEPTOR_REFERENCES, PRESSURE_REPORT_REFERENCES, WATER_METER_REFERENCES } from "./code-calc-references";
 
 const { BUILDING_DRAIN_MIN_WITH_WC_IN, DRAIN_MIN_WITH_WC_IN, findFixtureRow, TABLE_1003_3_5_1, TABLE_604_3, TABLE_604_5, TABLE_704_1, TABLE_709_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES, TABLE_710_1_2 } = ipcTables;
 
@@ -153,6 +154,7 @@ export const pressureReportCalc = defineCalc({
   needsModel: false,
   input: pressureInput,
   example: { supply: { kind: "design_minimum", psi: 50 }, meter_loss_psi: 4.5, backflow_loss_psi: 9.8, backflow_device: "RPZ", tap_loss_psi: 0.28, highest_fixture_height_ft: 7, static_head_psi_per_ft: 0.43, critical_fixture_psi: 25, total_wsfu: 43.25, design_gpm: 48 },
+  references: PRESSURE_REPORT_REFERENCES,
   run: (input, ctx) => {
     const ed = ipcOf(ctx.code);
     const steps: CalcStep[] = [];
@@ -781,6 +783,7 @@ export const greaseInterceptorCalc = defineCalc({
   needsModel: false,
   input: greaseInput,
   example: { fixtures: [{ label: "Three-compartment sink", length_in: 18, width_in: 18, depth_in: 12, compartments: 3 }], drain_down_min: 1, rated_gpm: 100 },
+  references: GREASE_INTERCEPTOR_REFERENCES,
   run: (input, ctx) => {
     const ed = ipcOf(ctx.code);
     const pdi = methodCite("PDI G101", "flow = fixture volume × fill factor / drain-down time", `fill ${input.fill_factor}, ${input.drain_down_min} min drain-down`);
@@ -853,6 +856,7 @@ export const waterMeterCalc = defineCalc({
   needsModel: false,
   input: meterInput,
   example: { demand_gpm: 48, meter: { size_in: 1.5, max_flow_gpm: 100, loss_at_max_psi: 19.5 } },
+  references: WATER_METER_REFERENCES,
   run: (input) => {
     const m = input.meter;
     const issues: CalcIssue[] = [];

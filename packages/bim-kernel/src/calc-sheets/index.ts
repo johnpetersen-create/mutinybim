@@ -5,6 +5,7 @@ export * from "./point";
 export { headingNumber } from "./evaluate";
 export * from "./render";
 export * from "./quantity-change";
+export * from "./checklist-rollup";
 export * from "./commissioning-checklist";
 export * from "./install-progress";
 export * from "./install-status-key";

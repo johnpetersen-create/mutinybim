@@ -6,7 +6,7 @@ import { RULESETS } from "./rulesets";
 export type Severity = "error" | "warning" | "info";
 
 /** The rule packs this release ships. A pack's rules name their own (`zz`, the pack's namespace): an open string. */
-export const KNOWN_RULE_PACKS = ["coordination", "placement", "clearance", "systems", "documents", "electrical", "process"] as const;
+export const KNOWN_RULE_PACKS = ["coordination", "placement", "clearance", "systems", "documents", "electrical", "process", "constructability"] as const;
 export type KnownRulePack = (typeof KNOWN_RULE_PACKS)[number];
 /** @deprecated Read `KNOWN_RULE_PACKS`; a rule's `pack` is open. */
 export const RULE_PACKS = KNOWN_RULE_PACKS;

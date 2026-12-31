@@ -147,3 +147,23 @@ describe("an older import where the wall and its doors stayed linked", () => {
     }
   });
 });
+
+it.each([
+  ["foot", [0, 0, 1500], [0, 0, -1], [0, 0, 0], [0, 0, 1], [1, 0, 0], [[1000, 40], [2500, 40], [2500, 100], [1000, 100], [1000, 40]]],
+  ["side", [0, 40, 0], [0, 1, 0], [0, 40, 0], [0, -1, 0], [1, 0, 0], [[1000, 0], [2500, 0], [2500, 3000], [1000, 3000], [1000, 0]]],
+] as const)("a wall with a recess cut in its own shape from the %s: the same bytes, with it in the model or, from before, still linked", (_from, at, out, frame, up, along, points) => {
+  const text = scene("mm", (t) => {
+    const plane = t.add("IFCPLANE", `#${t.axis3(at, out)}`);
+    const ring = t.add("IFCPOLYLINE", `(${points.map(([x, y]) => `#${t.pt(x, y)}`).join(",")})`);
+    const half = t.add("IFCPOLYGONALBOUNDEDHALFSPACE", `#${plane},.F.,#${t.axis3(frame, up, along)},#${ring}`);
+    const solid = t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${t.extrude(t.rect(4000, 200, [2000, 0]), 3000)},#${half}`);
+    t.product("Level 1", "IFCWALL", "Furred", [0, 20000, 0], t.body([solid], "Body", "Clipping"), ".STANDARD.", { axis: [1, 0, 0] });
+  });
+  const now = imported(text);
+  const furred = wallNamed(now, text, "Furred");
+  expect(furred.cuts).toHaveLength(1);
+  const { [furred.id]: _wall, ...rest } = now.elements;
+  for (const m of [now, { ...now, elements: rest }]) expect(textFrom(back(m, text))).toBe(text);
+  const { cuts: _cuts, ...whole } = furred;
+  expect(refusal({ ...now, elements: { ...now.elements, [furred.id]: whole } }, text)).toMatch(/can't be written onto the original file yet/);
+});

@@ -58,9 +58,16 @@ import { woodDesign } from "./kit-wood-design";
 import { woodMembers } from "./kit-wood-member";
 import { woodProducts } from "./kit-wood-products";
 import { measureIn, qty, to, type Measure, type UnitCode } from "@permitzip/bim-units";
-import type { StructuralLoadCriteriaReadResult as StructuralPackLoadCriteriaReadResult, StructuralLoadCriterionKey } from "@permitzip/bim-pack-structural";
+import type { StructuralLoadCriteriaReadResult as StructuralPackLoadCriteriaReadResult, StructuralLoadCriterionKey, StructuralServiceabilityReadResult } from "@permitzip/bim-pack-structural";
 
-export type { StructuralLoadCriterionKey };
+export type { StructuralLoadCriterionKey, StructuralServiceabilityReadResult };
+
+export interface StructuralServiceabilityInput {
+  /** Optional single beam element id to evaluate; omit to evaluate every beam in the model. */
+  readonly beamId?: string;
+}
+
+const SERVICEABILITY_KEYS = knownOptionKeys<StructuralServiceabilityInput>({ beamId: true });
 
 export interface StructuralLoadCriteriaInput {
   /** Filter to one exact, stable model level id. */
@@ -149,6 +156,18 @@ export interface StructuralLoadCriteriaReadResult {
 /** Read the same saved, level-keyed criteria shown in Structural › Load Criteria. */
 function loadCriteria(ctx: ScriptContext, input: StructuralLoadCriteriaInput = {}): StructuralLoadCriteriaReadResult {
   return ctx.read<StructuralLoadCriteriaReadResult>("structural.load_criteria", input);
+}
+
+/**
+ * Evaluate structural beam serviceability deflections against the host's
+ * shared firm/project policy context (`struct.deflection_limits` lookup table,
+ * `design_limit` records, `code_of_record.structural`, and explicit member
+ * criteria). Never ships copyrighted tables and explicitly distinguishes
+ * `unavailable_library`, `missing_table`, and `invalid_table`.
+ */
+function serviceability(ctx: ScriptContext, spec: StructuralServiceabilityInput = {}): StructuralServiceabilityReadResult {
+  assertKnownOptions(spec, SERVICEABILITY_KEYS, "structural.serviceability");
+  return ctx.read<StructuralServiceabilityReadResult>("structural.serviceability", spec);
 }
 
 function positive(value: number, label: string): number {
@@ -306,4 +325,4 @@ function steelJoist(ctx: ScriptContext, spec: SteelJoistSpec): string {
 }
 
 /** Structural script kit. Reads are subject to the script's declared model slice. */
-export const structural = Object.freeze({ loadCriteria, simpleBeamFromCriteria, simpleBeamReactionBounds, equipmentMass, equipmentWeight, metalDeckChecks, steelJoist, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });
+export const structural = Object.freeze({ loadCriteria, serviceability, simpleBeamFromCriteria, simpleBeamReactionBounds, equipmentMass, equipmentWeight, metalDeckChecks, steelJoist, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });

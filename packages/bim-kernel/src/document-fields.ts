@@ -29,6 +29,7 @@ export const DOCUMENT_FIELDS = {
   figure: "doc.figure",
   markup: "doc.markup",
   detail: "doc.detail",
+  alignGroup: "doc.alignGroup",
   aboutElementIds: "doc.aboutElementIds",
   deleted: "doc.deleted",
   titleBlock: "doc.titleBlock",
@@ -100,6 +101,7 @@ export function documentFieldValue(el: BimElement, field: string): AuthoredValue
       if (key === "figure") return canonicalJson(el.figure ?? null);
       if (key === "block") return canonicalJson(el.block ?? null);
       if (key === "markup") return canonicalJson(el.markup ?? null);
+      if (key === "alignGroup") return el.alignGroup ?? "";
       if (key === "aboutElementIds") return canonicalJson(el.aboutElementIds ?? []);
       if (key === "detail") return canonicalJson({ lineStyle: el.lineStyle ?? null, closed: el.closed ?? null, ccw: el.ccw ?? null, fill: el.fill ?? null, component: el.component ?? null, batt: el.batt ?? null, category: el.category ?? null, detailGroup: el.detailGroup ?? null, ...(el.pinned ? { pinned: true } : {}), ...(el.styleRef ? { styleRef: el.styleRef } : {}) });
       return noteFieldValue(el, field);

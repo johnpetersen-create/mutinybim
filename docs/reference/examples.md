@@ -4,6 +4,162 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Engineering ontology graph query and wall change impact
+
+Runs a bounded read-only engineering ontology change-impact query (`checks.changeImpact`, `checks.ontologyGraph`, `checks.ontologySchema`) returning portable `mutinybim.ontology-graph/1` JSON with traversal paths, model/branch/revision, recorded vs derived provenance rules, evidence references, affected openings, runs, systems, zones, spaces, candidate requirements, questions, decisions, sheets, coverage, and truncation. Runs offline on a synthetic fixture when started on an empty model, or read-only against an existing model such as Showcase (`--showcase`).
+
+Run it: `npm run example -- ontology-change-impact`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ontology-change-impact.ts`](../../packages/bim-script/examples/ontology-change-impact.ts).
+
+```ts
+/**
+ * Offline engineering ontology graph query and wall change-impact export
+ * (`mutinybim.ontology-graph/1`).
+ *
+ * - On an empty model (`npm run example -- ontology-change-impact`), builds a
+ *   compact synthetic fixture linking a wall, hosted opening, duct run passing
+ *   through the opening, air system, thermal zone, room space, coordination
+ *   question, engineering decision, and drawing sheet, then exports bounded
+ *   change-impact JSON.
+ * - On an existing model (`npm run example -- ontology-change-impact --showcase`
+ *   or via live MCP `bim_run_script`), runs strictly read-only with zero edits
+ *   against `target_id` (defaulting to a wall that hosts an opening).
+ */
+import { building, checks, defineScript, documents, equipment, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    target_id: {
+      type: "text",
+      label: "Optional element ID or portable alias (ifc:..., linked:...) to inspect read-only",
+      default: "",
+    },
+  },
+  run(ctx, values) {
+    const requested = typeof values.target_id === "string" ? values.target_id.trim() : "";
+    const existingWalls = ctx.model.ofKind("wall");
+
+    let targetId = requested;
+    if (!targetId && existingWalls.length > 0) {
+      const opening = ctx.model.ofKind("opening")[0];
+      targetId = opening ? String(opening.hostId) : String(existingWalls[0]!.id);
+    }
+
+    if (!targetId && existingWalls.length === 0) {
+      // Offline synthetic fixture demonstrating change-impact ontology traversal.
+      const lvl = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      const wall = building.wall(ctx, {
+        level: lvl,
+        from: { x: units.mm(0), y: units.mm(5000) },
+        to: { x: units.mm(10000), y: units.mm(5000) },
+        thickness: units.mm(200),
+        height: units.mm(3600),
+      });
+      const opening = building.wallOpening(ctx, {
+        wall,
+        along: units.mm(5000),
+        width: units.mm(800),
+        height: units.mm(600),
+        sill: units.mm(2000),
+        mark: "OP-101",
+      });
+      const space = building.space(ctx, {
+        level: lvl,
+        number: "101",
+        name: "Room 101",
+        outline: [
+          { x: units.mm(0), y: units.mm(5000) },
+          { x: units.mm(10000), y: units.mm(5000) },
+          { x: units.mm(10000), y: units.mm(10000) },
+          { x: units.mm(0), y: units.mm(10000) },
+        ],
+      });
+      const sysId = "sys-air-1";
+      const vav = equipment.place(ctx, {
+        level: lvl,
+        type: "builtin:vav-8@2",
+        at: { x: units.mm(5000), y: units.mm(2000) },
+        height: units.mm(2300),
+        mark: "VAV-1",
+      });
+      const run = routes.along(ctx, {
+        level: lvl,
+        domain: "duct",
+        system: { id: sysId, kind: "supply_air", name: "Air System 1" },
+        size: routes.rect(units.mm(400), units.mm(300)),
+        height: units.mm(2300),
+        points: [
+          { x: units.mm(5000), y: units.mm(2400) },
+          { x: units.mm(5000), y: units.mm(8000) },
+        ],
+      });
+      ctx.edit({
+        type: "create_zone",
+        zoneId: "zone-east",
+        name: "Zone East",
+        purpose: "ventilation",
+        spaceIds: [space],
+        servedBy: vav.id,
+      });
+      void run;
+      documents.addQuestion(ctx, {
+        id: "q-opening-101",
+        number: "Q-101",
+        type: "question",
+        text: "Confirm wall opening OP-101 clearance for supply trunk passage.",
+        askOf: "architect",
+        elementIds: [opening],
+      });
+      ctx.decisions.record({
+        determinationId: "det-opening-101",
+        subject: { kind: "element", id: opening },
+        key: "opening.clearance_verified",
+        value: true,
+        title: "Opening OP-101 clearance basis",
+        reasoning: "Synthetic coordination decision for ontology change-impact example.",
+        publicNote: "Opening sized with clearance for supply trunk passage.",
+        decidedBy: "Synthetic Engineer",
+      });
+      const plan = documents.planView(ctx, { name: "Level 1 Mechanical Plan", level: lvl, discipline: "mechanical", scale: 100 });
+      const sheet = documents.sheet(ctx, { number: "M-101", name: "Level 1 Air Distribution", discipline: "mechanical" });
+      documents.place(ctx, sheet, plan, { x: units.mm(250), y: units.mm(200) });
+      ctx.label("Build synthetic ontology change-impact fixture");
+      targetId = wall;
+    }
+
+    const schema = checks.ontologySchema();
+    const result = checks.changeImpact(ctx, {
+      targetIds: [targetId],
+      maxDepth: 6,
+      maxNodes: 30,
+      maxEdges: 45,
+      maxPaths: 16,
+    });
+
+    ctx.report("Ontology change impact", {
+      format: result.format,
+      ontologyVersion: result.ontologyVersion,
+      predicateCount: schema.predicates.length,
+      model: result.model,
+      query: result.query,
+      coverage: result.coverage,
+      truncation: result.truncation,
+      impact: result.impact,
+      sampleEdges: result.edges.slice(0, 12).map((e) => ({
+        from: e.from,
+        predicate: e.predicate,
+        to: e.to,
+        provenance: e.provenance,
+        ...(e.rule ? { rule: e.rule } : {}),
+        sourceField: e.sourceField,
+      })),
+      evidenceCount: result.evidence.length,
+    });
+  },
+});
+```
+
 ## Open-web steel joists and joist girders
 
 Places a 40 ft open-web joist and a 30 ft joist girder. Schedules the specified total and live loads per foot and per panel point. The rectangular envelopes reserve space for coordination.
@@ -1166,6 +1322,65 @@ export default defineScript({
       note: "Illustrative values only; they are not engineering recommendations and no design calculation is run.",
     });
     ctx.label("Set explicit structural member defaults and one member override");
+  },
+});
+```
+
+## Policy-driven structural beam serviceability check
+
+Evaluates structural beam deflections against the host's shared firm/project policy context (struct.deflection_limits lookup table, design limits, code_of_record.structural, and explicit member criteria) via structural.serviceability(ctx), reporting explicit missing-data states (unavailable_library, missing_table, invalid_table) without silently passing.
+
+Run it: `npm run example -- structural-serviceability-policy --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/structural-serviceability-policy.ts`](../../packages/bim-script/examples/structural-serviceability-policy.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Policy-driven structural beam serviceability evaluation.
+ *
+ * Reads the host's shared firm/project policy context (`struct.deflection_limits`
+ * lookup table, `design_limit` records, `code_of_record.structural`, and
+ * explicit member criteria) via `structural.serviceability(ctx)`.
+ *
+ * When no policy library or `struct.deflection_limits` table is configured,
+ * every beam is explicitly reported as unevaluated (`unavailable_library`,
+ * `missing_table`, or `invalid_table`) rather than silently passing.
+ */
+import { defineScript, structural } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["beam", "column", "slab", "component", "part", "part_type", "element_type", "organization", "determination"],
+  },
+  parameters: {
+    beamId: { type: "text", label: "Optional beam element ID", default: "" },
+  },
+  run(ctx, params) {
+    const beamId = typeof params.beamId === "string" && params.beamId.trim() ? params.beamId.trim() : undefined;
+    const report = structural.serviceability(ctx, beamId ? { beamId } : {});
+    ctx.report("Structural serviceability", {
+      policyScopeKey: report.policyScopeKey,
+      policyRevision: report.policyRevision,
+      policyAvailability: report.policyAvailability,
+      tableStatus: report.tableStatus,
+      tableName: report.tableName,
+      tableLayer: report.tableLayer,
+      tableCitation: report.tableCitation,
+      tableReason: report.tableReason,
+      codeOfRecord: report.codeOfRecord,
+      beamCount: report.beams.length,
+      beams: report.beams.slice(0, 20).map((b) => ({
+        beamId: b.beamId,
+        mark: b.mark,
+        memberApplication: b.memberApplication,
+        status: b.status,
+        missingDataState: b.missingDataState,
+        statusLabel: b.statusLabel,
+        reason: b.reason,
+        governing: b.governing,
+      })),
+    });
   },
 });
 ```
@@ -26438,8 +26653,8 @@ export default defineScript({
     const fd2 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
     // Outside the corridor: its row says it is in no room.
     equipment.place(ctx, { level: l1, type: "example.volume-damper", at: at(6000, 6000), mark: "VD-1" });
-    // On Level 2: the Level 1 checklist leaves it out.
-    equipment.place(ctx, { level: l2, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-3" });
+    // On Level 2: the Level 1 checklist leaves it out, while the all-level rollup groups it separately.
+    const fd3 = equipment.place(ctx, { level: l2, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-3" });
 
     // A mechanical plan of Level 1 on a sheet: the checklist names the sheet that shows each damper.
     const sheet = documents.sheet(ctx, { number: "M-109", name: "LEVEL 1 DAMPER PLAN", discipline: "mechanical" });
@@ -26481,6 +26696,26 @@ export default defineScript({
     ctx.report("Rough-in at 1/A", narrowed.elements.map((e) => ({ tag: e.tag, stage: e.stage?.name ?? "NO STAGE", grid: e.grid ?? "NO GRID" })));
     ctx.report("Rough-in at 1/A, left out", narrowed.problems);
     ctx.report("Rough-in schedule", documents.checklistSchedule(ctx, walk));
+
+    // Record illustrative installed/inspected status and roll up progress per level and construction stage.
+    schedule.setInstallStatus(ctx, [fd1.id, fd2.id], { status: "installed", on: "2027-02-05", by: "Duct crew" });
+    schedule.setInstallStatus(ctx, [fd1.id], { status: "inspected", on: "2027-02-08", by: "QC walk" });
+    schedule.setInstallStatus(ctx, [fd3.id], { status: "installed", on: "2027-02-12", by: "Duct crew" });
+
+    const allLevels = {
+      name: "All-level damper checklist",
+      filter: { classes: ["mep.duct_accessory"] },
+      items: ["Installed as shown", "Access door within reach", "Blade moves freely"],
+    };
+    const rollup = documents.checklistRollup(ctx, allLevels, { on: "2027-02-10" });
+    ctx.report("Rollup overall", rollup.overall);
+    ctx.report("Rollup by level", rollup.byLevel);
+    ctx.report("Rollup by stage", rollup.byStage);
+    ctx.report("Rollup summary", rollup.summary);
+
+    const rollupSheet = documents.sheet(ctx, { number: "M-110", name: "DAMPER CHECKLIST ROLLUP", discipline: "mechanical" });
+    const block = documents.checklistRollupBlock({ template: allLevels, on: "2027-02-10" });
+    documents.placeCalcBlock(ctx, rollupSheet, block.template, at(19, 30), { title: "DAMPER CHECKLIST ROLLUP (LIVE)", options: block.options, textSize: units.mm(1.8) });
   },
 });
 ```
@@ -30957,6 +31192,200 @@ export default defineScript({
     ctx.report("Estimate and utility charge, kept apart", { estimate: report.estimate, utilityCharge: report.utilityCharge });
     ctx.report("Still missing", report.missing);
     ctx.report("Full utility boundary report", report);
+  },
+});
+```
+
+## Rooftop equipment & roof interface handoff
+
+Reads the Showcase east flat roof (net plan area minus its 3 ft opening, 5 slope zones), access and service clearance reservations, and RTU-1's footprint from part geometry. Keeps what the model says apart from what a pinned source says and what nobody has supplied yet; unlinked submittal pins keep mass and curb unverified. Nothing is edited.
+
+Run it: `npm run example -- roof-interface --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/roof-interface.ts`](../../packages/bim-script/examples/roof-interface.ts).
+
+```ts
+/**
+ * Rooftop equipment & roof interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
+ * so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square opening, 5 slope zones),
+ * access and service clearance reservations, and RTU-1's footprint from part geometry, keeping what the model says
+ * apart from what a pinned source says and what nobody has supplied yet. Not a load or capacity check.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "roof-east-flat",
+      "rtu-1",
+      "underlay-roof-rtu-submittal",
+      "underlay-roof-access-plan",
+    ],
+    levels: true,
+    kinds: ["part_type"],
+  },
+  parameters: {},
+  run(ctx) {
+    // Neither submittal page is linked in the Showcase, so both pins read as missing and mass/curb remain unverified.
+    const submittal = (locator: string) => ({
+      underlayId: "underlay-roof-rtu-submittal",
+      digest: "sha256:" + "3a9f".repeat(16),
+      locator,
+    });
+    const accessPlan = {
+      underlayId: "underlay-roof-access-plan",
+      digest: "sha256:" + "6c2b".repeat(16),
+      locator: "Roof access plan, east mechanical zone",
+    };
+
+    const report = building.roofInterface(ctx, {
+      roofId: "roof-east-flat",
+      reserve: [
+        {
+          id: "service-walkway",
+          kind: "access",
+          label: "Service walkway to RTU-1",
+          area: units.of("area", 45, "ft2"),
+          source: accessPlan,
+        },
+        {
+          id: "rtu-service-clearance",
+          kind: "clearance",
+          label: "48 in. front service clearance",
+          outline: [
+            { x: units.mm(12500), y: units.mm(2500) },
+            { x: units.mm(15500), y: units.mm(2500) },
+            { x: units.mm(15500), y: units.mm(3700) },
+            { x: units.mm(12500), y: units.mm(3700) },
+          ],
+        },
+      ],
+      installations: [
+        {
+          id: "RTU-1",
+          label: "East roof packaged DX rooftop unit",
+          partId: "rtu-1",
+          curb: {
+            stated: "14 in. insulated roof curb per submittal",
+            openingIndex: 0,
+            source: submittal("Submittal RTU-1, curb detail"),
+          },
+          mass: {
+            value: units.of("mass", 1300, "lb"),
+            source: submittal("Submittal RTU-1, operating weight table"),
+          },
+        },
+      ],
+    });
+
+    ctx.report("Roof summary", report.roof);
+    ctx.report("Reservations", report.reservations);
+    ctx.report("Installations", report.installations);
+    ctx.report("Still missing", report.missing);
+    ctx.report("Full roof interface report", report);
+  },
+});
+```
+
+## Pad, anchor & foundation interface handoff
+
+Reads Showcase pads FTG-1A, FTG-2A and S521-F1 (with its modeled base plate & anchor rod assembly S521-BP1), includes site coordinates because the Showcase site record names EPSG:2283 and NAVD88, preserves reaction signs including negative uplift, and lists missing geotechnical and reaction source pins. Nothing is edited.
+
+Run it: `npm run example -- foundation-anchor-handoff --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/foundation-anchor-handoff.ts`](../../packages/bim-script/examples/foundation-anchor-handoff.ts).
+
+```ts
+/**
+ * Pad, anchor & foundation interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
+ * so there is nothing to approve. Reads pads FTG-1A, FTG-2A, and S521-F1 (with its modeled base plate & anchor
+ * assembly S521-BP1), emits site coordinates because the Showcase site record names EPSG:2283 and NAVD88, keeps
+ * reaction signs intact (including negative uplift), and lists missing geotechnical/source pins instead of inventing
+ * soil bearing capacity or anchor ratings. Not a foundation or anchor design check.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "ftg-1a",
+      "ftg-2a",
+      "s521-f1",
+      "s521-bp1",
+      "type-ftg-5x5",
+      "underlay-struct-reactions",
+      "underlay-geotech-report",
+    ],
+    levels: true,
+    kinds: ["component"],
+  },
+  parameters: {},
+  run(ctx) {
+    // Neither source PDF is linked in the Showcase, so both pins read as missing and reactions/geotech stay unverified.
+    const reactionsDoc = (locator: string) => ({
+      underlayId: "underlay-struct-reactions",
+      digest: "sha256:" + "8e4d".repeat(16),
+      locator,
+    });
+
+    const report = building.foundationHandoff(ctx, {
+      pads: ["ftg-1a", "ftg-2a", "s521-f1"],
+      anchors: [
+        {
+          id: "ANCH-F1A",
+          padId: "ftg-1a",
+          offsets: [
+            { x: units.in(-5), y: units.in(-3) },
+            { x: units.in(5), y: units.in(-3) },
+            { x: units.in(5), y: units.in(3) },
+            { x: units.in(-5), y: units.in(3) },
+          ],
+          source: reactionsDoc("Anchor bolt plan, grid 1-A"),
+        },
+        {
+          id: "ANCH-BP1",
+          padId: "s521-f1",
+          assemblyId: "s521-bp1",
+        },
+      ],
+      reactions: [
+        {
+          id: "RX-1A-GRAV",
+          padId: "ftg-1a",
+          loadCase: "Service D+L",
+          signConvention: "positive vertical downward, +X east, +Y north",
+          vertical: units.of("force", 42, "kip"),
+          shearX: units.of("force", 3.5, "kip"),
+          momentY: units.of("moment", -12, "kip.ft"),
+          source: reactionsDoc("Column reaction schedule, F1A"),
+        },
+        {
+          id: "RX-2A-UPLIFT",
+          padId: "ftg-2a",
+          loadCase: "0.6D + 0.6W (uplift)",
+          signConvention: "positive vertical downward, negative vertical uplift",
+          vertical: units.of("force", -14.5, "kip"),
+          shearY: units.of("force", -6.2, "kip"),
+          source: reactionsDoc("Column reaction schedule, F2A"),
+        },
+      ],
+      basisInputs: [
+        {
+          id: "geotech",
+          kind: "geotechnical",
+          description: "Geotechnical report: allowable soil bearing pressure, frost depth and subgrade preparation",
+          source: {
+            underlayId: "underlay-geotech-report",
+            digest: "sha256:" + "1b7c".repeat(16),
+            locator: "Geotech report, section 4.2",
+          },
+        },
+      ],
+    });
+
+    ctx.report("Site datum", report.site);
+    ctx.report("Foundation pads", report.pads);
+    ctx.report("Anchors and reactions", { anchors: report.anchors, reactions: report.reactions });
+    ctx.report("Still missing", report.missing);
+    ctx.report("Full foundation handoff report", report);
   },
 });
 ```
@@ -55534,6 +55963,61 @@ export default defineScript({
 });
 ```
 
+## Field layout sheet with plan markers, coordinate table, DXF and LandXML
+
+Builds a live Level 1 field layout sheet pairing a floor plan with crosshair point markers and point names beside a live coordinate table with survey basis and revision footer (grid intersections, column centres, wall sleeves and floor sleeves), and exports the exact same points as ASCII DXF (POINT + TEXT) and LandXML 1.2 (<CgPoints>).
+
+Run it: `npm run example -- layout-points-sheet --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/layout-points-sheet.ts`](../../packages/bim-script/examples/layout-points-sheet.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Field layout sheet and multi-format total-station exports (CSV, DXF, LandXML):
+ * marks grid intersections, column centres, wall sleeves and floor sleeves on a
+ * live floor plan beside a live coordinate table with survey basis and model
+ * revision footer, and writes the same points as DXF (POINT + TEXT) and LandXML
+ * 1.2 (<CgPoints>) files in the saved survey system.
+ *
+ * Run it: `npm run example -- layout-points-sheet --showcase`, or paste it to an
+ * assistant connected to the MutinyBIM tool server ("run this script").
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site", "grid", "wall", "opening", "column", "slab"] },
+  parameters: {
+    sheetNumber: { type: "text", default: "G-946", label: "Layout sheet number" },
+  },
+  notes: { publicNote: "Create a live Level 1 field layout sheet with plan markers and coordinate table, plus DXF and LandXML point files." },
+  run(ctx, { sheetNumber }) {
+    const include = ["grid_intersections", "column_center", "sleeves", "floor_sleeve"] as const;
+    const pts = documents.layoutPoints(ctx, { level: "Level 1", include });
+    ctx.report("Layout points", { count: pts.points.length, unit: pts.unit, basis: pts.basis, skipped: pts.skipped });
+    if (pts.basisProblem) {
+      ctx.report("Point sheet", pts.basisProblem);
+      return;
+    }
+    if (pts.points.length === 0) {
+      ctx.report("Point sheet", "Level 1 has no layout points to plot or export.");
+      return;
+    }
+
+    const sheet = documents.layoutPointsSheet(ctx, {
+      level: "Level 1",
+      number: sheetNumber,
+      name: "LEVEL 1 FIELD LAYOUT POINTS",
+      include,
+    });
+    ctx.report("Layout sheet", sheet);
+
+    documents.exportModel(ctx, { format: "layout-points-dxf", points: pts, fileName: "L1-layout.dxf", label: "Level 1 layout points (DXF)" });
+    documents.exportModel(ctx, { format: "layout-points-landxml", points: pts, fileName: "L1-layout.xml", label: "Level 1 layout points (LandXML 1.2)" });
+    ctx.label(`Create field layout sheet ${sheetNumber}`);
+  },
+});
+```
+
 ## Ceiling anchor drill point file
 
 Writes the run supports' ceiling anchor holes on Level 1 (RS-1-A1, RS-1-A2 at the Level 2 slab underside) and each support's insertion point as the CSV layout point file, in the saved survey system, for a layout tool or drilling robot (E-105 and G-945 on Showcase). Holes with nothing above them, or inside a slab opening, are listed and left out. A model with no survey basis gets the points and what to set, with no file.
@@ -56284,7 +56768,7 @@ export default defineScript({
 
 ## Construction stages in an IFC file as a work schedule
 
-Export the saved model as IFC 4.3 with include4d: one IfcWorkSchedule, an IfcTask per construction stage with its planned dates, the stage links as IfcRelSequence with their lag, and the elements built in each stage. The counts come back in metadata.counts.
+Export the saved model as IFC 4.3 with include4d: planned and baseline IfcWorkSchedules, an IfcTask per construction stage with planned dates and Completion, split segments as nested IfcTasks via IfcRelNests, links as IfcRelSequence with lag, and assigned elements. The counts come back in metadata.counts.
 
 Run it: `npm run example -- ifc-work-schedule`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-work-schedule.ts`](../../packages/bim-script/examples/ifc-work-schedule.ts).
 
@@ -56292,20 +56776,25 @@ Run it: `npm run example -- ifc-work-schedule`, or paste it to an assistant conn
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Send the 4D schedule out with the model: an IFC 4.3 file with the
- * construction stages as a work schedule.
+ * construction stages as IFC work schedules.
  *
- * With `include4d: true` the export writes one IfcWorkSchedule, an IfcTask
- * per stage (a milestone is a task with IsMilestone true, on its start date)
- * with its planned start, finish and duration, each stage link as an
- * IfcRelSequence (FS, SS, FF or SF, with its lag in calendar days) and the
- * elements built in each stage through IfcRelAssignsToProcess. A contractor's
- * 4D tool, or anyone who opens the file, gets the sequence with the building.
+ * With `include4d: true` the export writes:
+ * - A `.PLANNED.` `IfcWorkSchedule` with one top-level `IfcTask` per stage
+ *   (a milestone is a task with `IsMilestone` true, on its start date) carrying
+ *   planned dates, duration, and recorded progress (`IfcTaskTime.Completion`),
+ *   each stage link as an `IfcRelSequence` (FS, SS, FF or SF, with calendar-day
+ *   lag), split work `segments` as nested child `IfcTask`s via `IfcRelNests`,
+ *   and assigned elements through `IfcRelAssignsToProcess`.
+ * - A second `.BASELINE.` `IfcWorkSchedule` (`Purpose = 'baseline'`) whenever
+ *   any stage carries baseline dates, paired by task `Identification`.
  *
- * The answer's `exported_files[0].metadata.counts` adds `tasks`,
- * `milestones`, `taskSequences` and `taskAssignments`; `by_entity` counts the
- * same IFC entities, so a reader can check the file. A stage with no planned
- * dates is still a task, with no task time, and `warnings` names it. Baseline
- * dates, progress and split segments are not written yet.
+ * The answer's `exported_files[0].metadata.counts` adds `workSchedules`,
+ * `tasks`, `milestones`, `nestedTasks`, `baselineTasks`, `taskSequences` and
+ * `taskAssignments`; `by_entity` counts the same IFC entities, so a reader can
+ * check the file. A stage with no planned dates is still a task, with no
+ * planned task time, and `warnings` names it. Importing an IFC file containing
+ * `IfcWorkSchedule` and `IfcTask` restores construction stages, planned and
+ * baseline dates, completion, split segments, links, and element assignments.
  *
  * This script only reads: it lists the stages, then exports the saved
  * revision. On Showcase, sheet C-116 shows what the export wrote.
@@ -61214,7 +61703,7 @@ export default defineScript({
 
 ## List the holes an imported wall and slab came in with
 
-Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, its niche as a recess, and the slab's holes as corners and area. Makes no edits.
+Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, its niche and the rebate in its own shape as recesses, and the slab's holes as corners and area. Makes no edits.
 
 Run it: `npm run example -- ifc-holes --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-holes.ts`](../../packages/bim-script/examples/ifc-holes.ts).
 
@@ -61229,10 +61718,11 @@ Run it: `npm run example -- ifc-holes --showcase`, or paste it to an assistant c
  * wall, and a shaft and an L-shaped stair hole in the slab. The wall's openings
  * come in as its own (a plain `opening`, each with the GlobalId of the file's
  * opening element), except the niche: it stops part way through, so it is a
- * recess in one face. The slab's come in as holes in it.
+ * recess in one face. So does a rebate along the wall's foot, which the file
+ * cuts out of the wall's own shape. The slab's come in as holes in it.
  *
  * `ifc.holes` reads both: a wall's holes along it and above its base, a slab's
- * as corners in plan. `building.wallRecesses` reads the niche; its lengths are
+ * as corners in plan. `building.wallRecesses` reads the niche and rebate; their lengths are
  * reported here in mm, like the holes. On an empty model they aren't there, so
  * the script reports that and stops. Makes no edits.
  */
@@ -61253,8 +61743,8 @@ export default defineScript({
     const wall = ifc.holes(ctx, WALL);
     ctx.report("Wall openings", wall.holes.map((h) => ({ kind: h.openingType, globalId: h.ifcGlobalId, from: h.from, to: h.to, bottom: h.bottom, top: h.top })));
     const mm = (m: { readonly value: number } | undefined) => (m ? Math.round(m.value * 1e4) / 10 : null);
-    const niches = building.wallRecesses(ctx, WALL);
-    ctx.report("Wall recesses", niches.recesses.map((r) => ({ id: r.id, face: r.face, from: mm(r.from), to: mm(r.to), bottom: mm(r.bottom), top: mm(r.top), depth: mm(r.depth) })));
+    const cuts = building.wallRecesses(ctx, WALL);
+    ctx.report("Wall recesses", cuts.recesses.map((r) => ({ id: r.id, face: r.face, from: mm(r.from), to: mm(r.to), bottom: mm(r.bottom), top: mm(r.top), depth: mm(r.depth) })));
     const slab = ifc.holes(ctx, SLAB);
     ctx.report("Slab holes", slab.holes.map((h) => ({ corners: h.corners?.length, areaM2: h.areaM2 })));
   },
@@ -65191,7 +65681,7 @@ export default defineScript({
 
 ## Constructability review: details that often become RFIs
 
-A sample bay on a level of its own with a partition 2 ft short of the slab over it and a supply duct open at one end. Counts the constructability findings by category and level, lists what it could not judge, and raises a question on the first finding. With the showcase option it reviews Showcase Level 1 instead and builds nothing.
+A sample bay on a level of its own with a partition 2 ft short of the slab over it and an 18 ft supply duct open at one end with no declared support. Counts the constructability findings by category and level, lists what it could not judge, and raises a question on the first finding. With the showcase option it reviews Showcase Level 1 instead and builds nothing.
 
 Run it: `npm run example -- constructability-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/constructability-review.ts`](../../packages/bim-script/examples/constructability-review.ts).
 
@@ -65200,10 +65690,10 @@ Run it: `npm run example -- constructability-review`, or paste it to an assistan
 /**
  * The details that often turn into RFIs, counted by category and level. A
  * sample bay on a level of its own: a partition that stops 2 ft under the slab
- * over it, and a supply duct left open at one end. checks.constructability
- * runs the constructability rule set, counts each finding once, says which
- * rules ran and what it could not judge, and the script raises a question on
- * the first finding with documents.addQuestion.
+ * over it, and an 18 ft supply duct left open at one end with no declared
+ * support. checks.constructability runs the constructability rule set, counts
+ * each finding once, says which rules ran and what it could not judge, and the
+ * script raises a question on the first finding with documents.addQuestion.
  *
  * With `showcase` on, it builds nothing and reviews Level 1 of the Showcase
  * (sheet G-955 draws the same review live).
@@ -65254,6 +65744,99 @@ export default defineScript({
     if (!showcase && first) {
       documents.addQuestion(ctx, { text: `Constructability (${first.category}): ${first.message}`, askOf: "Architect", elementIds: [...first.elementIds] });
     }
+  },
+});
+```
+
+## Constructability support rules and project tuning with checks.configureRules
+
+A high-bay sample with an 18 ft horizontal supply duct (no declared support) and a suspended luminaire 15 ft below the roof slab. Inspects unsupported-run and ceiling-no-structure-above via checks.rules and checks.constructability, tunes severity and max_reach_mm via checks.configureRules, and clears the run finding with routes.setSupport.
+
+Run it: `npm run example -- constructability-tuning`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/constructability-tuning.ts`](../../packages/bim-script/examples/constructability-tuning.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Constructability support rules and firm/project tuning with checks.configureRules.
+ * Builds a high-bay sample on a level of its own with an 18 ft horizontal supply
+ * duct (no declared support yet) and a suspended luminaire 15 ft below the roof
+ * slab above. Runs checks.constructability before tuning (flagging both under
+ * "unsupported"), then applies firm and project rule settings (severity, span
+ * and reach parameters, and turning a rule off with a note) and adds a declared
+ * support with routes.setSupport so every change is visible in the review.
+ *
+ * These are coordination and buildability findings, not a code check.
+ * Run locally with `npm run example -- constructability-tuning`.
+ */
+import { building, checks, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(2900 + x), y: ft(2900 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review unsupported runs and overhead structure reach, then tune constructability rules");
+    ctx.note({ publicNote: "Demonstrate unsupported-run and ceiling-no-structure-above constructability rules and tune them with checks.configureRules." });
+
+    const level = building.level(ctx, { name: "High bay sample", elevation: ft(650) });
+    const roof = building.level(ctx, { name: "High bay roof", elevation: ft(674) });
+    building.floor(ctx, { level: roof, points: rect(0, 0, 30, 20), thickness: inch(8), mark: "HIGH-ROOF" });
+
+    // 18 ft horizontal duct (over default 10 ft / 3048 mm span) with no declared support.
+    const duct = routes.along(ctx, {
+      level, domain: "duct", size: routes.rect(inch(14), inch(10)),
+      system: { id: "ct-supply", kind: "supply_air", name: "High-bay supply" },
+      height: ft(9), points: [at(4, 10), at(22, 10)],
+    });
+
+    // Suspended pendant at 9 ft under a roof slab at 24 ft (~14'-4" gap > default 12 ft / 3658 mm reach).
+    const pendantDef = parts.part("High-bay pendant", { type: "4 ft linear", category: "lighting_fixture", hosting: "suspended" });
+    pendantDef.box({ length: inch(48), width: inch(6), height: inch(4) });
+    const hangerDef = parts.part("Trapeze hanger", { type: "Unistrut channel", category: "generic" });
+    hangerDef.box({ length: inch(2), width: inch(18), height: inch(2) });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Sample pendant and trapeze hanger",
+      types: [
+        { typeId: "example.constructability.pendant", definition: pendantDef.build() },
+        { typeId: "example.constructability.hanger", definition: hangerDef.build() },
+      ],
+    });
+    equipment.place(ctx, { level, type: "example.constructability.pendant", at: at(14, 14), height: ft(9), mark: "HB-L1" });
+
+    // Inspect the constructability rules and their declared parameters.
+    const constructabilityRuleList = checks.rules(ctx, { ruleset: "constructability" })
+      .filter((r) => r.id === "unsupported-run" || r.id === "ceiling-no-structure-above")
+      .map((r) => ({ id: r.id, severity: r.severity, parameters: r.parameters.map((p) => ({ name: p.name, default: p.default, unit: p.unit })) }));
+
+    // Baseline review: both rules fire under "unsupported".
+    const before = checks.constructability(ctx, { levels: [level], categories: ["unsupported"] });
+
+    // Tune for a high-bay project: escalate unsupported-run to error, widen overhead structure reach to 16 ft (4877 mm).
+    checks.configureRules(ctx, {
+      layer: "project",
+      rules: {
+        "unsupported-run": { severity: "error" },
+        "ceiling-no-structure-above": { params: { max_reach_mm: 4877 } },
+      },
+      note: "High-bay hanger and stem reach standard",
+    });
+    const afterTuning = checks.constructability(ctx, { levels: [level], categories: ["unsupported"] });
+
+    // Declare a hanger on the duct segment with routes.setSupport to clear the unsupported-run finding.
+    const hanger = equipment.place(ctx, { level, type: "example.constructability.hanger", at: at(13, 10), height: units.in(9 * 12 - 6), mark: "H-1" });
+    routes.setSupport(ctx, hanger.id, duct.segment(1));
+    const afterSupport = checks.constructability(ctx, { levels: [level], categories: ["unsupported"] });
+
+    ctx.report("Constructability support rules", constructabilityRuleList);
+    ctx.report("Before tuning", before.findings.map((f) => ({ rule: f.rule, severity: f.severity, message: f.message })));
+    ctx.report("After project tuning", afterTuning.findings.map((f) => ({ rule: f.rule, severity: f.severity, severityFrom: f.severityFrom, setBy: f.setBy })));
+    ctx.report("After declaring run support", { total: afterSupport.total, supportedRun: routes.supportedRun(ctx, hanger.id) });
   },
 });
 ```

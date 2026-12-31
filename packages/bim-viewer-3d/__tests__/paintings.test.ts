@@ -82,6 +82,24 @@ describe("how a painting lies", () => {
     expect(laidUVs([b], once)).not.toBe(laidUVs([b], { ...once, faces: ["top"] }));
   });
 
+  it("lays a replacement panel afresh even when the first panel and triangle counts stay put", () => {
+    const left = box(200, 400, 12);
+    const old = box(240, 350, 12);
+    const wider = box(520, 350, 12);
+    const tile: MaterialTextureMaps = { paint: { color: square } };
+    const before = laidUVs([left, old], tile);
+    const after = laidUVs([left, wider], tile);
+    expect(after).not.toEqual(before);
+    expect(after).toEqual(paintUVs([left, wider], tile));
+    expect(laidUVs([left, wider], tile)).toBe(after);
+  });
+
+  it("respects a change of triangle order on the same points", () => {
+    const reordered = { ...b, indices: Uint32Array.from([...b.indices.slice(3), ...b.indices.slice(0, 3)]) };
+    laidUVs([b], once);
+    expect(laidUVs([reordered], once)).toEqual(paintUVs([reordered], once));
+  });
+
   it("leaves a surface that brings its own u and v alone", () => {
     for (const [name, textures] of [["uv", { paint: { color: square } }], ["uv1", once]] as const) {
       const geometry = new THREE.BoxGeometry(1, 1, 1);

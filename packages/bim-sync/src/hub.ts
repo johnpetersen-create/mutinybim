@@ -814,6 +814,11 @@ export class SyncHub {
     this.schedules?.flush();
   }
 
+  /** Re-evaluate open policy-dependent schedules after a firm/project policy update. */
+  refreshSchedulePolicy(): void {
+    this.schedules?.refreshPolicy();
+  }
+
   connectionCount(): number {
     return this.connections.size + this.guests.size;
   }

@@ -435,7 +435,18 @@ import { applyBcfImportIn, bcfFindingsForExport, bcfQuestionsForExport, previewB
 import { pcfLinework, pcfLineworkBlock, type PcfLineworkRead, type PcfLineworkSpec, type PlacePcfLineworkOptions } from "./pcf-reads";
 export type { PcfLineworkRead, PcfLineworkSpec, PlacePcfLineworkOptions } from "./pcf-reads";
 import { safetyZonesForExport, type SafetyZonePeriod, type SafetyZoneSet } from "./kit-site-zones";
-import { layoutPoints, layoutPointsForExport, type LayoutPointRow, type LayoutPointSet, type LayoutPointsSpec } from "./kit-layout-points";
+import {
+  layoutPoints,
+  layoutPointsForExport,
+  layoutPointsSheet,
+  setLayoutPointName,
+  type LayoutPointRow,
+  type LayoutPointSet,
+  type LayoutPointsSheetResult,
+  type LayoutPointsSheetSpec,
+  type LayoutPointsSpec,
+} from "./kit-layout-points";
+export type { LayoutPointInclude, LayoutPointRow, LayoutPointSet, LayoutPointsSheetResult, LayoutPointsSheetSpec, LayoutPointsSpec } from "./kit-layout-points";
 
 export type { KeynoteConsistencyOptions, KeynoteConsistencyReport, SheetKeynoteLocation } from "./keynote-consistency";
 import { isModel3dTarget, pictureMeasures, resolveModel3dTarget, view3dForAnnotation, type BodySpot, type Model3dTarget, type ModelPoint3 } from "./view3d-targets";
@@ -457,7 +468,7 @@ import { spoolSheets } from "./kit-spools";
 import { assetRegisterSchedule } from "./kit-asset-register";
 import { commissioningChecklistBlock, commissioningChecklistRead } from "./kit-commissioning";
 import { recordSetCheck, recordSetPlanRead, verifyRecordSetRead } from "./kit-record-set";
-import { checklistRead, checklistSchedule } from "./kit-checklists";
+import { checklistRead, checklistRollupBlock, checklistRollupRead, checklistSchedule } from "./kit-checklists";
 import { installSequenceRead, installSheet } from "./kit-install-sheet";
 import { designMetricsChangeOf, designMetricsRead, designMetricsSchedule } from "./kit-design-metrics";
 import { checkedMetricSections, checkedMetricSet, metricsPackageRead, type DesignValueMetricsExportSpec } from "./kit-metrics-package";
@@ -3449,7 +3460,11 @@ const readsPart = (slice: ModelSlice | undefined): boolean => slice !== undefine
 function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, slice?: ModelSlice, partial = readsPart(slice)) {
   let session: ReturnType<typeof openScheduleWithFallback>;
   try {
-    session = openScheduleWithFallback(model, def, { viewId, revision: model.revision });
+    session = openScheduleWithFallback(model, def, {
+      viewId,
+      revision: model.revision,
+      ...(slice?.policy !== undefined ? { policy: slice.policy } : {}),
+    });
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) {
       const unread = partial && err.problems.some((p) => p.code === "unknown_field") ? " This script reads only part of the model: if elements already store that value, add their kind to reads." : "";
@@ -3846,7 +3861,7 @@ export interface ExportModelSpec {
   readonly mode?: "3d" | "2d";
   /** Package a DWG or DXF sheet or view with its embedded pictures and PDF pages. Defaults to R2018. Extract together before opening. */
   readonly zip?: boolean;
-  /** `layout-points-csv` only: the points to write, the result of `documents.layoutPoints` or its `points`. */
+  /** `layout-points-csv`, `layout-points-dxf`, or `layout-points-landxml` only: the points to write, the result of `documents.layoutPoints` or its `points`. */
   readonly points?: LayoutPointSet | readonly LayoutPointRow[];
   /** `layout-points-csv` only: coordinate column order, `"northing_easting"` (default) or `"easting_northing"`. */
   readonly columns?: "northing_easting" | "easting_northing";
@@ -4119,13 +4134,23 @@ export const documents = {
 
   /**
    * Named layout points on one level for a total station or layout tool: grid intersections (`A-3`), both ends of named
-   * walls (`<wall>-S`, `<wall>-E`), the centre of every wall sleeve, named parts' insertion points (code `part`) and run
-   * supports' ceiling anchor drill points (`<support>-A1`, code `anchor`), each with its model position and its site
-   * coordinates in the saved survey system (null, with `basisProblem`, when the model has none). Export them with
-   * `documents.exportModel(ctx, { format: "layout-points-csv", points })`.
+   * walls (`<wall>-S`, `<wall>-E`), wall sleeves, floor sleeves / slab openings (`"floor_sleeve"`), column centres
+   * (`"column_center"` or `{ columns: ids }`), named parts' insertion points (code `part`), and run supports' ceiling
+   * anchor drill points (`<support>-A1`, code `anchor`). Honours explicit stored `layout.point_name` values so point IDs
+   * stay stable across re-exports and flags duplicates cleanly. Export them with `documents.exportModel` in
+   * `"layout-points-csv"`, `"layout-points-dxf"`, or `"layout-points-landxml"`, or plot a live field sheet with
+   * `documents.layoutPointsSheet`.
    */
   layoutPoints(ctx: ScriptContext, spec: LayoutPointsSpec): LayoutPointSet {
     return layoutPoints(ctx, spec);
+  },
+  /** Store or clear an explicit stable total-station point name (`layout.point_name`) on an element so it keeps the same point ID across re-exports. */
+  setLayoutPointName(ctx: ScriptContext, element: string | { readonly id: string }, name: string | null): void {
+    setLayoutPointName(ctx, element, name);
+  },
+  /** Create a live field layout sheet placing crosshair point markers and names on a floor plan beside a live coordinate table with survey basis and revision footer. */
+  layoutPointsSheet(ctx: ScriptContext, spec: LayoutPointsSheetSpec): LayoutPointsSheetResult {
+    return layoutPointsSheet(ctx, spec);
   },
   /** Measure the drawn plan outlines named in a typed brief on this script's authorized slice. */
   measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence {
@@ -4656,6 +4681,10 @@ export const documents = {
   checklist: checklistRead,
   /** Creates a live checklist schedule: one row per element the template takes, a box per check, NO ROOM / NO SHEET where the model has none. */
   checklistSchedule,
+  /** Rolls up a checklist template's elements, checks, and installed/inspected status overall, by level, by construction stage, and by level × stage (optionally as of `on`, YYYY-MM-DD). */
+  checklistRollup: checklistRollupRead,
+  /** A live checklist rollup block for `documents.placeCalcBlock`: stores the template (and optional `on` day) and reads per-level and per-stage counts live on every draw. */
+  checklistRollupBlock,
   /** A commissioning checklist from supplied templates: one row per placed part and step that applies, each design target read from the model (or MISSING), and every step that dropped out with the reason. */
   commissioningChecklist: commissioningChecklistRead,
   /** A live commissioning checklist block for `documents.placeCalcBlock`: stores one template (and optionally the parts) and reads the model each time the sheet draws. */
@@ -8833,9 +8862,11 @@ export const documents = {
     if (target === "png" && (!spec.scope || spec.scope === "model" || (!("sheet" in spec.scope) && !("view" in spec.scope)))) {
       throw new ScriptRunError('PNG requires scope: { sheet: "M-101" } or scope: { view: "Floor Plan - Level 1" }.');
     }
-    const isPointFile = target === "layout-points-csv";
-    if (isPointFile && spec.points === undefined) throw new ScriptRunError('A layout point file needs its points: documents.exportModel(ctx, { format: "layout-points-csv", points: documents.layoutPoints(ctx, { level, include }) }).');
-    if (!isPointFile && (spec.points !== undefined || spec.columns !== undefined)) throw new ScriptRunError('points and columns are for format "layout-points-csv" only.');
+    const isPointFile = target === "layout-points-csv" || target === "layout-points-dxf" || target === "layout-points-landxml";
+    if (isPointFile && spec.points === undefined) throw new ScriptRunError(`A layout point file needs its points: documents.exportModel(ctx, { format: "${target}", points: documents.layoutPoints(ctx, { level, include }) }).`);
+    if (!isPointFile && spec.points !== undefined) throw new ScriptRunError('points is for format "layout-points-csv", "layout-points-dxf", or "layout-points-landxml" only.');
+    if (target !== "layout-points-csv" && spec.columns !== undefined) throw new ScriptRunError('columns is for format "layout-points-csv" only.');
+    if (isPointFile && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError("A layout point file writes the points it is given, not a part of the model: leave scope out.");
     const points = spec.points === undefined ? undefined : layoutPointsForExport(spec.points);
     const isZoneFile = target === "site-zones-geojson";
     if (isZoneFile && spec.zones === undefined) throw new ScriptRunError('A site zone file needs its zones: documents.exportModel(ctx, { format: "site-zones-geojson", zones: civil.safetyZones(ctx) }).');

@@ -2029,6 +2029,7 @@ describe("createShowcaseDemoModel", () => {
       "G-964",
       "G-965",
       "G-967",
+      "G-968",
       "G-970",
       "G-971",
       "G-975",
@@ -3428,6 +3429,11 @@ describe("createShowcaseDemoModel", () => {
         // One live schedule: Building B's units in one stage at two grid crossings (showcase-inspection-checklist.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g967-stage-grid-checklist")).toBe(true);
+      } else if (sh.number === "G-968") {
+        // One live block: Building B's inspection checklist rollup by level and construction stage (showcase-inspection-checklist.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(60);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("BY CONSTRUCTION STAGE");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-986") {
         // One live schedule: Level 1's dampers with a box per check (showcase-inspection-checklist.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
@@ -3506,11 +3512,10 @@ describe("createShowcaseDemoModel", () => {
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("ROOM AREA BY USE");
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g033-charts")).toBe(true);
       } else if (sh.number === "C-116") {
-        // This sheet contains one schedule. Verify all the tasks and both directions of lag.
+        // This sheet contains one schedule. Verify milestones ([MS]), planned/baseline/completion/segment columns, and both directions of lag.
         const cells = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
-        expect(cells.filter((v) => v === "Task")).toHaveLength(11);
-        expect(cells.filter((v) => v === "Milestone")).toHaveLength(2);
-        for (const label of ["IFC WORK SCHEDULE", "esc-stage-1 FS +5 d", "stage-campus-b-shell FS -14 d", "stage-g908-phase-2", "224"]) {
+        expect(cells.filter((v) => v.endsWith(" [MS]"))).toHaveLength(2);
+        for (const label of ["IFC WORK SCHEDULE", "PLANNED", "BASELINE", "DONE", "SEG", "100%", "esc-stage-1 FS +5 d", "stage-campus-b-shell FS -14 d", "stage-g908-phase-2", "224"]) {
           expect(cells).toContain(label);
         }
         expect(sheetProof(model, sh.id).findings).toEqual([]);

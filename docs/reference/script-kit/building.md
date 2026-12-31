@@ -100,6 +100,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setFurnitureHeight`](#buildingsetfurnitureheight): Set a piece of furniture's or casework's own height, from its base; its base and plan box stay.
 - [`building.compareMaterialFlowAlternatives`](#buildingcomparematerialflowalternatives): Compare two ordered native plan paths from the same declared origin to the same destination.
 - [`building.materialFlow`](#buildingmaterialflow): Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
+- [`building.roofInterface`](#buildingroofinterface): Read-only rooftop equipment and roof interface handoff on a saved revision (#2348).
+- [`building.foundationHandoff`](#buildingfoundationhandoff): Read-only pad, anchor and foundation interface handoff on a saved revision (#2348).
 - [`building.turningSpace`](#buildingturningspace): The largest unobstructed circle in a room at a band of heights, and whether the diameter you ask for fits (a wheelchair turning circle, a cart, a service clearance).
 - [`building.pathOfTravel`](#buildingpathoftravel): Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point).
 - [`building.measurePathOfTravel`](#buildingmeasurepathoftravel): Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched.
@@ -4250,6 +4252,220 @@ export default defineScript({
   run(ctx) {
     const report = building.materialFlow(ctx, { zones: [{ id: "receiving", role: "receiving", spaceId: "receiving-room", label: "Receiving" }], routes: [], equipment: [] });
     ctx.report("Handling layout", report);
+  },
+});
+```
+
+</details>
+
+## building.roofInterface
+
+Read-only rooftop equipment and roof interface handoff on a saved revision (#2348). Reads one modeled roof's gross plan area, openings deducted, net plan area, elevation and slope/zones; declared access/clearance/service reservations (area or plan outline, each with an optional source pin); and placed rooftop equipment footprints from part geometry with roof-plan containment, curb/penetration status, modeled electrical connectors and untyped weight notes, plus separately supplied mass (kg) or gravity weight (kN) checked against saved drawing_underlay source pins (sha256, sha384 or sha512). Keeps what the model says, what a pinned source says, and what nobody has supplied yet strictly apart. Never invents weights or performs a structural load or capacity check. Runs on a saved revision without edits; include the roof, parts, part types, levels and source underlays in reads.
+
+```ts
+roofInterface(ctx: ScriptContext, spec: RoofInterfaceSpec): RoofInterfaceReport
+```
+
+Topics: roof interface, rooftop equipment, rooftop unit, RTU, roof curb, roof opening, roof penetration, access reservation, service clearance, equipment footprint, equipment mass, equipment weight, engineering handoff, source pin, missing inputs
+
+Search phrases: roof interface handoff, rooftop equipment handoff, rooftop unit weight and footprint handoff, roof curb and penetration handoff
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Rooftop equipment & roof interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
+ * so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square opening, 5 slope zones),
+ * access and service clearance reservations, and RTU-1's footprint from part geometry, keeping what the model says
+ * apart from what a pinned source says and what nobody has supplied yet. Not a load or capacity check.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "roof-east-flat",
+      "rtu-1",
+      "underlay-roof-rtu-submittal",
+      "underlay-roof-access-plan",
+    ],
+    levels: true,
+    kinds: ["part_type"],
+  },
+  parameters: {},
+  run(ctx) {
+    // Neither submittal page is linked in the Showcase, so both pins read as missing and mass/curb remain unverified.
+    const submittal = (locator: string) => ({
+      underlayId: "underlay-roof-rtu-submittal",
+      digest: "sha256:" + "3a9f".repeat(16),
+      locator,
+    });
+    const accessPlan = {
+      underlayId: "underlay-roof-access-plan",
+      digest: "sha256:" + "6c2b".repeat(16),
+      locator: "Roof access plan, east mechanical zone",
+    };
+
+    const report = building.roofInterface(ctx, {
+      roofId: "roof-east-flat",
+      reserve: [
+        {
+          id: "service-walkway",
+          kind: "access",
+          label: "Service walkway to RTU-1",
+          area: units.of("area", 45, "ft2"),
+          source: accessPlan,
+        },
+        {
+          id: "rtu-service-clearance",
+          kind: "clearance",
+          label: "48 in. front service clearance",
+          outline: [
+            { x: units.mm(12500), y: units.mm(2500) },
+            { x: units.mm(15500), y: units.mm(2500) },
+            { x: units.mm(15500), y: units.mm(3700) },
+            { x: units.mm(12500), y: units.mm(3700) },
+          ],
+        },
+      ],
+      installations: [
+        {
+          id: "RTU-1",
+          label: "East roof packaged DX rooftop unit",
+          partId: "rtu-1",
+          curb: {
+            stated: "14 in. insulated roof curb per submittal",
+            openingIndex: 0,
+            source: submittal("Submittal RTU-1, curb detail"),
+          },
+          mass: {
+            value: units.of("mass", 1300, "lb"),
+            source: submittal("Submittal RTU-1, operating weight table"),
+          },
+        },
+      ],
+    });
+
+    ctx.report("Roof summary", report.roof);
+    ctx.report("Reservations", report.reservations);
+    ctx.report("Installations", report.installations);
+    ctx.report("Still missing", report.missing);
+    ctx.report("Full roof interface report", report);
+  },
+});
+```
+
+</details>
+
+## building.foundationHandoff
+
+Read-only pad, anchor and foundation interface handoff on a saved revision (#2348). Reads selected modeled foundations (pad footings, strip footings, foundation walls, pedestals, pile caps) with level, local position, dimensions, bearing footprint, supported columns and modeled anchor assemblies (plate, rods, embedment, projection and rod offsets from pad center). Emits site coordinates only when the saved site record names both a CRS and a vertical datum; otherwise withholds site coordinates and states why. Checks declared anchor offsets, signed reactions (vertical, shearX, shearY in kN and momentX, momentY in kN.m, signs preserved including negative uplift) and geotechnical/structural basis inputs against saved drawing_underlay source pins (sha256, sha384 or sha512). Keeps what the model says, what a pinned source says, and what nobody has supplied yet strictly apart; never invents soil bearing capacity or anchor ratings. Runs on a saved revision without edits; include the pads, element types, levels, anchor assemblies and source underlays in reads.
+
+```ts
+foundationHandoff(ctx: ScriptContext, spec: FoundationHandoffSpec): FoundationHandoffReport
+```
+
+Topics: foundation handoff, pad anchor, pad footing, strip footing, foundation wall, anchor assembly, anchor bolts, anchor offsets, base plate, site coordinates, CRS, vertical datum, reactions, uplift, geotechnical basis, engineering handoff, source pin, missing inputs
+
+Search phrases: foundation handoff, pad anchor handoff, pad footing and anchor bolt handoff, foundation reactions and site coordinates handoff
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Pad, anchor & foundation interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
+ * so there is nothing to approve. Reads pads FTG-1A, FTG-2A, and S521-F1 (with its modeled base plate & anchor
+ * assembly S521-BP1), emits site coordinates because the Showcase site record names EPSG:2283 and NAVD88, keeps
+ * reaction signs intact (including negative uplift), and lists missing geotechnical/source pins instead of inventing
+ * soil bearing capacity or anchor ratings. Not a foundation or anchor design check.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "ftg-1a",
+      "ftg-2a",
+      "s521-f1",
+      "s521-bp1",
+      "type-ftg-5x5",
+      "underlay-struct-reactions",
+      "underlay-geotech-report",
+    ],
+    levels: true,
+    kinds: ["component"],
+  },
+  parameters: {},
+  run(ctx) {
+    // Neither source PDF is linked in the Showcase, so both pins read as missing and reactions/geotech stay unverified.
+    const reactionsDoc = (locator: string) => ({
+      underlayId: "underlay-struct-reactions",
+      digest: "sha256:" + "8e4d".repeat(16),
+      locator,
+    });
+
+    const report = building.foundationHandoff(ctx, {
+      pads: ["ftg-1a", "ftg-2a", "s521-f1"],
+      anchors: [
+        {
+          id: "ANCH-F1A",
+          padId: "ftg-1a",
+          offsets: [
+            { x: units.in(-5), y: units.in(-3) },
+            { x: units.in(5), y: units.in(-3) },
+            { x: units.in(5), y: units.in(3) },
+            { x: units.in(-5), y: units.in(3) },
+          ],
+          source: reactionsDoc("Anchor bolt plan, grid 1-A"),
+        },
+        {
+          id: "ANCH-BP1",
+          padId: "s521-f1",
+          assemblyId: "s521-bp1",
+        },
+      ],
+      reactions: [
+        {
+          id: "RX-1A-GRAV",
+          padId: "ftg-1a",
+          loadCase: "Service D+L",
+          signConvention: "positive vertical downward, +X east, +Y north",
+          vertical: units.of("force", 42, "kip"),
+          shearX: units.of("force", 3.5, "kip"),
+          momentY: units.of("moment", -12, "kip.ft"),
+          source: reactionsDoc("Column reaction schedule, F1A"),
+        },
+        {
+          id: "RX-2A-UPLIFT",
+          padId: "ftg-2a",
+          loadCase: "0.6D + 0.6W (uplift)",
+          signConvention: "positive vertical downward, negative vertical uplift",
+          vertical: units.of("force", -14.5, "kip"),
+          shearY: units.of("force", -6.2, "kip"),
+          source: reactionsDoc("Column reaction schedule, F2A"),
+        },
+      ],
+      basisInputs: [
+        {
+          id: "geotech",
+          kind: "geotechnical",
+          description: "Geotechnical report: allowable soil bearing pressure, frost depth and subgrade preparation",
+          source: {
+            underlayId: "underlay-geotech-report",
+            digest: "sha256:" + "1b7c".repeat(16),
+            locator: "Geotech report, section 4.2",
+          },
+        },
+      ],
+    });
+
+    ctx.report("Site datum", report.site);
+    ctx.report("Foundation pads", report.pads);
+    ctx.report("Anchors and reactions", { anchors: report.anchors, reactions: report.reactions });
+    ctx.report("Still missing", report.missing);
+    ctx.report("Full foundation handoff report", report);
   },
 });
 ```

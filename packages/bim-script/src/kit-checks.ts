@@ -134,6 +134,8 @@ export type { ConstructabilityCategory, ConstructabilityFinding, Constructabilit
 
 import { checkOperations, listOperations, removeOperation, saveOperation, type CheckOperationsSpec, type SaveOperationSpec, type SavedOperationEntry, type SavedOperationSummary, type SavedOperationsReport } from "./kit-saved-operations";
 export type { CheckOperationsSpec, SaveOperationDestinationSpec, SaveOperationPayloadSpec, SaveOperationSpec, SaveOperationStepSpec, SavedOperationEntry, SavedOperationSummary, SavedOperationsReport } from "./kit-saved-operations";
+import { changeImpact, ontologyGraph, ontologySchema, type ChangeImpactSpec, type OntologyGraphSpec } from "./kit-ontology";
+export type { ChangeImpactSpec, OntologyGraphSpec } from "./kit-ontology";
 import { evaluateScriptFeasibility, type FeasibilitySpec } from "./kit-feasibility";
 export type { FeasibilitySpec } from "./kit-feasibility";
 import type { CrossTradeFeasibilityReport } from "@permitzip/bim-lint";
@@ -698,7 +700,7 @@ function sessionRuleParams(params: RawClashReportOptions["ruleParams"]): Record<
 }
 
 /** `onlyRules` as the check takes it: every name a rule this rule set runs, or a refusal that says which name is wrong and what is close. */
-function namedRules(model: ModelState, only: readonly string[] | undefined, ruleset: Ruleset, disabled: readonly string[]): readonly string[] | null {
+function namedRules(model: ModelState, only: readonly string[] | undefined, explicitRuleset: Ruleset | undefined, disabled: readonly string[]): { readonly ids: readonly string[]; readonly extraEnabled: readonly string[] } | null {
   if (only === undefined) return null;
   if (only.length === 0) throw new ScriptBuildError("onlyRules is empty: name at least one rule (checks.rules(ctx) lists them), or leave onlyRules out to run the whole rule set.");
   const all = [...activeLintRules(), ...REVIEWS_ON_REQUEST];
@@ -710,6 +712,7 @@ function namedRules(model: ModelState, only: readonly string[] | undefined, rule
     const near = all.filter((r) => stem.some((w) => r.id.toLowerCase().includes(w))).map((r) => r.id).slice(0, 6);
     throw new ScriptBuildError(`No check rule is named "${first}".${near.length > 0 ? ` Close: ${near.join(", ")}.` : ""} checks.rules(ctx, { search }) lists the rule ids.`);
   }
+  const ruleset: Ruleset = explicitRuleset ?? "issue";
   const config = effectiveLintConfig(model, readLintConfig({ ruleset, disabled_rules: [...disabled] }));
   for (const id of only) {
     if (disabled.includes(id)) throw new ScriptBuildError(`"${id}" is in both onlyRules and skipRules.`);
@@ -719,10 +722,25 @@ function namedRules(model: ModelState, only: readonly string[] | undefined, rule
   }
   const running = new Set(rulesFor(all, config).map((r) => r.id));
   const off = only.filter((id) => !running.has(id));
+  const extraEnabled: string[] = [];
   if (off.length > 0) {
-    throw new ScriptBuildError(`The "${ruleset}" rule set doesn't run "${off[0]}". Leave ruleset out (onlyRules then searches every rule set) or use ruleset: "issue".`);
+    if (explicitRuleset === undefined) {
+      const sets = rulesetsByRule();
+      const stillOff: string[] = [];
+      for (const id of off) {
+        if ((sets.get(id)?.length ?? 0) > 0) extraEnabled.push(id);
+        else stillOff.push(id);
+      }
+      if (stillOff.length > 0) {
+        throw new ScriptBuildError(`The "${ruleset}" rule set doesn't run "${stillOff[0]}". Leave ruleset out (onlyRules then searches every rule set) or use ruleset: "issue".`);
+      }
+    } else {
+      const sets = rulesetsByRule().get(off[0] as string);
+      const hint = sets && sets.length > 0 ? ` Try ruleset: "${sets[0]}" or leave ruleset out (onlyRules then searches every rule set).` : ' Leave ruleset out (onlyRules then searches every rule set) or use ruleset: "issue".';
+      throw new ScriptBuildError(`The "${ruleset}" rule set doesn't run "${off[0]}".${hint}`);
+    }
   }
-  return [...new Set(only)];
+  return { ids: [...new Set(only)], extraEnabled: [...new Set(extraEnabled)] };
 }
 
 /**
@@ -735,7 +753,13 @@ export function clashRulesTurnedOff(model: ModelState, options: RawClashReportOp
   const config = readLintConfig({ ruleset, ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
   const types = allowedRules(options.types);
   const only = options.onlyRules ? new Set(options.onlyRules) : null;
-  return rulesTurnedOff(model, config, [...activeLintRules(), ...requestedReviews(types, options.onlyRules)].filter((r) => (!types || types.has(r.id)) && (!only || only.has(r.id))));
+  const candidates = [...activeLintRules(), ...requestedReviews(types, options.onlyRules)].filter((r) => (!types || types.has(r.id)) && (!only || only.has(r.id)));
+  const turnedOff = rulesTurnedOff(model, config, candidates);
+  if (options.ruleset !== undefined || !only) return turnedOff;
+  const seen = new Set(turnedOff.map((t) => t.rule));
+  const extra = candidates.filter((r) => !seen.has(r.id) && r.constructability !== undefined);
+  if (extra.length === 0) return turnedOff;
+  return [...turnedOff, ...rulesTurnedOff(model, { ...config, ruleset: "constructability" }, extra)];
 }
 
 /** The rules behind some clash types: what a finding's `rule` can say. */
@@ -887,7 +911,8 @@ function* scopedClashSteps(
         : undefined;
   // Named rules are looked for in every rule set unless the script names one.
   const ruleset: Ruleset = options.ruleset ?? (options.onlyRules ? "issue" : "coordination");
-  const only = namedRules(model, options.onlyRules, ruleset, options.skipRules ?? []);
+  const named = namedRules(model, options.onlyRules, options.ruleset, options.skipRules ?? []);
+  const only = named?.ids ?? null;
   if (scope === "touched" && (!ids || ids.length === 0)) return [];
 
   const slice = input && "format" in input ? input : undefined;
@@ -895,6 +920,11 @@ function* scopedClashSteps(
   const effectiveIncludeLinked = options.includeLinked !== false && resolvedLinked.length > 0;
   const linkedInForce = effectiveIncludeLinked ? resolvedLinked : NO_LINKED;
 
+  const sessionParams = sessionRuleParams(options.ruleParams);
+  const sessionOverrides: Record<string, { readonly enabled?: boolean; readonly params?: Readonly<Record<string, RuleParamValue>> }> = { ...(sessionParams ?? {}) };
+  for (const id of named?.extraEnabled ?? []) {
+    sessionOverrides[id] = { ...(sessionOverrides[id] ?? {}), enabled: true };
+  }
   const config = readLintConfig({
     ruleset,
     include_linked: effectiveIncludeLinked,
@@ -902,7 +932,7 @@ function* scopedClashSteps(
     ...(options.softClearanceIn !== undefined ? { soft_clearance_in: options.softClearanceIn } : {}),
     ...(options.structureClearanceIn !== undefined ? { structure_clearance_in: options.structureClearanceIn } : {}),
     ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}),
-    ...(options.ruleParams ? { rule_overrides: sessionRuleParams(options.ruleParams) } : {}),
+    ...(Object.keys(sessionOverrides).length > 0 ? { rule_overrides: sessionOverrides } : {}),
   });
   const rules = allowedRules(options.types);
   const idSet = ids?.length ? new Set(ids) : null;
@@ -966,6 +996,7 @@ function* scopedClashSteps(
   let edited: Set<string> | undefined;
   const raw = yield* engine.checkSteps({
     config, ...coverage,
+    ...(slice?.policy !== undefined ? { policy: slice.policy } : {}),
     linkedGap: options.includeLinked === false && resolvedLinked.length > 0 ? "left_out" : slice?.linkedIncomplete || options.linkedUnread?.length ? "not_read" : null,
     linkedUnread: options.linkedUnread ?? slice?.linkedUnread ?? [],
     ...(slice ? {
@@ -2682,6 +2713,18 @@ export const checks = {
    */
   checkOperations(ctx: ScriptContext, spec: CheckOperationsSpec = {}): SavedOperationsReport {
     return checkOperations(ctx, spec);
+  },
+  /** Return the versioned engineering ontology schema table (`mutinybim.ontology/1`): node types, 15 directed predicates, named derivation rules, and Brick / Google Digital Buildings / W3C PROV-O mappings. */
+  ontologySchema() {
+    return ontologySchema();
+  },
+  /** Run a bounded, read-only engineering ontology graph query over the working model, returning portable `mutinybim.ontology-graph/1` JSON with nodes, recorded/derived edges, traversal paths, evidence references, coverage, and truncation metadata. */
+  ontologyGraph(ctx: ScriptContext, spec: OntologyGraphSpec = {}) {
+    return ontologyGraph(ctx, spec);
+  },
+  /** Run a bounded, read-only change-impact query from one or more target element IDs or portable aliases (`ifc:*`, `linked:*`, `external:*`), returning affected runs, openings, equipment, systems, zones, spaces, candidate requirements, questions, decisions, sheets, provenance chain, and missing links in portable `mutinybim.ontology-graph/1` JSON. */
+  changeImpact(ctx: ScriptContext, spec: ChangeImpactSpec) {
+    return changeImpact(ctx, spec);
   },
   /**
    * Evaluate inherited edit locks (direct and indirect writes to protected

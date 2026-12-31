@@ -125,6 +125,41 @@ export interface BeamLoadResult {
   readonly maxLiveDeflectionAt?: Quantity<"length">;
 }
 
+/**
+ * Combine actions at their actual stations before finding the peak. Peaks of
+ * different load cases can occur at different points along the same span.
+ * Equipment includes reactions passed on by supported beams.
+ */
+export function combinedBeamDeflection(
+  elements: ModelState["elements"],
+  beam: BeamLoadResult,
+  factors: Readonly<Record<LoadCase, number>>,
+): Quantity<"length"> | undefined {
+  if (!beam.loadCounted || beam.deflectionInputStatus !== "Modeled") return undefined;
+  const member = frameOf({ elements }).byId.get(beam.id);
+  if (!member || !("elasticModulus" in member) || !member.elasticModulus || !member.section?.ix) return undefined;
+  if (LOAD_CASES.some((c) => !Number.isFinite(factors[c]) || factors[c] < 0)) return undefined;
+  // The reported uniform rates already include the span average of each strip.
+  let uniform = beam.uniformDead * factors.dead + beam.uniformLive * factors.live;
+  const partialLoads = beam.partialLoads.map(({ loadCase, load, from, to }) => {
+    const scaled = load * factors[loadCase];
+    uniform -= scaled * (to - from) / beam.span;
+    return { from, to, load: fromCanonical("line_load", scaled) };
+  });
+  const pointLoads = beam.pointLoads.map(({ at, load, loadCase, from }) => ({
+    at, label: from, load: fromCanonical("force", load * factors[loadCase]),
+  }));
+  try {
+    return simpleBeam({
+      span: beam.span, uniform: fromCanonical("line_load", Math.max(0, uniform)), partialLoads, pointLoads,
+      elasticModulus: member.elasticModulus, momentOfInertia: member.section.ix,
+    }).maxDeflection;
+  } catch (err) {
+    if (!(err instanceof SimpleBeamInputError)) throw err;
+    return undefined;
+  }
+}
+
 export interface ColumnLoadResult {
   readonly id: string;
   readonly label: string;

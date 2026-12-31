@@ -269,6 +269,8 @@ import { passageBottleneckEvidence } from "./passage-evidence";
 import { foundationAnchors } from "./kit-foundation-anchors";
 import { massing } from "./kit-massing";
 import { materialFlow } from "./kit-material-flow";
+import { roofInterface } from "./kit-roof-interface";
+import { foundationHandoff } from "./kit-foundation-handoff";
 import { measurePathOfTravel, pathOfTravel, pathOfTravelInPhases } from "./kit-path-of-travel";
 import { daylight } from "./kit-daylight";
 import { roomConstraints } from "./kit-room-constraints";
@@ -2437,6 +2439,10 @@ export const building = {
   readCampusDisciplineHandoff,
   /** Review named handling routes and equipment against saved plan footprints. */
   materialFlow,
+  /** Rooftop equipment & roof interface handoff on a saved revision: net roof plan area minus openings, reservations, equipment footprints, curb/penetration status, and pinned mass or weight. Read-only. */
+  roofInterface,
+  /** Pad, anchor & foundation interface handoff on a saved revision: modeled pads, anchor assemblies & offsets, site coordinates only when CRS + vertical datum are defined, signed reactions, and basis gaps. Read-only. */
+  foundationHandoff,
   /** Routes a person can take across one level past what stands there, each checked exactly: length, narrowest width and what bounds it. Read-only. */
   pathOfTravel,
   pathOfTravelInPhases,

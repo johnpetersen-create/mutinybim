@@ -80,6 +80,23 @@ export interface FormTemplate {
   readonly categories?: readonly string[];
 }
 
+/** Optional selection and formatting for a live layout-points form schedule. */
+export interface LayoutPointsFormOptions {
+  readonly gridIntersections?: boolean;
+  readonly sleeves?: boolean;
+  readonly floorSleeves?: boolean;
+  readonly columnCenters?: true | readonly string[];
+  readonly wallCorners?: readonly string[];
+  readonly parts?: readonly string[];
+  readonly anchors?: true | readonly string[];
+  /** Optional plan bounding box (model mm) limiting points to one building or area. */
+  readonly bounds?: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+  /** Number of table columns on the sheet (1 or 2; absent uses the schedule's default two-column layout). */
+  readonly columns?: 1 | 2;
+  /** Include the current model revision beside the survey basis in the footer (default true when `layoutPoints` is set). */
+  readonly includeRevision?: boolean;
+}
+
 export interface FormScheduleDefinition {
   readonly kind: FormScheduleKind;
   /** Panel / switchboard schedules: the equipment it is the schedule of. */
@@ -95,6 +112,8 @@ export interface FormScheduleDefinition {
   readonly templateSource?: { readonly name: string; readonly revision: number };
   /** Optional shared sheet table graphics overrides. */
   readonly graphics?: SheetTableGraphics;
+  /** Optional point selection and layout overrides for live layout-point schedules. */
+  readonly layoutPoints?: LayoutPointsFormOptions;
 }
 
 // ------------------------------------------------------------------ validation
@@ -142,6 +161,24 @@ export const formTemplateSchema = z
   })
   .strict();
 
+const layoutPointIdList = z.array(z.string().min(1).max(ELEMENT_ID_MAX_LENGTH)).max(1000).readonly();
+const layoutPointVec2 = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+
+const layoutPointsFormOptionsSchema = z
+  .object({
+    gridIntersections: z.boolean().optional(),
+    sleeves: z.boolean().optional(),
+    floorSleeves: z.boolean().optional(),
+    columnCenters: z.union([z.literal(true), layoutPointIdList]).optional(),
+    wallCorners: layoutPointIdList.optional(),
+    parts: layoutPointIdList.optional(),
+    anchors: z.union([z.literal(true), layoutPointIdList]).optional(),
+    bounds: z.object({ min: layoutPointVec2, max: layoutPointVec2 }).strict().optional(),
+    columns: z.union([z.literal(1), z.literal(2)]).optional(),
+    includeRevision: z.boolean().optional(),
+  })
+  .strict();
+
 export const formScheduleSchema = z
   .object({
     kind: z.string().trim().min(1).max(60),
@@ -152,6 +189,7 @@ export const formScheduleSchema = z
     emptyText: z.string().trim().max(60).optional(),
     templateSource: z.object({ name: z.string().min(1).max(80), revision: z.number().int().min(1) }).strict().optional(),
     graphics: sheetTableGraphicsSchema.optional(),
+    layoutPoints: layoutPointsFormOptionsSchema.optional(),
   })
   .strict()
   .superRefine((def, ctx) => {

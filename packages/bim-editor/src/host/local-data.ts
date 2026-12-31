@@ -140,7 +140,20 @@ function localFirmLibrary(parts?: LocalFirmPartsPort): EditorFirmLibraryPort {
         return jsonAnswer({ error: err instanceof Error ? err.message : 'That library item could not be read.' }, 404)
       }
     },
-    listOfType: ({ scope, type }) => items({ scope, type }),
+    async listOfType({ scope, type }) {
+      if ((type === 'lookup_table' || type === 'design_limit') && typeof window !== 'undefined' && typeof fetch === 'function') {
+        try {
+          const res = await fetch(`/api/local/policy?scope=${encodeURIComponent(scope)}&type=${encodeURIComponent(type)}`, { cache: 'no-store' })
+          if (res.ok) {
+            const body: unknown = await res.json()
+            return jsonAnswer(body)
+          }
+        } catch {
+          // Fall back to browser-local library storage when no devserver policy endpoint is present.
+        }
+      }
+      return items({ scope, type })
+    },
     search: (query) => items(query),
     async publish({ scope, item, baseRevision }) {
       const candidate = item as { readonly type?: unknown }

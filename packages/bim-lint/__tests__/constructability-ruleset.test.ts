@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { asElementId, importedBodiesChanged, carryRevision, ELEMENT_KIND_POINT, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { asElementId, importedBodiesChanged, carryRevision, ELEMENT_KIND_POINT, planCommit, withUpgradePolicy, type BimElement, type Command, type ModelState, type PartTypeDefinition, type Vec2 } from "@permitzip/bim-kernel";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import {
-  LintEngine, ALL_RULES, CONSTRUCTABILITY_CATEGORIES, LINT_RULE_POINT, constructabilityOptionsProblem, constructabilityReview, constructabilityRules,
+  LintEngine, ALL_RULES, CEILING_NO_STRUCTURE_ABOVE_RULE, CONSTRUCTABILITY_CATEGORIES, LINT_RULE_POINT, UNSUPPORTED_RUN_RULE,
+  constructabilityOptionsProblem, constructabilityReview, constructabilityRules, planRuleSettings,
   readLintConfig, rulesFor, RULESETS, type RuleDef,
 } from "../src";
+import { linkedBuilding, Model as FixtureModel } from "./fixtures";
 
 const IN = 25.4;
 const FT = 304.8;
@@ -27,6 +29,8 @@ const BUILT_IN = {
   "saved-operation-blocked": "no service clearance",
   "floating-equipment": "unsupported",
   "no-host": "unsupported",
+  "unsupported-run": "unsupported",
+  "ceiling-no-structure-above": "unsupported",
   "open-run-end": "open end",
 } as const;
 
@@ -52,6 +56,12 @@ describe("the constructability rule set", () => {
     expect(Object.fromEntries(constructabilityRules().map((r) => [r.id, r.constructability]))).toEqual({ ...BUILT_IN, "architecture.door_clearance": "blocked door", "architecture.exterior_door_landing": "blocked door" });
     // Noisy or spec-driven checks stay out: an open part port, a penetration, a junction's target.
     for (const out of ["open-part-connector", "wall-junction-target", "clash-hard"]) expect(ids).not.toContain(out);
+    // Constructability-only rules stay out of default, coordination, documents and issue rulesets.
+    for (const ruleset of ["default", "coordination", "documents", "issue"] as const) {
+      const otherIds = rulesFor(ALL_RULES, readLintConfig({ ruleset })).map((r) => r.id);
+      expect(otherIds).not.toContain(UNSUPPORTED_RUN_RULE);
+      expect(otherIds).not.toContain(CEILING_NO_STRUCTURE_ABOVE_RULE);
+    }
   });
 
   it("keeps its categories and their order", () => {
@@ -153,5 +163,296 @@ describe("constructabilityReview", () => {
       // Off the asked levels it is not this review's to report.
       expect(constructabilityReview({ ...model, elements: { ...model.elements, ring } }, { levels: ["Level 2"] }).unread).toBeUndefined();
     });
+  });
+});
+
+function commitAll(head: ModelState, commands: readonly Command[]): ModelState {
+  let state = head;
+  let seq = 0;
+  for (const command of commands) {
+    seq += 1;
+    const res = withUpgradePolicy(() => true, () => planCommit(state, [], {
+      idempotencyKey: `cr-test-${seq}-${command.type}`,
+      baseRevision: state.revision,
+      actor: { id: "user:reviewer", name: "Reviewer", kind: "human" },
+      command,
+    }));
+    if (!res.ok) throw new Error(`Expected ${command.type} to commit: ${res.error.message}`);
+    state = res.model;
+  }
+  return state;
+}
+
+const HANGER_TYPE: PartTypeDefinition = {
+  familyName: "Trapeze hanger",
+  typeName: "Standard channel",
+  category: "generic",
+  typeParams: [],
+  typeValues: {},
+  instanceParams: [],
+  connectors: [],
+  geometry: [{ kind: "box", center: [0, 0, 0], size: [50, 400, 40] }],
+  symbol: [{ kind: "rect", center: [0, 0], size: [50, 400] }],
+  tagFields: ["mark"],
+  source: { kind: "builtin", libraryVersion: "test" },
+};
+
+const SUSPENDED_LIGHT_TYPE: PartTypeDefinition = {
+  familyName: "Suspended linear luminaire",
+  typeName: "4 ft pendant",
+  category: "lighting_fixture",
+  hosting: "suspended",
+  typeParams: [],
+  typeValues: {},
+  instanceParams: [],
+  connectors: [],
+  geometry: [{ kind: "box", center: [0, 0, 0], size: [1200, 100, 80] }],
+  symbol: [{ kind: "rect", center: [0, 0], size: [1200, 100] }],
+  tagFields: ["mark"],
+  source: { kind: "builtin", libraryVersion: "test" },
+};
+
+const CEILING_DIFFUSER_TYPE: PartTypeDefinition = {
+  familyName: "Supply diffuser",
+  typeName: "24x24 ceiling",
+  category: "air_terminal",
+  hosting: "ceiling",
+  typeParams: [],
+  typeValues: {},
+  instanceParams: [],
+  connectors: [],
+  geometry: [{ kind: "box", center: [0, 0, 0], size: [600, 600, 120] }],
+  symbol: [{ kind: "rect", center: [0, 0], size: [600, 600] }],
+  tagFields: ["mark"],
+  source: { kind: "builtin", libraryVersion: "test" },
+};
+
+const UNKNOWN_LIGHT_TYPE: PartTypeDefinition = {
+  familyName: "Custom light",
+  typeName: "Unclassified",
+  category: "lighting_fixture",
+  typeParams: [],
+  typeValues: {},
+  instanceParams: [],
+  connectors: [],
+  geometry: [{ kind: "box", center: [0, 0, 0], size: [600, 600, 100] }],
+  symbol: [{ kind: "rect", center: [0, 0], size: [600, 600] }],
+  tagFields: ["mark"],
+  source: { kind: "builtin", libraryVersion: "test" },
+};
+
+describe("unsupported-run constructability rule", () => {
+  function runModel(lengthFt: number, vertical = false): ModelState {
+    const m = twoLevels("unsupported-run-test");
+    m.ok({ type: "update_level", levelId: "L2", elevationMm: 16 * FT });
+    if (vertical) {
+      m.ok({
+        type: "route_run", idPrefix: "riser", levelId: "L1", domain: "duct",
+        system: { id: "sa", kind: "supply_air", name: "Supply Air" },
+        size: { shape: "rect", width: 12 * IN, height: 10 * IN },
+        elevationMm: 2 * FT,
+        points: [{ x: 0, y: 0, elevationMm: 2 * FT }, { x: 0, y: 0, elevationMm: (2 + lengthFt) * FT }],
+      });
+    } else {
+      m.ok({
+        type: "route_run", idPrefix: "trunk", levelId: "L1", domain: "duct",
+        system: { id: "sa", kind: "supply_air", name: "Supply Air" },
+        size: { shape: "rect", width: 14 * IN, height: 10 * IN },
+        elevationMm: 9 * FT,
+        points: [{ x: 0, y: 0 }, { x: lengthFt * FT, y: 0 }],
+      });
+    }
+    return m.head;
+  }
+
+  it("flags a horizontal run longer than 10 ft with no declared support, and clears once supported", () => {
+    const unsupported = runModel(18);
+    const before = constructabilityReview(unsupported, { categories: ["unsupported"] });
+    expect(before.findings).toMatchObject([{ rule: UNSUPPORTED_RUN_RULE, category: "unsupported", severity: "warning", elementIds: ["trunk-s1"], level: "Level 1" }]);
+    expect(before.findings[0]?.message).toMatch(/18'-0".*no declared support/);
+
+    // Placing a hanger and assigning supportedRunId resolves the finding.
+    const supported = commitAll(unsupported, [
+      { type: "place_part", partId: "hanger-1", typeId: "t-hanger", partType: HANGER_TYPE, levelId: "L1", position: { x: 9 * FT, y: 0 }, offsetMm: 9 * FT - 6 * IN, mark: "H-1" },
+      { type: "set_run_support", partId: "hanger-1", segmentId: "trunk-s1" },
+    ]);
+    expect(constructabilityReview(supported, { categories: ["unsupported"] }).findings).toEqual([]);
+  });
+
+  it("skips short runs at or under the threshold, vertical risers, and reports not run when no horizontal runs exist", () => {
+    expect(constructabilityReview(runModel(10), { categories: ["unsupported"] }).findings).toEqual([]);
+    expect(constructabilityReview(runModel(8), { categories: ["unsupported"] }).findings).toEqual([]);
+    expect(constructabilityReview(runModel(14, true), { categories: ["unsupported"] }).findings).toEqual([]);
+    const archOnly = constructabilityReview(partitionUnderSlab());
+    expect(archOnly.rules.find((r) => r.rule === UNSUPPORTED_RUN_RULE)).toMatchObject({ state: "not run", why: expect.stringMatching(/No horizontal/) });
+  });
+
+  it("respects per-run support_spacing_mm and ignores planned/unplaced support stubs", () => {
+    const base = runModel(12);
+    // A planned (unplaced) part with supportedRunId does not count as installed support.
+    const withHanger = commitAll(base, [
+      { type: "place_part", partId: "hanger-stub", typeId: "t-hanger", partType: HANGER_TYPE, levelId: "L1", position: { x: 6 * FT, y: 0 }, offsetMm: 9 * FT, mark: "H-STUB" },
+      { type: "set_run_support", partId: "hanger-stub", segmentId: "trunk-s1" },
+    ]);
+    const stub = withHanger.elements["hanger-stub"];
+    if (!stub || stub.kind !== "part") throw new Error("expected hanger-stub part");
+    const withPlanned: ModelState = {
+      ...withHanger,
+      elements: { ...withHanger.elements, "hanger-stub": { ...stub, planned: { note: "TBD" } } },
+    };
+    expect(constructabilityReview(withPlanned, { categories: ["unsupported"] }).findings.map((f) => f.rule)).toEqual([UNSUPPORTED_RUN_RULE]);
+
+    // Raising support_spacing_mm on the segment itself clears it.
+    const seg = base.elements["trunk-s1"];
+    if (!seg || seg.kind !== "run_segment") throw new Error("expected trunk-s1 segment");
+    const withCustomSpacing: ModelState = {
+      ...base,
+      elements: { ...base.elements, "trunk-s1": { ...seg, values: { ...seg.values, support_spacing_mm: 15 * FT } } },
+    };
+    expect(constructabilityReview(withCustomSpacing, { categories: ["unsupported"] }).findings).toEqual([]);
+  });
+});
+
+describe("ceiling-no-structure-above constructability rule", () => {
+  function bayWithSlab(slabElevationFt: number, partAtXFt: number, partOffsetFt = 9): ModelState {
+    const m = twoLevels("ceiling-struct-test");
+    m.ok({ type: "update_level", levelId: "L2", elevationMm: slabElevationFt * FT });
+    // Upper slab over [0, 30] x [0, 20]
+    m.ok({ type: "create_element", kind: "slab", elementId: "slab-upper", levelId: "L2", values: { mark: "S-2" }, placement: { kind: "area", outline: box(0, 0, 30 * FT, 20 * FT) }, size: { thicknessMm: 8 * IN } });
+    // Ceiling plane over [0, 50] x [0, 20] at 9 ft (extends past the slab!)
+    m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "clg-1", levelId: "L1", heightMm: 9 * FT, form: "flat", outline: box(0, 0, 50 * FT, 20 * FT) }] });
+    m.ok({ type: "place_part", partId: "light-1", typeId: "t-pendant", partType: SUSPENDED_LIGHT_TYPE, levelId: "L1", position: { x: partAtXFt * FT, y: 10 * FT }, offsetMm: partOffsetFt * FT, mark: "L-1" });
+    return m.head;
+  }
+
+  it("flags a ceiling or suspended part with no slab, roof or beam within reach above, distinct from no-host", () => {
+    // Diffuser sits in the ceiling at x = 40 ft (passes no-host!), but there is NO slab above x = 40 ft.
+    const model = commitAll(bayWithSlab(12, 10), [
+      { type: "place_part", partId: "diff-out", typeId: "t-diff", partType: CEILING_DIFFUSER_TYPE, levelId: "L1", position: { x: 40 * FT, y: 10 * FT }, offsetMm: 9 * FT, mark: "SD-1" },
+    ]);
+    const review = constructabilityReview(model, { categories: ["unsupported"] });
+    // no-host does NOT flag diff-out (it has clg-1 at 9 ft), while ceiling-no-structure-above DOES flag it.
+    expect(review.findings.map((f) => [f.rule, f.elementIds])).toEqual([[CEILING_NO_STRUCTURE_ABOVE_RULE, ["diff-out"]]]);
+  });
+
+  it("flags a suspended part whose nearest overhead slab is farther than max_reach_mm, and passes when within reach or under a beam/linked slab", () => {
+    // Slab at 24 ft (underside ~23'-4"), light at 9 ft -> ~14'-2" gap > 12 ft default reach.
+    const tooFar = bayWithSlab(24, 15, 9);
+    const farReview = constructabilityReview(tooFar, { categories: ["unsupported"] });
+    expect(farReview.findings).toMatchObject([{ rule: CEILING_NO_STRUCTURE_ABOVE_RULE, elementIds: ["light-1"] }]);
+    expect(farReview.findings[0]?.message).toMatch(/within 12'-0" above it.*nearest is/);
+
+    // Adding a structural beam at 14 ft above the light satisfies overhead support.
+    const withBeam = commitAll(tooFar, [
+      { type: "create_level", levelId: "L-BM", name: "Framing 14", elevationMm: 14 * FT },
+      {
+        type: "create_element", kind: "beam", elementId: "bm-1", levelId: "L-BM",
+        values: { mark: "B-1" },
+        placement: { kind: "line", start: { x: 5 * FT, y: 10 * FT }, end: { x: 25 * FT, y: 10 * FT } },
+        size: { widthMm: 8 * IN, depthMm: 14 * IN },
+      },
+    ]);
+    expect(constructabilityReview(withBeam, { categories: ["unsupported"] }).findings).toEqual([]);
+
+    // Linked structural roof slab within reach satisfies overhead support; a floor slab below does not.
+    const lm = new FixtureModel();
+    withUpgradePolicy(() => true, () => lm.ok({ type: "place_part", partId: "pendant-1", typeId: "t-pendant", partType: SUSPENDED_LIGHT_TYPE, levelId: "lvl-1", position: { x: 20 * FT, y: 20 * FT }, offsetMm: 14 * FT, mark: "L-LNK" }));
+    // linkedBuilding() has ROOF at 24.5 ft -> ~10.5 ft above 14 ft -> within 12 ft reach!
+    expect(constructabilityReview(lm.head, { categories: ["unsupported"], linked: [linkedBuilding()] }).findings).toEqual([]);
+    // At 9 ft, ROOF at 24.5 ft is ~15.5 ft above -> flagged! (Floor slab at 0 ft is below and does not count.)
+    const lowLinked = commitAll(lm.head, [
+      { type: "place_part", partId: "pendant-low", typeId: "t-pendant", partType: SUSPENDED_LIGHT_TYPE, levelId: "lvl-1", position: { x: 25 * FT, y: 20 * FT }, offsetMm: 9 * FT, mark: "L-LOW" },
+    ]);
+    expect(constructabilityReview(lowLinked, { categories: ["unsupported"], linked: [linkedBuilding()] }).findings).toMatchObject([
+      { rule: CEILING_NO_STRUCTURE_ABOVE_RULE, elementIds: ["pendant-low"] },
+    ]);
+  });
+
+  it("reports unavailable when a model has no slabs, roofs or structural members, and notChecked for devices with unknown mounting", () => {
+    const bare = twoLevels("bare-ceiling-struct").head;
+    const bareReview = constructabilityReview(bare);
+    expect(bareReview.rules.find((r) => r.rule === CEILING_NO_STRUCTURE_ABOVE_RULE)).toMatchObject({ state: "not run", why: expect.stringMatching(/No slabs, roofs or structural members/) });
+
+    const withUnknown = commitAll(bayWithSlab(12, 10), [
+      { type: "place_part", partId: "unk-1", typeId: "t-unk", partType: UNKNOWN_LIGHT_TYPE, levelId: "L1", position: { x: 40 * FT, y: 10 * FT }, offsetMm: 9 * FT, mark: "U-1" },
+    ]);
+    const review = constructabilityReview(withUnknown);
+    expect(review.notChecked.find((n) => n.rule === CEILING_NO_STRUCTURE_ABOVE_RULE)).toMatchObject({
+      rule: CEILING_NO_STRUCTURE_ABOVE_RULE,
+      count: 1,
+      elementIds: ["unk-1"],
+    });
+  });
+});
+
+describe("constructability tuning via firm and project rule settings", () => {
+  it("applies firm and project overrides for enabled, severity and params, and invalidates memoization cleanly", () => {
+    const m = twoLevels("tune-constructability");
+    m.ok({ type: "update_level", levelId: "L2", elevationMm: 24 * FT });
+    m.ok({ type: "create_element", kind: "slab", elementId: "slab-hi", levelId: "L2", values: { mark: "S-HI" }, placement: { kind: "area", outline: box(0, 0, 30 * FT, 20 * FT) }, size: { thicknessMm: 8 * IN } });
+    m.ok({
+      type: "route_run", idPrefix: "duct", levelId: "L1", domain: "duct",
+      system: { id: "sa", kind: "supply_air", name: "Supply Air" },
+      size: { shape: "rect", width: 14 * IN, height: 10 * IN },
+      elevationMm: 9 * FT,
+      points: [{ x: 0, y: 5 * FT }, { x: 16 * FT, y: 5 * FT }],
+    });
+    m.ok({ type: "place_part", partId: "pendant-1", typeId: "t-pendant", partType: SUSPENDED_LIGHT_TYPE, levelId: "L1", position: { x: 10 * FT, y: 10 * FT }, offsetMm: 9 * FT, mark: "P-1" });
+
+    // Baseline: both unsupported-run (16 ft > 10 ft) and ceiling-no-structure-above (~14 ft > 12 ft) fire as warnings.
+    const base = constructabilityReview(m.head, { categories: ["unsupported"] });
+    expect(base.findings.map((f) => [f.rule, f.severity]).sort()).toEqual([
+      [CEILING_NO_STRUCTURE_ABOVE_RULE, "warning"],
+      [UNSUPPORTED_RUN_RULE, "warning"],
+    ]);
+
+    // Firm raises unsupported-run severity to error and widens ceiling reach to 16 ft (4877 mm).
+    const firmPlan = planRuleSettings(m.head, ALL_RULES, {
+      layer: "Firm",
+      rules: {
+        [UNSUPPORTED_RUN_RULE]: { severity: "error" },
+        [CEILING_NO_STRUCTURE_ABOVE_RULE]: { params: { max_reach_mm: 4877 } },
+      },
+    });
+    expect(firmPlan.ok).toBe(true);
+    if (!firmPlan.ok || !firmPlan.entry) throw new Error("expected firm settings entry");
+    const withFirm = commitAll(m.head, [{ type: "save_catalog_entry", entry: firmPlan.entry }]);
+    const afterFirm = constructabilityReview(withFirm, { categories: ["unsupported"] });
+    expect(afterFirm.findings).toMatchObject([
+      { rule: UNSUPPORTED_RUN_RULE, severity: "error", severityFrom: "warning", setBy: ["firm"], elementIds: ["duct-s1"] },
+    ]);
+    // minSeverity: "error" now includes the escalated finding.
+    expect(constructabilityReview(withFirm, { categories: ["unsupported"], minSeverity: "error" }).total).toBe(1);
+
+    // Project turns off unsupported-run with a note and tightens ceiling reach back to 10 ft (3048 mm).
+    const projPlan = planRuleSettings(withFirm, ALL_RULES, {
+      layer: "Project",
+      rules: {
+        [UNSUPPORTED_RUN_RULE]: { enabled: false, note: "Hangers modeled in fab software" },
+        [CEILING_NO_STRUCTURE_ABOVE_RULE]: { params: { max_reach_mm: 3048 } },
+      },
+    });
+    expect(projPlan.ok).toBe(true);
+    if (!projPlan.ok || !projPlan.entry) throw new Error("expected project settings entry");
+    const withProj = commitAll(withFirm, [{ type: "save_catalog_entry", entry: projPlan.entry }]);
+    const afterProj = constructabilityReview(withProj, { categories: ["unsupported"] });
+    expect(afterProj.findings.map((f) => f.rule)).toEqual([CEILING_NO_STRUCTURE_ABOVE_RULE]);
+    expect(afterProj.turnedOff).toMatchObject([{ rule: UNSUPPORTED_RUN_RULE, setBy: "project", note: "Hangers modeled in fab software" }]);
+    expect(afterProj.rules.find((r) => r.rule === UNSUPPORTED_RUN_RULE)).toMatchObject({
+      state: "turned off",
+      why: "Turned off by project setting: Hangers modeled in fab software",
+      findings: 0,
+    });
+
+    // Resetting the project layer on both rules restores the firm layer.
+    const resetPlan = planRuleSettings(withProj, ALL_RULES, {
+      layer: "Project",
+      rules: { [UNSUPPORTED_RUN_RULE]: null, [CEILING_NO_STRUCTURE_ABOVE_RULE]: null },
+    });
+    expect(resetPlan.ok).toBe(true);
+    if (!resetPlan.ok || !resetPlan.entry) throw new Error("expected reset settings entry");
+    const afterReset = constructabilityReview(commitAll(withProj, [{ type: "save_catalog_entry", entry: resetPlan.entry }]), { categories: ["unsupported"] });
+    expect(afterReset.findings.map((f) => [f.rule, f.severity])).toEqual([[UNSUPPORTED_RUN_RULE, "error"]]);
+    expect(afterReset.turnedOff).toEqual([]);
   });
 });

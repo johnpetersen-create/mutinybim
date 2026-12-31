@@ -34,12 +34,14 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.breakLine`](#draftingbreakline): Places a zig-zag break line along `from -> to`.
 - [`drafting.groutBed`](#draftinggroutbed): Draws a grout bed under a base plate or bearing as a trapezoid with a sand fill: placed grout spreads past what bears on it, so it is not drawn as a rectangle. `from` to `to` is the underside of the plate; the bed lies below it going left to right. `projection` is how far each sloped side runs out at the bottom (default: the thickness, 45 degrees).
 - [`drafting.note`](#draftingnote): Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down).
-- [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: full `text`/`paragraphs`, targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note), or replacing/clearing the `about` element list (`about: [...]` or `about: []` / `null`).
+- [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: full `text`/`paragraphs`, targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note), setting or clearing `alignGroup`, or replacing/clearing the `about` element list (`about: [...]` or `about: []` / `null`).
 - [`drafting.calloutStack`](#draftingcalloutstack): Places a vertically aligned left or right margin column of callout notes auto-spaced by wrapped line height with horizontal-shoulder leaders to each target.
 - [`drafting.detailTitle`](#draftingdetailtitle): Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view.
 - [`drafting.dimension`](#draftingdimension): Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. `kind: "spot_elevation"` draws a native spot elevation: `from` is the point, `to` where the text sits, and the value is `textOverride` (or read through `refs`).
 - [`drafting.modify`](#draftingmodify): Runs any CAD Modify operation (move, copy, rotate, scale, mirror, arrays, align, offset, trim/extend, split, fillet, chamfer, pin, match_type, delete) on drafted items.
 - [`drafting.group`](#draftinggroup): Assigns drafted items to a named detail group so they select, move, and copy together.
+- [`drafting.alignNotes`](#draftingalignnotes): Explicitly assigns separately editable text notes in ONE view or sheet to a named alignment group (`set_note_align_group`), or removes them with `group: null`.
+- [`drafting.noteAlignGroups`](#draftingnotealigngroups): Read-only: lists every explicit note alignment group in a view or sheet, its member note ids, and the resolved paper-mm column where wrapped lines align.
 - [`drafting.catalog`](#draftingcatalog): Lists all available 2D detail components (kernel + active discipline packs, with each parametric component's options), hatch patterns, region tones, line styles, line patterns, line weights, and leader arrows.
 - [`drafting.check`](#draftingcheck): Audits a drafting view for CAD legibility & print quality: text-vs-text overlaps, unmasked text crossing linework, items clipped outside crop, and orphaned dimensions.
 - [`drafting.annotationConflicts`](#draftingannotationconflicts): Read-only: where a view's annotations collide.
@@ -920,13 +922,13 @@ export default defineScript({
 
 ## drafting.note
 
-Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). Pass `about` (up to 50 element IDs) to record which elements the note speaks for without drawing leaders; nothing is drawn for it, and the `note-about-missing-element` document check warns if any named element is later deleted. On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. Use √ for a square root. For unsupported superscripts, write powers with a caret, as in 10^6. See the annotated-3d-detail and note-about-elements examples.
+Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). Pass `alignGroup` to explicitly join a view-scoped note alignment group so separately editable General Notes align their wrapped continuation lines to the widest marker in that group while keeping independent widths, leaders and editability (or assign existing notes with `drafting.alignNotes`). Pass `about` (up to 50 element IDs) to record which elements the note speaks for without drawing leaders; nothing is drawn for it, and the `note-about-missing-element` document check warns if any named element is later deleted. On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. Use √ for a square root. For unsupported superscripts, write powers with a caret, as in 10^6. See the annotated-3d-detail and note-about-elements examples.
 
 ```ts
 note(ctx: ScriptContext, spec: DraftNoteSpec): string
 ```
 
-Topics: note, sheet note, square root, √, superscript, math notation, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader, note about elements, aboutElementIds, note elements, note speaks for, note deleted element
+Topics: note, sheet note, square root, √, superscript, math notation, add sheet note, add a note to a sheet, general notes, align general notes, alignGroup, hanging indent, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader, note about elements, aboutElementIds, note elements, note speaks for, note deleted element
 
 <details><summary>Example script</summary>
 
@@ -948,13 +950,13 @@ export default defineScript({
 
 ## drafting.editNote
 
-Changes or patches a text note (`edit_text_note`) on a view or sheet: full `text`/`paragraphs`, targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note), or replacing/clearing the `about` element list (`about: [...]` or `about: []` / `null`). Reads the content fingerprint automatically; refuses on concurrent conflict. A raw edit_text_note command takes the fingerprint, never the note's text.
+Changes or patches a text note (`edit_text_note`) on a view or sheet: full `text`/`paragraphs`, targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note), setting or clearing `alignGroup`, or replacing/clearing the `about` element list (`about: [...]` or `about: []` / `null`). Reads the content fingerprint automatically; refuses on concurrent conflict. A raw edit_text_note command takes the fingerprint, never the note's text.
 
 ```ts
 editNote(ctx: ScriptContext, spec: DraftEditNoteSpec): void
 ```
 
-Topics: edit note, patch note, replace text, edit note text, change note, reword note, text note, fingerprint, expectedContent, edit_text_note, annotation, about, aboutElementIds, note about elements
+Topics: edit note, patch note, replace text, edit note text, change note, reword note, text note, fingerprint, expectedContent, edit_text_note, annotation, alignGroup, about, aboutElementIds, note about elements
 
 <details><summary>Example script</summary>
 
@@ -1108,6 +1110,65 @@ export default defineScript({
     const detail = drafting.view(ctx, { name: "Grouped Detail", scale: 16 });
     const box = drafting.rect(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, width: units.in(12), height: units.in(12) });
     drafting.group(ctx, { view: detail, items: box, group: "curb-assembly" });
+  },
+});
+```
+
+</details>
+
+## drafting.alignNotes
+
+Explicitly assigns separately editable text notes in ONE view or sheet to a named alignment group (`set_note_align_group`), or removes them with `group: null`. Measures the widest marker (`1.`, `13.`, `A.`, `AA.`, bullets, mixed styles, tabs) across the group and aligns wrapped continuation lines of every member with the first body word while keeping markers flush left. Each note keeps its own identity, owner, width, leaders, mask and independent editability. Groups are strictly scoped to one view (cross-view selection is refused; membership is never inferred from proximity or headings).
+
+```ts
+alignNotes(ctx: ScriptContext, spec: DraftAlignNotesSpec): void
+```
+
+Topics: align notes, align general notes, note alignment group, general notes, hanging indent, alignGroup, set_note_align_group, separate note boxes, marker column, wrapped notes, list alignment
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "General Notes", scale: 12 });
+    const heading = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(24) }, width: units.in(2.5), paragraphs: [{ runs: [{ text: "ELECTRICAL GENERAL NOTES", bold: true }] }] });
+    const n1 = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(20) }, width: units.in(2.5), paragraphs: [{ runs: [{ text: "1.", bold: true }, { text: " Coordinate equipment clearances with all trades prior to rough-in." }] }] });
+    const n13 = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(14) }, width: units.in(2.5), paragraphs: [{ runs: [{ text: "13.", bold: true }, { text: " Verify voltage drop and feeder sizing against the final panelboard schedule." }] }] });
+    drafting.alignNotes(ctx, { view: detail, notes: [heading, n1, n13], group: "general-notes" });
+  },
+});
+```
+
+</details>
+
+## drafting.noteAlignGroups
+
+Read-only: lists every explicit note alignment group in a view or sheet, its member note ids, and the resolved paper-mm column where wrapped lines align.
+
+```ts
+noteAlignGroups(ctx: ScriptContext, view: string): readonly DraftNoteAlignGroupInfo[]
+```
+
+Topics: note alignment groups, alignGroup, general notes, marker column, list note groups, inspect aligned notes
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "General Notes", scale: 12 });
+    const n1 = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(12) }, width: units.in(2.2), text: "1. Verify clearances before rough-in.", alignGroup: "general-notes" });
+    const n13 = drafting.note(ctx, { view: detail, at: { x: units.in(0), y: units.in(8) }, width: units.in(2.2), text: "13. Coordinate feeder sizes with final panel schedule.", alignGroup: "general-notes" });
+    ctx.report("Note groups", drafting.noteAlignGroups(ctx, detail));
   },
 });
 ```
