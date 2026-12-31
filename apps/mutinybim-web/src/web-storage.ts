@@ -15,6 +15,7 @@ import type { WebConfig } from "./config";
 import { diskIfcReferences } from "./ifc-disk-store";
 import type { WebIfcReferences } from "./ifc-references";
 import { storedContent, type ModelContent } from "./model-content";
+import { importMeshFiles } from "./model-mesh-files";
 import { figureBringer, storedFigures, withOurPeople } from "./offered-figures";
 import type { WebUploads } from "./uploads";
 import type { Db } from "./db";
@@ -160,6 +161,7 @@ export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?
     return found ? (await models.copyAdmission(baseId, modelId, person, found.access !== "view"))?.canWrite ?? false : false;
   };
   models.setFileBringer(eachInTurn(figureBringer(figures, content, db), lookBringer({ library, content, db, mayWrite })));
+  models.setImportMeshFiles(importMeshFiles({ content, db, accountQuota: Boolean(hosted?.uploads) }));
   const ifc = hosted ? hosted.ifc : diskIfcReferences(path.join(config.dataDir, "linked-ifc"), { hasSpace });
   return {
     models, creator, files, library, content, pictures, figures, ...(hosted && { uploads: hosted.uploads }), ...(ifc && { ifc }),

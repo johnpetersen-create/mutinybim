@@ -16,7 +16,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.moveBeamEnd`](#buildingmovebeamend): Stretch or shorten one end of an existing straight beam in plan: the same change as dragging its end grip.
 - [`building.setWallBase`](#buildingsetwallbase): Move the bases of walls that already exist (one id or many): the same `base` building.walls takes. `{ offset }` stands each on its level raised by the offset (both ends; negative: below it), and `{ offset, endOffset }` slopes the base from start to end (a dormer cheek on a roof); "slab below" stands it on the top of the floor under it, and `{ to: "slab below", offset }` that much above it.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, stored in its `placement.holes`: read its net area with `building.planArea`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
-- [`building.stackFloors`](#buildingstackfloors): A massing option from a plan outline: floors stacked in bands of storeys (each a count, a use, a floor-to-floor height and an optional inset from the outline, for a tower on a podium), written as ordinary slabs tagged with their use (struct.occupancy, what cost.proForma reads) in a group of their own, with a roof slab on top.
+- [`building.stackFloors`](#buildingstackfloors): A massing option from a plan outline (with optional courtyard or lightwell holes) or multiple buildings staged in one option group: floors stacked in bands of storeys (each a count, a use, a floor-to-floor height, an optional inset from the outline for a tower on a podium, and optional band holes so upper bands can open a courtyard over a solid podium), written as ordinary slabs tagged with their use (struct.occupancy) and building name (development.building, what cost.proForma columns: "building" reads), with roof slabs carrying the top band's cutouts.
 - [`building.readCampusFootprints`](#buildingreadcampusfootprints): Read two to six explicitly selected, flat rectangular native slabs at a common datum.
 - [`building.scaffoldCampus`](#buildingscaffoldcampus): Review rectangular footprint slabs on separately named native levels in a synthetic target.
 - [`building.readCampusDisciplineHandoff`](#buildingreadcampusdisciplinehandoff): Read named architecture, structure, equipment, zone and route plan anchors by native building footprint and level.
@@ -70,7 +70,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.scanLinks`](#buildingscanlinks): The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing.
 - [`building.scanSlice`](#buildingscanslice): A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero.
 - [`building.fitWalls`](#buildingfitwalls): Straight wall candidates fitted to a `building.scanSlice` cut, longest first.
+- [`building.fitHorizontalPlanes`](#buildingfithorizontalplanes): Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending.
+- [`building.fitWallOpenings`](#buildingfitwallopenings): Candidate door, window and cased openings fitted from voids in a wall's scan points.
 - [`building.scanDeviation`](#buildingscandeviation): How far each named wall's faces sit from the linked scan: for each wall, the scan points nearer its faces than any other named wall's (within `search`, default 150 mm, between its base and top less 100 mm so floor and ceiling points don't count), with their mean, 95th percentile and largest distance in mm, how many are beyond `tolerance`, and `status` within, beyond (the largest distance is over the tolerance) or no_points.
+- [`building.compareScanToModel`](#buildingcomparescantomodel): Compare a linked as-built point cloud (`scan`) against modeled building elements (`wall`, `slab`, `ceiling`, filtered by `include`, `level`, or `elementIds`).
 - [`building.wallSupport`](#buildingwallsupport): Reads where a structural wall stands: `state` is one of unlinked, ok, moved (a fixed wall whose footing top is no longer at its base), stale, off_footing, broken (the footing is no longer in the model) or incompatible, with `footingId`, `mode` and a plain-words `message`.
 - [`building.setBeamBlockouts`](#buildingsetbeamblockouts): Replace a precast beam's blockouts, or clear them with `[]` or null.
 - [`building.beamBlockouts`](#buildingbeamblockouts): Read a precast beam's blockouts as `building.setBeamBlockouts` takes them, `[]` when it has none.
@@ -171,11 +174,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.slabEdge`](#buildingslabedge): A turned-down or thickened edge on a slab: concrete `width` wide inside the slab's edge, hanging `depth` below its underside (`profile: "tapered"` narrows it to `bottomWidth` at the bottom).
 - [`building.removeSlabEdge`](#buildingremoveslabedge): Remove one turned-down edge (by its id) from a slab, including one left unbound because its edge was cut away.
 - [`building.slabEdges`](#buildingslabedges): Read only.
-- [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening, a wall cap's or intake hood's sleeve, a sidewall register's boot) meets no wall, whatever stands outside the wall's faces (a cap's hood, a register's face) being left out; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`).
+- [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's base, or above its level with `sillFrom: "level"`; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening, a wall cap's or intake hood's sleeve, a sidewall register's boot) meets no wall, whatever stands outside the wall's faces (a cap's hood, a register's face) being left out; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`).
 - [`building.wallRecess`](#buildingwallrecess): A recess: a box cut part way into one face of a wall, for a cabinet, a panel or a thinner stretch of wall (`building.wallOpening` is a hole right through). `face` is `"left"` or `"right"` looking from the wall's start to its end, `from` and `to` are along the wall from its start, `bottom` and `top` above its foot and `depth` in from the face. **To run a recess to the end of the wall, leave out `to` (or `from` for its start)**: it follows that end when the wall gets longer or shorter. **Give an `id` when the script may run again**: without one, every run adds another recess.
 - [`building.removeWallRecess`](#buildingremovewallrecess): Remove one recess from a wall by its id: the wall is whole there again.
 - [`building.wallRecesses`](#buildingwallrecesses): Read only.
-- [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; `material` is the frame, and `glazingMaterial` the glass (category `glazing`; left out, its type's, then its storefront's, else the usual glass); returns its id.
+- [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's base, or above its level with `sillFrom: "level"` (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; `material` is the frame, and `glazingMaterial` the glass (category `glazing`; left out, its type's, then its storefront's, else the usual glass); returns its id.
 - [`building.matchSchedule`](#buildingmatchschedule): Joins schedule rows (a finish or door schedule read from a specification, one object per row) to rooms or spaces by number, or openings by mark, and reconciles the counts both ways: rows that name nothing in the model, rows with no mark, rooms, spaces or openings no row names, and marks repeated on rows or on elements.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses with what each sets: occupant density per 1,000 ft², outdoor air per person and per ft², exhaust per ft², a recirculation limit where the room must be exhausted, and `ventilationCite`, the table row to cite.
 - [`building.similarSpaces`](#buildingsimilarspaces): Ranks the model's other rooms (and optionally linked IFC rooms with `includeLinked: true` or `linkedModelIds`) by how like one room they are (`to`: its id or number, or `linked:<modelId>:<GlobalId>` when `includeLinked` is set), on the properties and weights you state in `by`: `use`, `area` (m2), `aspect` (long side over short side of the smallest rectangle around it), `ceilingHeight` (mm), `exteriorWallLength` (m, edges with no room beyond), `doors` and `assemblies` (the layer sets of the walls along its edges, the slab under it, the slab or roof over it, and any drawn ceiling over it as the fourth part whenever at least one of the two rooms has a drawn ceiling; each pair compared by layer order, total thickness and materials, share of wall length or floor area matched with the most alike share; `parts` gives each active part beside the query's, a part either room can't give counts 0 and is named with its reason, and rooms with no ceiling stay honest rather than failing).
@@ -224,6 +227,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.addSurveyBenchmark`](#buildingaddsurveybenchmark): Stages one site benchmark from a `new_point` row of `building.reviewSurveyControl`, through the normal preview and approval.
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): Draw a room on a level for schedules, receptacle spacing and circuit templates.
+- [`building.editRoom`](#buildingeditroom): Changes an existing room's `number`, `name`, or both in place (`edit_room`).
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
 - [`building.previewAssetBasis`](#buildingpreviewassetbasis): Generates an explicitly dimensioned candidate on an asset-neutral grid.
 - [`building.compareAssetBases`](#buildingcompareassetbases): Compares two distinct revisions of one asset.
@@ -662,15 +666,15 @@ export default defineScript({
 
 ## building.stackFloors
 
-A massing option from a plan outline: floors stacked in bands of storeys (each a count, a use, a floor-to-floor height and an optional inset from the outline, for a tower on a podium), written as ordinary slabs tagged with their use (struct.occupancy, what cost.proForma reads) in a group of their own, with a roof slab on top. Reports storeys, height and gross area against an optional target and, given envelope { parcel, controls }, the fit in the parcel's zoning envelope (civil.massingFit: setbacks, height, coverage, FAR). Never trims: an option that breaks the envelope is drawn as asked and each breach says by how much and where. Refuses an outline that crosses itself, an inset too deep for the outline and a group that already holds anything. Run each option on its own branch to compare them.
+A massing option from a plan outline (with optional courtyard or lightwell holes) or multiple buildings staged in one option group: floors stacked in bands of storeys (each a count, a use, a floor-to-floor height, an optional inset from the outline for a tower on a podium, and optional band holes so upper bands can open a courtyard over a solid podium), written as ordinary slabs tagged with their use (struct.occupancy) and building name (development.building, what cost.proForma columns: "building" reads), with roof slabs carrying the top band's cutouts. Measures floorArea and grossArea net of holes, reports per-building totals, storeys, height and target, and given envelope { parcel, controls }, checks combined coverage, FAR, height and setbacks (civil.massingFit). Never trims: an option that breaks the envelope is drawn as asked and each breach says by how much and where. Refuses self-crossing outlines, holes outside or touching the outline, overlapping holes, insets too deep or hitting an inherited hole, and a group that already holds anything.
 
 ```ts
 stackFloors(ctx: ScriptContext, spec: StackFloorsSpec): StackedOption
 ```
 
-Topics: massing, massing option, stack floors, storeys, floor-to-floor, podium, tower, setback inset, bar, L shape, target area, zoning envelope, design options, test fit
+Topics: massing, massing option, stack floors, storeys, floor-to-floor, podium, tower, courtyard, courtyard massing, lightwell, holes, multi-building, multiple buildings, campus massing, two buildings, wings, setback inset, bar, L shape, target area, zoning envelope, design options, test fit
 
-Search phrases: massing option, stack floors from an outline, podium and tower massing, generate massing in the zoning envelope, test fit massing
+Search phrases: massing option, stack floors from an outline, podium and tower massing, courtyard massing option, multi-building massing option, two buildings on one parcel, generate massing in the zoning envelope, test fit massing
 
 <details><summary>Example script</summary>
 
@@ -3128,6 +3132,67 @@ export default defineScript({
 
 </details>
 
+## building.fitHorizontalPlanes
+
+Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending. Clusters horizontal point bands (default `binHeight` 40 mm), filters vertical wall scanlines using 2D horizontal grid coverage (`gridCell`, default 250 mm), and returns each plane's fitted `elevation` and `elevationMm`, vertical RMS `residualMm`, `pointCount`, `bounds`, `outline` polygon points ready for `building.floor` or `building.ceiling`, `outlineMm`, `areaMm2`, 0 to 1 `confidence`, and suggested `role` (`"floor"` when points sit predominantly above, `"ceiling"` when predominantly below, or `"horizontal"` when ambiguous — never silently guessed). Optional `minElevation` and `maxElevation` measure above `level` when given, else model zero. Read-only: proposes only, never mutates the model.
+
+```ts
+fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlanesSpec): readonly HorizontalPlaneCandidate[]
+```
+
+Topics: point cloud, scan to model, horizontal planes, floor plane, ceiling plane, fit floors, fit ceilings, slab from scan, as-built
+
+Search phrases: floors from a point cloud, ceilings from a point cloud, find floor and ceiling elevation from scan, fit horizontal planes to scan
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, pointClouds: true },
+  parameters: {},
+  run(ctx) {
+    const planes = building.fitHorizontalPlanes(ctx, { link: "showcase-scan", level: "Level 1" });
+    ctx.report("Horizontal planes", planes.map((p) => ({ role: p.role, elevationMm: p.elevationMm, areaM2: Math.round(p.areaMm2 / 1e4) / 100, residualMm: p.residualMm, confidence: p.confidence })));
+  },
+});
+```
+
+</details>
+
+## building.fitWallOpenings
+
+Candidate door, window and cased openings fitted from voids in a wall's scan points. Accepts a placed wall id or an inline `{ from, to, thicknessMm?, baseElevationMm?, heightMm? }` definition, projects points within `band` (default 150 mm) of the wall faces into local `(s, z)` coordinates, builds a 2D occupancy grid (`gridStep`, default 100 mm), and finds contiguous low-density rectangles (`maxDensityRatio`, default 0.15) bounded on both sides by solid wall points. Reports `coverage` and `unmeasuredSpans` explicitly so unmeasured wall ends outside the scan's horizontal extent are never mistaken for openings. Each opening returns `{ alongMm, widthMm, sillMm, heightMm, headMm, confidence, kind, surroundingPoints, gapPoints }`: `kind` is `"door"` when the sill reaches within 100 mm of the wall base with wall above, `"window"` when clear wall points sit both below the sill and above the top, and `"opening"` otherwise. Read-only: never mutates the model.
+
+```ts
+fitWallOpenings(ctx: ScriptContext, spec: FitWallOpeningsSpec): WallOpeningsReport
+```
+
+Topics: point cloud, scan to model, wall openings, doors from scan, windows from scan, fit openings, opening detection, as-built
+
+Search phrases: doors and windows from a point cloud, detect wall openings from scan, find openings in a scanned wall, fit doors from point cloud
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, pointClouds: true },
+  parameters: {},
+  run(ctx) {
+    const found = building.fitWallOpenings(ctx, {
+      link: "showcase-scan",
+      wall: { from: { x: units.m(-56.5), y: units.m(92) }, to: { x: units.m(-56.5), y: units.m(96) }, thicknessMm: 100, heightMm: 2700 },
+    });
+    ctx.report("Wall openings", { coverage: found.coverage, unmeasured: found.unmeasuredSpans, openings: found.openings });
+  },
+});
+```
+
+</details>
+
 ## building.scanDeviation
 
 How far each named wall's faces sit from the linked scan: for each wall, the scan points nearer its faces than any other named wall's (within `search`, default 150 mm, between its base and top less 100 mm so floor and ceiling points don't count), with their mean, 95th percentile and largest distance in mm, how many are beyond `tolerance`, and `status` within, beyond (the largest distance is over the tolerance) or no_points. The status covers only what the scan measured, so each wall also gives `measuredMm`, `unmeasured` (each length from its start, over `gap`, default 250 mm, with no point at any height on either face) and `facesSeen` (1 when the scan saw one side). `partlyMeasured` counts walls with an unmeasured length. The points can't say why a length is unmeasured: it can be hidden, out of reach, an opening or not there. Reads walls as they stand in the run, so walls the script just placed count. A read: nothing is stored.
@@ -3152,6 +3217,41 @@ export default defineScript({
     const cut = building.scanSlice(ctx, { link: "showcase-scan", level: "Level 1", at: units.m(1.2), thickness: units.mm(100) });
     const walls = building.fitWalls(ctx, cut).filter((c) => c.thickness).map((c, i) => building.wall(ctx, { id: "scan-wall-" + (i + 1), level: "Level 1", from: c.from, to: c.to, thickness: c.thickness!, height: units.m(2.7) }));
     ctx.report("Deviation", building.scanDeviation(ctx, { link: "showcase-scan", walls, tolerance: units.mm(10), gap: units.mm(300) }).walls);
+  },
+});
+```
+
+</details>
+
+## building.compareScanToModel
+
+Compare a linked as-built point cloud (`scan`) against modeled building elements (`wall`, `slab`, `ceiling`, filtered by `include`, `level`, or `elementIds`). Classifies each element honestly as `"matches"` (`pointCount >= minPoints`, `|signedOffsetMm| <= tolerance`, `rmsDeviationMm <= tolerance`, and `maxDeviationMm <= maxTolerance` when given), `"out_of_tolerance"` (reporting signed normal or elevation offset, RMS/max deviation, wall out-of-plumb, measured thickness and thickness delta), or `"unverified"` when fewer than `minPoints` (default 10) points fall within `searchBand` (default 250 mm, must be `>= tolerance`, default 15 mm) — never falsely reporting an occluded element as missing or demolished. When `includeUnmodeled` is true (default), surfaces strong fitted vertical/horizontal scan planes that match no modeled element in `unmodeledPlanes`. When `includeReasons` is true (default, feeding #2261), joins linked questions, field-verify records, divergences, finding decisions, and determinations onto every `out_of_tolerance` element, or emits `reasonStatus: "no recorded reason"` when none exist. Strictly read-only: never mutates the model.
+
+```ts
+compareScanToModel(ctx: ScriptContext, spec: CompareScanToModelSpec): CompareScanToModelReport
+```
+
+Topics: point cloud, as-built, scan to model, deviation, out of tolerance, unverified, out of plumb, unmodeled planes, recorded reason, slab elevation, ceiling elevation, wall verification
+
+Search phrases: compare as-built scan with model, compare point cloud against design model, check walls and slabs against scan, as-built scan differences with recorded reasons, unmodeled walls in point cloud, out of plumb wall from scan
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, pointClouds: true },
+  parameters: {},
+  run(ctx) {
+    const report = building.compareScanToModel(ctx, {
+      scan: "showcase-scan",
+      level: "Level 1",
+      include: ["wall", "slab", "ceiling"],
+      tolerance: units.mm(15),
+      searchBand: units.mm(250),
+    });
+    ctx.report("As-built scan comparison", { counts: report.counts, outOfTolerance: report.elements.filter((e) => e.status === "out_of_tolerance"), unmodeled: report.unmodeledPlanes.length, notes: report.notes });
   },
 });
 ```
@@ -4268,7 +4368,7 @@ Read-only rooftop equipment and roof interface handoff on a saved revision (#234
 roofInterface(ctx: ScriptContext, spec: RoofInterfaceSpec): RoofInterfaceReport
 ```
 
-Topics: roof interface, rooftop equipment, rooftop unit, RTU, roof curb, roof opening, roof penetration, access reservation, service clearance, equipment footprint, equipment mass, equipment weight, engineering handoff, source pin, missing inputs
+Topics: roof interface, rooftop equipment, rooftop unit, RTU, roof curb, roof opening, roof penetration, access reservation, service clearance, equipment footprint, equipment mass, equipment weight, engineering handoff, source pin, missing inputs, G-942
 
 Search phrases: roof interface handoff, rooftop equipment handoff, rooftop unit weight and footprint handoff, roof curb and penetration handoff
 
@@ -4276,10 +4376,11 @@ Search phrases: roof interface handoff, rooftop equipment handoff, rooftop unit 
 
 ```ts
 /**
- * Rooftop equipment & roof interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
- * so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square opening, 5 slope zones),
- * access and service clearance reservations, and RTU-1's footprint from part geometry, keeping what the model says
- * apart from what a pinned source says and what nobody has supplied yet. Not a load or capacity check.
+ * Rooftop equipment & roof interface handoff on a saved Showcase revision (Showcase sheet G-942, fifth table; #2348).
+ * Read-only: nothing is edited, so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square
+ * opening, 5 slope zones), access and service clearance reservations, and RTU-1's footprint from part geometry,
+ * keeping what the model says apart from what a pinned source says and what nobody has supplied yet. Not a load or
+ * capacity check.
  */
 import { building, defineScript, units } from "@permitzip/bim-script";
 
@@ -4368,7 +4469,7 @@ Read-only pad, anchor and foundation interface handoff on a saved revision (#234
 foundationHandoff(ctx: ScriptContext, spec: FoundationHandoffSpec): FoundationHandoffReport
 ```
 
-Topics: foundation handoff, pad anchor, pad footing, strip footing, foundation wall, anchor assembly, anchor bolts, anchor offsets, base plate, site coordinates, CRS, vertical datum, reactions, uplift, geotechnical basis, engineering handoff, source pin, missing inputs
+Topics: foundation handoff, pad anchor, pad footing, strip footing, foundation wall, anchor assembly, anchor bolts, anchor offsets, base plate, site coordinates, CRS, vertical datum, reactions, uplift, geotechnical basis, engineering handoff, source pin, missing inputs, G-942
 
 Search phrases: foundation handoff, pad anchor handoff, pad footing and anchor bolt handoff, foundation reactions and site coordinates handoff
 
@@ -4376,11 +4477,11 @@ Search phrases: foundation handoff, pad anchor handoff, pad footing and anchor b
 
 ```ts
 /**
- * Pad, anchor & foundation interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
- * so there is nothing to approve. Reads pads FTG-1A, FTG-2A, and S521-F1 (with its modeled base plate & anchor
- * assembly S521-BP1), emits site coordinates because the Showcase site record names EPSG:2283 and NAVD88, keeps
- * reaction signs intact (including negative uplift), and lists missing geotechnical/source pins instead of inventing
- * soil bearing capacity or anchor ratings. Not a foundation or anchor design check.
+ * Pad, anchor & foundation interface handoff on a saved Showcase revision (Showcase sheet G-942, sixth table; #2348).
+ * Read-only: nothing is edited, so there is nothing to approve. Reads pads FTG-1A, FTG-2A, and S521-F1 (with its
+ * modeled base plate & anchor assembly S521-BP1), emits site coordinates because the Showcase site record names
+ * EPSG:2283 and NAVD88, keeps reaction signs intact (including negative uplift), and lists missing geotechnical/source
+ * pins instead of inventing soil bearing capacity or anchor ratings. Not a foundation or anchor design check.
  */
 import { building, defineScript, units } from "@permitzip/bim-script";
 
@@ -7254,7 +7355,7 @@ export default defineScript({
 
 ## building.door
 
-A door in a wall with its centre `along` the wall from its start. Returns its id. Use `pocket: true` for a sliding leaf that enters the wall: it slides left unless `hinge` or `operation` says otherwise. Use `glazedLeaf: true` for glass in a swinging leaf, single or double, or false for a solid one. Left out, it follows the door type, then the wall: glazed in a storefront, solid elsewhere. A leaf has one pane by default. On a single swing door add `glazingDividers` to divide it into separate panes with opaque bars. See `building.setGlazingDividers` for position rules. `bottomRail` sets the height of the rail under the glass, and `stile` the width of the uprights beside it (see `building.setBottomRail` and `building.setStile`). `material` is the frame and leaf, `glazingMaterial` the glass. Supports `operation` (all IFC4 types: `SINGLE_SWING_LEFT`, `SINGLE_SWING_RIGHT`, `DOUBLE_DOOR_SINGLE_SWING`, `DOUBLE_SWING_LEFT`/`RIGHT`, `DOUBLE_DOOR_DOUBLE_SWING`, `SLIDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_SLIDING`, `FOLDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_FOLDING`, `ROLLINGUP`, `REVOLVING`, `SWING_FIXED_LEFT`/`RIGHT`, plus lowercase aliases like `double`, `sliding_left`, `overhead`), `hinge` (`"left" | "right"`), `swing` (`"inward" | "outward"`) / `side` (`1 | -1`), `handing` (`"LH" | "RH" | "LHR" | "RHR"`), `fireRating`, and `frameDepth`. Face along the host wall from start to end. `inward` opens to your left (`side: 1`) and `outward` to your right (`side: -1`), regardless of which side contains the room. From `(0, 0)` to `(10, 0)`, left is +Y. Reverse the wall and left is −Y. An explicit `side` overrides `swing`. Schedules use classes: ["arch.door"] and the fire_rating column, not category: door.
+A door in a wall with its centre `along` the wall from its start. Returns its id. It stands on the wall's base unless you give a `sill` (above that base, or above the wall's level with `sillFrom: "level"`) or its type has one. Use `pocket: true` for a sliding leaf that enters the wall: it slides left unless `hinge` or `operation` says otherwise. Use `glazedLeaf: true` for glass in a swinging leaf, single or double, or false for a solid one. Left out, it follows the door type, then the wall: glazed in a storefront, solid elsewhere. A leaf has one pane by default. On a single swing door add `glazingDividers` to divide it into separate panes with opaque bars. See `building.setGlazingDividers` for position rules. `bottomRail` sets the height of the rail under the glass, and `stile` the width of the uprights beside it (see `building.setBottomRail` and `building.setStile`). `material` is the frame and leaf, `glazingMaterial` the glass. Supports `operation` (all IFC4 types: `SINGLE_SWING_LEFT`, `SINGLE_SWING_RIGHT`, `DOUBLE_DOOR_SINGLE_SWING`, `DOUBLE_SWING_LEFT`/`RIGHT`, `DOUBLE_DOOR_DOUBLE_SWING`, `SLIDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_SLIDING`, `FOLDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_FOLDING`, `ROLLINGUP`, `REVOLVING`, `SWING_FIXED_LEFT`/`RIGHT`, plus lowercase aliases like `double`, `sliding_left`, `overhead`), `hinge` (`"left" | "right"`), `swing` (`"inward" | "outward"`) / `side` (`1 | -1`), `handing` (`"LH" | "RH" | "LHR" | "RHR"`), `fireRating`, and `frameDepth`. Face along the host wall from start to end. `inward` opens to your left (`side: 1`) and `outward` to your right (`side: -1`), regardless of which side contains the room. From `(0, 0)` to `(10, 0)`, left is +Y. Reverse the wall and left is −Y. An explicit `side` overrides `swing`. Schedules use classes: ["arch.door"] and the fire_rating column, not category: door.
 
 ```ts
 door(ctx: ScriptContext, spec: DoorSpec): string
@@ -7339,13 +7440,13 @@ export default defineScript({
 
 ## building.openingSill
 
-Read the sill a door, window or opening stands at above its wall's base, mm: its own `opening.sill_mm`, else its type's, else 0 for a door and 900 mm for anything else. Its hole, 3D, sections, the energy export, daylight and ceiling plans all read this one sill. Include the opening and `element_type` in reads.
+Read the sill a door, window or opening stands at above its wall's base, mm: its own `opening.sill_mm`, else its type's, else 0 for a door and 900 mm for anything else. Its hole, 3D, sections, the energy export, daylight and ceiling plans all read this one sill. `"level"` as the third argument gives the same bottom above the wall's level, which differs where the wall starts above or below it. Include the opening and `element_type` in reads.
 
 ```ts
-openingSill(ctx: ScriptContext, openingId: string): number
+openingSill(ctx: ScriptContext, openingId: string, from?: "wall_base" | "level"): number
 ```
 
-Topics: window, door, opening, sill, sill height, read sill, effective sill, inherited sill, opening.sill_mm
+Topics: sill from the level, sill elevation, wall below its level, wall base offset, window, door, opening, sill, sill height, read sill, effective sill, inherited sill, opening.sill_mm
 
 <details><summary>Example script</summary>
 
@@ -7367,13 +7468,13 @@ export default defineScript({
 
 ## building.setOpeningSill
 
-Give a door, window or opening its own sill above its wall's base, stored as `opening.sill_mm` (the only sill key any reader takes; a value such as `architecture.sill_height` is no sill). null clears it, so the opening takes its type's sill again, else the default (0 for a door, 900 mm otherwise). Refused: a sill below the wall's base or one that puts the head above the wall.
+Give a door, window or opening its own sill above its wall's base, stored as `opening.sill_mm` (the only sill key any reader takes; a value such as `architecture.sill_height` is no sill). null clears it, so the opening takes its type's sill again, else the default (0 for a door, 900 mm otherwise). Pass `"level"` last when the height is above the wall's level: it is turned into the stored one with the wall's own base at that point, so later edits to the wall's base still carry the opening with it. Refused: a sill below the wall's base or one that puts the head above the wall.
 
 ```ts
-setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null): void
+setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null, from?: "wall_base" | "level"): void
 ```
 
-Topics: window, door, opening, sill, sill height, change sill, raise window, clerestory, high window, opening.sill_mm
+Topics: sill from the level, sill elevation, wall below its level, wall base offset, window, door, opening, sill, sill height, change sill, raise window, clerestory, high window, opening.sill_mm
 
 <details><summary>Example script</summary>
 
@@ -7770,7 +7871,7 @@ export default defineScript({
 
 ## building.opening
 
-Place a cased passage with jambs and head trim and no door leaf. It reaches the floor unless you give a `sill` or its type has one. Width and height include trim and must exceed 100 mm. IFC writes it as an opening nothing fills. Use arch.cased_opening in a class schedule. For a service sleeve use building.wallOpening.
+Place a cased passage with jambs and head trim and no door leaf. It reaches the wall's base unless you give a `sill` (above that base, or above the wall's level with `sillFrom: "level"`) or its type has one. Width and height include trim and must exceed 100 mm. IFC writes it as an opening nothing fills. Use arch.cased_opening in a class schedule. For a service sleeve use building.wallOpening.
 
 ```ts
 opening(ctx: ScriptContext, spec: CasedOpeningSpec): string
@@ -7964,7 +8065,7 @@ export default defineScript({
 
 ## building.wallOpening
 
-A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening, a wall cap's or intake hood's sleeve, a sidewall register's boot) meets no wall, whatever stands outside the wall's faces (a cap's hood, a register's face) being left out; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`). Cut as a beam pocket, a girder or column passing through it meets no wall in `struct.member_clash`, and one too big for it still clashes (example `beam-pocket-check`). **`pastTop: true` lets it run past the wall's top**, for a sleeve centred on the wall's head: its size and place stay as given and only the wall that is there is cut. Its bottom still has to be in the wall, the answer says the top edge is cut, and `envelope-opening-past-top` keeps that as a warning. **`combine: "name"` lets openings that share the name overlap** (a sleeve that breaks into a louver opening): each keeps its own id, size and mark, and the wall is cut once. One that would lie wholly inside another is refused. For openings already in the wall, set the same two on them: `ctx.edit({ type: "set_element_values", elementIds: [id], values: { "opening.combine": "name" } })`, or `"opening.past_top": true`. Example `wall-head-sleeve`. It can run the full width of a wall over a door's head. Where a door or window is, it is refused, because it would cut away the wall that holds it, and the answer says where it does fit. To run a pocket past a door, cut `building.wallRecess` around the whole of it (example `door-in-recess`). To outdoors with nothing in it, it is not glass: the loads count it as wall, and `building.envelopeAudit` names it. Use `diameter` for a round bore or `width` and `height` for a rectangle. Returns its id.
+A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's base, or above its level with `sillFrom: "level"`; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening, a wall cap's or intake hood's sleeve, a sidewall register's boot) meets no wall, whatever stands outside the wall's faces (a cap's hood, a register's face) being left out; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`). Cut as a beam pocket, a girder or column passing through it meets no wall in `struct.member_clash`, and one too big for it still clashes (example `beam-pocket-check`). **`pastTop: true` lets it run past the wall's top**, for a sleeve centred on the wall's head: its size and place stay as given and only the wall that is there is cut. Its bottom still has to be in the wall, the answer says the top edge is cut, and `envelope-opening-past-top` keeps that as a warning. **`combine: "name"` lets openings that share the name overlap** (a sleeve that breaks into a louver opening): each keeps its own id, size and mark, and the wall is cut once. One that would lie wholly inside another is refused. For openings already in the wall, set the same two on them: `ctx.edit({ type: "set_element_values", elementIds: [id], values: { "opening.combine": "name" } })`, or `"opening.past_top": true`. Example `wall-head-sleeve`. It can run the full width of a wall over a door's head. Where a door or window is, it is refused, because it would cut away the wall that holds it, and the answer says where it does fit. To run a pocket past a door, cut `building.wallRecess` around the whole of it (example `door-in-recess`). To outdoors with nothing in it, it is not glass: the loads count it as wall, and `building.envelopeAudit` names it. Use `diameter` for a round bore or `width` and `height` for a rectangle. Returns its id.
 
 ```ts
 wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string
@@ -8078,7 +8179,7 @@ export default defineScript({
 
 ## building.window
 
-A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; `material` is the frame, and `glazingMaterial` the glass (category `glazing`; left out, its type's, then its storefront's, else the usual glass); returns its id.
+A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's base, or above its level with `sillFrom: "level"` (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; `material` is the frame, and `glazingMaterial` the glass (category `glazing`; left out, its type's, then its storefront's, else the usual glass); returns its id.
 
 ```ts
 window(ctx: ScriptContext, spec: WindowSpec): string
@@ -10417,6 +10518,88 @@ export default defineScript({
     const room = building.room(ctx, { level, number: "EX-101", name: "Office", outline, height });
     ctx.report("Room body for IFC export", ifc.roomBody(ctx, room));
     ctx.label("Draw a 2.7 m high office");
+  },
+});
+```
+
+</details>
+
+## building.editRoom
+
+Changes an existing room's `number`, `name`, or both in place (`edit_room`). Keeps the room's id, outline, room tags, hosted references, and history so room tags and schedules immediately read the updated values. Refuses missing ids, non-room ids, locked rooms, and no-op edits where neither number nor name changes. Duplicate room numbers on one level are allowed so renumbering passes and multi-room swaps can land in one atomic step and undo in one step: call `building.editRoom` for each room in the same script.
+
+```ts
+editRoom(ctx: ScriptContext, roomId: string, changes: RoomEditSpec): void
+```
+
+Topics: edit room, rename room, renumber room, room number, swap room numbers, edit_room
+
+Search phrases: rename a room, renumber a room, change room number, change room name, swap room numbers, edit room in place
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Rename and renumber rooms in place without deleting and redrawing them.
+ *
+ * Creates two rooms (101 Office and 102 Storage) with tags on a floor plan,
+ * then swaps their numbers and renames room 101 to "Meeting room" in one step.
+ * Both rooms keep their original IDs, outlines, and room tags; tags and
+ * schedules read the new numbers and names immediately, and one undo brings
+ * the original numbers and names back.
+ *
+ * Run locally with `npm run example -- edit-room`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["room", "view", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const plan = documents.planView(ctx, { id: "view-edit-room-plan", level, name: "Level 1 Room Renumber Plan", scale: 96 });
+
+    const officeId = building.room(ctx, {
+      id: "rm-edit-101",
+      level,
+      number: "101",
+      name: "Office",
+      outline: [
+        { x: ft(0), y: ft(0) },
+        { x: ft(16), y: ft(0) },
+        { x: ft(16), y: ft(12) },
+        { x: ft(0), y: ft(12) },
+      ],
+    });
+    const storageId = building.room(ctx, {
+      id: "rm-edit-102",
+      level,
+      number: "102",
+      name: "Storage",
+      outline: [
+        { x: ft(16), y: ft(0) },
+        { x: ft(28), y: ft(0) },
+        { x: ft(28), y: ft(12) },
+        { x: ft(16), y: ft(12) },
+      ],
+    });
+
+    const officeTag = documents.tag(ctx, { view: plan, element: officeId, at: { x: ft(8), y: ft(6) }, template: "name_number" });
+    const storageTag = documents.tag(ctx, { view: plan, element: storageId, at: { x: ft(22), y: ft(6) }, template: "name_number" });
+
+    // Swap room numbers and rename 101 Office -> 102 Meeting room in place (one atomic batch, one undo).
+    building.editRoom(ctx, officeId, { number: "102", name: "Meeting room" });
+    building.editRoom(ctx, storageId, { number: "101" });
+
+    ctx.report("Updated rooms", [
+      { id: officeId, tagId: officeTag, number: "102", name: "Meeting room" },
+      { id: storageId, tagId: storageTag, number: "101", name: "Storage" },
+    ]);
+    ctx.label("Renumber and rename rooms in place");
   },
 });
 ```

@@ -56,6 +56,8 @@ export interface SiteGridPolygon {
     readonly toleranceMm: number;
     /** The farthest a corner of either outline lies from the other outline, mm. */
     readonly maxGapMm: number;
+    /** Exact farthest edge-to-edge distance (Hausdorff distance) between the two outlines, mm. */
+    readonly maxEdgeGapMm: number;
     readonly class: "within_tolerance" | "outside_tolerance";
   };
 }
@@ -148,14 +150,106 @@ function segmentGap(p: Vec2, a: Vec2, b: Vec2): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-function pointToOutlineGap(p: Vec2, ring: readonly Vec2[]): number {
+function pointToOutlineGapWithEdge(p: Vec2, ring: readonly Vec2[]): { readonly dist: number; readonly edge: number } {
   let best = Infinity;
+  let bestEdge = 0;
   for (let i = 0; i < ring.length; i++) {
     const q = ring[i];
     if (!q) continue;
-    best = Math.min(best, segmentGap(p, q, ring[(i + 1) % ring.length] ?? q));
+    const d = segmentGap(p, q, ring[(i + 1) % ring.length] ?? q);
+    if (d < best) {
+      best = d;
+      bestEdge = i;
+    }
   }
-  return best;
+  return { dist: best, edge: bestEdge };
+}
+
+function pointToOutlineGap(p: Vec2, ring: readonly Vec2[]): number {
+  return pointToOutlineGapWithEdge(p, ring).dist;
+}
+
+function edgeSegmentGap(p: Vec2, ring: readonly Vec2[], edge: number): number {
+  const a = ring[edge];
+  if (!a) return Infinity;
+  const b = ring[(edge + 1) % ring.length] ?? a;
+  return segmentGap(p, a, b);
+}
+
+/**
+ * Sound upper bound on max_{p in [u, v]} dist(p, to):
+ * - 1-Lipschitz bound: (du + dv + |u - v|) / 2
+ * - Single-segment convexity: dist(., S_j) is convex on any line segment, so
+ *   max_{p in [u, v]} dist(p, to) <= max(dist(u, S_j), dist(v, S_j)) for any
+ *   edge S_j of `to`. Checking j = eu and j = ev prunes parallel and coincident
+ *   runs in O(1) with zero subdivisions.
+ */
+function segmentUpperBound(
+  u: Vec2,
+  v: Vec2,
+  du: number,
+  eu: number,
+  dv: number,
+  ev: number,
+  to: readonly Vec2[],
+): number {
+  if (eu === ev) return Math.max(du, dv);
+  const len = Math.hypot(v.x - u.x, v.y - u.y);
+  const lip = (du + dv + len) / 2;
+  const byEu = Math.max(du, edgeSegmentGap(v, to, eu));
+  const byEv = Math.max(dv, edgeSegmentGap(u, to, ev));
+  return Math.min(lip, byEu, byEv);
+}
+
+interface EdgeSubsegment {
+  readonly u: Vec2;
+  readonly v: Vec2;
+  readonly du: number;
+  readonly eu: number;
+  readonly dv: number;
+  readonly ev: number;
+  readonly ub: number;
+  readonly depth: number;
+}
+
+function heapPush(heap: EdgeSubsegment[], item: EdgeSubsegment): void {
+  heap.push(item);
+  let i = heap.length - 1;
+  while (i > 0) {
+    const parent = (i - 1) >> 1;
+    const p = heap[parent];
+    if (!p || p.ub >= item.ub) break;
+    heap[i] = p;
+    heap[parent] = item;
+    i = parent;
+  }
+}
+
+function heapPop(heap: EdgeSubsegment[]): EdgeSubsegment | undefined {
+  const top = heap[0];
+  const last = heap.pop();
+  if (heap.length === 0 || !last) return top;
+  heap[0] = last;
+  let i = 0;
+  for (;;) {
+    const left = 2 * i + 1;
+    const right = left + 1;
+    let largest = i;
+    const l = heap[left];
+    const r = heap[right];
+    const cur = heap[largest];
+    if (l && cur && l.ub > cur.ub) largest = left;
+    const nextCur = heap[largest];
+    if (r && nextCur && r.ub > nextCur.ub) largest = right;
+    if (largest === i) break;
+    const swap = heap[largest];
+    const self = heap[i];
+    if (!swap || !self) break;
+    heap[i] = swap;
+    heap[largest] = self;
+    i = largest;
+  }
+  return top;
 }
 
 /** The farthest a corner of either closed outline lies from the other outline, mm. */
@@ -170,35 +264,40 @@ export function outlineCornerGap(a: readonly Vec2[], b: readonly Vec2[]): number
 
 function directedEdgeGap(from: readonly Vec2[], to: readonly Vec2[]): number {
   if (from.length === 0 || to.length === 0) return 0;
-  const cornerDist = from.map((p) => pointToOutlineGap(p, to));
+  const corners = from.map((p) => pointToOutlineGapWithEdge(p, to));
   let best = 0;
-  for (const d of cornerDist) if (d > best) best = d;
+  for (const c of corners) if (c.dist > best) best = c.dist;
   const TOL = 0.0005;
-  const MAX_DEPTH = 24;
-  const MAX_STEPS = 2048;
+  const MAX_DEPTH = 40;
+  const MAX_STEPS = 4096;
+  const heap: EdgeSubsegment[] = [];
   for (let i = 0; i < from.length; i++) {
     const a = from[i];
     const nextIdx = (i + 1) % from.length;
     const b = from[nextIdx];
-    const da = cornerDist[i];
-    const db = cornerDist[nextIdx];
-    if (!a || !b || da === undefined || db === undefined) continue;
-    const edgeLen = Math.hypot(b.x - a.x, b.y - a.y);
-    if ((da + db + edgeLen) / 2 <= best + TOL) continue;
-    const stack: { u: Vec2; v: Vec2; du: number; dv: number; depth: number }[] = [{ u: a, v: b, du: da, dv: db, depth: 0 }];
-    let steps = 0;
-    while (stack.length > 0 && steps++ < MAX_STEPS) {
-      const seg = stack.pop();
-      if (!seg) break;
-      const len = Math.hypot(seg.v.x - seg.u.x, seg.v.y - seg.u.y);
-      if ((seg.du + seg.dv + len) / 2 <= best + TOL) continue;
-      const mid: Vec2 = { x: (seg.u.x + seg.v.x) / 2, y: (seg.u.y + seg.v.y) / 2 };
-      const dm = pointToOutlineGap(mid, to);
-      if (dm > best) best = dm;
-      if (seg.depth + 1 >= MAX_DEPTH) continue;
-      const halfLen = len / 2;
-      if ((seg.du + dm + halfLen) / 2 > best + TOL) stack.push({ u: seg.u, v: mid, du: seg.du, dv: dm, depth: seg.depth + 1 });
-      if ((dm + seg.dv + halfLen) / 2 > best + TOL) stack.push({ u: mid, v: seg.v, du: dm, dv: seg.dv, depth: seg.depth + 1 });
+    const ca = corners[i];
+    const cb = corners[nextIdx];
+    if (!a || !b || !ca || !cb) continue;
+    const ub = segmentUpperBound(a, b, ca.dist, ca.edge, cb.dist, cb.edge, to);
+    if (ub > best + TOL) {
+      heapPush(heap, { u: a, v: b, du: ca.dist, eu: ca.edge, dv: cb.dist, ev: cb.edge, ub, depth: 0 });
+    }
+  }
+  let steps = 0;
+  while (heap.length > 0 && steps++ < MAX_STEPS) {
+    const seg = heapPop(heap);
+    if (!seg || seg.ub <= best + TOL) break;
+    const mid: Vec2 = { x: (seg.u.x + seg.v.x) / 2, y: (seg.u.y + seg.v.y) / 2 };
+    const cm = pointToOutlineGapWithEdge(mid, to);
+    if (cm.dist > best) best = cm.dist;
+    if (seg.depth + 1 >= MAX_DEPTH) continue;
+    const ubLeft = segmentUpperBound(seg.u, mid, seg.du, seg.eu, cm.dist, cm.edge, to);
+    if (ubLeft > best + TOL) {
+      heapPush(heap, { u: seg.u, v: mid, du: seg.du, eu: seg.eu, dv: cm.dist, ev: cm.edge, ub: ubLeft, depth: seg.depth + 1 });
+    }
+    const ubRight = segmentUpperBound(mid, seg.v, cm.dist, cm.edge, seg.dv, seg.ev, to);
+    if (ubRight > best + TOL) {
+      heapPush(heap, { u: mid, v: seg.v, du: cm.dist, eu: cm.edge, dv: seg.dv, ev: seg.ev, ub: ubRight, depth: seg.depth + 1 });
     }
   }
   return best;
@@ -379,7 +478,14 @@ function placeRing(
     const toleranceMm = compare.toleranceMm ?? 10;
     if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) refuse("Choose a positive tolerance in millimetres.");
     const maxGapMm = round(outlineCornerGap(points, outline));
-    comparison = { zoneId: compare.zoneId, toleranceMm, maxGapMm, class: maxGapMm <= toleranceMm ? "within_tolerance" : "outside_tolerance" };
+    const maxEdgeGapMm = round(outlineEdgeGap(points, outline));
+    comparison = {
+      zoneId: compare.zoneId,
+      toleranceMm,
+      maxGapMm,
+      maxEdgeGapMm,
+      class: maxEdgeGapMm <= toleranceMm ? "within_tolerance" : "outside_tolerance",
+    };
   }
 
   const parcel: SiteGridPolygon = {
@@ -940,6 +1046,7 @@ export function readSiteGridPolygons(
       let target: CandidateZone | undefined;
       let matchedBy: SiteGridParcelComparison["matchedBy"] | undefined;
       let precomputedOverlapMm2: number | undefined;
+      let precomputedEdgeGapMm: number | undefined;
 
       if (p.label !== null) {
         const byId = compare.zones.find((z) => z.zoneId === p.label);
@@ -978,7 +1085,7 @@ export function readSiteGridPolygons(
         let bestGap = Infinity;
         let bestZone: CandidateZone | undefined;
         for (const z of compare.zones) {
-          const gap = outlineCornerGap(p.outline, z.outline);
+          const gap = outlineEdgeGap(p.outline, z.outline);
           if (gap < bestGap) {
             bestGap = gap;
             bestZone = z;
@@ -988,6 +1095,7 @@ export function readSiteGridPolygons(
           target = bestZone;
           matchedBy = "nearest";
           precomputedOverlapMm2 = 0;
+          precomputedEdgeGapMm = bestGap;
         }
       }
 
@@ -999,7 +1107,7 @@ export function readSiteGridPolygons(
           ? overlapAreaFromPiecesMm2(piecesForParcel(p), piecesForZone(target))
           : 0;
       const maxGapMm = round(outlineCornerGap(p.outline, target.outline));
-      const maxEdgeGapMm = round(outlineEdgeGap(p.outline, target.outline));
+      const maxEdgeGapMm = round(precomputedEdgeGapMm !== undefined ? precomputedEdgeGapMm : outlineEdgeGap(p.outline, target.outline));
       const cls: SiteGridParcelComparison["class"] = maxEdgeGapMm <= compare.toleranceMm ? "within_tolerance" : "outside_tolerance";
       if (cls === "within_tolerance") withinTolerance++;
       else outsideTolerance++;

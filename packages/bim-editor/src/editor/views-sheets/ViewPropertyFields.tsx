@@ -712,10 +712,25 @@ export function HeightRangeFields({
           label="Depth below bottom (ft)"
           value={(props.viewDepthMm ?? 0) / FT}
           disabled={!canEdit}
-          description={props.viewBottomMm === undefined ? 'Sets the bottom at the level too.' : 'Seen past the bottom.'}
+          description={props.viewBottomMm === undefined ? 'Sets the bottom at the level too.' : `Seen past the bottom: down to ${lowestFt(props.viewBottomMm - (props.viewDepthMm ?? 0))} from the level.`}
           onCommit={(ft) => set({ viewDepthMm: ft * FT, ...(props.viewBottomMm === undefined ? { viewBottomMm: 0 } : {}) }, 'change how far below the bottom the view sees')}
         />
       </div>
+      {view.viewType === 'floor_plan' && (props.viewBottomMm !== undefined || props.equipmentBelowBottom === true) && (
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`${idPrefix}-equipment-below`}
+            data-testid={`${idPrefix}-equipment-below`}
+            checked={props.equipmentBelowBottom === true}
+            disabled={!canEdit}
+            onCheckedChange={(v) => set({ equipmentBelowBottom: v === true }, v === true ? 'show equipment below the bottom of the view' : 'stop equipment at the bottom of the view')}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={`${idPrefix}-equipment-below`}>Show this level's equipment below the bottom</FieldLabel>
+            <FieldDescription className="text-xs">A sump under the slab, say. Nothing from the floors below comes with it.</FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
       {showUnderlay && (
         <Field orientation="horizontal">
           <Checkbox
@@ -734,6 +749,8 @@ export function HeightRangeFields({
     </FieldSet>
   )
 }
+
+const lowestFt = (mm: number) => `${Math.round((mm / FT) * 100) / 100} ft`
 
 /** The parts a view's mark filter names, in words: "Plumbing parts", or the view's own discipline before one is set. */
 function partMarkFilterText(props: ViewProps): string {

@@ -19,12 +19,12 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
   charts: `
     create update`,
   checks: `
-    buildingCode clashReport clashes collapseHistoryRows configureRules doorClearance exitWidth floorFinishCoverage groupedClashReport historyGraph
+    buildingCode clashReport clashes collapseHistoryRows doorClearance exitWidth floorFinishCoverage groupedClashReport historyGraph
     inspectDecision insulationFit insulationPenetration mergeBranches move openEnds orphanRuns partInventory rebaseCommands routingZones rules
     stairArrival whichChanged`,
   civil: `
     buildGradingSurface detentionRouting earthwork escTakeoff exportLandXml featureLine gradingDiagnostics hec22Hgl importLandXml
-    importLandXmlPipeNetworks inletCapacity landscapeCompliance placeInletChart sanitaryHydraulics setZoningRequirements
+    importLandXmlPipeNetworks inletCapacity landscapeCompliance placeInletChart sanitaryHydraulics
     siteCompliance siteConstraints siteStatistics siteZone spotElevation stormNetwork
     terrainWallContact timeOfConcentration`,
   controls: `
@@ -33,11 +33,11 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
     auditIntegrity compareBids price priceDelta proForma takeoff`,
   documents: `
     addCodeReference addQuestion addSubmittal applyDecisionTemplate applyNativeStageDateRebase applyViewTemplate attachEvidence autoDimension autoTag
-    captureDetailAssembly checkUnderlayAlignment codeReferences compareUnderlayLinework componentFootprints detachViewTemplate
+    captureDetailAssembly checkUnderlayAlignment codeReferences componentFootprints detachViewTemplate
     detailAssemblies dimension drawDesignOptionPair editStaticTable editUnderlay
     formSchedule gridHeads hideLinkedElements keynoteList keynoteTag linkCad linkRecords mapConstructionActivities moveTag oneLine packSheet
     placeCalcBlock placeChart placeDetailAssembly placeImage placeLegend placePdf placeSpecSheet placeStandardNotes planPicks
-    previewPublicationMetadata profileView proofSheet readDrawingSchedule readDrawingTags recordDivergence recordIssuedArtifact recordOpeningReview
+    previewPublicationMetadata profileView proofSheet readDrawingSchedule recordDivergence recordIssuedArtifact recordOpeningReview
     reloadCad renderSheet renderView replyQuestion reviewClarificationEvidence reviewNativeStageDateRebase
     reviewReferenceMeasurement reviewUnderlayOpeningImpacts schedule setCircuitGraphics
     setDiagramLabel setHomeRun setTagStyle setTextStyle sheetContentLibrary sheets

@@ -3,7 +3,7 @@
  *
  * #2146: `ifc.checkIds` checks the IFC file an export of the whole model writes against a buildingSMART IDS 1.0
  * document, with the reader the offline command uses (#408, #2678). It follows the script's own edits, names each
- * failing door by its GlobalId and model element, refuses a partial read, and never passes an IDS it can't read.
+ * failing element by its GlobalId and model element, refuses a partial read, and never passes an IDS it can't read.
  *
  * Showcase G-944's table is recorded from this read. When the answer changes, record again:
  * RECORD_IDS_CHECKS=1 npx jest packages/bim-script/__tests__/ifc-check-ids.test.ts
@@ -35,7 +35,7 @@ async function run(model: ModelState, body: (ctx: ScriptContext) => void, slice?
   return runScript(script, { slice: given, values: {}, scriptHash: "sha256:ifc-check-ids" });
 }
 
-const [opensToward, , classified] = SHOWCASE_IDS_CHECKS.map((c) => c.ids) as [string, string, string];
+const [opensToward, , inStorey, , classified, patternName] = SHOWCASE_IDS_CHECKS.map((c) => c.ids) as [string, string, string, string, string, string];
 const named = (name: string) => opensToward
   .replace(/<requirements>.*<\/requirements>/s, `<requirements><attribute><name><simpleValue>Name</simpleValue></name><value><simpleValue>${name}</simpleValue></value></attribute></requirements>`);
 
@@ -51,6 +51,8 @@ it("checks the doors the script just drew, names the failing one by element, and
     reads.named = ifc.checkIds(ctx, named("D-1"));
     // Same model as the check before, so the file written for it is read again.
     reads.opens = ifc.checkIds(ctx, opensToward, { against: "export" });
+    reads.inStorey = ifc.checkIds(ctx, inStorey);
+    reads.classified = ifc.checkIds(ctx, classified);
     // An edit makes a new model, so a new file with the third door.
     doors.push(building.door(ctx, { wall, along: mm(3000), width: mm(914), height: mm(2134), mark: "D-3" }));
     reads.third = ifc.checkIds(ctx, opensToward);
@@ -66,6 +68,8 @@ it("checks the doors the script just drew, names the failing one by element, and
   expect(failure).toMatchObject({ elementId: doors[1], reason: "different-name" });
   expect(failure?.globalId).toMatch(/^[0-9A-Za-z_$]{22}$/);
   expect(reads.opens).toMatchObject({ status: "pass", specs: [{ status: "pass", applicable: 2, passed: 2, failedCount: 0, failed: [] }] });
+  expect(reads.inStorey).toMatchObject({ status: "pass", specs: [{ status: "pass", applicable: 2, passed: 2, failedCount: 0 }] });
+  expect(reads.classified).toMatchObject({ status: "fail", specs: [{ status: "fail", applicable: 2, passed: 0, failedCount: 2, failed: [{ reason: "missing-classification" }, { reason: "missing-classification" }] }] });
   expect(reads.third).toMatchObject({ status: "pass", specs: [{ applicable: 3, passed: 3 }] });
 });
 
@@ -76,7 +80,7 @@ it("adds sample doors on an empty model then checks the existing doors without m
   });
   const sample = await preview();
   if (sample.kind !== "edits") throw new Error(sample.kind);
-  expect(sample.report?.map((entry) => entry.label)).toEqual(["New work", "Named D-1", "Classified"]);
+  expect(sample.report?.map((entry) => entry.label)).toEqual(["New work", "In storey", "Named D-1", "Classified", "Name pattern"]);
   for (const command of sample.batches.flatMap((batch) => batch.commands)) {
     const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
     if (!result.ok) throw new Error(result.error.message);
@@ -86,7 +90,10 @@ it("adds sample doors on an empty model then checks the existing doors without m
   expect(read).toMatchObject({ kind: "edits", batches: [], report: [
     { label: "Opens toward +Y", value: { status: "pass", doors: 2 } },
     { label: "Existing work", value: { status: "fail", doors: 2 } },
-    { label: "Classified", value: { status: "not_checked" } },
+    { label: "In storey", value: { status: "pass", doors: 2 } },
+    { label: "Has material", value: { doors: 2 } },
+    { label: "Classified", value: { status: "fail", doors: 2 } },
+    { label: "Name pattern", value: { status: "not_checked" } },
   ] });
 });
 
@@ -96,7 +103,7 @@ it("never passes an IDS it can't read, and says why", async () => {
     const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
     const wall = building.wall(ctx, { level, from: { x: mm(0), y: mm(0) }, to: { x: mm(4000), y: mm(0) }, thickness: mm(150), height: mm(2700) });
     building.door(ctx, { wall, along: mm(2000), width: mm(914), height: mm(2134), mark: "D-1" });
-    reads.push(ifc.checkIds(ctx, classified), ifc.checkIds(ctx, "<ids>not IDS</ids"), ifc.checkIds(ctx, opensToward.replace("IFCLABEL", "IFCREAL")));
+    reads.push(ifc.checkIds(ctx, patternName), ifc.checkIds(ctx, "<ids>not IDS</ids"), ifc.checkIds(ctx, opensToward.replace("IFCLABEL", "IFCREAL")));
   });
   expect(reads.map((r) => r.status)).toEqual(["not_checked", "not_checked", "not_checked"]);
   expect(reads.every((r) => r.specs.length === 0)).toBe(true);
@@ -132,21 +139,25 @@ test("G-944 shows what ifc.checkIds reads on the Showcase, and the read agrees w
     if (direct.status === "not-checked") expect(reads[i]?.status).toBe("not_checked");
     else expect({ status: spec?.status, applicable: spec?.applicable, failed: spec?.failedCount }).toEqual({ status: direct.status, applicable: direct.checked, failed: direct.failed });
   });
-  // One of each: a pass, a fail and a not-checked. Every failure names the door it came from.
-  expect(reads.map((r) => r.status)).toEqual(["pass", "fail", "not_checked"]);
+  // Includes passes (property + partOf), fails (property + classification), and a fail-closed not_checked (xs:pattern).
+  expect(reads[0]?.status).toBe("pass");
+  expect(reads[1]?.status).toBe("fail");
+  expect(reads[2]?.status).toBe("pass");
+  expect(reads[5]?.status).toBe("not_checked");
   expect(reads[1]?.specs[0]?.failed.every((f) => f.elementId !== null && model.elements[f.elementId]?.kind === "opening")).toBe(true);
 
   const rows: IdsCheckRow[] = SHOWCASE_IDS_CHECKS.map((c, i) => {
     const r = reads[i] as IfcIdsCheckRead;
     const spec = r.specs[0];
     const marks = spec?.failed.map((f) => (f.elementId ? (model.elements[f.elementId] as { mark?: string } | undefined)?.mark ?? f.elementId : f.globalId)) ?? [];
+    const sample = marks.length <= 4 ? marks.join(", ") : `${marks.slice(0, 2).join(", ")} +${marks.length - 2}`;
     return {
       ids: c.name,
       requirement: c.requirement,
       status: r.status === "not_checked" ? "NOT CHECKED" : r.status.toUpperCase(),
       doors: spec ? `${spec.passed} of ${spec.applicable}` : "—",
-      result: r.status === "not_checked" ? "Classification facets aren't read yet (unsupported-ids)."
-        : spec && spec.failedCount > 0 ? `${spec.failedCount} without it: ${[...new Set(spec.failed.map((f) => f.reason))].join(", ")} (${marks.join(", ")})` : "Every door has it.",
+      result: r.status === "not_checked" ? "XSD pattern restriction (unsupported-ids)."
+        : spec && spec.failedCount > 0 ? `${spec.failedCount} without it: ${[...new Set(spec.failed.map((f) => f.reason))].join(", ")} (${sample})` : "Every door has it.",
     };
   });
   if (process.env.RECORD_IDS_CHECKS === "1") {

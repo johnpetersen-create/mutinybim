@@ -15,6 +15,7 @@ import {
   assetRegister,
   csvListItems,
   withAssetCare,
+  withLeadTime,
   type AssetHandoverSheet,
   type BimElement,
   type PartTypeDefinition,
@@ -233,5 +234,39 @@ describe("assetHandoverWorkbook (#2263)", () => {
     const empty = assetHandoverWorkbook(assetRegister(model(), { categories: [] }));
     expect(empty.counts).toEqual({ Type: 0, Component: 0, System: 0, Job: 0, Gaps: 0 });
     expect(sheet(empty.sheets, "Contents").rows.some((r) => r[2] === "No placed part matches the register's filter.")).toBe(true);
+  });
+
+  it("appends a Procurement sheet only when the register includes procurement, keeping COBie columns unchanged", () => {
+    const els = model();
+    els["stg-1"] = el({ id: "stg-1", kind: "construction_stage", stage: { name: "Plant Install", order: 1, plannedStart: "2026-08-01", plannedFinish: "2026-09-01" } });
+    els["t.ahu"] = el({ id: "t.ahu", kind: "part_type", definition: withLeadTime(AHU, { weeks: 12, source: "Quote Q-1" }) });
+    els["ahu-1"] = { ...els["ahu-1"], constructionStageId: "stg-1" } as unknown as BimElement;
+    const enriched = assetRegister(els, { includeProcurement: { longLeadOverWeeks: 8, statusDate: "2026-06-01" } });
+    const withProc = assetHandoverWorkbook(enriched);
+    expect(withProc.sheets.map((s) => s.name)).toEqual(["Contents", "Type", "Component", "System", "Job", "Gaps", "Procurement"]);
+    // Existing COBie sheets keep exact same columns.
+    for (const tab of ["Type", "Component", "System", "Job", "Gaps"]) {
+      expect(sheet(withProc.sheets, tab).columns).toEqual(sheet(book.sheets, tab).columns);
+    }
+    const procRows = records(sheet(withProc.sheets, "Procurement"));
+    expect(procRows).toHaveLength(enriched.rows.length);
+    expect(procRows.find((r) => r.ExtIdentifier === "ahu-1")).toMatchObject({
+      SelectionState: "selected",
+      LeadTimeWeeks: 12,
+      LeadTimeSource: "Quote Q-1",
+      LongLead: "yes",
+      EarliestNeedStage: "Plant Install",
+      NeedDate: "2026-08-01",
+      OrderByDate: "2026-05-09",
+      FloatDays: -23,
+      Urgency: "late",
+    });
+    expect(procRows.find((r) => r.ExtIdentifier === "p-1")).toMatchObject({
+      SelectionState: "selected",
+      LeadTimeWeeks: ASSET_HANDOVER_MISSING,
+      LongLead: "no",
+      Urgency: "no_lead_time",
+    });
+    expect(withProc.counts.Procurement).toBe(enriched.rows.length);
   });
 });

@@ -15,13 +15,13 @@ export const TRANSFORMER_CANDIDATES_INPUT = {
 };
 
 const COLUMNS = [
-  { key: "name", label: "TRANSFORMER" },
-  { key: "voltage", label: "PRIMARY / SECONDARY" },
-  { key: "loading", label: "LOADING" },
-  { key: "amps", label: "FULL-LOAD AMPS" },
-  { key: "impedance", label: "%Z" },
-  { key: "fault", label: "FAULT AT SECONDARY" },
-  { key: "result", label: "RESULT" },
+  { key: "name", label: "TRANSFORMER", widthMm: 74 },
+  { key: "voltage", label: "PRIMARY / SECONDARY", widthMm: 52 },
+  { key: "loading", label: "LOADING", widthMm: 36 },
+  { key: "amps", label: "FULL-LOAD AMPS", widthMm: 42 },
+  { key: "impedance", label: "%Z", widthMm: 16 },
+  { key: "fault", label: "FAULT AT SECONDARY", widthMm: 44 },
+  { key: "result", label: "RESULT", widthMm: 112 },
 ] as const;
 
 const WORDS: Record<CandidateCheck, string> = { matches: "matches what was checked", differs: "doesn't match", not_known: "not known" };
@@ -51,10 +51,10 @@ export function showcaseTransformerCandidates(model: ModelState): readonly Comma
         scheduleV2: {
           name: "TRANSFORMERS COMPARED FOR LP-1 (electrical.transformerCandidates)",
           source: { kind: "static", columns: COLUMNS.map((c) => ({ ...c })), rows: transformerCandidateRows(report) },
-          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
+          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label, widthMm: c.widthMm })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 2.0, emptyText: "—" },
+          display: { textSizeMm: 1.9, emptyText: "—" },
           footerNotes: [
             `LP-1 needs ${(report.basis.demandVa / 1000).toFixed(1)} kVA at ${report.basis.system}, fed from MDP. Smallest first; none is picked.`,
             "Not settled here: overcurrent protection, inrush, spare capacity and phase balance. Run the transformer-candidates example.",
@@ -62,6 +62,6 @@ export function showcaseTransformerCandidates(model: ModelState): readonly Comma
         },
       },
     },
-    { type: "place_viewport", viewportId: "vp-g942-transformers", sheetId: FIRE_EVIDENCE_SHEET, viewId: TRANSFORMER_CANDIDATES_TABLE, center: { x: 290, y: 566 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g942-transformers", sheetId: FIRE_EVIDENCE_SHEET, viewId: TRANSFORMER_CANDIDATES_TABLE, center: { x: 602, y: 50 }, title: "none" },
   ] as Command[];
 }

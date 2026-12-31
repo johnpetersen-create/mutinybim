@@ -4,7 +4,7 @@
  * A duct the file draws a hair off level comes in level. Routing takes a run as level within 0.01 mm; an
  * import keeps its ends finer than that, so one that rises 0.02 mm over its whole length was refused as sloped. Up to
  * 0.1 mm of rise, both ends go to their middle height. A run the check takes already keeps its ends exactly, one that
- * rises more is still refused, and pipe, conduit and cable tray are never touched. One note says how many, and the most an end moved. Where
+ * rises more keeps its slope (`import-sloped-ducts.test.ts`), and pipe, conduit and cable tray are never touched. One note says how many, and the most an end moved. Where
  * setting runs level would lose, open or move anything else that comes in, whether a joint at a takeoff, a bend, or a
  * whole part of the import that landing gives up on, runs are left as drawn, so nothing is lost by it.
  *
@@ -15,6 +15,7 @@ import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { activePackSet } from "../../bim-kernel/src/packs/scope";
 import { ALL_AS_DRAWN, SET_LEVEL, levelNearRun, levelWithoutLoss, type AsDrawn } from "../../bim-kernel/src/import/level-runs";
+import { settleDropped } from "../../bim-kernel/src/import/apply";
 import { planInScope } from "../../bim-kernel/src/import/plan";
 import { hostModel } from "./i9-fixtures";
 import { levelRunNetwork, lostBetween, movedUntouched } from "./level-run-networks";
@@ -100,7 +101,8 @@ describe("runs drawn a hair off level", () => {
     expect(atLimit.runs[0]?.start.z).toBeCloseTo(z + 0.05, 6);
     expect(atLimit.runs[0]?.end.z).toBe(atLimit.runs[0]?.start.z);
     const over = ducts([[[0, 0, z], [3000, 0, z + 0.100001]]]);
-    expect(over.runs).toHaveLength(0);
+    // It comes in as drawn.
+    expect(over.runs.map((r) => [r.start.z, r.end.z])).toEqual([[z, expect.closeTo(z + 0.100001, 7)]]);
     expect(notes(over.p)).toEqual([]);
   });
 
@@ -124,17 +126,40 @@ describe("runs drawn a hair off level", () => {
     expect(back?.properties.Tracking?.Reference).toBe("Duct A");
   });
 
+  it("keeps the quantities of a duct left at its slope current, beside one set level in the same file", () => {
+    const t = start();
+    const alone = duct(t, "Alone", [0, 9000, 3000], [2500, 9000, 3000.08]);
+    const sloped = duct(t, "Sloped", [0, 12000, 3000], [2500, 12000, 3052]);
+    // Set level on its own, and put back as drawn in a later round: level, it would lose the riser on it.
+    const trunk = duct(t, "Trunk", [0, 0, 3000], [5000, 0, 3000.09]);
+    const riser = duct(t, "Riser", [4500, 0, 3150.081], [4500, 0, 4500], SMALL);
+    const tap = takeoff(t, [4500, 0, 3100.081], trunk.id, riser.ports[0]!);
+    for (const [id, length] of [[alone.id, Math.hypot(2500, 0.08)], [sloped.id, Math.hypot(2500, 52)], [trunk.id, Math.hypot(5000, 0.09)]] as const) {
+      const quantity = t.add("IFCQUANTITYLENGTH", `'Length',$,$,${length},$`);
+      const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${quantity})`);
+      t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${set}`);
+    }
+    const { p, at, landed } = landWith(t, [alone.id, sloped.id, trunk.id, riser.id, tap], 0.025);
+    const read = (name: string) => {
+      const run = at(name)!;
+      return { rise: Math.round((run.end.z - run.start.z) * 100) / 100, kept: keptSetsOf(run, landed.model.elements).some((s) => s.name === "Qto_DuctSegmentBaseQuantities"), current: keptSetsCurrent(run, landed.model.elements) };
+    };
+    expect({ alone: read("Alone"), sloped: read("Sloped"), trunk: read("Trunk") }).toEqual({
+      alone: { rise: 0, kept: true, current: false }, sloped: { rise: 52, kept: true, current: true }, trunk: { rise: 0.09, kept: true, current: true },
+    });
+    expect(notes(p)).toEqual([expect.stringMatching(/^1 run .* left as drawn/), expect.stringMatching(/^1 duct .* set level/)]);
+  });
+
   it("keeps the ends of a duct the level check takes already exactly as read, and says nothing", () => {
     const { p, runs } = ducts([[[0, 0, 3000], [3000, 0, 3000.005]], [[0, 5000, 3000], [3000, 5000, 3000]]]);
     expect(runs.map((r) => [r.start.z, r.end.z])).toEqual([[3000, expect.closeTo(3000.005, 6)], [3000, 3000]]);
     expect(notes(p)).toEqual([]);
   });
 
-  it("still refuses a duct that slopes: more than 0.1 mm of rise, or a very short one that leans a degree", () => {
-    const { p, landed, planned } = ducts([[[0, 0, 3000], [3000, 0, 3000.11]], [[0, 5000, 3000], [3000, 5000, 3030]]]);
-    expect(planned.map((r) => r.end.z - r.start.z)).toEqual([expect.closeTo(0.11, 5), expect.closeTo(30, 5)]);
-    expect(segments(landed.model)).toEqual([]);
-    expect(landed.dropped.map((d) => d.reason)).toEqual([expect.stringMatching(/isn't level/), expect.stringMatching(/isn't level/)]);
+  it("leaves a duct that slopes at its slope: more than 0.1 mm of rise, or a very short one that leans a degree", () => {
+    const { p, landed, runs } = ducts([[[0, 0, 3000], [3000, 0, 3000.11]], [[0, 5000, 3000], [3000, 5000, 3030]]]);
+    expect(landed.dropped).toEqual([]);
+    expect(runs.map((r) => r.end.z - r.start.z)).toEqual([expect.closeTo(0.11, 5), expect.closeTo(30, 5)]);
     expect(notes(p)).toEqual([]);
     const short = ducts([[[0, 0, 3000], [5, 0, 3000.0999]]]);
     expect(short.planned.every((r) => r.start.z !== r.end.z)).toBe(true);
@@ -167,12 +192,14 @@ describe("runs drawn a hair off level", () => {
     const tap = takeoff(t, [4500, 0, 3100.081], trunk.id, riser.ports[0]!);
     const { p, at, landed } = landWith(t, [trunk.id, riser.id, tap], tolerance);
     expect(at("Riser")).toBeDefined();
-    expect(at("Trunk") !== undefined).toBe(joined);
+    // Left as drawn, it leans a hair and takes no branch.
+    expect(at("Trunk")?.start.z === at("Trunk")?.end.z).toBe(joined);
+    expect(at("Trunk")?.branches).toHaveLength(joined ? 1 : 0);
     expect(at("Riser")?.links.start?.elementId).toBe(joined ? fittings(landed.model)[0]!.id : undefined);
     expect(notes(p)).toEqual([expect.stringMatching(joined ? /set level/ : /^1 run the file draws a hair off level was left as drawn/)]);
   });
 
-  it.each([false, true])("checks two levelled ducts at one takeoff together, and the trunk again when its branch has to be left as drawn (%s)", (tight) => {
+  it.each([false, true])("checks two levelled ducts at one takeoff together, and leaves both as drawn when one has to be (%s)", (tight) => {
     const t = start();
     // Level, the trunk and its branch meet. As drawn, the branch starts 0.036 above the level trunk.
     const trunk = duct(t, "Trunk", [0, 0, 3000], [5000, 0, 3000.09]);
@@ -185,12 +212,12 @@ describe("runs drawn a hair off level", () => {
     }
     const { p, at } = landWith(t, members, 0.025);
     if (tight) {
-      // The riser comes in, as it does when nothing is set level. Its branch is refused for its slope.
+      // The riser comes in, as it does when nothing is set level. Left as drawn, the branch misses its takeoff on a level
+      // trunk, and landing would set both aside. So the trunk stays as drawn too, and all three come in.
       expect(at("Riser")).toBeDefined();
-      expect(at("Branch")).toBeUndefined();
-      // The trunk loses nothing by being level.
-      expect(at("Trunk")?.start.z).toBe(at("Trunk")?.end.z);
-      expect(notes(p)).toEqual([expect.stringMatching(/^1 run the file draws a hair off level was left as drawn/), expect.stringMatching(/^1 duct the file draws a hair off level was set level/)]);
+      expect(at("Branch")!.start.z - at("Branch")!.end.z).toBeCloseTo(0.072, 5);
+      expect(at("Trunk")!.end.z - at("Trunk")!.start.z).toBeCloseTo(0.09, 5);
+      expect(notes(p)).toEqual([expect.stringMatching(/^2 runs the file draws a hair off level were left as drawn/)]);
     } else {
       expect(at("Trunk")?.branches).toHaveLength(1);
       expect(at("Branch")?.links.start?.elementId).toBe(at("Trunk")?.branches[0]);
@@ -332,7 +359,7 @@ it("keeps a bend its duct would be levelled away from", () => {
   const { p, at, landed } = landWith(t, [west.id, north.id, elbow(t, [850, 150, 2900], west.ports[1]!, north.ports[0]!)], 0.5);
   expect(at("North")?.links.start?.elementId).toBe(fittings(landed.model)[0]?.id);
   expect(at("North")?.start).toEqual({ x: 1000, y: 0, z: 3001.15 });
-  expect(at("West")).toBeUndefined();
+  expect(at("West")!.end.z - at("West")!.start.z).toBeGreaterThan(0.09);
   expect(notes(p)).toEqual([expect.stringMatching(/^1 run the file draws a hair off level was left as drawn, because setting such runs level would have lost/)]);
 });
 
@@ -375,13 +402,13 @@ describe("a chain of takeoffs that landing refuses one after another", () => {
   it("leaves the trunk as drawn when setting it level needs more rounds than landing takes, which would lose everything", () => {
     const { p, now, drawn, level } = chain(4);
     // Set level whatever it costs, the whole import comes in empty.
-    expect({ now, drawn, level }).toEqual({ now: 24, drawn: 24, level: 0 });
+    expect({ now, drawn, level }).toEqual({ now: 25, drawn: 25, level: 0 });
     expect(notes(p)).toEqual([expect.stringMatching(/^1 run the file draws a hair off level was left as drawn/)]);
   });
 
   it("sets the trunk level, and brings it in too, when landing's last round is enough", () => {
     const { p, now, drawn, level } = chain(3);
-    expect({ now, drawn, level }).toEqual({ now: 24, drawn: 23, level: 24 });
+    expect({ now, drawn, level }).toEqual({ now: 24, drawn: 24, level: 24 });
     expect(notes(p)).toEqual([expect.stringMatching(/^1 duct the file draws a hair off level was set level/)]);
   });
 });
@@ -413,28 +440,34 @@ it("doesn't blame levelling for a joint that is broken as the file draws it", ()
   expect(notes(p)).toEqual([expect.stringMatching(/^2 ducts the file draws a hair off level were set level/)]);
 });
 
-it("loses, opens and moves nothing that comes in with every run as drawn, in made-up networks near the limits", () => {
+it.each([0, 30])("loses, opens and moves nothing that comes in with every run as drawn, in made-up networks near the limits starting at seed %d", (firstSeed) => {
   const base = hostModel();
   let [more, leftDrawn, most] = [0, 0, 0];
-  for (let seed = 0; seed < 60; seed++) {
+  for (let seed = firstSeed; seed < firstSeed + 30; seed++) {
     const { text, toleranceMm } = levelRunNetwork(seed);
     const model = { ...base, settings: { ...base.settings, connectorToleranceMm: toleranceMm } };
     const source = readIfcSource(text, READ);
-    // With every run as drawn: what came in before runs were set level.
-    const had = land(planInScope(source, { model, ...READ }, ALL_AS_DRAWN).records, model).model.elements;
     const { plan, levelled, rounds } = planned(source, model);
+    // With every run as drawn, but for those set level, which aren't held to how they lean as drawn.
+    const drawn = planInScope(source, { model, ...READ }, ALL_AS_DRAWN).records;
+    const first = planInScope(source, { model, ...READ }, SET_LEVEL).levelled;
+    const leaning = new Set(drawn.filter((r) => r.kind === "run_segment" && first.has(r.id) && Math.abs(r.end.z - r.start.z) >= 0.01).map((r) => r.id));
+    const had = land(settleDropped(drawn, leaning).kept, model).model.elements;
+    const allDrawn = land(drawn, model).model.elements;
     const now = land(plan.records, model).model.elements;
     expect({ seed, lost: lostBetween(had, now, Math.min(toleranceMm, 1)) }).toEqual({ seed, lost: [] });
+    // One set level still comes in, joined some other way or not.
+    expect({ seed, gone: [...leaning].filter((id) => allDrawn[id] && !now[id]) }).toEqual({ seed, gone: [] });
     most = Math.max(most, rounds);
     expect({ seed, moved: movedUntouched(had, now, new Set(levelled.keys())) }).toEqual({ seed, moved: [] });
     if (Object.keys(now).length > Object.keys(had).length) more++;
     if (notes(plan).some((n) => /left as drawn/.test(n))) leftDrawn++;
     // It is what the import itself plans.
-    if (seed < 5) expect(planIfcImport(source, { model, ...READ }).records).toEqual(plan.records);
+    if (seed < firstSeed + 5) expect(planIfcImport(source, { model, ...READ }).records).toEqual(plan.records);
   }
   // The networks do put both rules to work.
-  expect(more).toBeGreaterThan(30);
-  expect(leftDrawn).toBeGreaterThan(3);
+  expect(more).toBeGreaterThan(15);
+  expect(leftDrawn).toBeGreaterThan(1);
   // Once more than the two plans it compares, or twice, and then it stops.
   expect([3, 4]).toContain(most);
 }, 60_000);

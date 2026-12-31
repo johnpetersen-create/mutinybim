@@ -16,6 +16,9 @@ const cross3 = (a: RunPoint, b: RunPoint): RunPoint => p3(a.y * b.z - a.z * b.y,
 const Z = p3(0, 0, 1);
 const PARALLEL = 0.999;
 
+/** How far out of square the width of a leg leaning close to upright may be drawn, as a sine (1.7°). Past it the elbow and the leg don't line up. */
+const MAX_WIDTH_SKEW = 0.03;
+
 const plumb = (d: RunPoint): boolean => Math.abs(unit3(d).z) >= PARALLEL;
 
 /** The width axis of a level or sloped leg. */
@@ -55,6 +58,13 @@ export function planDuctFrames(legs: readonly RunPoint[], size: RunSize, startWi
   const sided = hasSides(size);
   let w = plumb(first) ? unit3(startWidth ?? (legs[1] && !plumb(legs[1]) ? levelWidthAxis(legs[1]) : p3(0, 1, 0))) : levelWidthAxis(first);
   const onSide: number[] = [];
+  // Every leg this near to upright is drawn with its width level, the way a riser's is, whichever way it leans.
+  const skewed = (leg: RunPoint, width: RunPoint): boolean => {
+    if ((size.shape !== "rect" && size.shape !== "oval") || !plumb(leg)) return false;
+    return Math.abs(dot3(unit3(leg), unit3(p3(width.x, width.y, 0)))) > MAX_WIDTH_SKEW;
+  };
+  const skewedReason = (turn: number): string => `A leg at point ${turn + 2} leans a little off upright, across the way its width lies, which twists a rectangular size at the turn. Draw that leg straight up and down, or use a round size`;
+  if (legs.length > 1 && skewed(first, w)) return { ok: false, turn: 0, reason: skewedReason(0) };
   for (let i = 0; i + 1 < legs.length; i++) {
     const a = unit3(legs[i] ?? first);
     const c = unit3(legs[i + 1] ?? first);
@@ -70,7 +80,10 @@ export function planDuctFrames(legs: readonly RunPoint[], size: RunSize, startWi
     } else if (size.shape === "rect" || size.shape === "oval") {
       return { ok: false, turn: i, reason: `The turn at point ${i + 2} turns sideways and up or down at once, which twists rectangular duct; no single elbow makes it. Turn level first, then rise or drop at a separate point` };
     }
-    if (plumb(c)) continue;
+    if (plumb(c)) {
+      if (skewed(c, w)) return { ok: false, turn: i, reason: skewedReason(i) };
+      continue;
+    }
     const level = levelWidthAxis(c);
     const along = Math.abs(dot3(w, level));
     if (along >= PARALLEL) {

@@ -139,8 +139,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 replay recorded AI replies offline and report any tool answer diffs
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
   title-block-review <original.pdf> --expect <review.json>
-  conformance --profile pack|kit|interchange [--target <path>] [--only <name,name>]
-                                                the conformance suite: one result per check, exit 1 on any failure
+  conformance --profile pack|kit|interchange|protocol|station-9 [--target <path|ws-url>] [--only <name,name>] [--badge <file.svg>]
+                                                the conformance suite: one result per check, optional SVG badge, exit 1 on any failure
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
 /** The command was understood and can't be done as asked: the message says why and what to do. */

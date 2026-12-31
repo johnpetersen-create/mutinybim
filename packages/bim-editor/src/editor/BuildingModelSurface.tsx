@@ -161,6 +161,7 @@ const SelectionPanel = dynamic(() => import('./SelectionPanel').then((m) => m.Se
 const GroupProperties = dynamic(() => import('./GroupProperties').then((m) => m.GroupProperties), { ssr: false, loading: () => <LoadingLine label="Loading selection properties…" /> })
 const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false, loading: () => <LoadingLine label="Loading structural settings…" /> })
 const ElementOrganizationFields = dynamic(() => import('./organization/ElementOrganizationFields').then((m) => m.ElementOrganizationFields), { ssr: false, loading: () => <LoadingLine label="Loading groups and phases…" /> })
+const ValueBasisSection = dynamic(() => import('./basis/ValueBasisSection').then((m) => m.ValueBasisSection), { ssr: false, loading: () => <LoadingLine label="Loading value basis…" /> })
 const LoadsBreakdownPopover = dynamic(() => import('./loads/LoadsBreakdownPopover').then((m) => m.LoadsBreakdownPopover), { ssr: false, loading: () => <LoadingLine label="Loading loads…" /> })
 const OriginOverlay = dynamic(() => import('./orientation/OriginOverlay').then((m) => m.OriginOverlay), {
   ssr: false,
@@ -249,7 +250,7 @@ import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rem
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
-import { captureAssistantSelection, sameAssistantTarget } from './connect-agent/selection-context'
+import { captureAssistantSelection, assistantSelectionPrompt, sameAssistantTarget } from './connect-agent/selection-context'
 import { ASSISTANT_SELECTION_MAX, applyLibraryMaterialCommand, checkAssistantSelection, installStatusFilter, isPlannedDate, withPartVisual, type AssistantSelectionContext } from '@permitzip/bim-kernel'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
 import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
@@ -263,7 +264,8 @@ import { VIEW_TYPE_LABEL, isDrawingOnlyView, newId, sameOpen, type CreatableView
 import { useSheetPager } from './views-sheets/SheetPager'
 import { DocumentTabBar } from './views-sheets/DocumentTabBar'
 import { closeOpenTab, documentTabText, openItemKey, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
-import { useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
+import { photoCommand, walkPicture, type WalkPhotos } from './views-sheets/project-photos'
+import { usePictureTarget, useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
 import { addOns, loadAddOns } from '../contracts/building-model/add-ons'
 
 import { MemoRibbon, useStableCommands, useStableRibbonTabs } from './ribbon/stable-ribbon'
@@ -307,7 +309,8 @@ import { typingInField } from './input/typing-in-field'
 import { MeetButton } from './meet/MeetButton'
 import { useGuestLink } from './meet/use-guest-link'
 import { useWalk, useWalking } from './walk/use-walk'
-import { WalkShell } from './walk/WalkShell'
+import { ConstructionCost } from './cost/ConstructionCost'
+import { WalkShell, formatWalkChangeSuggestionText, type WalkAssistantContext, type WalkChangeSuggestion, type WalkSuggestionSubmitResult } from './walk/WalkShell'
 import { pinWalkWallPull, wallPullRefusal } from './wall-change-revision'
 import { place3dView } from './walk/show-view-3d'
 import { NewVersionNotice, reloadWaitReason } from './page-build/NewVersionNotice'
@@ -383,6 +386,8 @@ interface Props {
   compareMergeItems?: boolean
   /** Display the connected branch in host controls. Clear it on disconnect or navigation. */
   onBranchChange?: (branch: Pick<BranchRef, 'branchId' | 'name'> | null) => void
+  /** Optional host handler for revision-linked Walk change suggestions submitted by read-only viewers. */
+  onWalkChangeSuggestion?: (suggestion: WalkChangeSuggestion) => void | WalkSuggestionSubmitResult | Promise<void | WalkSuggestionSubmitResult>
 }
 
 interface SurfaceConfig {
@@ -455,7 +460,7 @@ export function BuildingModelSurface(props: Props) {
   return <ClientOnlyScope><EditorSurfaceContent {...props} /></ClientOnlyScope>
 }
 
-function EditorSurfaceContent({ projectId, projectName, projectNumber, userName, userId, initialView, preferInitial3D, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+function EditorSurfaceContent({ projectId, projectName, projectNumber, userName, userId, initialView, preferInitial3D, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, onWalkChangeSuggestion, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -506,6 +511,8 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   const [renderExportOpen, setRenderExportOpen] = useState(false)
   const [siteContextOpen, setSiteContextOpen] = useState(false)
   const [decalPlacementOpen, setDecalPlacementOpen] = useState(false)
+  /** Opt-in interactive plan overlay of design risk buckets (#2282); off by default and never shown on sheets or prints. */
+  const [showRiskOverlay, setShowRiskOverlay] = useState(false)
   useEffect(() => {
     const q = viewer?.getRenderQuality?.()
     if (q) setRenderQualityState(q)
@@ -668,6 +675,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   const [linkOpen, setLinkOpen] = useState(false)
   const [connectAgentOpen, setConnectAgentOpen] = useState(false)
   const [assistantSelection, setAssistantSelection] = useState<AssistantSelectionContext | null>(null)
+  const [walkAssistantDraft, setWalkAssistantDraft] = useState<{ readonly context: AssistantSelectionContext; readonly promptText: string } | null>(null)
   const [canLink, setCanLink] = useState(false)
   const [unplaced, setUnplaced] = useState<ReadonlyMap<string, UnplacedState>>(new Map())
   const [tool, setTool] = useState<BuildingModelTool>('select')
@@ -1329,9 +1337,10 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       } else if (view.viewType === 'three_d') {
         // The 3D crop box itself is applied by useCrop3d.
         // Where this person left this view last, else the view's own camera (what prints).
-        await place3dView(viewer, current, view, { levels: shown.levels, camera: cameraFor(view.id), cancelled: () => placement.cancelled })
+        await place3dView(viewer, current, view, { levels: shown.levels, camera: props.walkPhoto ? null : cameraFor(view.id), cancelled: () => placement.cancelled })
         if (!placement.cancelled && startsGameWalk(view)) {
           viewer.setGameWalk?.(true)
+          if (props.walkPhoto && !viewer.restoreWalkPhoto(props.walkPhoto.pose)) toast.error('Unable to return to this photo in the current walk.')
         }
       }
     }
@@ -1480,6 +1489,17 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   useLayoutEffect(() => {
     if (assistantSelection && !activeDraft) setAssistantSelection(null)
   }, [assistantSelection, activeDraft])
+  useLayoutEffect(() => {
+    if (!walkAssistantDraft) return
+    const currentBranch = pageBranch ?? parseBranchModelId(projectId)?.branchId ?? null
+    if (
+      walkAssistantDraft.context.project_id !== assistantProjectId
+      || walkAssistantDraft.context.model_id !== authorityModelId
+      || walkAssistantDraft.context.branch_id !== currentBranch
+    ) {
+      setWalkAssistantDraft(null)
+    }
+  }, [walkAssistantDraft, assistantProjectId, authorityModelId, pageBranch, projectId])
   const assistantViewBlocked = !socketLive || !authorityModelId ? 'Wait for the model to connect before attaching a selection.' : save.pending > 0 ? 'Wait for your edits to finish saving before attaching a selection.' : null
   const assistantSelectionBlocked = selectedIds.length > ASSISTANT_SELECTION_MAX
     ? `Select at most ${ASSISTANT_SELECTION_MAX} model elements to attach.`
@@ -1696,6 +1716,86 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       canUndo: () => Boolean(sessionRef.current?.undoState().undo),
     },
   } : null, [mayEditInWalk, switchModelId, currentModel, modelStore])
+  const handleWalkAskAssistant = useCallback((walkContext: WalkAssistantContext) => {
+    const session = sessionRef.current
+    const shown = session?.confirmedModel()
+    if (!shown || !authorityModelId || assistantViewBlocked || (session?.syncChannel()?.pendingCount() ?? 0) > 0) {
+      const msg = assistantViewBlocked ?? 'Wait for your edits to finish saving before attaching to the assistant.'
+      return { ok: false as const, message: msg }
+    }
+    const got = captureAssistantSelection({
+      model: shown,
+      projectId: assistantProjectId,
+      modelId: authorityModelId,
+      branchId: pageBranch ?? parseBranchModelId(projectId)?.branchId ?? null,
+      open,
+      ids: [walkContext.elementId],
+    })
+    if ('error' in got) {
+      return { ok: false as const, message: got.error }
+    }
+    const basePrompt = assistantSelectionPrompt(got.context).replace(/\nMy request: $/, '')
+    const promptText = `${basePrompt}\n\n${walkContext.prompt}`
+    if (host.agent?.seedComposer) {
+      host.agent.seedComposer({ text: promptText, modelRef: projectId })
+      return { ok: true as const, message: `Attached ${walkContext.elementLabel} (rev ${walkContext.savedRevision}) to assistant.` }
+    }
+    setWalkAssistantDraft({ context: got.context, promptText })
+    return { ok: true as const, message: `Opened assistant draft for ${walkContext.elementLabel} (rev ${walkContext.savedRevision}).` }
+  }, [authorityModelId, assistantViewBlocked, assistantProjectId, pageBranch, projectId, open, host.agent])
+
+  const handleWalkSubmitSuggestion = useCallback(async (suggestion: WalkChangeSuggestion): Promise<WalkSuggestionSubmitResult> => {
+    if (onWalkChangeSuggestion) {
+      const result = await onWalkChangeSuggestion(suggestion)
+      if (result) return result
+      return { ok: true, message: `Suggestion submitted for editor review (rev ${suggestion.savedRevision}).` }
+    }
+    const formatted = formatWalkChangeSuggestionText(suggestion)
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(formatted)
+        toast.success(`Copied change suggestion for ${suggestion.elementLabel} (rev ${suggestion.savedRevision}).`)
+        return { ok: true, message: `Suggestion copied for editor review (rev ${suggestion.savedRevision}). Model unchanged.` }
+      } catch {
+        // Clipboard may be unavailable; still confirm read-only suggestion capture without mutating the model.
+      }
+    }
+    toast.success(`Change suggestion recorded for ${suggestion.elementLabel} (rev ${suggestion.savedRevision}).`)
+    return { ok: true, message: `Suggestion recorded for editor review (rev ${suggestion.savedRevision}). Model unchanged.` }
+  }, [onWalkChangeSuggestion])
+
+  const photoTarget = usePictureTarget(sheetImages, JSON.stringify([projectId, walkModelId, pageBranch, walk.view?.id]), mayEditInWalk)
+  const photoViews = useMemo(() => (index?.views ?? [])
+    .filter(v => v.viewType === 'three_d' && v.props?.walkPhoto && !v.props.workingFor && !v.deleted)
+    .sort((a, b) => b.name.localeCompare(a.name)), [index])
+  const album: WalkPhotos = {
+    images: sheetImages,
+    views: photoViews,
+    open: view => {
+      if (openView?.id === view.id && view.props?.walkPhoto) {
+        if (!viewer?.restoreWalkPhoto(view.props.walkPhoto.pose)) toast.error('Unable to return to this photo in the current walk.')
+      } else openItem({ kind: 'view', id: view.id }, 'model')
+    },
+    save: mayEditInWalk ? async (pose, frame) => {
+      const session = sessionRef.current
+      const stamp = new Date().toISOString().replace('T', ' ').replace('Z', ' UTC')
+      const name = `Walk ${stamp}`
+      const source = openView && model ? resolveViewProps(model.elements, openView).props
+        : { ...freeDisplay, ...freeCategoryProps, ...(level !== 'all' && { level }) }
+      const blob = await frame
+      if (!session || !photoTarget() || session !== sessionRef.current) throw new Error('Reopen the original project to save this photo.')
+      const file = new File([blob], name.replace(/[:. ]/g, '-') + '.png', { type: 'image/png' })
+      const image = await walkPicture(file, picturesPort ? sheetImages.upload : undefined)
+      const orphan = image.fileId ? ' The PNG remains in project files.' : ''
+      if (!photoTarget() || session !== sessionRef.current) throw new Error('The walk changed before its location was saved.' + orphan)
+      const command = photoCommand(name, { pose, image }, source)
+      await new Promise<void>((resolve, reject) => {
+        const settled = (error: string | null) => error ? reject(new Error(error + orphan)) : resolve()
+        const refused = session.submitCommand(command, 'Save walk photo', settled)
+        if (refused) settled(refused)
+      })
+    } : undefined,
+  }
   // Read once a light that shows lamps is on, or a game, which can bring its own light.
   useModelLamps(viewer, model, viewLight.value.preset !== 'no_shadows' || walk.games.on !== null)
   const invite = useGuestLink(host.data.guestLink, pageBranch, openView?.viewType === 'three_d' ? openView.id : null)
@@ -4257,6 +4357,16 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
           }
         : null
     })(),
+    riskOverlay: {
+      open: showRiskOverlay,
+      available: open.kind === 'view' && openView?.viewType === 'floor_plan',
+      toggle: () => {
+        if (open.kind === 'view' && openView?.viewType === 'floor_plan' && viewDisplay !== 'drawing') {
+          setViewDisplay('drawing')
+        }
+        setShowRiskOverlay((on) => !on)
+      },
+    },
     showPressure: () => {
       if (!revealControl(surfaceRef.current, '[data-testid="run-pressure"], [data-testid="run-pressure-unavailable"]', { focus: false })) {
         toast.info("No pressure to show: this piece isn't on a duct system with a fan yet.")
@@ -4403,6 +4513,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   })
   const headerStatus = (
     <div className="flex shrink-0 items-center gap-2">
+      <ConstructionCost key={authorityModelId ?? projectId} store={modelStore} projectId={projectId} room={walk.meet.room} />
       <MeetButton meet={walk.meet} panelOpen={walk.panelOpen} onTogglePanel={walk.panelOpen ? walk.closePanel : walk.openPanel} />
       {/* Guests keep walking when a meeting ends, so the way to close their link stays in sight. */}
       {invite?.link && !walk.meet.room && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" disabled={invite.busy} title="Guests can still walk in this building. This puts them out." onClick={invite.end}>End guest link</Button>}
@@ -5608,6 +5719,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                 onPlanPointer={setSheetPlanPointer}
                 suppressHint={Boolean(toolHint || dragHint || blocker)}
                 scalarHeatmap={activeScalarHeatmap}
+                riskOverlay={open.kind === 'view' && openView?.viewType === 'floor_plan' ? { open: showRiskOverlay, onToggle: () => setShowRiskOverlay((on) => !on) } : null}
                 onPreviewBusyChange={setSheetPreviewBusy}
                 onFontsLoadingChange={setSheetNoteFontsLoading}
                 onOpenTagStyles={(styleId, sampleElementId) => setTagStylesOpen({ styleId, sampleElementId })}
@@ -5980,7 +6092,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               onUseArchitectLevels={() => setLevelRequest('architect')}
             />
           )}
-          <WalkShell walk={walk} edit={walkEdit} shown={live3dOpen} units={unitSystem} link={meetLink} invite={invite} assistant={{ projectId: assistantProjectId, modelId: authorityModelId ?? '' }} />
+          <WalkShell walk={walk} album={album} edit={walkEdit} readOnlyModel={!walkEdit ? currentModel : undefined} onAskAssistant={walkEdit ? handleWalkAskAssistant : undefined} onSubmitSuggestion={!walkEdit ? handleWalkSubmitSuggestion : undefined} shown={live3dOpen} units={unitSystem} link={meetLink} invite={invite} assistant={{ projectId: assistantProjectId, modelId: authorityModelId ?? '' }} />
           {!gameWalking && toolHint && !dragHint && !blocker && (
             <ToolHintBar text={toolHint} tone={toolHint === refusal ? 'warning' : 'info'} style={propertiesOpen ? { right: propertiesWidth + 24 } : undefined} />
           )}
@@ -6284,6 +6396,23 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                   {openView?.props?.diagram && selection.kind === 'authored' && (
                     <ModelFromStore store={modelStore}>
                       {(shown) => shown && <DiagramProperties model={shown} view={openView} selectedIds={selectedIds} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onSelect={(id) => modelEdit?.select(id)} />}
+                    </ModelFromStore>
+                  )}
+                  {selection.kind === 'authored' && (
+                    <ModelFromStore store={modelStore}>
+                      {(shown) =>
+                        shown && (
+                          <ValueBasisSection
+                            key={`basis:${selection.element.id}`}
+                            model={shown}
+                            elementId={selection.element.id}
+                            canEdit={canEdit}
+                            blockedReason={blockedReason}
+                            serverFeatures={sessionRef.current?.serverFeatures()}
+                            submit={submitWithUndo}
+                          />
+                        )
+                      }
                     </ModelFromStore>
                   )}
                   {(selection.kind === 'authored' || selection.kind === 'group') && (
@@ -6643,6 +6772,15 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
           context={assistantSelection}
           blocked={() => assistantReceiptBlocked(assistantSelection)}
           onClose={() => setAssistantSelection(null)}
+          draft={host.agent?.seedComposer ? (text) => host.agent?.seedComposer?.({ text, modelRef: projectId }) : undefined}
+        />
+      )}
+      {walkAssistantDraft && (
+        <AssistantSelectionDialog
+          context={walkAssistantDraft.context}
+          promptText={walkAssistantDraft.promptText}
+          blocked={() => assistantReceiptBlocked(walkAssistantDraft.context)}
+          onClose={() => setWalkAssistantDraft(null)}
           draft={host.agent?.seedComposer ? (text) => host.agent?.seedComposer?.({ text, modelRef: projectId }) : undefined}
         />
       )}

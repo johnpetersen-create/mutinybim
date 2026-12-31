@@ -52,8 +52,13 @@ describe("the constructability rule set", () => {
   it("runs exactly the rules that name a category, and only those", () => {
     const ids = rulesFor(ALL_RULES, readLintConfig({ ruleset: "constructability" })).map((r) => r.id).sort();
     expect(ids).toEqual(Object.keys(BUILT_IN).sort());
-    // With the first-party add-ons, the architecture door rules join under "blocked door".
-    expect(Object.fromEntries(constructabilityRules().map((r) => [r.id, r.constructability]))).toEqual({ ...BUILT_IN, "architecture.door_clearance": "blocked door", "architecture.exterior_door_landing": "blocked door" });
+    // With the first-party add-ons, the architecture door rules join under "blocked door" and fall hazard under "fall hazard".
+    expect(Object.fromEntries(constructabilityRules().map((r) => [r.id, r.constructability]))).toEqual({
+      ...BUILT_IN,
+      "architecture.door_clearance": "blocked door",
+      "architecture.exterior_door_landing": "blocked door",
+      "architecture.fall_hazard": "fall hazard",
+    });
     // Noisy or spec-driven checks stay out: an open part port, a penetration, a junction's target.
     for (const out of ["open-part-connector", "wall-junction-target", "clash-hard"]) expect(ids).not.toContain(out);
     // Constructability-only rules stay out of default, coordination, documents and issue rulesets.
@@ -65,7 +70,7 @@ describe("the constructability rule set", () => {
   });
 
   it("keeps its categories and their order", () => {
-    expect(CONSTRUCTABILITY_CATEGORIES).toEqual(["gap at structure", "through the shell", "opening conflict", "no service clearance", "blocked door", "unsupported", "open end"]);
+    expect(CONSTRUCTABILITY_CATEGORIES).toEqual(["gap at structure", "through the shell", "opening conflict", "no service clearance", "blocked door", "unsupported", "open end", "fall hazard"]);
   });
 
   it("takes in an add-on's rule that names a category, without knowing its id", () => {

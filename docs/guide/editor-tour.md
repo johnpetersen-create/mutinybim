@@ -52,13 +52,19 @@ Open **Appearance** (the palette at the right of the ribbon) and choose a
 **Layout**. **Full**, the default, shows every tab and panel. **Focused**
 shows only what this model uses:
 
-- **Model**, **Annotate**, **Modify**, **Views** and **Sheets** always.
+- **Model**, **Annotate**, **Modify**, **Views** and **Sheets** always in the
+  default **Model-driven** preset.
 - A trade's tab once the model has an element of that trade. Draw a wall and
   **Architecture** appears. A blank model shows only the five main tabs.
+- Choose a **Role preset** in **Appearance** while **Focused** is active:
+  **Model-driven** (default), **Reviewer** (puts **Sheets**, **Views**,
+  **Annotate** and **RFIs & Submittals** first), **Architect**, **MEP**,
+  **Structural** or **Civil & Site**.
 - Everything else sits under **More tabs** at the end of the **Disciplines**
   (or **Trades**) menu. Pick one and it stays on the ribbon until you close
-  the editor.
-- In the Project hub, sections with nothing in them fold under **More**.
+  the editor or change role preset.
+- In the Project hub, sections with nothing in them fold under **More**
+  (**Reviewer** keeps **RFIs & Submittals** and **Codes & Sign-off** first).
 - **Show** and **Linked models** start folded. Open one and it stays open.
 
 **Find a tool** (`/`) still searches every tool on every tab. The first time
@@ -205,11 +211,29 @@ doors, doors without a defined motion and linked IFC doors stay still.
 4. Press **4** or choose **Photo** to download a PNG. Press **5** to clear
    the measurement.
 
-You can take a photo with or without a measurement. The photo includes
-an open cutaway and any completed measurement. It stays on your device.
-Verify critical dimensions on site.
+You can photograph any visible surface. If a cutaway is open or a measurement
+is complete, the photo includes it. Verify critical dimensions on site.
 
 <img alt="A downloaded Walk photo with two marked points and three distances in project units" src="images/walk-photo.png" width="720">
+
+### Sharing a photo and returning to its viewpoint
+
+Press **6** or choose **Save to project** to share the photo with people
+who can open the model. You need edit access to save. **Photo** (**4**)
+only downloads a copy to your device.
+
+- Open **Photos** and choose a picture to return to the photographer's
+  position and viewing direction in Walk.
+- Nearby camera icons mark where people took photos. Hover for a preview,
+  or click or tap a camera to open the picture without moving. A number
+  means there are several photos at that spot. Use the arrows to browse.
+- Choose **Go to viewpoint** to compare the picture with the current model.
+  The original measurement and cutaway stay in the picture. Press **H** to
+  hide or show the cameras along with the Walk controls.
+
+<img alt="A camera marker with three photos and a preview of the cutaway" src="images/walk-camera-marker.png" width="720">
+
+<img alt="The project photo gallery with the same wall photographed with and without a cutaway" src="images/walk-project-photos.png" width="720">
 
 ## Levels
 
@@ -529,7 +553,8 @@ These are the keys the tooltips name.
 | `S` | Split a run |
 | `F` | Fit everything in view |
 | `5` | Orthographic on or off in 3D outside Walk |
-| `4` | Save a photo in Walk |
+| `4` | Download a Walk photo |
+| `6` | Save a photo and viewpoint to the project in Walk |
 | `5` | Mark a measurement point or clear the result in Walk |
 | `E` | Open or close a nearby door in first-person Walk |
 | `]` / `[` | Rise / drop 1 ft while routing |

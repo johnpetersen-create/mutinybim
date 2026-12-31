@@ -70,7 +70,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Add-on library rows | 5 |
 | Agent tools | 3 |
 | Block tables | 1 |
-| Built-in part types | 136 |
+| Built-in part types | 137 |
 | Calculation sheets | 10 |
 | Calculations | 16 |
 | Catalog record types | 2 |
@@ -88,7 +88,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Field resolvers | 4 |
 | Fitting families | 67 |
 | Form schedules | 3 |
-| Gravity outfalls | 1 |
+| Gravity outfalls | 2 |
 | Linked model categories in plans | 2 |
 | Lint rules | 45 |
 | Load sections | 3 |
@@ -215,7 +215,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 28 |
+| Lint rules | 29 |
 | Material layer sets | 9 |
 | Materials | 43 |
 | Measure rules | 2 |
@@ -244,8 +244,8 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Bodies by class | 26 |
 | Built-in graphic styles | 7 |
 | Built-in part types | 83 |
-| Calculation sheets | 42 |
-| Calculations | 60 |
+| Calculation sheets | 43 |
+| Calculations | 61 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |
@@ -304,7 +304,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 38 |
 | Measure rules | 7 |
 | Network adapters | 1 |
-| Pack reads | 36 |
+| Pack reads | 37 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Plan graphics by class | 3 |

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { branchModelId, compareModelSnapshots, type BimElement, type ModelState, type PartInstance } from '@permitzip/bim-kernel'
 import { AgentProposalQueueDrawer, type AgentProposalQueueDrawerProps, type QueuedAgentProposal } from './AgentProposalQueue'
-import { Button } from '../../ui/button'
+import { Button } from '@permitzip/bim-ui'
 import type { PublishedModelReview } from './published-comparison'
 
 /** All context and referenced catalogs come from this connected authorized model.

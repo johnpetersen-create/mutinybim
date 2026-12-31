@@ -130,7 +130,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     // and round-trip natively; 4 sloped ramp members export as extruded profiles and stay linked ("it slopes");
     // 2 blocked-out S-603 tees stay closed meshes so their column-joint cuts are preserved.
     const originals = beams(model).filter((b) => b.classId !== "struct.beam_precast");
-    const { edge, level, envelopes, plates, rafters, steelCount, moved, stretched, shell, feedback } = showcaseBeamInventory(originals);
+    const { edge, level, eave, envelopes, plates, rafters, steelCount, moved, stretched, shell, feedback } = showcaseBeamInventory(originals);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const precast = beams(model).filter((b) => b.classId === "struct.beam_precast");
@@ -176,7 +176,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       expect(axis.items[1].value * length).toBeCloseTo(run / 3, 3);
       expect(of(beam)).toBeUndefined();
     }
-    for (const beam of [...stretched, ...moved, ...shell, ...feedback, ...envelopes, ...plates]) {
+    for (const beam of [...stretched, ...moved, ...shell, ...feedback, ...eave, ...envelopes, ...plates]) {
       const product = products.get(out.report.globalIds[beam.id] ?? "");
       if (!product) throw new Error(`${beam.id} was not written`);
       const solid = extrusionOf(file, product);

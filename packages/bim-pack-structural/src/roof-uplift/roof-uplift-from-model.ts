@@ -51,7 +51,7 @@ export interface UpliftForce {
 }
 export interface UpliftJoint {
   readonly id: string;
-  /** member_end: a rafter or beam on its support. truss: a truss on its wall. wall_top, wall_base: into and out of a wall's studs. */
+  /** member_end: a rafter or beam on its support. truss: a truss on its support. wall_top, wall_base: into and out of a wall's studs. */
   readonly kind: "member_end" | "truss" | "wall_top" | "wall_base" | "post_top" | "post_base";
   /** The framing set, or the wall. */
   readonly in: string;
@@ -209,10 +209,10 @@ function readSet(elements: Elements, el: BimElement, units: UnitSystem): RoofUpl
       for (const d of roof.dependsOn) deps.add(d);
       trusses.push(...roof.trusses);
       const loose = roof.trusses.filter((t) => t.bearings.some((b) => !b.on));
-      if (loose.length) find({ code: "truss-loose", severity: "error", ids: [el.id, id, ...loose.slice(0, 4).map((t) => t.partId)], message: `${loose.length} truss${loose.length === 1 ? "" : "es"} of ${id} (${loose[0]?.mark}) bear${loose.length === 1 ? "s" : ""} on no listed wall: that uplift goes nowhere here.` });
+      if (loose.length) find({ code: "truss-loose", severity: "error", ids: [el.id, id, ...loose.slice(0, 4).map((t) => t.partId)], message: `${loose.length} truss${loose.length === 1 ? "" : "es"} of ${id} (${loose[0]?.mark}) lack${loose.length === 1 ? "s" : ""} adequate bearing on a listed wall or beam. Uplift at those bearings goes nowhere here.` });
       const unstated = roof.trusses.filter((t) => t.bearings.some((b) => b.upliftN === null));
       if (unstated.length) find({ code: "truss-uplift-unstated", severity: "error", ids: [el.id, id, ...unstated.slice(0, 4).map((t) => t.partId)], message: `${unstated.length} truss${unstated.length === 1 ? "" : "es"} of ${id} (${unstated[0]?.mark}) state${unstated.length === 1 ? "s" : ""} no uplift at a bearing. Put the supplier's value on the truss, even as 0.` });
-      if (same) for (const t of roof.trusses) for (const b of t.bearings) if (b.on && b.upliftN) reactions.push({ from: `${t.partId}@${b.id}`, to: { kind: "node", id: b.on }, at: b.at, z: b.zMm, load: force(0, b.upliftN, 0) });
+      if (same) for (const t of roof.trusses) for (const b of t.bearings) if (b.on && b.upliftN) reactions.push({ from: `${t.partId}@${b.id}`, to: elements[b.on]?.kind === "beam" ? { kind: "handoff", id: b.on } : { kind: "node", id: b.on }, at: b.at, z: b.zMm, load: force(0, b.upliftN, 0) });
     }
   }
 
@@ -304,7 +304,7 @@ function readSet(elements: Elements, el: BimElement, units: UnitSystem): RoofUpl
     for (const m of result.missing) if (m.load[W] + m.load[N] > LEAST_N) find({ code: "uplift-lost", severity: "error", ids: [el.id, m.from], at: m.at, z: m.z, message: `Case ${name}: uplift from ${m.from} has nothing under it to hold it down: ${m.why}.` });
     for (const e of result.edges) {
       if (e.load[W] + e.load[N] <= LEAST_N) continue;
-      if (e.toKind === "handoff") find({ code: "uplift-handed-off", severity: "warning", ids: [el.id, e.from, e.to], at: e.at, z: e.z, message: `Uplift from ${e.from} goes into ${e.to}, steel or concrete: check it, and what holds it, in its own analysis.` });
+      if (e.toKind === "handoff") find({ code: "uplift-handed-off", severity: "warning", ids: [el.id, e.from, e.to], at: e.at, z: e.z, message: `Uplift from ${e.from} goes into ${e.to}. Check that member and its supports in a separate analysis.` });
       if (e.toKind === "span" && elements[e.from]?.kind === "wall") find({ code: "uplift-on-floor", severity: "warning", ids: [el.id, e.from], at: e.at, z: e.z, message: `Wall ${e.from} stands on floor framing between its supports, so its uplift lifts the floor members. Their bending up and the ties at their ends need their own check.` });
     }
     if (result.findings.some((x) => x.code === "transfer-cycle")) find({ code: "path-loop", severity: "error", ids: [el.id, gravity.id], message: "The supports loop, so some uplift reaches no foundation. Fix the gravity path first." });

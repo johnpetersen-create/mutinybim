@@ -157,6 +157,8 @@ it("returns to the release authority after a pending apply, without retaining a 
 });
 
 it.each([
+  ["meetingLink", "book a time", true],
+  ["revokeMeetingLink", "disables booking", false],
   ["save", "private snapshot", true],
   ["publish", "public", true],
   ["publish", "public", false],
@@ -183,6 +185,10 @@ it.each([
     expect(JSON.stringify(reply)).not.toContain("private-details");
     expect(body.next).toContain(hint);
     expect(body.next).toContain("status");
+    if (action === "meetingLink" || action === "revokeMeetingLink") {
+      expect(body.next).toContain("link status in Meet");
+      expect(body.next).not.toContain("rendering.showcaseRelease");
+    }
     expect(body.next.includes("retire")).toBe(action === "withdraw");
   } finally {
     gate.resolve();

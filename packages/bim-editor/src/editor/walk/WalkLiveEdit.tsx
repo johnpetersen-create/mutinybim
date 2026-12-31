@@ -1,22 +1,28 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Check from 'lucide-react/icons/check'
+import Eye from 'lucide-react/icons/eye'
 import Lock from 'lucide-react/icons/lock'
+import MessageSquarePlus from 'lucide-react/icons/message-square-plus'
 import Pencil from 'lucide-react/icons/pencil'
 import Play from 'lucide-react/icons/play'
 import RotateCcw from 'lucide-react/icons/rotate-ccw'
 import RotateCw from 'lucide-react/icons/rotate-cw'
+import Send from 'lucide-react/icons/send'
+import Sparkles from 'lucide-react/icons/sparkles'
 import Undo2 from 'lucide-react/icons/undo-2'
 import X from 'lucide-react/icons/x'
-import type { UnitSystem } from '@permitzip/bim-kernel'
-import { Badge, Button, cn } from '@permitzip/bim-ui'
+import type { ModelState, UnitSystem } from '@permitzip/bim-kernel'
+import { Badge, Button, Input, Textarea, cn } from '@permitzip/bim-ui'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { typingInField } from '../input/typing-in-field'
 import type { WalkEdit } from './use-wall-pull'
 import {
   beginApplyWalkLiveEdit,
+  buildWalkAssistantContext,
+  buildWalkChangeSuggestion,
   buildWalkElementTypeEdit,
   buildWalkLayerSetEdit,
   buildWalkMaterialEdit,
@@ -30,12 +36,25 @@ import {
   selectWalkLiveEditElement,
   setWalkLiveEditActive,
   stageWalkLiveEdit,
+  WALK_SUGGESTION_MAX_CHARS,
   type StagedWalkEdit,
+  type WalkAssistantContext,
+  type WalkChangeSuggestion,
   type WalkLiveEditState,
   type WalkMaterialTarget,
 } from './walk-live-edit'
 
 const DEFAULT_VALUE = '__default__'
+
+export interface WalkAssistantHandoffResult {
+  readonly ok: boolean
+  readonly message?: string
+}
+
+export interface WalkSuggestionSubmitResult {
+  readonly ok: boolean
+  readonly message?: string
+}
 
 export interface WalkLiveEditProps {
   readonly viewer: ModelViewer3D
@@ -44,22 +63,45 @@ export interface WalkLiveEditProps {
   readonly units: UnitSystem
   readonly active: boolean
   readonly onActiveChange: (active: boolean) => void
+  /** Read-only model snapshot getter for revision-linked viewer suggestions when `edit` is null. Never grants write access. */
+  readonly readOnlyModel?: (() => ModelState | null) | undefined
+  /** Optional display name of the current viewer when recording a read-only suggestion. */
+  readonly viewerLabel?: string | undefined
+  /** Editor-only callback attaching selection + saved revision + Walk viewpoint to the existing assistant. */
+  readonly onAskAssistant?: ((context: WalkAssistantContext) => void | WalkAssistantHandoffResult | Promise<void | WalkAssistantHandoffResult>) | undefined
+  /** Read-only viewer callback submitting a revision-linked change suggestion for an authorized editor (zero model edits). */
+  readonly onSubmitSuggestion?: ((suggestion: WalkChangeSuggestion) => void | WalkSuggestionSubmitResult | Promise<void | WalkSuggestionSubmitResult>) | undefined
 }
 
 /**
  * Optional, opt-in Live Edit mode inside first-person Walk (#4512).
  *
  * - Default OFF: ordinary Walk navigation and #3230 safety remain completely unchanged.
- * - Read-only viewers (`edit === null`) never see or gain Live Edit controls.
+ * - Read-only viewers (`edit === null`) never see or gain Live Edit controls; if `onSubmitSuggestion`
+ *   and `readOnlyModel` are provided, they may submit revision-linked change suggestions for editor review.
  * - Enabling pauses Walk navigation & releases pointer lock while preserving camera pose.
  * - All edits preview without mutating the saved model, and Apply commits through
  *   the editor's existing model transaction, validation, authorization, and undo stack.
  */
-export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: WalkLiveEditProps) {
+export function WalkLiveEdit({
+  viewer,
+  edit,
+  units,
+  active,
+  onActiveChange,
+  readOnlyModel,
+  viewerLabel,
+  onAskAssistant,
+  onSubmitSuggestion,
+}: WalkLiveEditProps) {
   const canLiveEdit = Boolean(edit?.live)
+  const canSuggestReadOnly = !canLiveEdit && Boolean(onSubmitSuggestion && readOnlyModel)
   const [state, setState] = useState<WalkLiveEditState>(() => createWalkLiveEditState())
   const [modelTick, setModelTick] = useState(0)
   const [materialFace, setMaterialFace] = useState<WalkMaterialTarget>('overall')
+  const [assistantRequest, setAssistantRequest] = useState('')
+  const [assistantBusy, setAssistantBusy] = useState(false)
+  const [assistantNotice, setAssistantNotice] = useState<{ readonly kind: 'status' | 'error'; readonly text: string } | null>(null)
 
   // Subscribe to saved model updates so inspector reflects applied edits and undo immediately.
   useEffect(() => {
@@ -68,17 +110,23 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
   }, [edit])
 
   // If write permission is revoked while active, immediately discard preview and exit Live Edit.
+  const prevCanLiveEditRef = useRef(canLiveEdit)
   useEffect(() => {
-    if (canLiveEdit) return
+    const wasEditable = prevCanLiveEditRef.current
+    prevCanLiveEditRef.current = canLiveEdit
+    if (canLiveEdit || !wasEditable) return
     edit?.live?.clearPreview()
     viewer.setWalkSelectedElement?.(null)
     viewer.setWalkNavigationPaused?.(false)
     setState(createWalkLiveEditState())
+    setAssistantRequest('')
+    setAssistantNotice(null)
     if (active) onActiveChange(false)
   }, [canLiveEdit, edit, viewer, active, onActiveChange])
 
-  // Keep viewer navigation pause & highlight synced with Live Edit active state.
+  // Keep viewer navigation pause & highlight synced with Live Edit active state (editors only).
   useEffect(() => {
+    if (!canLiveEdit) return
     viewer.setWalkNavigationPaused?.(state.active)
     if (!state.active) {
       viewer.setWalkSelectedElement?.(null)
@@ -87,7 +135,7 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
       viewer.setWalkSelectedElement?.(null)
       viewer.setWalkNavigationPaused?.(false)
     }
-  }, [viewer, state.active])
+  }, [canLiveEdit, viewer, state.active])
 
   // Always clear any preview when unmounting (e.g. exiting Walk).
   useEffect(() => {
@@ -97,8 +145,9 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
   }, [edit])
 
   useEffect(() => {
+    if (!canLiveEdit) return
     if (state.active !== active) onActiveChange(state.active)
-  }, [state.active, active, onActiveChange])
+  }, [canLiveEdit, state.active, active, onActiveChange])
 
   const handleToggle = useCallback((next: boolean) => {
     if (!next) {
@@ -106,6 +155,8 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
       viewer.setWalkSelectedElement?.(null)
     }
     setMaterialFace('overall')
+    setAssistantRequest('')
+    setAssistantNotice(null)
     setState((prev) => setWalkLiveEditActive(prev, next, canLiveEdit))
   }, [canLiveEdit, edit, viewer])
 
@@ -113,6 +164,8 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
     edit?.live?.clearPreview()
     viewer.setWalkSelectedElement?.(elementId)
     setMaterialFace('overall')
+    setAssistantRequest('')
+    setAssistantNotice(null)
     setState((prev) => selectWalkLiveEditElement(prev, elementId))
   }, [edit, viewer])
 
@@ -137,7 +190,7 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
 
   // Escape inside Live Edit: first discards a staged preview, next resumes Walk without exiting Walk!
   useEffect(() => {
-    if (!state.active) return
+    if (!canLiveEdit || !state.active) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || typingInField(e.target)) return
       e.preventDefault()
@@ -150,7 +203,7 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [state.active, state.staged, handleDiscard, handleToggle])
+  }, [canLiveEdit, state.active, state.staged, handleDiscard, handleToggle])
 
   const liveModel = useMemo(() => {
     void modelTick
@@ -224,8 +277,56 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
     previewEdit(next)
   }, [editable, state.staged, units, previewEdit])
 
-  // Read-only viewers and guests never see Live Edit controls.
-  if (!canLiveEdit) return null
+  const handleAskAssistant = useCallback(async () => {
+    if (!onAskAssistant || !editable || !liveModel || assistantBusy) return
+    const built = buildWalkAssistantContext({
+      model: liveModel,
+      elementId: editable.id,
+      camera: viewer.walkCameraPose?.() ?? undefined,
+      request: assistantRequest,
+    })
+    if (!built.ok) {
+      setAssistantNotice({ kind: 'error', text: built.error })
+      return
+    }
+    setAssistantBusy(true)
+    setAssistantNotice(null)
+    try {
+      const outcome = await onAskAssistant(built.context)
+      if (outcome && !outcome.ok) {
+        setAssistantNotice({ kind: 'error', text: outcome.message ?? 'Could not attach this selection to the assistant.' })
+      } else {
+        setAssistantNotice({
+          kind: 'status',
+          text: outcome?.message ?? `Attached ${built.context.elementLabel} (rev ${built.context.savedRevision}) to assistant.`,
+        })
+      }
+    } catch (err) {
+      setAssistantNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Could not attach this selection to the assistant.',
+      })
+    } finally {
+      setAssistantBusy(false)
+    }
+  }, [onAskAssistant, editable, liveModel, assistantBusy, viewer, assistantRequest])
+
+  // Read-only viewers and guests NEVER see Live Edit controls.
+  // When a read-only suggestion handler + readOnlyModel are supplied, show only the separate read-only suggestion UI.
+  if (!canLiveEdit) {
+    if (!canSuggestReadOnly || !readOnlyModel || !onSubmitSuggestion) return null
+    return (
+      <WalkReadOnlySuggest
+        viewer={viewer}
+        units={units}
+        active={active}
+        onActiveChange={onActiveChange}
+        readOnlyModel={readOnlyModel}
+        viewerLabel={viewerLabel}
+        onSubmitSuggestion={onSubmitSuggestion}
+      />
+    )
+  }
 
   const canUndo = edit?.live?.canUndo() ?? false
   const currentPartTypeId = state.staged?.kind === 'part_type' && state.staged.partTypeId
@@ -313,6 +414,11 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
                 <div className="min-w-0" data-testid="walk-live-edit-identity">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge variant="secondary">{editable.kindLabel}</Badge>
+                    {liveModel && (
+                      <Badge variant="outline" data-testid="walk-live-edit-revision">
+                        Rev {liveModel.revision}
+                      </Badge>
+                    )}
                     {editable.locked && (
                       <Badge variant="outline" className="gap-1 text-destructive">
                         <Lock className="size-3" />
@@ -556,6 +662,69 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
                 )
               })()}
 
+              {/* Optional assistant context attachment (never mutates model or leaves Walk viewpoint) */}
+              {onAskAssistant && liveModel && (
+                <div className="flex flex-col gap-1.5 border-t pt-2" data-testid="walk-live-edit-assistant-section">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                      <Sparkles className="size-3" aria-hidden="true" />
+                      Ask assistant
+                    </span>
+                    <Badge variant="secondary" className="text-[10px]">
+                      Rev {liveModel.revision}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      value={assistantRequest}
+                      onChange={(e) => setAssistantRequest(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          e.currentTarget.blur()
+                        } else if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault()
+                          void handleAskAssistant()
+                        }
+                      }}
+                      placeholder="Ask to change this element…"
+                      aria-label="Ask assistant to change selected element"
+                      data-testid="walk-live-edit-assistant-input"
+                      className="h-7 flex-1 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={assistantBusy}
+                      data-testid="walk-live-edit-ask-assistant"
+                      onClick={(e) => {
+                        e.currentTarget.blur()
+                        void handleAskAssistant()
+                      }}
+                    >
+                      <Sparkles className="size-3.5" />
+                      {assistantBusy ? 'Attaching…' : 'Ask assistant'}
+                    </Button>
+                  </div>
+                  {assistantNotice && (
+                    <p
+                      role={assistantNotice.kind === 'error' ? 'alert' : 'status'}
+                      data-testid={assistantNotice.kind === 'error' ? 'walk-live-edit-assistant-error' : 'walk-live-edit-assistant-status'}
+                      className={cn(
+                        'text-[11px]',
+                        assistantNotice.kind === 'error'
+                          ? 'rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1 text-destructive'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {assistantNotice.text}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Staged preview summary + explicit Discard / Apply confirmation buttons */}
               {state.staged && (
                 <div className="flex flex-col gap-2 rounded-md border bg-muted/60 p-2" data-testid="walk-live-edit-preview-box">
@@ -604,6 +773,290 @@ export function WalkLiveEdit({ viewer, edit, units, active, onActiveChange }: Wa
           {state.statusMessage && !state.error && !state.staged && (
             <p role="status" data-testid="walk-live-edit-message" className="text-[11px] text-muted-foreground">
               {state.statusMessage}
+            </p>
+          )}
+        </aside>
+      )}
+    </>
+  )
+}
+
+interface WalkReadOnlySuggestProps {
+  readonly viewer: ModelViewer3D
+  readonly units: UnitSystem
+  readonly active: boolean
+  readonly onActiveChange: (active: boolean) => void
+  readonly readOnlyModel: () => ModelState | null
+  readonly viewerLabel?: string | undefined
+  readonly onSubmitSuggestion: (suggestion: WalkChangeSuggestion) => void | WalkSuggestionSubmitResult | Promise<void | WalkSuggestionSubmitResult>
+}
+
+/**
+ * Separate read-only change suggestion overlay for viewers without edit permissions (`edit === null`).
+ * Never renders Live Edit write controls, never emits model commands, and always preserves the Walk camera.
+ */
+function WalkReadOnlySuggest({
+  viewer,
+  units,
+  active,
+  onActiveChange,
+  readOnlyModel,
+  viewerLabel,
+  onSubmitSuggestion,
+}: WalkReadOnlySuggestProps) {
+  const [open, setOpen] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [note, setNote] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    viewer.setWalkNavigationPaused?.(open)
+    if (!open) viewer.setWalkSelectedElement?.(null)
+    return () => {
+      viewer.setWalkSelectedElement?.(null)
+      viewer.setWalkNavigationPaused?.(false)
+    }
+  }, [viewer, open])
+
+  useEffect(() => {
+    if (open !== active) onActiveChange(open)
+  }, [open, active, onActiveChange])
+
+  const handleToggle = useCallback((next: boolean) => {
+    if (!next) {
+      viewer.setWalkSelectedElement?.(null)
+      setSelectedId(null)
+      setNote('')
+      setError(null)
+      setStatusMessage(null)
+    } else {
+      setError(null)
+      setStatusMessage('Navigation paused. Click a visible element to suggest a change.')
+    }
+    setOpen(next)
+  }, [viewer])
+
+  const handlePick = useCallback((elementId: string | null) => {
+    viewer.setWalkSelectedElement?.(elementId)
+    setSelectedId(elementId)
+    setError(null)
+    setStatusMessage(elementId ? null : 'Navigation paused. Click a visible element to suggest a change.')
+  }, [viewer])
+
+  useEffect(() => {
+    if (!open) return
+    const canvas = viewer.walkCanvasElement?.()
+    if (!canvas) return
+    const onCanvasClick = (event: MouseEvent) => {
+      if (event.button !== 0 || event.defaultPrevented) return
+      const picked = viewer.pickNativeInWalk?.(event.clientX, event.clientY) ?? null
+      handlePick(picked)
+    }
+    canvas.addEventListener('click', onCanvasClick)
+    return () => canvas.removeEventListener('click', onCanvasClick)
+  }, [open, viewer, handlePick])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || typingInField(e.target)) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      handleToggle(false)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, handleToggle])
+
+  const model = open ? readOnlyModel() : null
+  const inspected = useMemo(() => {
+    if (!open || !selectedId || !model) return null
+    return inspectWalkEditableElement(model, selectedId, [], units)
+  }, [open, selectedId, model, units])
+
+  const savedRevision = model ? Number(model.revision) : null
+
+  const handleSubmit = useCallback(async () => {
+    if (!selectedId || submitting) return
+    const latestModel = readOnlyModel()
+    if (!latestModel) {
+      setError('Model is still loading. Try again in a moment.')
+      return
+    }
+    const built = buildWalkChangeSuggestion({
+      model: latestModel,
+      elementId: selectedId,
+      note,
+      camera: viewer.walkCameraPose?.() ?? undefined,
+      authorLabel: viewerLabel,
+      createdAt: new Date().toISOString(),
+    })
+    if (!built.ok) {
+      setError(built.error)
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    setStatusMessage(null)
+    try {
+      const outcome = await onSubmitSuggestion(built.suggestion)
+      if (outcome && !outcome.ok) {
+        setError(outcome.message ?? 'Could not submit suggestion.')
+      } else {
+        setNote('')
+        setStatusMessage(
+          outcome?.message
+            ?? `Suggestion sent for editor review (rev ${built.suggestion.savedRevision}). Model unchanged.`,
+        )
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not submit suggestion.')
+    } finally {
+      setSubmitting(false)
+    }
+  }, [selectedId, submitting, readOnlyModel, note, viewer, viewerLabel, onSubmitSuggestion])
+
+  return (
+    <>
+      <div
+        role="group"
+        aria-label="Walk Change Suggestion (Read-only)"
+        className="pointer-events-auto mb-1 flex max-w-full shrink-0 flex-wrap items-center justify-center gap-1.5 self-center rounded-lg border bg-background/95 px-2 py-1 text-xs text-foreground shadow-md"
+        data-testid="walk-suggest-bar"
+      >
+        <Button
+          type="button"
+          size="sm"
+          variant={open ? 'default' : 'ghost'}
+          aria-pressed={open}
+          data-testid="walk-suggest-toggle"
+          onClick={(e) => {
+            e.currentTarget.blur()
+            handleToggle(!open)
+          }}
+        >
+          {open ? <Play className="size-3.5" /> : <MessageSquarePlus className="size-3.5" />}
+          {open ? 'Resume Walk' : 'Suggest change'}
+        </Button>
+        {open && (
+          <Badge variant="secondary" data-testid="walk-suggest-readonly-badge">
+            <Eye className="mr-1 size-3" aria-hidden="true" />
+            Read-only · Suggest for editor review{savedRevision !== null ? ` (rev ${savedRevision})` : ''}
+          </Badge>
+        )}
+      </div>
+
+      {open && (
+        <aside
+          aria-label="Read-only Walk change suggestion"
+          data-testid="walk-suggest-panel"
+          className="pointer-events-auto absolute right-56 top-3 z-40 flex max-h-[calc(100%-10rem)] w-72 max-w-[calc(100%-1.5rem)] flex-col gap-2.5 overflow-y-auto rounded-lg border bg-background p-3 text-xs text-foreground shadow-lg max-[56rem]:right-3 max-[56rem]:top-14"
+        >
+          <div className="flex items-center justify-between gap-2 border-b pb-2">
+            <div className="min-w-0">
+              <Badge variant="outline" className="gap-1">
+                <Eye className="size-3" aria-hidden="true" />
+                Read-only · Editor review{savedRevision !== null ? ` · rev ${savedRevision}` : ''}
+              </Badge>
+            </div>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Close suggestion form"
+              onClick={() => handleToggle(false)}
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
+
+          {inspected ? (
+            <>
+              <div className="min-w-0" data-testid="walk-suggest-identity">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="secondary">{inspected.kindLabel}</Badge>
+                  {savedRevision !== null && <Badge variant="outline">Rev {savedRevision}</Badge>}
+                </div>
+                <p className="mt-1 truncate text-sm font-semibold text-foreground">{inspected.displayName}</p>
+                <p className="truncate font-mono text-[11px] text-muted-foreground">
+                  {inspected.id}{inspected.levelName ? ` · ${inspected.levelName}` : ''}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="walk-suggest-note" className="text-[11px] font-medium text-muted-foreground">
+                    Suggested change for an editor
+                  </label>
+                  <span className="font-mono text-[10px] text-muted-foreground">
+                    {note.trim().length}/{WALK_SUGGESTION_MAX_CHARS}
+                  </span>
+                </div>
+                <Textarea
+                  id="walk-suggest-note"
+                  rows={3}
+                  value={note}
+                  onChange={(e) => {
+                    setNote(e.target.value)
+                    if (error) setError(null)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      e.currentTarget.blur()
+                    }
+                  }}
+                  placeholder="Describe the change you'd like an editor to review…"
+                  data-testid="walk-suggest-note"
+                  className="text-xs"
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Pinned to saved revision {savedRevision ?? '—'}. Does not modify the model.
+                </p>
+                <div className="flex items-center justify-end gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={submitting}
+                    onClick={() => handlePick(null)}
+                  >
+                    Clear selection
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    disabled={submitting}
+                    data-testid="walk-suggest-submit"
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      void handleSubmit()
+                    }}
+                  >
+                    <Send className="size-3.5" />
+                    {submitting ? 'Submitting…' : 'Submit suggestion'}
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <p className="text-muted-foreground">
+              Click any visible element in the room to attach a revision-linked change suggestion for an authorized editor.
+            </p>
+          )}
+
+          {error && (
+            <p role="alert" data-testid="walk-suggest-error" className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+              {error}
+            </p>
+          )}
+          {statusMessage && !error && (
+            <p role="status" data-testid="walk-suggest-status" className="text-[11px] text-muted-foreground">
+              {statusMessage}
             </p>
           )}
         </aside>

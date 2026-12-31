@@ -22,6 +22,7 @@ import { convert, isUnitCode } from "@permitzip/bim-units";
 import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
 import { isPitchedOrLevel } from "../routing/pipe/gravity";
+import { PUMPED_SEGMENT_KEY } from "../connections/regimes/from-model";
 import { isGravity, pipeDesignSchema } from "../routing/pipe/design";
 import { accessoryIssue, hostedPipeIssues } from "../routing/pipe/run-checks";
 import { pipeTurnAngles } from "../routing/pipe/turn-angles";
@@ -1354,8 +1355,8 @@ function convertLine(p: ImportProduct, ctx: ImportRuleContext, level: Level): Im
       const face = p.lineFace ?? "top";
       const start = roundPlan(mitred.start);
       const end = roundPlan(mitred.end);
-      const widthMm = round(mitred.widthMm);
-      const depthMm = round(mitred.depthMm);
+      const widthMm = steady(mitred.widthMm);
+      const depthMm = steady(mitred.depthMm);
       const startCutDeg = roundBeamEndCutDeg(mitred.startCutDeg);
       const endCutDeg = roundBeamEndCutDeg(mitred.endCutDeg);
       const offset = steady(mitred.top - level.elevationMm - (face === "bottom" ? depthMm : face === "center" ? depthMm / 2 : 0));
@@ -1407,7 +1408,7 @@ function convertLine(p: ImportProduct, ctx: ImportRuleContext, level: Level): Im
     sectionName: p.sectionName?.slice(0, 200) ?? typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
     start,
     end,
-    ...(sweep.section.shape === "rect" ? { widthMm: round(sweep.section.width), depthMm: round(sweep.section.height) } : {}),
+    ...(sweep.section.shape === "rect" ? { widthMm: steady(sweep.section.width), depthMm: steady(sweep.section.height) } : {}),
     placement: {
       kind: "line",
       levelId: level.id,
@@ -2182,8 +2183,9 @@ const runSegment: ImportRuleDef = {
     const end = trade ? trimmedRunEnd(ctx, p, sweep.end, sweep.start) : sweep.end;
     const widthAxis = uprightWidthAxis(sweep, size);
     if (typeof widthAxis === "string") return fail(widthAxis);
+    const baseRec = base(ctx, p, level);
     const record: RunSegment = {
-      ...base(ctx, p, level),
+      ...baseRec,
       kind: "run_segment",
       domain,
       systemId: system.id,
@@ -2195,6 +2197,7 @@ const runSegment: ImportRuleDef = {
       branches: [],
       flow: 0,
       ...(widthAxis ? { widthAxis } : {}),
+      ...(p.runSizing?.pumped ? { values: { ...baseRec.values, [PUMPED_SEGMENT_KEY]: true } } : {}),
     };
     return { ok: true, records: [record] };
   },
@@ -3699,7 +3702,8 @@ const component: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    const category = ctx.fields.category ?? standingCategoryNamed(p, ctx.options.category) ?? ctx.options.category;
+    const refinedMullion = p.entity === "IfcMember" && p.predefinedType?.toUpperCase() === "MULLION";
+    const category = ctx.fields.category ?? (refinedMullion ? "mullion" : undefined) ?? standingCategoryNamed(p, ctx.options.category) ?? ctx.options.category;
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
     const b = readableBounds(p);
     if (!b) return fail(SIZE_UNREAD);
@@ -3710,7 +3714,7 @@ const component: ImportRuleDef = {
     // shape parameters. Geometry remains authoritative without vendor properties.
     const { heightField, shapeField, boxValue, cylinderValue } = ctx.options;
     const parameterized = typeof heightField === "string";
-    const standing = keepsOwnHeight(category) || parameterized;
+    const standing = keepsOwnHeight(category) || parameterized || refinedMullion;
     const cylinderAllowed = parameterized && typeof shapeField === "string" && typeof cylinderValue === "string";
     const prism = cylinderAllowed ? prismFromEvidence(p.geometry, fileTurnDeg(p)) : null;
     const cylinder = prism && typeof prism !== "string" && !prism.lying && prism.shape.kind === "cylinder"

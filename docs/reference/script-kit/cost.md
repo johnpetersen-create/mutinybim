@@ -23,6 +23,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.fromPricedDelta`](#costfrompriceddelta): Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile.
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
 - [`cost.cashFlow`](#costcashflow): Monthly development cash flow, optional construction loan, and unlevered / levered annualized IRR worked from the model's construction stage planned dates and one party's private pro forma, timing and loan assumptions.
+- [`cost.constructionSummary`](#costconstructionsummary): Group a priced takeoff by CSI division or UniFormat system for a construction cost discussion.
+- [`cost.constructionAllowances`](#costconstructionallowances): Extend private allowances by area or by one for lump sums.
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.earnedValue`](#costearnedvalue): Earned value from priced installed quantities on a day (`on`, YYYY-MM-DD; never reads the clock): combines each element's recorded installed status against the 4D construction stages with one party's private `CostSourceDef` in memory (no money is ever stored in the model).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
@@ -44,6 +46,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.bidPackagesBlock`](#costbidpackagesblock): A live bid package coverage table for a sheet (Showcase G-990).
 - [`cost.bidPackageScope`](#costbidpackagescope): Read one bid package's complete scope bundle: its matched elements and takeoff quantities, the drawing sheets that show those elements (via sheetsShowingElements), any package elements not shown on any drawing sheet (unshownElementIds), any open questions referencing those elements, its sheets, or (when unanchored) its discipline, and an optional in-memory private pricing summary when options.price ({ sourceId, reader, sources? }) is supplied.
 - [`cost.bidPackageScopeBlock`](#costbidpackagescopeblock): A live bid package cover-sheet scope block for a sheet: pass a BidPackageDef (or a package returned by cost.bidPackages) and optional { system?, phaseId?, discipline? }; hand the returned template and options to documents.placeCalcBlock.
+- [`cost.bidPackageLedger`](#costbidpackageledger): Track bid package awards and change orders across one or more packages: computes each package's award baseline quantities (from a frozen baselineGateId, explicit baselineLines snapshot, or live cost.bidPackages), approved change-order quantity deltas, revised contract quantities (baseline + approved COs), proposed/pending change-order deltas, and rejected/void change orders tracked strictly separately (never merged into approved totals).
 - [`cost.roofEdges`](#costroofedges): Measure ridge, hip, valley, eave and rake lengths of roofs, in mm along the slope, less the roof's own openings.
 - [`cost.roomTrim`](#costroomtrim): Measure baseboard and crown molding lengths by room, in mm, along the inside wall faces.
 - [`cost.trimStock`](#costtrimstock): Work out which lengths of baseboard and crown to buy and what to cut from each.
@@ -1066,6 +1069,90 @@ export default defineScript({
       summarize("24-month build", build24),
     ]);
     ctx.report("12-month build cash flow table", build12.table);
+  },
+});
+```
+
+</details>
+
+## cost.constructionSummary
+
+Group a priced takeoff by CSI division or UniFormat system for a construction cost discussion. Private codes roll up to Other work. Returns labor, material, other and unsplit minor units, missing groups and warnings. Private to the caller. Show only reviewed results in Meet.
+
+```ts
+constructionSummary(priced: PricedTakeoff): ConstructionCostSummary
+```
+
+Topics: cost of construction, trade breakdown, labor, materials, RFP, Meet
+
+<details><summary>Example script</summary>
+
+```ts
+import { cost, defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout", reads: { all: true }, parameters: {},
+  run(ctx) {
+    const ownerParty = { kind: "owner", id: "owner-1", label: "Campus Owner" };
+    const book = {
+      id: "owner-csi",
+      party: ownerParty,
+      basis: "estimate",
+      basisLevel: "detailed_line",
+      currency: "USD",
+      effectiveDate: "2026-12-01",
+      visibility: { kind: "party_only" as const },
+      rates: () => [
+        {
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
+          unitRate: { minor: 28500, currency: "USD" },
+          breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
+          measure: "qto.length",
+          per: "ft",
+          provenance: { ownedBy: { party: "owner-1" }, source: "Owner CSI Book", date: "2026-12-01" },
+        },
+      ],
+    };
+    ctx.report("Construction cost", cost.constructionSummary(cost.price(ctx, "owner-csi", "owner-1", { sources: [book] })));
+  },
+});
+```
+
+</details>
+
+## cost.constructionAllowances
+
+Extend private allowances by area or by one for lump sums. All rates are integer minor units. Use the construction-cost example to check area first.
+
+```ts
+constructionAllowances(currency: string, quantity: number, rates: readonly ConstructionCostRow[]): ConstructionCostSummary
+```
+
+Topics: construction cost, labor, materials, budget, cost per area, sales meeting
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Supply private labor and material allowances in cents per square metre.
+import { cost, defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    labor: { type: "number", label: "Labor in cents per m²", default: 0, min: 0 },
+    material: { type: "number", label: "Materials in cents per m²", default: 0, min: 0 },
+  },
+  run(ctx, { labor, material }) {
+    const { grossArea, notMeasured } = documents.designMetrics(ctx);
+    const area = grossArea.total.value;
+    if (!area || notMeasured.count || !(labor + material)) {
+      ctx.report("Check scope and enter rates before pricing", { area, unmeasured: notMeasured.count });
+      return;
+    }
+    ctx.report("Preliminary allowances", cost.constructionAllowances("USD", area, [
+      { name: "Included work", labor, material, other: 0, unsplit: 0 },
+    ]));
   },
 });
 ```
@@ -2597,6 +2684,158 @@ export default defineScript({
     ctx.label(
       `${furnish.id} (${furnish.splitRole ?? "scope"}): ${plural(split.deliberateSplits.length, "deliberate split")}, ` +
       `${plural(scope.sheets.length, "drawing sheet")}, ${plural(scope.openQuestions.length, "open question")}; live cover on G-992`,
+    );
+  },
+});
+```
+
+</details>
+
+## cost.bidPackageLedger
+
+Track bid package awards and change orders across one or more packages: computes each package's award baseline quantities (from a frozen baselineGateId, explicit baselineLines snapshot, or live cost.bidPackages), approved change-order quantity deltas, revised contract quantities (baseline + approved COs), proposed/pending change-order deltas, and rejected/void change orders tracked strictly separately (never merged into approved totals). Checks revised quantities against the live model's bidPackageSplit to surface scope drift (unaccountedModelDelta, noting whether a pending CO covers each delta). Change orders accept either a frozen gate pair (fromGate/toGate, reusing cost.compareGates) or explicit quantity delta lines (code, measure, deltaQuantity, unit), plus optional questionIds, determinationIds and elementIds traceability. Optional private in-memory pricing (options.pricing: sourceId + reader + sources/extra and/or private lump-sum awardAmountMinor / awardAmountsMinor / changeOrderAmountsMinor) evaluates baseline, approved COs, revised contract, pending exposure and drift strictly in memory — never written to the model, and unpriced lines are flagged honestly instead of counted as $0. Needs reads: { all: true }.
+
+```ts
+bidPackageLedger(ctx: ScriptContext, awards: readonly BidPackageAwardInput[], options?: BidPackageLedgerOptions): BidPackageLedger
+```
+
+Topics: cost, bid package, bid package award, package award, award tracking, bid package ledger, change order, change orders, package change orders, approved change order, pending change order, revised contract, scope drift, scope creep, unaccounted model delta, gate change order, subcontractor contract, procurement, 5d
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Bid package award & change-order ledger with scope-drift check (#2284, step 3).
+ *
+ * Tracks an awarded HVAC package's baseline quantities, an approved change
+ * order, a proposed (pending) change order, and a rejected change order using
+ * `cost.bidPackageLedger`. Compares revised contract quantities (`baseline +
+ * approved COs`) against the live model to surface unaccounted scope drift,
+ * and evaluates optional private in-memory pricing without storing any money
+ * in the model.
+ *
+ * Run it: npm run example -- bid-package-ledger --showcase
+ */
+import { cost, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: { publicNote: "Evaluates a bid package award and change-order ledger with in-memory private pricing. Writes nothing to the model." },
+  parameters: {
+    system: { type: "text", label: "Code system", default: "firm:csi_2018", maxLength: 80 },
+    phaseId: { type: "text", label: "Phase (blank: every phase after Existing)", default: "phase-2-data-center", maxLength: 80 },
+    prefix: { type: "text", label: "Package code prefix", default: "23", maxLength: 40 },
+  },
+  run(ctx, { system, phaseId, prefix }) {
+    const reader = "showcase-estimator";
+    const provenance = { ownedBy: { party: reader }, source: "in-memory award rate book", date: "2026-12-01" };
+    const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+    const rate = (code: string, measure: string, per: string, dollars: number) => ({
+      classification: { system, code },
+      measure,
+      per,
+      unitRate: usd(dollars),
+      provenance,
+    });
+    const privateBook = {
+      id: "bp23-contract-rates",
+      party: { kind: "gc" as const, id: reader, label: "Showcase estimator" },
+      basis: "contract" as const,
+      currency: "USD",
+      effectiveDate: "2026-12-01",
+      visibility: { kind: "party_only" as const },
+      rates: () => [
+        rate("23 64 26", "qto.length", "ft", 320),
+        rate("23 74 00", "qto.count", "ea", 24_250),
+      ],
+    };
+
+    const hvac = { id: "BP-23", label: "HVAC", system, codes: [prefix] };
+    let baseOptions: { phaseId?: string } = phaseId.trim() !== "" ? { phaseId: phaseId.trim() } : {};
+    let split;
+    try {
+      split = cost.bidPackages(ctx, [hvac], baseOptions);
+    } catch (err) {
+      if (baseOptions.phaseId === undefined || !String(err).includes("no phase")) throw err;
+      ctx.report("Phase", `This model has no phase ${baseOptions.phaseId}: the whole job is evaluated instead.`);
+      baseOptions = {};
+      split = cost.bidPackages(ctx, [hvac], baseOptions);
+    }
+    const pkg = split.packages[0]!;
+
+    const ledger = cost.bidPackageLedger(
+      ctx,
+      [
+        {
+          package: pkg,
+          status: "awarded",
+          awardedTo: "Northstar Mechanical Co.",
+          awardDate: "2026-11-15",
+          changeOrders: [
+            {
+              id: "co-001",
+              number: "CO-001",
+              title: "Extend chilled-water loop to Row C",
+              status: "approved",
+              date: "2026-12-02",
+              reason: "Owner added cooling rack capacity in data hall.",
+              lines: [{ code: "23 64 26", measure: "qto.length", deltaQuantity: 40, unit: "ft" }],
+            },
+            {
+              id: "co-002",
+              number: "CO-002",
+              title: "Add standby CRAH unit",
+              status: "proposed",
+              date: "2026-12-10",
+              reason: "Pending redundancy review for N+1 backup unit.",
+              lines: [{ code: "23 74 00", measure: "qto.count", deltaQuantity: 1, unit: "ea" }],
+            },
+            {
+              id: "co-003",
+              number: "CO-003",
+              title: "Alternate piping routing (withdrawn)",
+              status: "rejected",
+              date: "2026-12-12",
+              reason: "Superseded by direct ceiling-rack run.",
+              lines: [{ code: "23 64 26", measure: "qto.length", deltaQuantity: 75, unit: "ft" }],
+            },
+          ],
+        },
+      ],
+      {
+        ...baseOptions,
+        pricing: {
+          sourceId: privateBook.id,
+          reader,
+          sources: [privateBook],
+        },
+      },
+    );
+
+    const entry = ledger.packages[0]!;
+    ctx.report("Award & Change Orders", {
+      package: `${entry.package.id} ${entry.package.label}`,
+      status: entry.status,
+      awardedTo: entry.awardedTo,
+      awardDate: entry.awardDate,
+      approvedCOs: entry.approvedChangeOrders.map((c) => c.number),
+      pendingCOs: entry.pendingChangeOrders.map((c) => c.number),
+      rejectedCOs: entry.rejectedChangeOrders.map((c) => c.number),
+      scopeDriftLines: entry.unaccountedModelDelta.length,
+    });
+    ctx.report("Private In-Memory Valuation", {
+      currency: entry.pricing?.currency,
+      baselineMinor: entry.pricing?.baseline?.total?.minor ?? null,
+      approvedChangeOrdersMinor: entry.pricing?.approvedChangeOrders?.total?.minor ?? null,
+      revisedContractMinor: entry.pricing?.revisedContract?.total?.minor ?? null,
+      pendingExposureMinor: entry.pricing?.pendingChangeOrders?.total?.minor ?? null,
+      unpricedBaselineLines: entry.pricing?.baseline?.unpricedLines.map((u) => u.label) ?? [],
+    });
+    ctx.label(
+      `${entry.package.id} (${entry.status}): ${entry.approvedChangeOrders.length} approved CO, ` +
+      `${entry.pendingChangeOrders.length} pending CO, ${entry.rejectedChangeOrders.length} rejected CO, ` +
+      `${entry.unaccountedModelDelta.length} drift line(s)`,
     );
   },
 });

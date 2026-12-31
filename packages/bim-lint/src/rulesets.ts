@@ -16,6 +16,7 @@ export const CONSTRUCTABILITY_CATEGORIES = [
   "blocked door",
   "unsupported",
   "open end",
+  "fall hazard",
 ] as const;
 export type ConstructabilityCategory = (typeof CONSTRUCTABILITY_CATEGORIES)[number];
 
@@ -28,4 +29,5 @@ export const CONSTRUCTABILITY_CATEGORY_WORDS: Readonly<Record<ConstructabilityCa
   "blocked door": "A beam, pipe, duct, part or component in a door's swing or landing.",
   "unsupported": "Equipment with nothing under it, a ceiling or suspended device with no host or structure above within reach, or a long horizontal run with no declared support.",
   "open end": "A duct or pipe end left open with no terminal.",
+  "fall hazard": "An unguarded slab or roof edge, low parapet or open floor or roof opening above the supplied drop.",
 };

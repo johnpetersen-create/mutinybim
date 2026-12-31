@@ -14,6 +14,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.cad_survey_new_pipe` | Plan adding one new straight site pipe from a 3D line in a linked CAD survey, copying an existing pipe's size, material, service and OD, left unconnected |
 | `civil.cad_survey_regrade` | How one saved straight site pipe would be re-graded to its surveyed line in a linked CAD drawing: which end is held and the new fall |
 | `civil.cad_utility_revision` | Saved straight site pipes against one 3D line each in two linked CAD revisions: inverts, slope, shifts and end cover |
+| `civil.check_zoning` | Check a parcel's modeled building or massing option against its derived buildable footprint, height cap, lot coverage, and FAR |
 | `civil.clear_vision` | What stands in a clear-vision triangle at a corner, for a triangle, height band and basis the caller gives |
 | `civil.esc_summary` | Phased Erosion & Sediment Control (E&SC) BMP quantities, USDA soils summary, and inlet/perimeter checks |
 | `civil.export_landxml` | Export civil pipe networks, structures, grading TIN surfaces, and alignments to LandXML 1.2 XML |
@@ -45,7 +46,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.street_references` | Streets placed from a map extract: their paths, source, date, and whether the site has moved since |
 | `civil.terrain_wall_findings` | Terrain contact and design grade along a named wall face |
 | `civil.utility_ground_profile` | Ground, crown and invert at even stations along chosen straight pipes, from one grading surface |
-| `civil.zoning_envelope` | Derive a parcel's buildable footprint from a setback per edge, and check a drawn setback zone against it |
+| `civil.zoning_envelope` | Derive a parcel's buildable footprint and 3D envelope from per-edge setbacks and typed zoning controls |
 | `electrical.branch_wire` | Manual branch wire and proportional equipment ground for voltage drop |
 | `electrical.branch_wire_review` | Review branch wire sizes and voltage drop against project defaults |
 | `electrical.branch_wire_settings` | Read or plan project copper wire defaults by breaker and voltage drop target |

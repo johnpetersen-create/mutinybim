@@ -265,6 +265,34 @@ describe("prismFromEvidence: a right prism lying level, from faces", () => {
     expect(prism(faces(list), 45).lying).toBe(true);
   });
 
+  it("reads a lying prism whose side faces are split cleanly along its length, and refuses an inward or stepped split", () => {
+    const split = (section: readonly Q[], length: number, bays: number): ImportPoint[][] => {
+      const a = 0, d = P(Math.cos(a), Math.sin(a), 0), e = P(-Math.sin(a), Math.cos(a), 0);
+      const pt = (u: number, v: number, t: number) => P(e.x * u + d.x * t, e.y * u + d.y * t, v);
+      const start = [...section].reverse().map(([u, v]) => pt(u, v, 0));
+      const end = section.map(([u, v]) => pt(u, v, length));
+      const sides: ImportPoint[][] = [];
+      for (let b = 0; b < bays; b++) {
+        const t0 = (length * b) / bays, t1 = (length * (b + 1)) / bays;
+        for (let i = 0; i < section.length; i++) {
+          const [u0, v0] = section[i]!, [u1, v1] = section[(i + 1) % section.length]!;
+          sides.push([pt(u0, v0, t0), pt(u1, v1, t0), pt(u1, v1, t1), pt(u0, v0, t1)]);
+        }
+      }
+      return [start, end, ...sides];
+    };
+    const valid = split(L, 3600, 3);
+    const found = prism(faces(valid), 0);
+    expect(found.lying).toBe(true);
+    expect(found.height).toBeCloseTo(3600, 6);
+    expect(lyingCorners(found)).toEqual(corners(L, P(0, 0, 0), 0, 3600));
+    // Reversing one split side face or shifting a mid-span vertex out of plane must still be refused.
+    const reversed = valid.map((f, i) => (i === 4 ? [...f].reverse() : f));
+    expect(prismFromEvidence(faces(reversed), 0)).toBeNull();
+    const stepped = valid.map((f) => f.map((p) => (p.x === 1200 && p.z === 0 ? P(p.x, p.y, 10) : p)));
+    expect(prismFromEvidence(faces(stepped), 0)).toBeNull();
+  });
+
   it.each<[string, (list: ImportPoint[][]) => ImportPoint[][]]>([
     ["an end is missing", (list) => [list[0]!, ...list.slice(2)]],
     ["a side is missing", (list) => list.slice(0, -1)],

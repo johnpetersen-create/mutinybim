@@ -17,8 +17,19 @@ import type { ElementId } from "@permitzip/bim-kernel";
  * parameters, so the Properties panel already shows them in feet and inches.
  */
 
-export type DrainageRole = "sewer_connection" | "sewage_pump" | "backwater_valve";
-export const DRAINAGE_ROLES = ["sewer_connection", "sewage_pump", "backwater_valve"] as const satisfies readonly DrainageRole[];
+export type DrainageRole = "sewer_connection" | "drain_outfall" | "sewage_pump" | "backwater_valve";
+export const DRAINAGE_ROLES = ["sewer_connection", "drain_outfall", "sewage_pump", "backwater_valve"] as const satisfies readonly DrainageRole[];
+
+/** Where a drain outfall / point-of-connection terminal discharges. */
+export type OutfallDestination = "to_storm" | "to_sewer" | "to_approved_receptor" | "to_existing";
+export const OUTFALL_DESTINATIONS = ["to_storm", "to_sewer", "to_approved_receptor", "to_existing"] as const satisfies readonly OutfallDestination[];
+
+export const OUTFALL_DESTINATION_TEXT: Readonly<Record<OutfallDestination, string>> = {
+  to_storm: "TO STORM",
+  to_sewer: "TO SEWER",
+  to_approved_receptor: "TO APPROVED RECEPTOR",
+  to_existing: "TO EXISTING",
+};
 
 /** How an elevation is known: measured, taken from records, or to be checked in the field before rough-in. */
 export type ElevationConfidence = "verified" | "assumed" | "field_verify";
@@ -52,6 +63,10 @@ export const DRAINAGE_PARAMS = {
   pumpHead: "pump_head_ft",
   /** boolean: a backwater valve protects what drains to this pump (6144: SGP-1 with a valve ahead of it). */
   backwaterValve: "backwater_valve",
+  /** choice: one of `OUTFALL_DESTINATIONS` (where a drain outfall leaves to). */
+  outfallDestination: "outfall_destination",
+  /** text: optional point-of-connection note shown on risers and properties. */
+  outfallLabel: "outfall_label",
 } as const;
 
 export interface BuildingDrainAtConnection {
@@ -72,6 +87,18 @@ export interface SewerConnection {
   readonly confidenceTyped: boolean;
   readonly drain: BuildingDrainAtConnection;
   readonly depthBelowFloorMm: number;
+}
+
+/** A part whose role is `drain_outfall` (point of connection to storm, sewer, approved receptor, or existing). */
+export interface DrainOutfall {
+  readonly id: ElementId;
+  readonly label: string;
+  readonly destination: OutfallDestination;
+  readonly note: string | null;
+  readonly invertMm: number | null;
+  readonly rimMm: number | null;
+  readonly confidence: ElevationConfidence;
+  readonly confidenceTyped: boolean;
 }
 
 /** A part whose role is `sewage_pump` (ejector, grinder pump, lift station), read. */

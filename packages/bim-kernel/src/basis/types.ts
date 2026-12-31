@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
@@ -217,4 +219,43 @@ function isStoredBasis(raw: unknown): raw is ValueBasis {
 /** A stored `ValueBasis`, checked; unknown fields kept. Null (not "not recorded" guessed) when it isn't one. */
 export function readStoredBasis(raw: unknown): ValueBasis | null {
   return isStoredBasis(raw) ? raw : null;
+}
+
+const basisIdSchema = z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a confidence rung or source kind");
+
+/** Strict writer schema for one `ValueBasis`, shared by element commands, stored check settings, and add-ons. */
+export const valueBasisSchema = z
+  .object({
+    /** A registered rung (`assumed`, `calculated`, `measured`, or an add-on's `zz.rung`). */
+    maturity: basisIdSchema,
+    source: z
+      .object({
+        /** person, agent, calc, vendor_doc, survey, lidar or old_drawings. */
+        kind: basisIdSchema,
+        ref: z.string().trim().min(1).max(500).optional(),
+      })
+      .strict()
+      .optional(),
+    confidence: z.enum(["high", "medium", "low"]).optional(),
+    /** ISO 8601. */
+    at: z.iso.datetime({ offset: true }).optional(),
+  })
+  .strict();
+
+/** Why `raw` cannot be saved as a `ValueBasis` under `set`, in words; null when valid. */
+export function valueBasisProblem(raw: unknown, set: PackSet = activePackSet()): string | null {
+  const parsed = valueBasisSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return issue ? `${issue.path.join(".") || "basis"}: ${issue.message}` : "invalid value basis";
+  }
+  const basis = parsed.data;
+  const table = basisTable(set);
+  if (!table.row(basis.maturity)) {
+    return `"${basis.maturity}" isn't a rung this model knows. Use one of: ${table.rows.map((r) => r.id).join(", ")}`;
+  }
+  if (basis.source && !KNOWN_BASIS_SOURCE_KINDS.includes(basis.source.kind)) {
+    return `"${basis.source.kind}" isn't a known source. Use one of: ${KNOWN_BASIS_SOURCE_KINDS.join(", ")}`;
+  }
+  return null;
 }

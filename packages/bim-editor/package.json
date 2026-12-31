@@ -116,6 +116,8 @@
     "./editor/balance/pressurization-rows": "./src/editor/balance/pressurization-rows.ts",
     "./editor/balance/PressurizationSection": "./src/editor/balance/PressurizationSection.tsx",
     "./editor/balance/ribbon": "./src/editor/balance/ribbon.ts",
+    "./editor/basis/value-basis-model": "./src/editor/basis/value-basis-model.ts",
+    "./editor/basis/ValueBasisSection": "./src/editor/basis/ValueBasisSection.tsx",
     "./editor/blocks/FieldBlockProperties": "./src/editor/blocks/FieldBlockProperties.tsx",
     "./editor/blocks/gas-ribbon": "./src/editor/blocks/gas-ribbon.ts",
     "./editor/blocks/insert": "./src/editor/blocks/insert.ts",

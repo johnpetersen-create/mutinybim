@@ -1,5 +1,5 @@
 /**
- * Ask AI in the editor's bar: the button and its panel. The question goes from
+ * Ask AI from the model menu. The question goes from
  * this browser straight to the person's own AI vendor with the key saved in
  * Settings → Your AI; the MutinyBIM server never sees it.
  *
@@ -10,7 +10,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, Card, CardDescription, CardTitle, Spinner, Textarea, useMutinyPortalContainer } from '@permitzip/bim-ui'
-import { Sparkles } from 'lucide-react'
 import { AiError, providerName, readAiSettings } from './ai'
 import { askAboutModel } from './ask-model'
 
@@ -126,16 +125,7 @@ export function AskAiPanel({ model, onClose }: { readonly model: AskAiModel; rea
   )
 }
 
-/** The bar's Ask AI button. Its panel mounts inside the Mutiny root so it wears the theme's font and colours. */
-export function AskAiButton({ model, open, onOpenChange }: { readonly model: AskAiModel; readonly open: boolean; readonly onOpenChange: (open: boolean) => void }) {
+export function AskAiOverlay({ model, onClose }: { readonly model: AskAiModel; readonly onClose: () => void }) {
   const root = useMutinyPortalContainer()
-  const close = useCallback(() => onOpenChange(false), [onOpenChange])
-  return (
-    <>
-      <Button type="button" variant={open ? 'outline' : 'default'} size="sm" onClick={() => onOpenChange(!open)} aria-expanded={open}>
-        <Sparkles aria-hidden /> Ask AI
-      </Button>
-      {open && root ? createPortal(<AskAiPanel model={model} onClose={close} />, root) : null}
-    </>
-  )
+  return root ? createPortal(<AskAiPanel model={model} onClose={onClose} />, root) : null
 }

@@ -356,6 +356,12 @@ export class ModelStore {
   }
   private bringFiles: FileBringer = async () => new Map();
 
+  /** Where hosted IFC imports store validated mesh files before landing records. */
+  setImportMeshFiles(meshFiles: ImportLandDeps["meshFiles"] | undefined): void {
+    this.importMeshes = meshFiles;
+  }
+  private importMeshes: ImportLandDeps["meshFiles"] | undefined;
+
   private file(modelId: string): string {
     if (!/^[a-z0-9-]{8,64}$/.test(modelId)) throw new Error(`[mutinybim-web] "${modelId}" is not a model id this app made`);
     return path.join(this.dir, `${modelId}.json`);
@@ -906,9 +912,9 @@ export class ModelStore {
   }
 
   /**
-   * Branch creation, close and sequencer hooks for `landImportOnBranch`.
-   * Leaves `meshFiles` unset until hosted mesh storage (#1827) exists so
-   * unconvertible mesh objects stay linked and are reported clearly.
+   * Branch creation, close, sequencer and mesh-file storage hooks for `landImportOnBranch`.
+   * When `setImportMeshFiles` has been wired with the model content store, eligible generic
+   * IFC mesh objects convert and store their validated mesh files before any records land.
    */
   importLandDeps(baseModelId: string): ImportLandDeps {
     return {
@@ -919,6 +925,7 @@ export class ModelStore {
         if (!opened) throw new Error(`[mutinybim-web] branch ${branchModelId} didn't open`);
         return opened.sequencer;
       },
+      ...(this.importMeshes ? { meshFiles: this.importMeshes } : {}),
     };
   }
 

@@ -126,7 +126,7 @@ describe("storing spools", () => {
     // The same spool again, with all its segments, is fine (nothing changes).
     expect(spoolAssignmentRefusal(m.elements, [{ number: "SP-101", segmentIds: ["h-s1", "h-s2"] }])).toBeNull();
     expect(spoolAssignmentRefusal(m.elements, [{ number: "SP-103", segmentIds: [] }])?.message).toMatch(/no segments/);
-    expect(spoolAssignmentRefusal(m.elements, [{ number: "SP-103", segmentIds: ["nope"] }])?.message).toMatch(/nope isn't a pipe segment/);
+    expect(spoolAssignmentRefusal(m.elements, [{ number: "SP-103", segmentIds: ["nope"] }])?.message).toMatch(/nope isn't a pipe or duct segment/);
     expect(spoolAssignmentRefusal(m.elements, [{ number: "SP-103", segmentIds: ["b-s1"] }, { number: "SP-104", segmentIds: ["b-s1"] }])?.message).toMatch(/listed in spool SP-103 and spool SP-104/);
   });
 });
@@ -190,15 +190,27 @@ describe("spoolTakeoff", () => {
     expect(t.pieces.find((p) => p.segmentId === "h-s2")?.cutLengthMm).toBeCloseTo(10 * FT, 6);
   });
 
-  it("reports what isn't pipe and a number no segment carries", () => {
+  it("refuses mixed pipe+duct in the same spool, unsupported conduit, and a number no segment carries", () => {
     const duct = commit(m, { type: "route_run", idPrefix: "d", levelId: "lvl-1", domain: "duct", size: { shape: "round", diameter: 300 }, elevationMm: 3000, system: { id: "sa", kind: "supply_air", name: "Supply" }, points: [{ x: 0, y: 5000 }, { x: 3000, y: 5000 }] });
-    const marked = commit(duct, { type: "set_element_values", elementIds: ["d-s1"], values: { [SPOOL_VALUE_KEY]: "SP-102" } });
-    const t = spoolTakeoff(marked.elements, "SP-102");
-    expect(t.problems.map((p) => [p.code, p.elementIds])).toEqual([["not_pipe", ["d-s1"]]]);
-    expect(t.pieces.map((p) => p.segmentId)).toEqual(["b-s1"]);
+    const mixed = commit(duct, { type: "set_element_values", elementIds: ["d-s1"], values: { [SPOOL_VALUE_KEY]: "SP-102" } });
+    const tm = spoolTakeoff(mixed.elements, "SP-102");
+    expect(tm.problems.map((p) => p.code)).toEqual(["mixed_domain"]);
+    expect(tm.pieces).toEqual([]);
+    expect(tm.totalCutLengthMm).toBe(0);
+    expect(spoolAssignmentRefusal(duct.elements, [{ number: "MIX-1", segmentIds: ["b-s1", "d-s1"] }])?.code).toBe("mixed_domain");
+
+    const withConduit = commit(m, {
+      type: "route_run", idPrefix: "c", levelId: "lvl-1", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 25.4, conduitType: "emt" },
+      elevationMm: 2800, system: { id: "elec", kind: "power", name: "Power" }, points: [{ x: 0, y: 6000 }, { x: 3000, y: 6000 }],
+    });
+    const markedConduit = commit(withConduit, { type: "set_element_values", elementIds: ["c-s1"], values: { [SPOOL_VALUE_KEY]: "SP-102" } });
+    const tc = spoolTakeoff(markedConduit.elements, "SP-102");
+    expect(tc.problems.map((p) => [p.code, p.elementIds])).toEqual([["not_pipe", ["c-s1"]]]);
+    expect(tc.pieces.map((p) => p.segmentId)).toEqual(["b-s1"]);
+
     expect(spoolTakeoff(m.elements, "SP-999").problems.map((p) => p.code)).toEqual(["not_found"]);
     expect(spoolNumbers(m.elements)).toEqual(["SP-101", "SP-102"]);
-    expect(spoolNumbers(marked.elements, { systemId: "sa" })).toEqual(["SP-102"]);
+    expect(spoolNumbers(mixed.elements, { systemId: "sa" })).toEqual(["SP-102"]);
   });
 
   it("follows the model: a fitting goes with its host or its first port, and a moved end changes the cut", () => {
@@ -419,5 +431,186 @@ describe("fabricator cut rule and take-out override table", () => {
     // Invalid tables are refused.
     expect(() => spoolTakeoff(m.elements, "SP-101", { cutRule: "fabricator", takeoutTable: { entries: [{ takeoutMm: 10 }] } })).toThrow(/family or a fittingType/);
     expect(() => spoolTakeoff(m.elements, "SP-101", { cutRule: "fabricator", takeoutTable: { entries: [{ fittingType: "elbow", takeoutMm: -5 }] } })).toThrow(/non-negative/);
+  });
+});
+
+describe("duct spools (rectangular, round, transitions, taps, over-long splitting & fabricator tables)", () => {
+  const DUCT_SYS = { id: "sa-1", kind: "supply_air" as const, name: "Supply Air 1" };
+  const RECT = (wMm: number, hMm: number): RunSize => ({ shape: "rect", width: wMm, height: hMm });
+  const ROUND = (dMm: number): RunSize => ({ shape: "round", diameter: dMm });
+
+  /**
+   * Rectangular 600x300 mm supply main: 4500 mm east -> 90° smooth radius elbow -> 2400 mm north,
+   * with a 300Ø round branch off a conical tap at 2000 mm along the trunk (2000 mm south).
+   */
+  function ductNetwork(): ModelState {
+    let m: ModelState = { modelId: "duct-spools", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: { ...DEFAULT_SETTINGS, unitSystem: "metric" } };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, {
+      type: "route_run", idPrefix: "dm", levelId: "lvl-1", domain: "duct", size: RECT(600, 300), elevationMm: 3000,
+      system: DUCT_SYS, points: [{ x: 0, y: 0 }, { x: 4500, y: 0 }, { x: 4500, y: 2400 }],
+    });
+    m = commit(m, {
+      type: "route_run", idPrefix: "db", levelId: "lvl-1", domain: "duct", size: ROUND(300),
+      system: DUCT_SYS, from: { kind: "run_branch", segmentId: "dm-s1" }, points: [{ x: 2000, y: 0 }, { x: 2000, y: -2000 }],
+    });
+    return m;
+  }
+
+  it("proposes, tags and computes hand-worked take-offs for rectangular and round duct spools", () => {
+    const m0 = ductNetwork();
+    const tap = Object.values(m0.elements).find((e): e is RunFitting => e.kind === "run_fitting" && e.host?.segmentId === "dm-s1")!;
+    expect(tap).toBeDefined();
+    const elbow = m0.elements["dm-f1"] as RunFitting;
+    // 600x300 smooth radius elbow (r/W = 1.0): takeoff = 600 * tan(45°) = 600 mm on each port.
+    const elbowTakeout = fittingBody(m0.elements, elbow).takeoffs.a!;
+    expect(elbowTakeout).toBeCloseTo(600, 6);
+    const tapTakeout = fittingBody(m0.elements, tap).takeoffs[tap.ports[0]!.id]!;
+    expect(tapTakeout).toBeCloseTo(101.6, 6);
+
+    const p = proposeSpools(m0.elements, { segmentIds: ["dm-s1", "dm-s2", "db-s1"], startNumber: "DS-101", units: "metric" });
+    expect(p.problems).toEqual([]);
+    expect(p.spools.map((s) => [s.number, s.domain, s.segmentIds, s.fittingIds])).toEqual([
+      ["DS-101", "duct", ["db-s1"], []],
+      ["DS-102", "duct", ["dm-s1", "dm-s2"], ["dm-f1", tap.id].sort()],
+    ]);
+    expect(spoolAssignmentRefusal(m0.elements, p.spools)).toBeNull();
+    const m = assign(m0, p.spools);
+
+    // Rectangular trunk spool DS-102: continuous trunk (not split by tap!) + north leg, minus 600 mm elbow take-out on each leg.
+    const trunk = spoolTakeoff(m.elements, "DS-102", { units: "metric" });
+    expect(trunk.problems).toEqual([]);
+    expect(trunk.domain).toBe("duct");
+    expect(trunk.pieces).toHaveLength(2);
+    expect(trunk.pieces[0]).toMatchObject({
+      pieceMark: "P1", segmentId: "dm-s1", shape: "rect", size: "600x300", nominalMm: 0, widthMm: 600, heightMm: 300,
+    });
+    expect(trunk.pieces[0]?.cutLengthMm).toBeCloseTo(4500 - 600, 6);
+    expect(trunk.pieces[1]).toMatchObject({
+      pieceMark: "P2", segmentId: "dm-s2", shape: "rect", size: "600x300", nominalMm: 0, widthMm: 600, heightMm: 300,
+    });
+    expect(trunk.pieces[1]?.cutLengthMm).toBeCloseTo(2400 - 600, 6);
+    // Shop joints: dm-s1 end -> dm-f1 (1), dm-s2 start -> dm-f1 (1), hosted tap on dm-s1 (1) = 3 shop.
+    // Field joints: tap outlet -> db-s1 (DS-101) = 1 field. Open ends: dm-s1 start, dm-s2 end = 2 open.
+    expect([trunk.joints.shop, trunk.joints.field, trunk.joints.open]).toEqual([3, 1, 2]);
+    expect(trunk.joints.list.filter((j) => j.kind === "field")).toEqual([
+      { kind: "field", at: `${tap.id} ${tap.ports[0]!.id}`, to: "db-s1", toSpool: "DS-101" },
+    ]);
+
+    // Round branch spool DS-101: starts at the 600 mm trunk's outer side face (y = -300, length 1700 mm) less conical tap's 101.6 mm collar depth.
+    const branch = spoolTakeoff(m.elements, "DS-101", { units: "metric" });
+    expect(branch.problems).toEqual([]);
+    expect(branch.domain).toBe("duct");
+    expect(branch.pieces).toHaveLength(1);
+    expect(branch.pieces[0]).toMatchObject({
+      pieceMark: "P1", segmentId: "db-s1", shape: "round", size: "300Ø", nominalMm: 0, diameterMm: 300,
+    });
+    expect(branch.pieces[0]?.cutLengthMm).toBeCloseTo(1700 - 101.6, 6);
+    expect([branch.joints.shop, branch.joints.field, branch.joints.open]).toEqual([0, 1, 1]);
+
+    // Live sheet, schedule, and segment fab.spool field resolve cleanly with "of duct".
+    const sheetText = resolveField(m.elements, DUCT_SYS.id, spoolSheetFieldPath("DS-102"), { unitSystem: "metric" }).text;
+    expect(sheetText).toContain("SPOOL DS-102 · Supply Air 1 · 2 pieces");
+    expect(sheetText).toContain("of duct");
+    expect(sheetText).toContain("P1. 600x300 · cut");
+    expect(sheetText).toContain("JOINTS: 3 shop, 1 field, 2 open ends");
+    expect(sheetText).toContain("CHECK: nothing to report.");
+    const schedText = resolveField(m.elements, DUCT_SYS.id, "spool_schedule", { unitSystem: "metric" }).text;
+    expect(schedText).toMatch(/2 spools, .* of duct\.$/);
+    expect(resolveField(m.elements, "dm-s1", SPOOL_VALUE_KEY).text).toBe("DS-102");
+    expect(resolveField(m.elements, "db-s1", SPOOL_VALUE_KEY).text).toBe("DS-101");
+  });
+
+  it("splits over-long straight duct runs to 1.5 m sheet-metal joint limits clear of hosted taps", () => {
+    let m = ductNetwork();
+    // Add a clean 4.5 m round straight duct to split into three exact 1.5 m joints.
+    m = commit(m, {
+      type: "route_run", idPrefix: "rd", levelId: "lvl-1", domain: "duct", size: ROUND(250), elevationMm: 3000,
+      system: DUCT_SYS, points: [{ x: 0, y: 4000 }, { x: 4500, y: 4000 }],
+    });
+    const p = proposeSpools(m.elements, {
+      segmentIds: ["dm-s1", "rd-s1"], maxLengthMm: 1500, splitLongSegments: true, startNumber: "DS-201", units: "metric",
+    });
+    expect(p.problems).toEqual([]);
+    expect(p.splits).toHaveLength(2);
+    const rdSplit = p.splits!.find((s) => s.segmentId === "rd-s1")!;
+    expect(rdSplit.atMm).toEqual([1500, 3000]);
+    expect(rdSplit.pieceLengthsMm).toEqual([1500, 1500, 1500]);
+    // dm-s1 (4500 mm) has a hosted tap at 2000 mm and an elbow (600 mm takeoff) at 4500 mm; every split clears both.
+    const dmSplit = p.splits!.find((s) => s.segmentId === "dm-s1")!;
+    for (const s of dmSplit.atMm) expect(Math.abs(s - 2000)).toBeGreaterThanOrEqual(DEFAULT_SETTINGS.tapEndClearanceMm);
+    for (const sp of p.spools) expect(sp.centrelineMm).toBeLessThanOrEqual(1500 + 1e-3);
+
+    // Committing planned splits + assigning spools produces zero validation or take-off errors.
+    for (const cmd of spoolSplitCommands(p.splits!)) m = commit(m, cmd);
+    expect(spoolAssignmentRefusal(m.elements, p.spools)).toBeNull();
+    m = assign(m, p.spools);
+    for (const sp of p.spools) {
+      const t = spoolTakeoff(m.elements, sp.number, { units: "metric" });
+      expect(t.problems).toEqual([]);
+      expect(t.domain).toBe("duct");
+    }
+  });
+
+  it("handles duct transitions, fabricator take-out matching by width/height/diameter, and refuses missing fabricator rows", () => {
+    let m = ductNetwork();
+    // Resize the far half of dm-s2 from 600x300 down to 400x250 via resize_stretch to insert a real concentric transition.
+    m = commit(m, {
+      type: "resize_stretch", idPrefix: "tr", segmentIds: ["dm-s2"], fromMm: 1400, toMm: 2400, size: RECT(400, 250),
+    });
+    const transition = Object.values(m.elements).find((e): e is RunFitting => e.kind === "run_fitting" && e.fittingType === "transition")!;
+    expect(transition).toBeDefined();
+    const trSegments = Object.values(m.elements)
+      .filter((e): e is RunSegment => e.kind === "run_segment" && e.systemId === DUCT_SYS.id && e.id !== "db-s1")
+      .map((s) => s.id);
+    const p = proposeSpools(m.elements, { segmentIds: trSegments, startNumber: "DT-101", units: "metric" });
+    expect(p.problems).toEqual([]);
+    expect(p.spools).toHaveLength(1);
+    expect(p.spools[0]!.fittingIds).toContain(transition.id);
+    m = assign(m, p.spools);
+
+    // Default model take-out: transition takes its body length off the smaller downstream leg and 0 off the near leg.
+    const modelT = spoolTakeoff(m.elements, "DT-101", { units: "metric" });
+    expect(modelT.problems).toEqual([]);
+    expect(modelT.fittings.some((f) => f.id === transition.id && f.fittingType === "transition")).toBe(true);
+    // Largest cross-section (600x300) pieces come before the smaller (400x250) piece.
+    expect(modelT.pieces[0]?.size).toBe("600x300");
+    expect(modelT.pieces[modelT.pieces.length - 1]?.size).toBe("400x250");
+
+    // Fabricator table matched by rectangular widthMm x heightMm and fittingType.
+    const fabTable: SpoolTakeoutTable = {
+      name: "SMACNA Shop 1",
+      entries: [
+        { fittingType: "elbow", widthMm: 600, heightMm: 300, takeoutMm: 450 },
+        { fittingType: "transition", widthMm: 600, heightMm: 300, takeoutMm: 0, portTakeoutsMm: { a: 0, b: 300 } },
+      ],
+    };
+    const fabT = spoolTakeoff(m.elements, "DT-101", { cutRule: "fabricator", takeoutTable: fabTable, units: "metric" });
+    expect(fabT.problems).toEqual([]);
+    expect(fabT.takeoutTableName).toBe("SMACNA Shop 1");
+    expect(fabT.pieces.find((x) => x.segmentId === "dm-s1")?.cutLengthMm).toBeCloseTo(4500 - 450, 6);
+
+    // Omitting the transition from the fabricator table reports missing_takeout explicitly.
+    const incomplete: SpoolTakeoutTable = { entries: [{ fittingType: "elbow", widthMm: 600, heightMm: 300, takeoutMm: 450 }] };
+    const missing = spoolTakeoff(m.elements, "DT-101", { cutRule: "fabricator", takeoutTable: incomplete, units: "metric" });
+    expect(missing.problems.map((x) => [x.code, x.elementIds])).toEqual([["missing_takeout", [transition.id]]]);
+  });
+
+  it("refuses flexible duct segments cleanly", () => {
+    let m: ModelState = { modelId: "flex-spool", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, {
+      type: "route_run", idPrefix: "fx", levelId: "lvl-1", domain: "duct", size: ROUND(200), elevationMm: 2700,
+      system: DUCT_SYS, points: [{ x: 0, y: 0 }, { x: 1800, y: 0 }],
+    });
+    const fxSeg = seg(m, "fx-s1");
+    const flexElements: Record<string, BimElement> = {
+      ...m.elements,
+      "fx-s1": { ...fxSeg, flex: { path: [{ x: 0, y: 0, z: 2700 }, { x: 900, y: 200, z: 2700 }, { x: 1800, y: 0, z: 2700 }] } },
+    };
+    const p = proposeSpools(flexElements, { segmentIds: ["fx-s1"] });
+    expect(p.spools).toEqual([]);
+    expect(p.problems.map((x) => x.code)).toEqual(["flexible"]);
+    expect(spoolAssignmentRefusal(flexElements, [{ number: "DS-1", segmentIds: ["fx-s1"] }])?.code).toBe("flexible");
   });
 });

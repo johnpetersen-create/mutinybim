@@ -10,6 +10,7 @@ import { renderNeedsLinked3d } from "./render-images";
 import { contentHashOf, makeItem, MAX_SCRIPT_SOURCE_CHARS, scriptItemSchema, scriptReadsSchema, type PartTypeItem, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { installedFirstPartyPacks, activePackSet, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
+  CHECK_STAGES,
   CLASH_DETAIL_LEVELS,
   CLASH_SCOPES,
   CLASH_SEVERITIES,
@@ -103,13 +104,16 @@ import {
   type ScriptVersionDelta,
   type ScriptAsBuiltDifferences,
   type ScriptStageAt,
+  type SliceSavedVersionGuard,
+  type ScriptRiskTrend,
   type SelfClashReport,
   MAX_SLICE_UNREAD_LINKS,
   MAX_SLICE_VERSION_DELTA_LINES,
   MAX_SLICE_AS_BUILT_DIFFERENCES,
 } from "@permitzip/bim-script";
 import { keepingShapes, KeptShapes, type Steps } from "@permitzip/bim-lint";
-import { PROTOCOL_FEATURES, readSavedAsBuiltDifferences, readSavedStageAt, readSavedVersionDelta, type AgentSession } from "@permitzip/bim-sync";
+import { PROTOCOL_FEATURES, readSavedAsBuiltDifferences, readSavedStageAt, readSavedVersionDelta, readSavedVersionEditGuard, type AgentSession } from "@permitzip/bim-sync";
+import { readSavedRiskTrend } from "./saved-risk-trend";
 import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
 import { interestOf, NO_AREA, withoutElements } from "../area";
 import { BRANCH_RULE_NOTE, MAX_TOUCHED_IDS, approvalAsks, approvalIoFromRequest, APPROVAL_ANSWER_MS, APPROVAL_IN_CALL_MS, boxAnswer, gateFor, type ApprovalIo, type ApprovalProposal, type BranchRuleGrant } from "../approvals";
@@ -164,7 +168,7 @@ import { withNextAfterBranchSave } from "./model-pull-nudge";
 import { SCRIPT_APPLY_TOOL, SCRIPT_SAVE_PART_TYPE_TOOL, scriptRunAllowed, type ScriptApprovalPolicy } from "./tier";
 import { LINKED_READS_BUSY } from "../linked-ifc/busy";
 import { readOrderedVariants } from "../ordered-variants";
-import { readCompareToBaseForScript } from "../compare-to-base";
+import { readCompareToBaseForScript, readCompareToBaseWithSnapshotsForScript } from "../compare-to-base";
 import { canStillReadLines, quotedLines, readBranchQuestions, SCRIPT_BRANCH_QUESTION_LIMITS } from "../branch-questions";
 import {
   changedAssumptionsForApply,
@@ -866,6 +870,8 @@ interface ScriptInput {
   readonly coordinationState?: SliceCoordination | null;
   /** The host's recheck of access and the linked registration this run read (a working copy reading its first copy's links). */
   readonly verifyLinks?: () => Promise<boolean>;
+  /** True when the host admitted Main IFC reads on this branch strictly for report-only clash/point scripts without branch writes. */
+  readonly linkedReportOnly?: true;
   /** The revisions that guarded read saw, in the host's order. The preview is bound to them and the apply checks them again. */
   readonly linkedRevisions?: readonly string[];
   /** Uncapped host-provided linked sources when already fetched for this run. */
@@ -1361,6 +1367,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     let linkedUnread: readonly string[] = [];
     let linkedSamples: ModelSlice["linkedSamples"];
     let verifyLinks: (() => Promise<boolean>) | undefined;
+    let linkedReportOnly = false;
     let noLinks = false;
     let linkedRevisions: readonly string[] | undefined;
     let currentRevisions: readonly string[] | undefined;
@@ -1381,9 +1388,16 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
           hostLinkedSources = fetched.sources;
           currentRevisions = fetched.currentRevisions;
           linkedUnread = labelsOf(fetched.unread);
+          if (fetched.reportOnly === true) {
+            linkedReportOnly = true;
+            if (!pins || !fetched.verify) {
+              hostLinkedSources = [];
+              linkedSamples = undefined;
+            }
+          }
           noLinks = fetched.registrationEmpty === true && fetched.sources.length === 0 && fetched.note === null;
-          if (noLinks && !pins) verifyLinks = fetched.verify;
-          if (fetched.sources.length > 0) {
+          if (noLinks && !pins && !linkedReportOnly) verifyLinks = fetched.verify;
+          if (fetched.sources.length > 0 && !(linkedReportOnly && (!pins || !fetched.verify))) {
             linkedSources = boundLinkedSources(fetched.sources);
             // Explicit pins name the whole registration, read whole. Without pins a copy
             // reads the registration as it stands, under the same recheck, like Main.
@@ -1438,9 +1452,13 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     const orderedVariants = script.reads.orderedVariants && branchesAvailable
       ? await readOrderedVariants(helpers, extra, args.project_id, head.modelId, script.reads.orderedVariants)
       : undefined;
-    const compareToBase = script.reads.compareToBase && branchesAvailable
-      ? await readCompareToBaseForScript(helpers, extra, args.project_id, head.modelId, script.reads.compareToBase)
+    const compareToBaseRead = script.reads.compareToBase && branchesAvailable
+      ? (script.reads.compareToBase.metrics
+        ? await readCompareToBaseWithSnapshotsForScript(helpers, extra, args.project_id, head.modelId, script.reads.compareToBase)
+        : { review: await readCompareToBaseForScript(helpers, extra, args.project_id, head.modelId, script.reads.compareToBase) })
       : undefined;
+    const compareToBase = compareToBaseRead?.review;
+    const compareToBaseSnapshots = compareToBaseRead?.snapshots;
     const asked = script.reads.branchQuestions !== undefined && branchesAvailable
       ? await readBranchQuestions(helpers, extra, args, session, liveBranches, script.reads.branchQuestions, SCRIPT_BRANCH_QUESTION_LIMITS)
       : undefined;
@@ -1453,6 +1471,10 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     const versionDelta = script.reads.versionDelta ? await readVersionDelta(session, script.reads.versionDelta, branchesAvailable) : undefined;
     const asBuiltDifferences = script.reads.asBuiltDifferences ? await readAsBuiltDifferences(session, script.reads.asBuiltDifferences, branchesAvailable) : undefined;
     const stageAt = script.reads.stageAt ? await readStageAt(session, script.reads.stageAt, branchesAvailable) : undefined;
+    const savedVersionGuard = script.reads.savedVersionGuard
+      ? await readSavedVersionGuard(session, script.reads.savedVersionGuard, branchRef ?? session.branch?.() ?? null, branchesAvailable)
+      : undefined;
+    const riskTrend = script.reads.riskTrend ? await readRiskTrend(session, script.reads.riskTrend, branchesAvailable) : undefined;
     // A branch's open merge proposal and its automated checks ride on `branches.list` / `branches.current`.
     const proposals = branchesAvailable && PROPOSALS_SCRIPT_USAGE_RE.test(script.source)
       ? await waitingProposals(helpers, extra, args.project_id, session, liveBranches)
@@ -1470,9 +1492,12 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
         ...(versionDelta ? { versionDelta } : {}),
         ...(asBuiltDifferences ? { asBuiltDifferences } : {}),
         ...(stageAt ? { stageAt } : {}),
+        ...(savedVersionGuard ? { savedVersionGuard } : {}),
+        ...(riskTrend ? { riskTrend } : {}),
         ...(pullRequests ? { pullRequests } : {}),
         ...(orderedVariants ? { orderedVariants } : {}),
         ...(compareToBase ? { compareToBase } : {}),
+        ...(compareToBaseSnapshots ? { compareToBaseSnapshots } : {}),
         ...(asked ? { branchQuestions: asked.read } : {}),
         ...(script.reads.coordination === true && coordinationState ? { coordination: coordinationState } : {}),
         ...(branchesAvailable ? sliceBranchContext(branchRef, liveBranches, proposals, session.actorId?.()) : {}),
@@ -1501,6 +1526,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       ...(coordinationState !== null ? { coordinationState } : {}),
       reverseMergeAvailable: branchesAvailable && session.reverseMergeAvailable?.() === true,
       ...(verifyLinks ? { verifyLinks } : {}),
+      ...(linkedReportOnly ? { linkedReportOnly: true as const } : {}),
       ...(linkedRevisions?.length ? { linkedRevisions } : {}),
       ...(hostLinkedSources !== undefined ? { hostLinkedSources } : {}),
       ...(linkedNote ? { linkedNote } : {}),
@@ -1574,6 +1600,53 @@ async function readStageAt(session: AgentSession, spec: NonNullable<ScriptReads[
     return await readSavedStageAt(session, spec);
   } catch (err) {
     return { refused: `The model server didn't answer the saved-revision read (${err instanceof Error ? err.message : String(err)}). Try again.` };
+  }
+}
+
+/**
+ * `reads.savedVersionGuard` (#2353 / #3485): verifies on the current option
+ * branch that no other actor committed edits between the previous saved
+ * version (or fork base) and the declared saved version.
+ */
+async function readSavedVersionGuard(
+  session: AgentSession,
+  spec: NonNullable<ScriptReads["savedVersionGuard"]>,
+  branch: { readonly branchId: string; readonly name: string; readonly baseRevision: number } | null,
+  branchesAvailable: boolean,
+): Promise<SliceSavedVersionGuard> {
+  if (!branchesAvailable || typeof session.request !== "function") {
+    return {
+      status: "refused",
+      reason: "unavailable",
+      message: "This model server doesn't keep saved versions or branch history, so intervening edits cannot be checked.",
+    };
+  }
+  try {
+    return await readSavedVersionEditGuard({
+      request: (msg) => session.request(msg),
+      model: () => session.model(),
+      branch: () => branch,
+    }, spec);
+  } catch (err) {
+    return {
+      status: "refused",
+      reason: "unavailable",
+      message: `The model server didn't answer the saved-version edit guard read (${err instanceof Error ? err.message : String(err)}). Try again.`,
+    };
+  }
+}
+
+/**
+ * `reads.riskTrend` (#2282): the risk report trend across 2..10 saved versions of
+ * this session's model, evaluated with `evaluateRiskReport` and `evaluateRiskTrend`
+ * over snapshots reconstructed through `version_list`, `changed_between`, and `state_at`.
+ */
+async function readRiskTrend(session: AgentSession, spec: NonNullable<ScriptReads["riskTrend"]>, branchesAvailable: boolean): Promise<ScriptRiskTrend> {
+  if (!branchesAvailable || typeof session.request !== "function") return { refused: "This model server doesn't keep saved versions, so there is no trend to read. Save versions on a model server with the Versions panel, or pass explicit { snapshots }." };
+  try {
+    return await readSavedRiskTrend(session, spec);
+  } catch (err) {
+    return { refused: `The model server didn't answer the saved-version risk trend read (${err instanceof Error ? err.message : String(err)}). Try again.` };
   }
 }
 
@@ -1655,9 +1728,27 @@ async function runScriptInput(helpers: ScriptToolHelpers, extra: unknown, args: 
   }
   if (input.verifyLinks) {
     if (!await input.verifyLinks()) throw new ScriptToolRefusal("IFC access or registration changed during the run. Read Main again.");
+    if (result.ok && input.linkedReportOnly) {
+      const output = withModelStatePacks(input.head, () => parseScriptOutput(result.output));
+      const hasEdits = output.kind !== "edits" || output.steps > 0 || output.batches.length > 0;
+      const hasSideEffects = output.kind === "edits" && (
+        Boolean(output.coordinationActions?.length) ||
+        Boolean(output.showcase) ||
+        Boolean(output.analyses?.length) ||
+        Boolean(output.reviewActions) ||
+        Boolean(output.renders?.length) ||
+        Boolean(output.exports?.length)
+      );
+      if (hasEdits || hasSideEffects) {
+        throw new ScriptToolRefusal(
+          "Branch Main IFC access without branch write permission is limited to report-only scripts and native clash/point reads. Safe branch edits against Main IFC links require branch edit access and atomic Main-IFC comparison. Run a report-only script without edits, renders, exports, analyses or review actions.",
+          "branch_linked_report_only",
+        );
+      }
+    }
     // Pinned sheet output is cut from Main's linked plans at exactly these revisions. An edit is
     // bound to them by its preview and checked again on apply; other output has no pinned source.
-    if (result.ok && script.reads.linkedRevisions) {
+    if (result.ok && script.reads.linkedRevisions && !input.linkedReportOnly) {
       const output = withModelStatePacks(input.head, () => parseScriptOutput(result.output));
       const edits = output.kind === "edits" && (output.steps > 0 || output.batches.length > 0);
       if (output.kind !== "edits" || output.showcase || output.analyses?.length || output.reviewActions ||
@@ -1742,6 +1833,7 @@ type RunClashesInput =
       readonly compare?: boolean;
       readonly scope?: (typeof CLASH_SCOPES)[number];
       readonly ruleset?: "default" | "coordination" | "documents" | "issue" | "constructability";
+      readonly stage?: (typeof CHECK_STAGES)[number];
       readonly types?: readonly (typeof CLASH_TYPES)[number][];
       readonly min_severity?: (typeof CLASH_SEVERITIES)[number];
       readonly detail?: (typeof CLASH_DETAIL_LEVELS)[number];
@@ -1777,6 +1869,7 @@ function resolveRunClashOptions(raw: RunClashesInput | undefined, defaultLevel?:
     ...(raw.compare ? { compare: true } : {}),
     // Named rules are looked for in every rule set unless the caller names one (as checks.clashes does).
     ruleset: raw.ruleset ?? (raw.only_rules ? "issue" : "coordination"),
+    ...(raw.stage ? { stage: raw.stage } : {}),
     ...(raw.types ? { types: raw.types } : {}),
     ...(raw.min_severity ? { minSeverity: raw.min_severity } : {}),
     detail: raw.detail ?? "compact",
@@ -3843,7 +3936,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             "Without discover, pass "
           : "Start with no arguments for the kit index. Use ") +
         "search for keywords, topic for a name, example for runnable source or command for edit fields. " +
-        "Use stage for recipes or namespace for functions. Narrow either with search. For a recent script, pass script_id. For saved scripts, use library with list or read with key. The server rejects script_id and library together.",
+        "Filter recipes by stage or functions by namespace, optionally with search. Use script_id for recent scripts OR library (list, or read with key) for saved scripts.",
       inputSchema: {
         ...(programmable ? { discover: z.string().trim().min(1).max(3000).optional() } : {}),
         example: z.string().min(1).max(80).optional(),
@@ -3991,8 +4084,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       title: "Check a script",
       annotations: READ_ONLY_TOOL,
       description:
-        "Before preview, check source without running it or saving changes. Get syntax and lint findings by line and warnings for unknown kit calls or commands. " +
-        "With project_id and model_id, see what reads would send, with strict-provenance notes, or get kernel checks on output. Without a model, output is only parsed. If status is has_issues, fix the findings. Reuse the returned script_id.",
+        "Check syntax, lint and unknown kit calls or commands by line without running or saving the script. " +
+        "With project_id and model_id, preview reads and strict-provenance notes or check output in the kernel. Without a model, only parse output. Fix has_issues findings and reuse script_id.",
       inputSchema: { project_id: target.project_id.optional(), model_id: target.model_id.optional(), ...BRANCH_ARG, ...area, script: scriptArg.optional(), selection: selectionArg, output: z.record(z.string(), z.unknown()).optional() },
     },
     async (args, extra) => {
@@ -4154,6 +4247,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       compare: z.boolean().optional(),
       scope: z.enum(CLASH_SCOPES).optional(),
       ruleset: z.enum(["default", "coordination", "documents", "issue", "constructability"]).optional(),
+      stage: z.enum(CHECK_STAGES).optional(),
       types: z.array(z.enum(CLASH_TYPES)).max(CLASH_TYPES.length).optional(),
       min_severity: z.enum(CLASH_SEVERITIES).optional(),
       detail: z.enum(CLASH_DETAIL_LEVELS).optional(),
@@ -4215,7 +4309,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           // A value the check doesn't take is refused with the values it does take and the nearest one meant
           // ("hard" is a clash type, not a severity), the same words checks.clashes gives inside a script.
           const raw = args.clashes;
-          const words = clashOptionsIssue({ scope: raw.scope, minSeverity: raw.min_severity, types: raw.types, detail: raw.detail, offset: raw.offset, idPrefix: raw.id_prefix }, "tool");
+          const words = clashOptionsIssue({ scope: raw.scope, minSeverity: raw.min_severity, types: raw.types, detail: raw.detail, offset: raw.offset, idPrefix: raw.id_prefix, stage: raw.stage }, "tool");
           if (words) return json({ status: "refused", message: `Invalid clashes option: ${words}`, ...(sid ? { script_id: sid } : {}), nothing_changed: true });
           const parsed = clashesObjectSchema.safeParse(args.clashes);
           if (!parsed.success) {
@@ -4512,8 +4606,12 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             }
           }
         }
-        if (pinnedSheet && (renderRequests.length || exportRequests.length) && !await pinnedSheet.verify()) {
-          throw new ScriptToolRefusal("IFC access or registration changed during sheet output. Read Main again.");
+        if (run.verifyLinks && (run.linkedReportOnly || got.clashes !== undefined || (pinnedSheet && (renderRequests.length || exportRequests.length))) && !await run.verifyLinks()) {
+          throw new ScriptToolRefusal(
+            pinnedSheet && (renderRequests.length || exportRequests.length)
+              ? "IFC access or registration changed during sheet output. Read Main again."
+              : "IFC access or registration changed during the run. Read Main again.",
+          );
         }
         // Every preview, including report-only scripts and part generators, shares these source warnings.
         const sheetWarnings = sheetValueWarnings(resolved.script.source);
@@ -5136,6 +5234,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const target = { ...pinnedArgs, ...(args.action_receipt_id ? { private_notes: undefined } : {}), selection: bound.selection, baseRevision: args.base_revision, ...(!strictRevision ? { seedRevision: args.base_revision } : {}) };
         const run = await runScriptFor(helpers, extra, target, resolved.script, bound.values);
         ranOn = run;
+        if (run.linkedReportOnly) {
+          return json({
+            status: "refused",
+            code: "branch_linked_report_only",
+            message: "Branch Main IFC access without branch write permission is limited to report-only scripts and native clash/point reads. Safe branch edits against Main IFC links require branch edit access and atomic Main-IFC comparison.",
+            nothing_changed: true,
+            ...unattempted,
+          });
+        }
         const offLine = applyLineProblem(normArgs, pin, run, resolved.script.kept, args.output_hash);
         if (offLine) return json({ status: "refused", code: "branch_changed", message: offLine, nothing_changed: true, ...unattempted });
         if (pin && !run.slice.features.includes(PROTOCOL_FEATURES.exactBatchRevision))

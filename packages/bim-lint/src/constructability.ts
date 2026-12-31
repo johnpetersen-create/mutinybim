@@ -1,11 +1,11 @@
 import { elementLevel, elementsOfKind, importedBodiesEpoch, registerRevisionCarry, type ModelState } from "@permitzip/bim-kernel";
 import { activePackSet, withDefaultModelStatePacks, type PackSet } from "@permitzip/bim-kernel/packs";
-import { findingOnLevel, LintEngine } from "./engine";
+import { findingOnLevel, LintEngine, RULE_UNAVAILABLE_SUBJECT } from "./engine";
 import { activeLintRules } from "./rules";
 import { isNotChecked } from "./rules/not-checked";
 import { ruleNotChecked, rulesFor, type RuleDef } from "./rules/registry";
 import { effectiveLintConfig, rulesTurnedOff, type RuleTurnedOff } from "./settings";
-import { CONSTRUCTABILITY_CATEGORIES, readLintConfig, type ConstructabilityCategory, type Finding, type LinkedModelIndex, type Severity } from "./types";
+import { CONSTRUCTABILITY_CATEGORIES, lintStageProblem, readLintConfig, type ConstructabilityCategory, type Finding, type LinkedModelIndex, type LintStage, type Severity } from "./types";
 
 /**
  * The constructability review: the `constructability` rule set (the rules
@@ -35,6 +35,8 @@ export interface ConstructabilityOptions {
   readonly maxFindings?: number;
   /** Linked models to check against (a door in a linked IFC model). Absent: the model's own elements only. */
   readonly linked?: readonly LinkedModelIndex[];
+  /** Optional check stage (`author`, `review`, `issue`) to apply per-stage severity floors (raise-only). */
+  readonly stage?: LintStage;
 }
 
 export interface ConstructabilityFinding {
@@ -138,6 +140,8 @@ export function constructabilityOptionsProblem(model: Pick<ModelState, "elements
   if (maxFindings !== undefined && (typeof maxFindings !== "number" || !Number.isInteger(maxFindings) || maxFindings < 0 || maxFindings > CONSTRUCTABILITY_MAX_LIST)) {
     return `maxFindings is a whole number from 0 to ${CONSTRUCTABILITY_MAX_LIST}.`;
   }
+  const stageProblem = lintStageProblem(options.stage);
+  if (stageProblem) return stageProblem;
   return null;
 }
 
@@ -183,7 +187,7 @@ function scopedReview(model: ModelState, options: ConstructabilityOptions): Cons
   const problem = constructabilityOptionsProblem(model, options);
   if (problem) throw new Error(problem);
   const packs = activePackSet();
-  const key = options.linked && options.linked.length > 0 ? null : JSON.stringify([options.levels ?? null, options.categories ?? null, options.minSeverity ?? null, options.maxFindings ?? null]);
+  const key = options.linked && options.linked.length > 0 ? null : JSON.stringify([options.levels ?? null, options.categories ?? null, options.minSeverity ?? null, options.maxFindings ?? null, options.stage ?? null]);
   if (key !== null) {
     const hit = memo.get(model)?.get(key);
     if (hit && hit.packs === packs && hit.epoch === epoch) return hit.review;
@@ -215,7 +219,11 @@ function scopedReview(model: ModelState, options: ConstructabilityOptions): Cons
 
 function reviewOf(model: ModelState, options: ConstructabilityOptions, engine: LintEngine): ConstructabilityReview {
   const linked = options.linked ?? [];
-  const config = readLintConfig({ ruleset: "constructability", include_linked: linked.length > 0 });
+  const config = readLintConfig({
+    ruleset: "constructability",
+    include_linked: linked.length > 0,
+    ...(options.stage !== undefined ? { stage: options.stage } : {}),
+  });
   const effective = effectiveLintConfig(model, config);
   const set = constructabilityRules();
   const categoryOf = new Map<string, ConstructabilityCategory>(set.map((r) => [r.id, r.constructability]));
@@ -237,7 +245,12 @@ function reviewOf(model: ModelState, options: ConstructabilityOptions, engine: L
     // Only the set's rules count (a session can't add others here, but a finding never goes uncounted for want of a category).
     const category = categoryOf.get(f.rule);
     if (category === undefined) continue;
-    const levelName = askedUnique ? askedUnique.find((l) => findingOnLevel(f, model, l.id) || findingOnLevel(f, model, l.name))?.name : (f.at.level || NO_LEVEL);
+    const isRequiredUnavailable = f.subject === RULE_UNAVAILABLE_SUBJECT;
+    const levelName = isRequiredUnavailable
+      ? NO_LEVEL
+      : askedUnique
+        ? askedUnique.find((l) => findingOnLevel(f, model, l.id) || findingOnLevel(f, model, l.name))?.name
+        : (f.at.level || NO_LEVEL);
     // A check that failed on an element is what it could not judge, never a detail to fix. One with no level can't be ruled out of the levels asked.
     if (isNotChecked(f)) {
       if (levelName === undefined && f.at.level !== "") continue;

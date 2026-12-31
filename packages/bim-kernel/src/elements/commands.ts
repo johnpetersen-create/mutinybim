@@ -72,7 +72,7 @@ import { upgradeToElementCore } from "./upgrade";
 import { sectionParameterDetailedBy, sectionParameterFor } from "./section-parameter-point";
 import { ELEMENTS_LINKED_COPY_FEATURE, PARTS_LINKED_COPY_FEATURE } from "../reference-geometry/linked-copy-feature";
 import { storedField, storedFields } from "../stored-record";
-import { basisTable, KNOWN_BASIS_SOURCE_KINDS, VALUES_BASIS_FEATURE } from "../basis/types";
+import { basisTable, KNOWN_BASIS_SOURCE_KINDS, valueBasisSchema, VALUES_BASIS_FEATURE } from "../basis/types";
 
 /**
  * Typed-element commands: set an element's class, type, values or geometric
@@ -186,18 +186,7 @@ export const elementCommandSchemas = strictCommands([
     /** One value's key as the record stores it (`height`, `zz.risers`). Omit for the whole record. */
     key: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(BASIS_KEY_PATTERN, "a value key (height, zz.risers)").optional(),
     /** Null clears this entry only. */
-    basis: z.object({
-      /** A registered rung (`assumed`, `calculated`, `measured`, a pack's `zz.rung`). */
-      maturity: paramKey,
-      source: z.object({
-        /** person, agent, calc, vendor_doc, survey, lidar or old_drawings. */
-        kind: paramKey,
-        ref: z.string().trim().min(1).max(500).optional(),
-      }).strict().optional(),
-      confidence: z.enum(["high", "medium", "low"]).optional(),
-      /** ISO 8601. */
-      at: z.iso.datetime({ offset: true }).optional(),
-    }).strict().nullable(),
+    basis: valueBasisSchema.nullable(),
   }),
   z.object({
     type: z.literal("set_element_values"),

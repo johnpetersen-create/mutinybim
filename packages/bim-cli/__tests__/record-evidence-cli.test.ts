@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, gzipSync } from "node:zlib";
 import { asElementId, asRevision, DEFAULT_SETTINGS, type DeterminationElement, type ModelState } from "@permitzip/bim-kernel";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import { modelFileText } from "../src/model-file";
@@ -218,4 +218,104 @@ test("mutiny evidence refuses unknown record, missing model, and malformed --ass
   const badAsset = makeIo(files);
   expect(await runMutiny(["evidence", "model.json", "det-g019-clearance", "--asset", "no-equals"], badAsset.io)).toBe(2);
   expect(badAsset.stderr.join("")).toContain("--asset must be <ref>=<file>");
+});
+
+test("mutiny evidence supports .json.gz models, reports missing local files, partial --asset, unused refs, and malformed CSV fail-closed", async () => {
+  const modelBytes = makeSeededModel();
+  const gzModelBytes = new Uint8Array(gzipSync(modelBytes));
+  const files = new Map<string, Uint8Array>([
+    ["model.json.gz", gzModelBytes],
+    ["/local/drawing.pdf", pdfBytes],
+  ]);
+
+  // Gzipped model + partial --asset + unused --asset
+  const partialRun = makeIo(files);
+  expect(await runMutiny([
+    "evidence", "model.json.gz", "det-g019-clearance",
+    "--asset", "g19-synthetic-drawing.pdf=/local/drawing.pdf",
+    "--asset", "unused-ref.pdf=/local/drawing.pdf",
+    "--json",
+  ], partialRun.io)).toBe(0);
+  const partialReport = JSON.parse(partialRun.stdout.join(""));
+  expect(partialReport).toMatchObject({
+    sourceBytes: "local_verified",
+    openedCount: 2,
+    unreadableOpenedCount: 0,
+    unusedAssets: ["unused-ref.pdf"],
+  });
+  expect(partialReport.rows[0].source.status).toBe("verified");
+  expect(partialReport.rows[1].source.status).toBe("not_opened");
+  expect(partialReport.rows[2].source.status).toBe("not_opened");
+
+  // Missing local file exits 1 with code: "missing_file"
+  const missingFileRun = makeIo(files);
+  expect(await runMutiny([
+    "evidence", "model.json.gz", "det-g019-clearance",
+    "--asset", "g19-synthetic-clearance-schedule.csv=/local/does-not-exist.csv",
+    "--json",
+  ], missingFileRun.io)).toBe(1);
+  const missingReport = JSON.parse(missingFileRun.stdout.join(""));
+  expect(missingReport.rows[1].source).toMatchObject({
+    status: "unreadable",
+    label: "Unreadable",
+    code: "missing_file",
+  });
+
+  // Digest-matched malformed CSV ("A"B) fails closed as parse_error and exits 1
+  const badCsv = new TextEncoder().encode('"A"B,900\n');
+  const badCsvDigest = `sha384:${createHash("sha384").update(badCsv).digest("hex")}`;
+  const badCsvDet: DeterminationElement = {
+    id: asElementId("det-malformed-csv"),
+    kind: "determination",
+    version: 1,
+    authoredRev: {},
+    determination: {
+      subject: { kind: "model" },
+      key: "demo.malformed_csv",
+      title: "Malformed CSV test",
+      value: 900,
+      unit: "mm",
+      inputs: [
+        {
+          key: "schedule.clearance",
+          value: 900,
+          unit: "mm",
+          evidence: {
+            assetRef: "malformed.csv",
+            digest: badCsvDigest,
+            reading: "direct",
+            locator: { kind: "worksheet_cells", sheet: "Clearances", range: "A1" },
+          },
+        },
+      ],
+      reasoning: "Dot QA malformed CSV control.",
+      decidedBy: "Test",
+      status: "recorded",
+      confidence: "medium",
+    },
+  };
+  const badCsvModel: ModelState = {
+    modelId: "malformed-csv-test",
+    revision: asRevision(1),
+    elements: { [badCsvDet.id]: badCsvDet },
+    connections: [],
+    settings: DEFAULT_SETTINGS,
+  };
+  const csvFiles = new Map<string, Uint8Array>([
+    ["bad-csv.model.json", new TextEncoder().encode(modelFileText(badCsvModel))],
+    ["/local/malformed.csv", badCsv],
+  ]);
+  const badCsvRun = makeIo(csvFiles);
+  expect(await runMutiny([
+    "evidence", "bad-csv.model.json", "det-malformed-csv",
+    "--asset", "malformed.csv=/local/malformed.csv",
+    "--json",
+  ], badCsvRun.io)).toBe(1);
+  const badCsvReport = JSON.parse(badCsvRun.stdout.join(""));
+  expect(badCsvReport.rows[0].source).toMatchObject({
+    status: "unreadable",
+    label: "Unreadable",
+    code: "parse_error",
+  });
+  expect(badCsvRun.stdout.join("")).not.toContain('"display":"AB"');
 });

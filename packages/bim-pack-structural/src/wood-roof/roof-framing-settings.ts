@@ -11,7 +11,7 @@ import type { RoofRafterOverride, RoofStock, RoofTieInput } from "./roof-framing
  *
  * One framing set per framed roof: a `component` of category `roof_framing`
  * and class `struct.roof_framing`, naming its roof. It stores only what the
- * engineer chose: rafters or trusses, the rafter stock and spacing, the walls
+ * engineer chose: rafters or trusses, the rafter stock and spacing, the walls or beams
  * they bear on, the ridge (a board or a beam on posts), the hip stock, plies
  * at openings, blocking and overrides, the other roofs framed with it and how
  * their valleys are framed, ties and purlins. The rafters, jacks, hips, ridge and
@@ -75,15 +75,15 @@ export function roofFramingParameters(): PackParameterSet["parameters"] {
     text(ROOF_KEYS.rafterSize, "Rafter size", "Nominal sawn rafter size as the engineer states it (2x8).", "RafterSize", 20),
     { key: ROOF_KEYS.spacing, label: "Rafter spacing", classes: CLASSES, valueType: "quantity", kind: "length", unit: "mm", group: GROUP, description: "Rafter spacing, centre to centre, as the engineer states it.", ifc: pset("RafterSpacing") },
     choice(ROOF_KEYS.layoutFrom, "Layout from", ["min", "max"], "The end of the roof the rafter layout is counted from: min is the end nearer the model's origin. Unset: min.", "LayoutFrom"),
-    text(ROOF_KEYS.supports, "Supports", "The walls the rafters (and a ridge beam) bear on, as a JSON list of element ids. Never inferred: a rafter over nothing listed is a missing support.", "Supports"),
-    choice(ROOF_KEYS.ridge, "Ridge", ["board", "beam"], "A ridge board (the rafters lean on each other; needs ties) or a structural ridge beam carried by walls and posts.", "Ridge"),
+    text(ROOF_KEYS.supports, "Supports", "List the wall or beam ids supporting the rafters, trusses or ridge beam as a JSON array. Supports are never inferred.", "Supports"),
+    choice(ROOF_KEYS.ridge, "Ridge", ["board", "beam"], "A ridge board (the rafters lean on each other; needs ties) or a structural ridge beam carried by listed supports or posts.", "Ridge"),
     text(ROOF_KEYS.ridgeSize, "Ridge size", "The ridge board or beam size (2x10, or built up: 3-2x12).", "RidgeSize", 20),
     text(ROOF_KEYS.ridgePosts, "Ridge posts", "Posts under a ridge beam, JSON: posts_mm (post centres along the ridge from its start), by_ridge (post centres for one ridge by its key, RB2), post_size (4x4, 6x6), post_base_z_mm (world z of their base).", "RidgePosts"),
     text(ROOF_KEYS.hipSize, "Hip size", "The hip rafter size (2x10, or built up: 2-2x10).", "HipSize", 20),
     count(ROOF_KEYS.headerPlies, "Header plies", "Plies of rafter stock in each header across a roof opening, as the engineer states it.", "HeaderPlies"),
     count(ROOF_KEYS.trimmerPlies, "Trimmer plies", "Plies of rafter stock in each trimmer beside a roof opening, as the engineer states it.", "TrimmerPlies"),
     text(ROOF_KEYS.openings, "Opening overrides", "Per-opening changes, JSON keyed by hole (hole1 is the roof's first hole): header_plies, trimmer_plies.", "OpeningOverrides"),
-    choice(ROOF_KEYS.blockingAtSupports, "Blocking at supports", ["yes", "no"], "Solid blocking between rafters over each wall they bear on, where the engineer specifies it. Unset: no.", "BlockingAtSupports"),
+    choice(ROOF_KEYS.blockingAtSupports, "Blocking at supports", ["yes", "no"], "Solid blocking between rafters over each listed support, where the engineer specifies it. Unset: no.", "BlockingAtSupports"),
     text(ROOF_KEYS.rafters, "Rafter overrides", "Per-rafter changes, JSON keyed by layout number (R5 is 5): double, skip.", "RafterOverrides"),
     text(ROOF_KEYS.trusses, "Trusses", "Roof system trusses: the placed truss parts, as a JSON list of element ids. Checked for fit only; the truss supplier designs them.", "Trusses"),
     text(ROOF_KEYS.joined, "Joined roofs", "Other roofs framed with this one where they meet in valleys (a cross gable, a dormer), as a JSON list of element ids. This roof is the main one.", "JoinedRoofs"),
@@ -92,7 +92,7 @@ export function roofFramingParameters(): PackParameterSet["parameters"] {
     text(ROOF_KEYS.rafterTies, "Rafter ties", "Ties across each rafter pair near the plates, JSON: size (2x6), above_plate_mm (underside above the wall plate), every (1 is every pair).", "RafterTies"),
     text(ROOF_KEYS.collarTies, "Collar ties", "Ties across each rafter pair near the ridge, JSON: size (2x4), below_ridge_mm (top below the rafters' peak), every. They hold the ridge together under uplift and are no rafter tie.", "CollarTies"),
     text(ROOF_KEYS.purlins, "Purlins", "Level members under one plane's rafters, JSON list: facet, up_mm (plan distance up the slope from the plane's low edge), size, posts_mm, post_size, post_base_z_mm.", "Purlins"),
-    text(ROOF_KEYS.breaks, "Break beams", "Purlin beams along the lines where a steep plane meets a shallower one (a gambrel, a mansard, an arched roof) or stops under a gablet, JSON: size, posts_mm, by_break (post centres for one beam by its key, BK2), post_size, post_base_z_mm. Unset: the rafters sit on listed walls there.", "BreakBeams"),
+    text(ROOF_KEYS.breaks, "Break beams", "Purlin beams along the lines where a steep plane meets a shallower one (a gambrel, a mansard, an arched roof) or stops under a gablet, JSON: size, posts_mm, by_break (post centres for one beam by its key, BK2), post_size, post_base_z_mm. Unset: the rafters sit on listed walls or beams there.", "BreakBeams"),
     count(ROOF_KEYS.flatDirection, "Flat roof joist direction", "The way the joists run on a flat plane, degrees counter-clockwise from east.", "FlatJoistDirection"),
     text(ROOF_KEYS.saved, "Saved as parts", "Written when the framing is saved as parts: a digest of what it was worked out from and how many parts were saved.", "SavedAsParts"),
   ];
@@ -287,12 +287,12 @@ export function missingRoofSettings(s: RoofFramingSettings, needs: { readonly op
   const out: string[] = [];
   if (s.system === "trusses") {
     if (s.trusses.length === 0) out.push("the placed trusses (struct.roof_trusses)");
-    if (s.supports.length === 0) out.push("the walls the trusses bear on (struct.roof_supports)");
+    if (s.supports.length === 0) out.push("the walls or beams the trusses bear on (struct.roof_supports)");
     return out;
   }
   if (!s.rafter) out.push("rafter size (struct.roof_rafter_size, for example 2x8)");
   if (s.spacingMm === null) out.push("rafter spacing (struct.roof_rafter_spacing_mm)");
-  if (s.supports.length === 0) out.push("the walls the rafters bear on (struct.roof_supports)");
+  if (s.supports.length === 0) out.push("the walls or beams the rafters bear on (struct.roof_supports)");
   if (needs.ridge && !s.ridge) out.push("the ridge: a board or a beam (struct.roof_ridge)");
   if (needs.ridge && !s.ridgeStock) out.push("the ridge size (struct.roof_ridge_size)");
   if (needs.hips && !s.hip) out.push("the hip rafter size (struct.roof_hip_size)");

@@ -9,6 +9,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, revision, baseRevision, parentId, proposal }`: compare `revision` with `proposal.checks.revision` to spot stale source checks. `parentId` is the branch it was started from, `null` when started from Main; `proposal` is a pending merge, without approval decisions, `null` when none, absent when the host can't tell), or `null` when running on Main.
 - [`branches.list`](#brancheslist): Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `mine` (started by you or your assistant, absent on older hosts), `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell.
 - [`branches.compareToBase`](#branchescomparetobase): What each design option changed against the saved base it was branched from (#2353).
+- [`branches.compareToBaseMetrics`](#branchescomparetobasemetrics): Feeds saved design option branches from reads.compareToBase (with metrics: true) into the energy, quantities, first cost and EN 15978 A1–A3 embodied carbon comparison (#2353 / #2262).
+- [`branches.savedVersionGuard`](#branchessavedversionguard): Intervening-editor guard for saved option review sheets (#2353 / #3485).
 - [`branches.orderedVariants`](#branchesorderedvariants): Verify saved options in a tender order.
 - [`branches.questions`](#branchesquestions): Messages between agents on different branches: questions still open on the model's other branches and Main, and replies there to questions asked here.
 - [`branches.create`](#branchescreate): Requests creating a new hosted branch.
@@ -126,6 +128,68 @@ export default defineScript({
   run(ctx) {
     const review = branches.compareToBase(ctx, { options: [{ id: "west", title: "West service layout", openAssumptions: [{ id: "A-1", statement: "Door clearances need review" }], reviewRoles: [{ id: "arch", role: "Architecture reviewer", forInterfaceIds: ["route"] }] }] });
     ctx.report("Options against the saved base", review);
+  },
+});
+```
+
+</details>
+
+## branches.compareToBaseMetrics
+
+Feeds saved design option branches from reads.compareToBase (with metrics: true) into the energy, quantities, first cost and EN 15978 A1–A3 embodied carbon comparison (#2353 / #2262). The host reads each branch through its own authorized reader, verifies direct lineage and saved head, and strips all private notes before passing sanitized snapshots. Options that fail lineage, saved_head or access checks remain not_comparable and are never evaluated. Metrics that cannot run report notCompared with the exact reason, never zero. Supply your own in-memory cost book (cost: { source }) and A1–A3 factor dataset (carbon: { source }). Ranked per metric with no blended score. Read-only: reports only; creates, merges and publishes nothing.
+
+```ts
+compareToBaseMetrics(ctx: ScriptContext, spec?: CompareToBaseMetricsSpec): CompareToBaseMetricsResult
+```
+
+Topics: design options, compare to base, energy, cost, embodied carbon, quantities, metrics
+
+Search phrases: compare options energy cost carbon, compareToBase metrics, saved option energy cost carbon, compareToBase energy cost carbon, design option cost and carbon, embodied carbon on design options, energy comparison across options
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { compareToBase: { base: { lineageId: "main", versionId: "design-base", revision: 14 }, options: [{ id: "west", saved: { lineageId: "west-layout", versionId: "west-review", revision: 20 } }], elementIds: ["room-11", "wall-7", "door-3"], metrics: true } },
+  parameters: {},
+  run(ctx) {
+    const comparison = branches.compareToBaseMetrics(ctx, { metrics: ["energy", "quantities", "cost", "carbon"], options: [{ id: "west", title: "West layout" }] });
+    ctx.report("Option branches energy, cost and carbon", comparison);
+  },
+});
+```
+
+</details>
+
+## branches.savedVersionGuard
+
+Intervening-editor guard for saved option review sheets (#2353 / #3485). Declare reads.savedVersionGuard: { version, previousVersion? } with the target saved version on the option branch (and optional earlier saved version; defaults to the immediately preceding saved version on this branch, or the branch fork base). Returns status: "clean" only when on an option branch at that saved head and every revision between the two boundaries was authored by the same actor who saved the version(s), with complete contiguous history. Returns status: "refused" with reason (intervening_edits, boundary_actor_mismatch, history_incomplete, not_at_saved_head, not_a_branch, unknown_version) otherwise. Pass { requireClean: true } to fail immediately when not clean.
+
+```ts
+savedVersionGuard(ctx: ScriptContext, spec?: SavedVersionGuardSpec): SliceSavedVersionGuard
+```
+
+Topics: design options, option review sheet, saved versions, intervening edits, branch history, guard
+
+Search phrases: intervening editor guard, someone else edited branch between saves, refuse option review sheet, check branch edits between saved versions, saved version edit guard, option review sheet guard, did someone else edit this branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { savedVersionGuard: { version: "West layout for review" } },
+  parameters: {},
+  run(ctx) {
+    const guard = branches.savedVersionGuard(ctx);
+    if (guard.status === "refused" && (guard.reason === "intervening_edits" || guard.reason === "boundary_actor_mismatch" || guard.reason === "history_incomplete")) {
+      ctx.report("Option sheet refused", guard);
+      return;
+    }
+    ctx.report("Saved version edit guard", guard);
   },
 });
 ```

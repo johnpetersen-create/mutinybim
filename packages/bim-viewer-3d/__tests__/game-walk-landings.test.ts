@@ -29,6 +29,61 @@ function walk(scene: THREE.Mesh[], height: number, frames: number, fps = 60, spr
 }
 
 const ground = floor(-2, 12, 0);
+
+it("does not pull an unsupported walker down to a distant floor on the first step over it", () => {
+  const { heights, distance } = walk([floor(0.5, 10, -3)], 0, 60);
+  expect(Math.min(...heights)).toBeCloseTo(0);
+  expect(distance).toBeGreaterThan(0.4);
+  expect(distance).toBeLessThanOrEqual(0.5);
+});
+
+it("still picks up a reachable step from an area without a slab", () => {
+  const { heights } = walk([floor(0.5, 10, -0.18)], 0, 60);
+  expect(heights.at(-1)).toBeCloseTo(-0.18);
+});
+
+function jumpFromEdge(landing?: THREE.Mesh, moving = false) {
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.y = 1.65;
+  const controller = new GameWalkController();
+  const scene: THREE.Mesh[] = [floor(-2, 0.5, 0)];
+  if (landing && !moving) scene.push(landing);
+  controller.start(camera, null, () => scene);
+  try {
+    if (landing && moving) {
+      landing.updateMatrixWorld();
+      controller.setMovers([landing]);
+    }
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" }));
+    let lowest = Infinity, farthest = 0;
+    for (let i = 0; i < 120; i++) {
+      if (i === 24) window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW" }));
+      controller.step(1 / 60);
+      lowest = Math.min(lowest, camera.position.y - 1.65);
+      farthest = Math.max(farthest, -camera.position.z);
+    }
+    return { lowest, farthest, pose: controller.pose() };
+  } finally {
+    controller.stop();
+  }
+}
+
+it("returns a jump past the last slab to takeoff as soon as the walker clears the model below", () => {
+  const { lowest, farthest, pose } = jumpFromEdge();
+  expect(farthest).toBeGreaterThan(0.5);
+  expect(lowest).toBeGreaterThanOrEqual(-0.11);
+  expect(pose?.y).toBeCloseTo(0);
+  expect(pose?.z).toBeCloseTo(0);
+  expect(pose?.stance).not.toBe("air");
+});
+
+it.each([false, true])("can still land below the takeoff slab (moving platform %s)", moving => {
+  const { pose } = jumpFromEdge(floor(0.6, 12, -3), moving);
+  expect(pose?.y).toBeCloseTo(-3);
+  expect(pose?.stance).not.toBe("air");
+});
+
 it.each([true, false])("crosses the 61 mm landing seam in either direction (uphill %s)", uphill => {
   const start = uphill ? 3.18 : 3.35;
   const end = uphill ? 3.35 : 3.18;

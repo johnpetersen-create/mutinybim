@@ -164,7 +164,7 @@ export function ArchitectureProperties({ model, selectedIds, submit, editBlocked
           <FieldLabel htmlFor="architecture-room-bounding">Bounds rooms</FieldLabel>
         </Field>
       ) : null}
-      {el.kind === 'opening' && (el.openingType === 'door' || el.openingType === 'window') ? <OpeningSillField key={`sill-${el.id}`} model={model} el={el} submit={submit} editBlocked={editBlocked} notify={notify} /> : null}
+      {el.kind === 'opening' ? <OpeningSillField key={`sill-${el.id}`} model={model} el={el} submit={submit} editBlocked={editBlocked} notify={notify} /> : null}
       {el.kind === 'opening' && el.openingType === 'door' ? <DoorFlips model={model} el={el} submit={submit} editBlocked={editBlocked} notify={notify} /> : null}
       {making ? <EditTypeDialog model={model} create={making} submit={submit} editBlocked={editBlocked} onClose={() => setMaking(null)} /> : null}
     </FieldGroup>

@@ -46,7 +46,7 @@ export interface LintBlock {
   /** Errors open around the edit now: clashes involving what it changed, and other findings in its scope (new and old). */
   readonly open_errors: number;
   readonly truncated: boolean;
-  /** Why the run deferred, or what it could not check after this edit: a travel's coverage, a sheet whose check crashed. */
+  /** Why the run deferred, or what it could not check after this edit: a linked model that changed, a travel's coverage, a sheet whose check crashed. */
   readonly reason?: string;
 }
 
@@ -205,7 +205,10 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
   // A check that crashed after the edit proves nothing, accepted or not: what it found before is unknown now, not resolved.
   const crashed = allAfter.filter(isNotChecked);
   const unknown = (f: Finding) => crashed.some((c) => c.rule === f.rule && c.elementIds.every((id) => f.elementIds.includes(id)));
-  const reason = [coverage?.message, notCheckedWords(afterFindings)].filter(Boolean).join(" ");
+  // Asked only once a check has its answer, so a deferred one leaves it for the next.
+  const relinked = config.include_linked && engine.takeLinkedChange()
+    ? `A linked model changed since the last edit check. This one covers only what is near the edit. To check the rest against it, run checks.clashes(ctx, { ruleset: "${config.ruleset}" }) with reads: { all: true }.` : null;
+  const reason = [relinked, coverage?.message, notCheckedWords(afterFindings)].filter(Boolean).join(" ");
   const block: LintBlock = {
     status: "ok",
     ruleset: config.ruleset,

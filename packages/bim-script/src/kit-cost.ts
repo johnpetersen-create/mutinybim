@@ -2,11 +2,18 @@
 import { readRunInsulation, type RunInsulationSpec, type RunInsulationTakeoff } from "./kit-run-insulation";
 import {
   auditPricingIntegrity,
+  constructionCostSummary,
+  constructionAllowances,
+  bidPackageLedger,
+  bidPackageLedgerProblems,
   bidPackageProblems,
   bidPackageScope,
   bidPackageScopeProblems,
   bidPackageSplit,
+  type BidPackageAwardInput,
   type BidPackageDef,
+  type BidPackageLedger,
+  type BidPackageLedgerOptions,
   type BidPackageOptions,
   type BidPackageResult,
   type BidPackageScope,
@@ -151,15 +158,35 @@ import { finishAssembly as finishAssemblyRead, type FinishAssemblySpec } from ".
 
 export type { RoofEdge, RoofEdgeKind, RoofEdgeSet, RoofEdgeTakeoff, RoofEdgeUnclassifiedReason, RoofNotMeasuredReason } from "@permitzip/bim-pack-architecture";
 export type {
+  BidPackageAwardInput,
+  BidPackageAwardStatus,
+  BidPackageBaselineLine,
+  BidPackageChangeOrderInput,
+  BidPackageChangeOrderPricing,
+  BidPackageChangeOrderRecord,
+  BidPackageChangeOrderReferences,
+  BidPackageChangeOrderStatus,
+  BidPackageContractPricing,
   BidPackageDef,
   BidPackageDeliberateSplit,
+  BidPackageDeltaLineInput,
   BidPackageDoubleAssignment,
   BidPackageDrawingRef,
+  BidPackageDriftLine,
+  BidPackageLedger,
+  BidPackageLedgerEntry,
+  BidPackageLedgerOptions,
+  BidPackageLedgerPricing,
+  BidPackageLedgerPricingSpec,
+  BidPackageLedgerRollupPricing,
+  BidPackageLedgerSummary,
   BidPackageLine,
   BidPackageNamedProblem,
   BidPackageOpenQuestion,
   BidPackageOptions,
+  BidPackagePricedSection,
   BidPackagePricingSummary,
+  BidPackageQuantityLine,
   BidPackageQuestionMatch,
   BidPackageResult,
   BidPackageScope,
@@ -167,6 +194,7 @@ export type {
   BidPackageScopePriceSpec,
   BidPackageSplit,
   BidPackageSplitAssignment,
+  BidPackageUnpricedLine,
   BidPackageWork,
   CaseworkGap,
   CaseworkJoint,
@@ -655,6 +683,9 @@ function checkElementIds(ids: readonly string[] | undefined, helper: string): vo
 }
 
 export const cost = {
+  /** Read-only construction discussion, grouped from the caller's priced takeoff. */
+  constructionSummary: constructionCostSummary,
+  constructionAllowances,
   /** Apply a declared repeating pattern to one face, separately from model totals. */
   repeatingAssembly(ctx: ScriptContext, faceId: string, pattern: AssemblyPattern): AssemblyTakeoff {
     return onWorking(ctx, "cost.repeatingAssembly", (model) => repeatingAssemblyTakeoff(model.elements, faceId, pattern));
@@ -1284,6 +1315,32 @@ export const cost = {
     const flat = bidPackageScopeSheetOptions(pkg, options);
     if ("refused" in flat) throw new ScriptRunError(`${helper}: ${flat.refused}`);
     return { template: BID_PACKAGE_SCOPE_SHEET_ID, options: flat };
+  },
+  /**
+   * Track bid package awards and change orders (#2284, step 3): computes per-package award baseline quantities (from
+   * a frozen baseline gate, explicit baseline snapshot, or live `cost.bidPackages`), approved change-order deltas,
+   * revised contract quantities (`baseline + approved COs`), pending (proposed) change-order deltas, rejected and void
+   * change orders kept strictly separate, and live-model scope drift (`unaccountedModelDelta`: quantities in the live
+   * model differing from `baseline + approved COs`, flagging whether a pending CO covers each delta). Change orders
+   * can be gate-backed (`fromGate`/`toGate`, reusing `cost.compareGates`) or explicit quantity delta lines. Optional
+   * private pricing (`options.pricing`: rate source via `sourceId`/`reader`/`sources` or `extra`, and/or private
+   * lump-sum contract amounts) is evaluated strictly in memory in the reader's process — never stored in the model,
+   * and unpriced lines are reported honestly rather than counted as $0. Needs `reads: { all: true }`.
+   */
+  bidPackageLedger(ctx: ScriptContext, awards: readonly BidPackageAwardInput[], options: BidPackageLedgerOptions = {}): BidPackageLedger {
+    const helper = "cost.bidPackageLedger";
+    if (awards === undefined) {
+      throw new ScriptRunError(`${helper}(ctx, awards, options?) takes a list of package awards: [{ package, status, awardedTo?, awardDate?, baselineGateId?, baselineLines?, changeOrders? }].`);
+    }
+    const problems = bidPackageLedgerProblems(awards, options);
+    if (problems.length > 0) throw new ScriptRunError(`${helper}: ${problems.join("; ")}.`);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return bidPackageLedger(model, awards, options);
+      } catch (err) {
+        throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
   },
   /**
    * Hot-swap and level 2+ contractor bids or engineer estimates directly against the working model. With

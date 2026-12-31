@@ -10,12 +10,15 @@ import { renderCover } from "./showcase-render";
 import { drawing, Showcases } from "./showcases";
 import { ReleaseRefusal, showcaseActions } from "./showcase-actions";
 import { showcaseRequestSchema } from "@permitzip/bim-script";
+import { Bookings, BookingError } from "./bookings";
+import { bookingAsk } from "./booking-contract";
+import { googleCalendar } from "./booking-google";
 import { GuestLinks, guestClosing, type Admission } from "./guest-links";
 import { GUEST_CLOSED, GUEST_LINE, personAsked, shapeAsked } from "./walk-contract";
 import { folderChange } from "./upload-folders";
 import { z } from "zod";
 import { byteRange, canReadUpload, mediaType, uploadAudienceChange, uploadInput } from "./uploads";
-import { copyMeshFiles, GUEST_FILE_READS, hasMeshFile, MESH_FILE_READS, meshFilesToCopy, MeshFileReads, namedMeshFile, type ModelMeshFiles } from "./model-mesh-files";
+import { copyMeshFiles, GUEST_FILE_READS, hasMeshFile, importMeshFiles, MESH_FILE_READS, meshFilesToCopy, MeshFileReads, namedMeshFile, type ModelMeshFiles } from "./model-mesh-files";
 import { showcaseMeshFile } from "@permitzip/bim-first-party/seed";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
@@ -108,7 +111,7 @@ import { earlyAccessPage, invitationStatus, readChoice, type EarlyAccessProvider
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, approvalStanding, outdatedWords, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import type { LargeModelFile } from "./model-file-size";
-import { ANSWERED_WINDOW, buildModelAudience } from "./model-audience";
+import { ANSWERED_WINDOW, buildModelAudience, SHARE_HISTORY_LIMIT } from "./model-audience";
 import { companyCoversPage, releasesPage, organizationsPage, hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, exportModelPage, filesPage, forgotPage, forkPage, importModelPage, importResultPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, savedVersionPage, savedVersionSharePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
 import { findSavedVersion, SavedSummaryUnavailable, savedVersionPath, SHARE_MARKER } from "./saved-version-summary";
 import { assignableRole, capabilities, permissions, rolePolicy } from "./organization-permissions";
@@ -119,7 +122,7 @@ import { openingSheet, openHref } from "./model-opening";
 import { organizationMail, oneLine, confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { handleIssuedSheetRecipient, handleIssuedSheetShareApi, parseIssuedSheetFormPost, type IssuedSheetShareRouteDeps } from "./issued-sheet-share-routes";
-import { bindOAuthState, CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
+import { bindOAuthState, CONFIRM_LINK_HOURS, digest, digestSha512, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
 import { exchangePkceCode, googleAuthorizeUrl, requestPasswordReset, signInWithPassword, signUpWithPassword, SupabaseAuthError, updatePassword, verifyTokenHash, type SupabaseUser } from "./supabase-auth";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -220,6 +223,7 @@ export interface AppOptions<Models extends WebModels = ModelStore> {
   /** Where assistants' scripts run (tests pass a runner on this computer); default from the config. */
   readonly scripts?: HostedScripts;
   /** The key linked-host passes are kept under (tests); default MUTINYBIM_WEB_LINK_KEY. null: linked hosts off. */
+  readonly calendar?: import("./booking-google").CalendarProvider | null;
   readonly linkKeys?: LinkKeys | null;
   /** Delivers the app's email (tests pass a recording mailer). Default: SMTP when MUTINYBIM_WEB_MAIL=smtp; null: none. */
   readonly mailer?: Mailer | null;
@@ -567,11 +571,19 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   const proposalStarts = new Throttle(20, 60_000);
   const proposalSource = ifc?.proposalSource;
   const importLandDeps = models.importLandDeps?.bind(models);
+  const hostedImportMeshes = content ? importMeshFiles({ content, db, accountQuota: Boolean(uploads) }) : undefined;
   const proposals = proposalSource && importLandDeps
     ? new WebProposals({
         source: (modelId, referenceId) => proposalSource(modelId, referenceId),
         mainHead: (modelId) => models.head(modelId),
-        landDeps: (modelId) => importLandDeps(modelId),
+        landDeps: (modelId) => {
+          const deps = importLandDeps(modelId);
+          if (!hostedImportMeshes) {
+            const { meshFiles: _omitted, ...withoutMeshes } = deps;
+            return withoutMeshes;
+          }
+          return deps.meshFiles ? deps : { ...deps, meshFiles: hostedImportMeshes };
+        },
         ...(options.ifcProposalReader ? { read: options.ifcProposalReader } : {}),
       })
     : null;
@@ -605,7 +617,25 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   const summaryOf = async (modelId: string) => models.summaryOf ? models.summaryOf(modelId) : summarize(await models.head(modelId));
   const revisionOf = async (baseModelId: string, modelId: string) => models.revisionOf
     ? models.revisionOf(baseModelId, modelId) : (await models.headFor(baseModelId, modelId))?.revision ?? null;
-  const releaseActions = showcaseActions({ origin: config.origin, db, models, revisionOf, fileStore, meshFiles,
+  const bookingReads = new Throttle(90,60_000);
+  const bookingWrites = new Throttle(6,10*60_000);
+  const bookings = new Bookings({
+    file:path.join(config.dataDir,"bookings.sqlite"), records:db, models, meshes:meshFiles, revision:revisionOf,
+    keys:options.linkKeys !== undefined ? options.linkKeys : readLinkKeys(),
+    calendar: options.calendar === undefined ? googleCalendar(config.origin,options.fetchImpl) : options.calendar, origin:config.origin, direct:!config.meetingIce,
+    async join(link,name,ticket,until) {
+      const { model,base,owner } = link;
+      const present = () => [...live.get(base) ?? []].find(c => c.modelId === model && c.active && c.userId === owner &&
+        c.auth.kind === "session" && c.hub.inMeeting?.(c.connectionId));
+      const host = present();
+      if (!host) throw new BookingError(409,"Your host hasn’t entered Mutiny Meet yet. Try joining in a moment.");
+      const result = await guestLinks.scheduled({model,base,owner,hub:host.hub,body:{}},name,
+        {ticket,until,allowed:() => !!present() && bookings.admits(link.id,model,ticket)});
+      if ("error" in result) throw new BookingError(result.status,result.error);
+      return result;
+    },
+  });
+  const releaseActions = showcaseActions({ bookings, origin: config.origin, db, models, revisionOf, fileStore, meshFiles,
     releases: showcases, allowSave: (id) => releaseWrites.allow(id) });
   const canReviewPlan = async (personId: string, modelId: string): Promise<boolean> => {
     const baseId = baseModelOf(modelId);
@@ -1130,14 +1160,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const companyCovers = (await releaseActions.companyPage(user, model.id)).length > 0;
       return sharePage(config, user, model, [], { ...options, access, companyCovers, mail: mailer !== null });
     }
-    const [shares, offer, invitations, teams, accepted, answered, files, directory] = await Promise.all([
+    const [shares, offer, invitations, teams, accepted, answered, shareEvents, files, directory] = await Promise.all([
       db.sharesOf(model.id), db.transfers.outgoing(model.id), db.invitations.outgoing(model.id, user.id), db.teamGrantsOf(model.id),
-      db.invitations.accepted(model.id), db.invitations.answered(model.id, user.id, ANSWERED_WINDOW), db.files.of(model.id),
+      db.invitations.accepted(model.id), db.invitations.answered(model.id, user.id, ANSWERED_WINDOW),
+      db.shareHistoryOf(model.id, user.id, SHARE_HISTORY_LIMIT), db.files.of(model.id),
       db.organizations.read(user.id, model.id),
     ]);
     // A handover can complete while the owner-only records are being read.
     const current = await ownModel(user, model.id);
-    const audience = buildModelAudience({ owner: user, shares, teams, accepted, answered, open: invitations, fileCount: files.length });
+    const audience = buildModelAudience({ owner: user, shares, teams, accepted, answered, open: invitations, shareEvents, fileCount: files.length });
     return sharePage(config, user, current, shares, { ...options, offer, invitations, audience, groups: directory.groups, mail: mailer !== null });
   }
 
@@ -1445,6 +1476,36 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     if (!options.withVerifiedSession && await assistantTools.handle(req, res, url)) return;
 
     if (method === "POST" && !sameOrigin(req)) throw new Refusal(403, "That form came from another site, so it was not accepted. Reload this app and try again.");
+
+    if (method === "GET" && pathname === "/meet/google/callback") {
+      const ok = user && await bookings.callback(user.id,sessionToken(req) ?? "",url.searchParams.get("state") ?? "",url.searchParams.get("code") ?? "");
+      return redirect(res,"/meet/settings?google="+(ok ? "connected" : "failed"),{"referrer-policy":"no-referrer"});
+    }
+    if (method === "GET" && ["/book","/appointment","/meet/settings","/meet/link"].includes(pathname)) {
+      if (!user && pathname.startsWith("/meet/")) return redirect(res,"/login?return_to="+encodeURIComponent(pathname+url.search));
+      return html(res,200,editorHtml("Mutiny Meet","{}",user?.color_scheme ?? "dark"),{
+        "referrer-policy":"no-referrer","x-robots-tag":"noindex",
+      });
+    }
+    if (method === "POST" && pathname === "/api/booking") {
+      let body: unknown;
+      try { body = JSON.parse(await readBody(req, user ? 1850000 : 220000)); } catch { return json(res,400,{ error:"Invalid booking request." }); }
+      const parsed = bookingAsk.safeParse(body);
+      if (!parsed.success) return json(res,400,{error:"Check the booking details and try again."});
+      const ask = parsed.data;
+      if (ask.action === "scene" && ask.digest) startGuestRead({ guest:ipOf(req), model:digestSha512(ask.key) },res);
+      else if (!bookingReads.allow(ipOf(req)) || (ask.action === "reserve" && !bookingWrites.allow(ipOf(req))) ||
+        (ask.action === "join" && !joins.allow(ipOf(req)))) return json(res,429,{error:"Too many requests. Wait a minute and try again."});
+      try {
+        const reply = await bookings.ask(ask,user?.id ?? null,sessionToken(req) ?? "");
+        if ("bytes" in reply) return send(res,200,reply.compressed ? "application/json" : "application/octet-stream",reply.bytes,
+          { "x-content-type-options":"nosniff", "cross-origin-resource-policy":"same-origin", ...(reply.compressed ? {"content-encoding":"gzip"} : {}) });
+        return json(res,200,reply);
+      } catch (err) {
+        if (err instanceof BookingError) return json(res,err.status,{ error:err.message });
+        return json(res,503,{error:"Unable to load this meeting. Please try again."});
+      }
+    }
 
     // The guest viewer also needs this static module before signing in.
     if (editor && method === "GET" && pathname === "/api/building-model/fragments-worker" && await editor.handle(req, res, url)) return;
@@ -2766,6 +2827,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       disconnect(model.id, null);
       proposals?.stopForModel(model.id);
       guestLinks.modelGone(model.id);
+      bookings.forget(model.id,user.id);
       showcases.forget(model.id, user.id);
       // Before the model's own file is set aside: this never throws, so the files go even if that fails.
       await fileStore.removeStored(model.id, stored);
@@ -2833,6 +2895,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       }
       if (action === "accept") {
         if (candidate?.state === "open") {
+          bookings.forget(result.model_id,result.sender_id);
           showcases.forget(result.model_id, result.sender_id);
           disconnect(result.model_id, result.sender_id);
           disconnect(result.model_id, result.recipient_id);
@@ -4136,6 +4199,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 
   /** Open model connections, by base model, so losing access or revoking a session disconnects at once. */
   interface LiveModelConnection {
+    readonly connectionId: string;
     readonly base: string;
     readonly modelId: string;
     readonly userId: string;
@@ -4412,7 +4476,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           if (!admitted) return deny("That branch was closed or no longer exists. Switch back to Main.");
           const hub = await models.hubFor(base, requested);
           if (!hub) return deny("That branch was closed or no longer exists. Switch back to Main.");
-          entry = { base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint, hub };
+          entry = { connectionId:conn.id, base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint, hub };
           const set = live.get(base) ?? new Set();
           set.add(entry);
           live.set(base, set);
@@ -4630,6 +4694,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     } finally {
       await closed;
       while (inFlight.size || afterReply.size) await Promise.allSettled([...inFlight, ...afterReply]);
+      bookings.close();
       showcases.close();
       disposeScripts?.();
       await closeStorage(db, storage);

@@ -53,7 +53,7 @@ describe("a13a classes out of kernel", () => {
   it("wall, door and floor types carry parameters with their IFC homes", () => {
     const fields = fieldProviderRegistry();
     expect(fields.field("arch.wall", "thickness")).toMatchObject({ unit: "mm", source: "provider:architecture.building" });
-    expect(fields.field("arch.room", "name")?.writer.kind).toBe("none");
+    expect(fields.field("arch.room", "name")?.writer.kind).toBe("command");
     const reg = withPackParameters(activeClassRegistry());
     expect(reg.field("arch.wall", "architecture.wall_function")).toMatchObject({ valueType: "choice", ifc: { pset: "MutinyBIM_Architecture", property: "WallFunction" } });
     expect(reg.field("arch.wall", "architecture.wall_function")?.choices).toContain("PLUMBINGWALL");

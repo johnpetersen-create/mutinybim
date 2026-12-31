@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { resolveSiteWeatherStation } from "../climate";
+import { resolveSiteWeatherStation, unnamedStationNote } from "../climate";
 import {
   MATERIAL_LAYER_SET_KEY,
   applyScenarioOverlay,
@@ -1662,6 +1662,40 @@ function evaluateOneModelState(
   };
 }
 
+export interface ModelStateEnergyAlternative {
+  readonly id: string;
+  readonly label: string;
+  readonly model: ModelState;
+}
+
+export interface ModelStateEnergyComparison {
+  readonly baseline: ScenarioEvaluationEntry;
+  readonly alternatives: readonly ScenarioEvaluationEntry[];
+  readonly warnings: readonly string[];
+}
+
+/**
+ * Evaluates annual energy and peak loads on `baseModel` and each alternative
+ * `ModelState` using the exact same weather station and `evaluateOneModelState`
+ * path as `compareScenarios`. Pure and read-only.
+ */
+export function compareModelStatesEnergy(
+  baseModel: ModelState,
+  alternatives: readonly ModelStateEnergyAlternative[],
+  options: CompareScenariosOptions = {},
+): ModelStateEnergyComparison {
+  const warnings: string[] = [];
+  const { climate, selection } = resolveSiteWeatherStation(baseModel);
+  if (climate.warning) warnings.push(climate.warning);
+  const station = selection?.station ?? null;
+  if (!station) {
+    warnings.push(`No built-in station matches climate zone "${climate.climateZone}", so annual energy estimates use New York degree days, not this site's climate.`);
+  }
+  const baseline = evaluateOneModelState(baseModel, "baseline", "Baseline", station, options);
+  const evaluated = alternatives.map((alt) => evaluateOneModelState(alt.model, alt.id, alt.label, station, options));
+  return { baseline, alternatives: evaluated, warnings };
+}
+
 /**
  * Purely compares the baseline `ModelState` against N `ScenarioOverlay` design
  * alternatives without mutating `model`, evaluating envelope UA/WWR, cooling
@@ -1679,6 +1713,8 @@ export function compareScenarios(
   const { climate, selection } = resolveSiteWeatherStation(model);
   if (climate.warning) warnings.push(climate.warning);
   const station = selection?.station ?? null;
+  const unnamed = station ? unnamedStationNote(model, station) : "";
+  if (unnamed) warnings.push(unnamed);
   if (!station) {
     warnings.push(`No built-in station matches climate zone "${climate.climateZone}", so annual energy estimates use New York degree days, not this site's climate.`);
   }

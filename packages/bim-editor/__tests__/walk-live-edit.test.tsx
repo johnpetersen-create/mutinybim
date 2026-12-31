@@ -12,6 +12,7 @@ import {
   type PartTypeDefinition,
   type ViewElement,
 } from '@permitzip/bim-kernel'
+import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { nudgeKeyAction, walkKeyAction } from '../src/editor/walk-keys'
@@ -19,17 +20,24 @@ import { useWalk } from '../src/editor/walk/use-walk'
 import type { WalkEdit } from '../src/editor/walk/use-wall-pull'
 import {
   beginApplyWalkLiveEdit,
+  buildWalkAssistantContext,
+  buildWalkChangeSuggestion,
   buildWalkMaterialEdit,
   buildWalkPartTypeEdit,
   buildWalkTransformEdit,
   createWalkLiveEditState,
   discardWalkLiveEdit,
   finishApplyWalkLiveEdit,
+  formatWalkChangeSuggestionText,
   inspectWalkEditableElement,
   READ_ONLY_LIVE_EDIT_REFUSAL,
   selectWalkLiveEditElement,
   setWalkLiveEditActive,
   stageWalkLiveEdit,
+  toggleWalkLiveEdit,
+  WALK_SUGGESTION_MAX_CHARS,
+  type WalkAssistantContext,
+  type WalkChangeSuggestion,
   type WalkPartCatalogEntry,
 } from '../src/editor/walk/walk-live-edit'
 import { WalkShell } from '../src/editor/walk/WalkShell'
@@ -143,6 +151,13 @@ describe('Walk Live Edit pure state machine & kernel commands (#4512)', () => {
     expect(denied.error).toBe(READ_ONLY_LIVE_EDIT_REFUSAL)
 
     const allowed = setWalkLiveEditActive(initial, true, true)
+    const toggleDeniedFromOff = toggleWalkLiveEdit(initial, false)
+    expect(toggleDeniedFromOff.active).toBe(false)
+    expect(toggleDeniedFromOff.error).toBe(READ_ONLY_LIVE_EDIT_REFUSAL)
+    const toggleDeniedFromOn = toggleWalkLiveEdit(allowed, false)
+    expect(toggleDeniedFromOn.active).toBe(false)
+    expect(toggleDeniedFromOn.error).toBe(READ_ONLY_LIVE_EDIT_REFUSAL)
+
     const selected = selectWalkLiveEditElement(allowed, CHAIR_ID)
     const model = buildFurnishedRoomModel()
     const info = inspectWalkEditableElement(model, CHAIR_ID, CATALOG, 'imperial')!
@@ -218,10 +233,138 @@ describe('Walk Live Edit pure state machine & kernel commands (#4512)', () => {
       expect(lockedInfo.locked).toBe(true)
     }
   })
+
+  it('buildWalkAssistantContext returns exact elementId, savedRevision, label, camera, and refuses missing/deleted/non-physical elements', () => {
+    const model = buildFurnishedRoomModel()
+    const rev = Number(model.revision)
+    const flatPose = { x: 2.25, y: 1.65, z: -1.4, yaw: 0.5, pitch: -0.12, eyeHeight: 1.65 }
+
+    const okRes = buildWalkAssistantContext({
+      model,
+      elementId: CHAIR_ID,
+      camera: flatPose,
+      roomLabel: 'Lounge 101',
+      request: 'Swap this armchair for a 3-seat sofa',
+    })
+    expect(okRes.ok).toBe(true)
+    if (!okRes.ok) return
+    expect(okRes.context.elementId).toBe(CHAIR_ID)
+    expect(okRes.context.elementKind).toBe('part')
+    expect(okRes.context.elementLabel).toBe('Armchair CH-1')
+    expect(okRes.context.savedRevision).toBe(rev)
+    expect(okRes.context.roomLabel).toBe('Lounge 101')
+    expect(okRes.context.camera).toEqual({
+      position: { x: 2.25, y: 1.65, z: -1.4 },
+      yaw: 0.5,
+      pitch: -0.12,
+      eyeHeight: 1.65,
+    })
+    expect(okRes.context.summary).toBe(`Selected in Walk (rev ${rev}): Armchair CH-1 (part) in Lounge 101`)
+    expect(okRes.context.prompt).toContain(`rev ${rev}`)
+    expect(okRes.context.prompt).toContain(CHAIR_ID)
+    expect(okRes.context.prompt).toContain('Swap this armchair for a 3-seat sofa')
+    expect(okRes.context.prompt).toContain('First-person Walk viewpoint')
+
+    // Nested camera pose input is preserved identically
+    const nestedRes = buildWalkAssistantContext({
+      model,
+      elementId: WALL_ID,
+      camera: { position: { x: 1, y: 2, z: 3 }, yaw: 1.2, pitch: 0.05 },
+    })
+    expect(nestedRes.ok).toBe(true)
+    if (nestedRes.ok) {
+      expect(nestedRes.context.camera).toEqual({ position: { x: 1, y: 2, z: 3 }, yaw: 1.2, pitch: 0.05 })
+    }
+
+    // Missing element refused
+    expect(buildWalkAssistantContext({ model, elementId: 'does-not-exist' })).toMatchObject({ ok: false })
+    // Non-physical element (level) refused
+    expect(buildWalkAssistantContext({ model, elementId: 'L1' })).toMatchObject({ ok: false })
+    // Deleted element refused
+    const withDeleted: ModelState = {
+      ...model,
+      elements: {
+        ...model.elements,
+        [CHAIR_ID]: { ...model.elements[CHAIR_ID]!, deleted: true } as ModelState['elements'][string],
+      },
+    }
+    expect(buildWalkAssistantContext({ model: withDeleted, elementId: CHAIR_ID })).toMatchObject({ ok: false })
+  })
+
+  it('buildWalkChangeSuggestion validates note length, revision, and element state deterministically', () => {
+    const model = buildFurnishedRoomModel()
+    const rev = Number(model.revision)
+    const camera = { x: 1.5, y: 1.65, z: -2.0, yaw: -0.3, pitch: 0.02, eyeHeight: 1.65 }
+
+    // Empty / whitespace note refused
+    expect(buildWalkChangeSuggestion({ model, elementId: CHAIR_ID, note: '   ' })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Enter a change note'),
+    })
+    // Overlong note (> 500 chars) refused
+    expect(buildWalkChangeSuggestion({ model, elementId: CHAIR_ID, note: 'a'.repeat(WALK_SUGGESTION_MAX_CHARS + 1) })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('500'),
+    })
+    // Missing or deleted element refused
+    expect(buildWalkChangeSuggestion({ model, elementId: 'missing-el', note: 'Replace chair' })).toMatchObject({ ok: false })
+    const deletedModel: ModelState = {
+      ...model,
+      elements: {
+        ...model.elements,
+        [CHAIR_ID]: { ...model.elements[CHAIR_ID]!, deleted: true } as ModelState['elements'][string],
+      },
+    }
+    expect(buildWalkChangeSuggestion({ model: deletedModel, elementId: CHAIR_ID, note: 'Replace chair' })).toMatchObject({ ok: false })
+
+    // Exact 500-char boundary accepted and trimmed
+    const maxNote = `  ${'x'.repeat(WALK_SUGGESTION_MAX_CHARS)}  `
+    const boundary = buildWalkChangeSuggestion({ model, elementId: CHAIR_ID, note: maxNote })
+    expect(boundary.ok).toBe(true)
+    if (boundary.ok) expect(boundary.suggestion.note.length).toBe(WALK_SUGGESTION_MAX_CHARS)
+
+    // Standard valid suggestion pinned to savedRevision + camera
+    const okRes = buildWalkChangeSuggestion({
+      model,
+      elementId: CHAIR_ID,
+      note: '  Please swap to walnut finish and rotate 90 deg  ',
+      camera,
+      authorLabel: 'Client Reviewer',
+      createdAt: '2026-12-31T05:00:00.000Z',
+    })
+    expect(okRes.ok).toBe(true)
+    if (!okRes.ok) return
+    expect(okRes.suggestion).toEqual({
+      elementId: CHAIR_ID,
+      elementKind: 'part',
+      elementLabel: 'Armchair CH-1',
+      savedRevision: rev,
+      note: 'Please swap to walnut finish and rotate 90 deg',
+      authorLabel: 'Client Reviewer',
+      camera: {
+        position: { x: 1.5, y: 1.65, z: -2.0 },
+        yaw: -0.3,
+        pitch: 0.02,
+        eyeHeight: 1.65,
+      },
+      createdAt: '2026-12-31T05:00:00.000Z',
+    })
+    const formatted = formatWalkChangeSuggestionText(okRes.suggestion)
+    expect(formatted).toContain(`rev ${rev}`)
+    expect(formatted).toContain(CHAIR_ID)
+    expect(formatted).toContain('Client Reviewer')
+    expect(formatted).toContain('Please swap to walnut finish and rotate 90 deg')
+  })
 })
 
 describe('WalkShell + WalkLiveEdit end-to-end component behavior (#4512)', () => {
-  function setupWalkHarness(opts: { readOnly?: boolean } = {}) {
+  function setupWalkHarness(opts: {
+    readOnly?: boolean
+    onAskAssistant?: jest.Mock
+    onSubmitSuggestion?: jest.Mock
+    withReadOnlyModel?: boolean
+    colorScheme?: 'light' | 'dark'
+  } = {}) {
     let saved = buildFurnishedRoomModel()
     let previewModel: ModelState | null = null
     const history: ModelState[] = []
@@ -308,10 +451,11 @@ describe('WalkShell + WalkLiveEdit end-to-end component behavior (#4512)', () =>
     }
 
     const view = { id: 'v-studio', viewType: 'three_d', props: {} } as unknown as ViewElement
+    const scheme = opts.colorScheme ?? 'light'
     function Page({ activeEdit }: { activeEdit: WalkEdit | null }) {
       const walk = useWalk({
         viewer: viewer as unknown as ModelViewer3D,
-        me: { id: 'u1', name: 'Architect' },
+        me: { id: 'u1', name: opts.readOnly ? 'Viewer' : 'Architect' },
         view,
         ready: true,
         showModel: () => undefined,
@@ -323,9 +467,19 @@ describe('WalkShell + WalkLiveEdit end-to-end component behavior (#4512)', () =>
         onJoined: () => undefined,
       })
       return (
-        <TooltipProvider>
-          <WalkShell walk={walk} shown units="imperial" edit={activeEdit} />
-        </TooltipProvider>
+        <MutinyThemeProvider initialColorScheme={scheme} initialSystemScheme={scheme}>
+          <TooltipProvider>
+            <WalkShell
+              walk={walk}
+              shown
+              units="imperial"
+              edit={activeEdit}
+              readOnlyModel={opts.withReadOnlyModel ? () => saved : undefined}
+              onAskAssistant={opts.onAskAssistant}
+              onSubmitSuggestion={opts.onSubmitSuggestion}
+            />
+          </TooltipProvider>
+        </MutinyThemeProvider>
       )
     }
 
@@ -422,4 +576,150 @@ describe('WalkShell + WalkLiveEdit end-to-end component behavior (#4512)', () =>
     expect(h.viewer.setGameWalk).toHaveBeenLastCalledWith(false)
     h.cleanup()
   })
+
+  it.each(['light', 'dark'] as const)(
+    'attaches selection + saved revision + viewpoint to assistant in %s theme without direct writes or leaving Walk',
+    async (colorScheme) => {
+      const onAskAssistant = jest.fn((ctx: WalkAssistantContext) => ({
+        ok: true,
+        message: `Attached ${ctx.elementLabel} (rev ${ctx.savedRevision}) to assistant.`,
+      }))
+      const h = setupWalkHarness({ onAskAssistant, colorScheme })
+      render(<h.Page activeEdit={h.edit} />)
+
+      const savedBefore = h.getSaved()
+      fireEvent.click(screen.getByTestId('walk-live-edit-toggle'))
+      act(() => {
+        h.canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 400, clientY: 300 }))
+      })
+
+      expect(screen.getByTestId('walk-live-edit-revision')).toHaveTextContent(`Rev ${savedBefore.revision}`)
+      expect(screen.getByTestId('walk-live-edit-assistant-section')).toBeInTheDocument()
+
+      fireEvent.change(screen.getByTestId('walk-live-edit-assistant-input'), {
+        target: { value: 'Change chair fabric to oak and rotate 30 degrees' },
+      })
+      fireEvent.click(screen.getByTestId('walk-live-edit-ask-assistant'))
+
+      const statusEl = await screen.findByTestId('walk-live-edit-assistant-status')
+      expect(onAskAssistant).toHaveBeenCalledTimes(1)
+      const sent = onAskAssistant.mock.calls[0]![0] as WalkAssistantContext
+      expect(sent.elementId).toBe(CHAIR_ID)
+      expect(sent.elementKind).toBe('part')
+      expect(sent.savedRevision).toBe(Number(savedBefore.revision))
+      expect(sent.camera).toEqual({
+        position: { x: h.poseBefore.x, y: h.poseBefore.y, z: h.poseBefore.z },
+        yaw: h.poseBefore.yaw,
+        pitch: h.poseBefore.pitch,
+        eyeHeight: h.poseBefore.eyeHeight,
+      })
+      expect(sent.prompt).toContain('Change chair fabric to oak and rotate 30 degrees')
+      expect(statusEl).toHaveTextContent(`rev ${savedBefore.revision}`)
+
+      // Zero direct model writes, zero preview mutations, camera pose preserved, Walk not exited
+      expect(h.submitMock).not.toHaveBeenCalled()
+      expect(h.previewMock).not.toHaveBeenCalled()
+      expect(h.getSaved()).toBe(savedBefore)
+      expect(h.viewer.walkCameraPose()).toEqual(h.poseBefore)
+      expect(h.viewer.setGameWalk).not.toHaveBeenCalledWith(false)
+      h.cleanup()
+    },
+  )
+
+  it.each(['light', 'dark'] as const)(
+    'lets read-only viewers submit a revision-linked change suggestion in %s theme without Live Edit or write controls',
+    async (colorScheme) => {
+      const onSubmitSuggestion = jest.fn((suggestion: WalkChangeSuggestion) => ({
+        ok: true,
+        message: `Queued suggestion for editor review (rev ${suggestion.savedRevision}).`,
+      }))
+      const h = setupWalkHarness({
+        readOnly: true,
+        withReadOnlyModel: true,
+        onSubmitSuggestion,
+        colorScheme,
+      })
+      render(<h.Page activeEdit={null} />)
+
+      const savedBefore = h.getSaved()
+
+      // Strictly NO Live Edit controls for read-only viewers
+      expect(screen.queryByTestId('walk-live-edit-toggle')).toBeNull()
+      expect(screen.queryByTestId('walk-live-edit-panel')).toBeNull()
+      expect(screen.queryByTestId('walk-live-edit-apply')).toBeNull()
+      expect(screen.queryByTestId('walk-live-edit-material')).toBeNull()
+      expect(screen.queryByTestId('walk-live-edit-move-xp')).toBeNull()
+
+      // Default OFF: navigation stays active and #3230 safety holds
+      const suggestToggle = screen.getByTestId('walk-suggest-toggle')
+      expect(suggestToggle).toHaveAttribute('aria-pressed', 'false')
+      expect(h.isNavPaused()).toBe(false)
+
+      // Open read-only Suggest change overlay
+      fireEvent.click(suggestToggle)
+      expect(suggestToggle).toHaveAttribute('aria-pressed', 'true')
+      expect(h.isNavPaused()).toBe(true)
+      expect(screen.getByTestId('walk-suggest-readonly-badge')).toHaveTextContent(
+        `Read-only · Suggest for editor review (rev ${savedBefore.revision})`,
+      )
+
+      // Pick visible chair on canvas
+      act(() => {
+        h.canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 400, clientY: 300 }))
+      })
+      expect(screen.getByTestId('walk-suggest-identity')).toHaveTextContent('CH-1')
+      // Still zero Live Edit write controls
+      expect(screen.queryByTestId('walk-live-edit-apply')).toBeNull()
+      expect(screen.queryByTestId('walk-live-edit-part-type')).toBeNull()
+      expect(screen.queryByTestId('walk-live-edit-material')).toBeNull()
+      expect(screen.queryByTestId('walk-live-edit-move-xp')).toBeNull()
+
+      // Empty note is refused
+      fireEvent.click(screen.getByTestId('walk-suggest-submit'))
+      expect(screen.getByTestId('walk-suggest-error')).toHaveTextContent('Enter a change note')
+      expect(onSubmitSuggestion).not.toHaveBeenCalled()
+
+      // Overlong note (> 500 chars) is refused
+      fireEvent.change(screen.getByTestId('walk-suggest-note'), {
+        target: { value: 'z'.repeat(WALK_SUGGESTION_MAX_CHARS + 1) },
+      })
+      fireEvent.click(screen.getByTestId('walk-suggest-submit'))
+      expect(screen.getByTestId('walk-suggest-error')).toHaveTextContent('500')
+      expect(onSubmitSuggestion).not.toHaveBeenCalled()
+
+      // Valid revision-linked suggestion submits cleanly with zero model writes
+      fireEvent.change(screen.getByTestId('walk-suggest-note'), {
+        target: { value: 'Consider moving chair 12 inches closer to window' },
+      })
+      fireEvent.click(screen.getByTestId('walk-suggest-submit'))
+
+      const suggestStatus = await screen.findByTestId('walk-suggest-status')
+      expect(onSubmitSuggestion).toHaveBeenCalledTimes(1)
+      const suggestion = onSubmitSuggestion.mock.calls[0]![0] as WalkChangeSuggestion
+      expect(suggestion.elementId).toBe(CHAIR_ID)
+      expect(suggestion.elementKind).toBe('part')
+      expect(suggestion.elementLabel).toBe('Armchair CH-1')
+      expect(suggestion.savedRevision).toBe(Number(savedBefore.revision))
+      expect(suggestion.note).toBe('Consider moving chair 12 inches closer to window')
+      expect(suggestion.authorLabel).toBe('Viewer')
+      expect(suggestion.camera).toEqual({
+        position: { x: h.poseBefore.x, y: h.poseBefore.y, z: h.poseBefore.z },
+        yaw: h.poseBefore.yaw,
+        pitch: h.poseBefore.pitch,
+        eyeHeight: h.poseBefore.eyeHeight,
+      })
+      expect(suggestStatus).toHaveTextContent(`rev ${savedBefore.revision}`)
+      expect(h.submitMock).not.toHaveBeenCalled()
+      expect(h.previewMock).not.toHaveBeenCalled()
+      expect(h.getSaved()).toBe(savedBefore)
+      expect(h.viewer.walkCameraPose()).toEqual(h.poseBefore)
+
+      // Escape closes read-only suggestion overlay back to Walk (never exits Walk!)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(h.isNavPaused()).toBe(false)
+      expect(h.viewer.setGameWalk).not.toHaveBeenCalledWith(false)
+      expect(h.viewer.walkCameraPose()).toEqual(h.poseBefore)
+      h.cleanup()
+    },
+  )
 })

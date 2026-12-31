@@ -70,8 +70,13 @@ export interface ImportLandDeps {
   /**
    * Where this host keeps the model's mesh files (`MeshFileStore`). With one, a product whose shape is a free-form mesh
    * may convert: every file the plan names is stored before any record lands. Without one, it stays linked.
+   *
+   * Hosts with quota or atomic batch storage may supply `putAll`, which receives every planned mesh file together (along
+   * with the importing actor) so quota is reserved across all files before any write and rolled back completely on failure.
    */
-  readonly meshFiles?: Pick<MeshFileStore, "put">;
+  readonly meshFiles?: Pick<MeshFileStore, "put"> & {
+    putAll?(files: ReadonlyMap<string, Uint8Array>, modelId: string, actor: Actor): Promise<void>;
+  };
   /** Nothing is kept (`previewImport`), so an import without a record isn't worth a line in the log. */
   readonly preview?: true;
 }
@@ -204,14 +209,23 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     }
   }
   // Every mesh file first: no part may land naming a file that isn't kept. A file that can't be stored stops the import.
-  if (plan.meshFiles && deps.meshFiles) {
-    for (const [digest, bytes] of plan.meshFiles) {
-      try {
-        await deps.meshFiles.put(digest, bytes, input.main.modelId);
-      } catch (err) {
-        await closeQuietly(deps, branch.modelId);
-        throw new ImportRefusal(`A mesh file couldn't be stored (${err instanceof Error ? err.message : String(err)}), so nothing was imported`);
+  if (plan.meshFiles?.size && deps.meshFiles) {
+    if (await input.isCancelled?.()) {
+      await closeQuietly(deps, branch.modelId);
+      return { status: "cancelled", report: plan.report, landed: 0 };
+    }
+    try {
+      if (deps.meshFiles.putAll) {
+        await deps.meshFiles.putAll(plan.meshFiles, input.main.modelId, input.actor);
+      } else {
+        for (const [digest, bytes] of plan.meshFiles) {
+          await deps.meshFiles.put(digest, bytes, input.main.modelId);
+        }
       }
+    } catch (err) {
+      await closeQuietly(deps, branch.modelId);
+      if (err instanceof ImportRefusal) throw err;
+      throw new ImportRefusal(`A mesh file couldn't be stored (${err instanceof Error ? err.message : String(err)}), so nothing was imported`);
     }
   }
   const session = `import-${globalThis.crypto.randomUUID()}`;

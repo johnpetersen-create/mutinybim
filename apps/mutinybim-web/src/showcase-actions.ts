@@ -13,6 +13,7 @@ export class ReleaseRefusal extends Error {
 }
 
 interface Host {
+  bookings?: import("./bookings").Bookings;
   origin: string;
   db: WebStore;
   models: Pick<WebModels, "head" | "confirmSavedRevision">;
@@ -25,7 +26,7 @@ interface Host {
 
 /** The signed-in owner manages releases of Main. Scripts supply intent only.
  * The web form and the assistant use the same source, authority and storage. */
-export function showcaseActions({ origin, db, models, revisionOf, fileStore, meshFiles, releases, allowSave }: Host) {
+export function showcaseActions({ bookings, origin, db, models, revisionOf, fileStore, meshFiles, releases, allowSave }: Host) {
   async function owner(user: UserRow, model: string) {
     const access = await db.accessTo(user.id, model);
     if (!access || access.model.id !== model || access.model.is_template) {
@@ -153,6 +154,14 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
         })) };
     }
     await owner(user, model);
+    if (request.action === "meetingLink" || request.action === "revokeMeetingLink") {
+      if (!bookings || await revisionOf(model,model) !== revision) throw stale;
+      const preview = await bookings.proposal(user.id,model,request);
+      await recheck();
+      if (!apply) return { ...preview, revision };
+      if (!allowSave(user.id)) throw new ReleaseRefusal(429,"Wait a minute and try again.");
+      return bookings.apply(user.id,model,request,recheck);
+    }
     const mine = () => releases.mine(model, user.id);
     if (action === "save") {
       const { requestId, title, description = "", organization = "", slug = "", file: fileId = "" } = request;

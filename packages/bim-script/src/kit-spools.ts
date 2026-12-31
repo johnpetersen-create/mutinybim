@@ -21,6 +21,7 @@ import {
   unitSystemOf,
   type ProposedSplit,
   type SpoolCutRule,
+  type SpoolDomain,
   type SpoolInstallSequenceInput,
   type SpoolProposal,
   type SpoolTakeoff,
@@ -35,19 +36,21 @@ import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 
 /**
- * Prefab pipe spools and their shop sheets (#2293, first slice). A spool is
- * the pipe segments carrying the same `fab.spool` number and the fittings
- * that go with them; its cut list, fittings and joints are read from the
- * model each time, and a spool sheet prints them live. Propose spools with
- * `routes.proposeSpools`, store them with `routes.makeSpools` (never
- * overwriting another spool), read one with `routes.spoolTakeoff` and draw
- * one sheet per spool with `documents.spoolSheets`.
+ * Prefab pipe and duct spools and their shop sheets (#2293). A spool is the
+ * pipe or sheet-metal duct segments carrying the same `fab.spool` number and
+ * the fittings that go with them; its cut list, fittings and joints are read
+ * from the model each time, and a spool sheet prints them live. Propose spools
+ * with `routes.proposeSpools`, store them with `routes.makeSpools` (never
+ * overwriting another spool or mixing pipe and duct in one spool), read one
+ * with `routes.spoolTakeoff` and draw one sheet per spool with
+ * `documents.spoolSheets`.
  */
 
 export type {
   ProposedSplit,
   ProposedSpool,
   SpoolCutRule,
+  SpoolDomain,
   SpoolFitting,
   SpoolInstallSequenceInput,
   SpoolJoint,
@@ -61,19 +64,25 @@ export type {
 
 /** One row of a fabricator's fitting take-out table, with typed lengths (`units.in(...)`, `units.mm(...)`). */
 export interface SpoolTakeoutEntryInput {
-  /** Fitting family id (e.g. "pipe.water.elbow_90") or part type id. At least one of `family` or `fittingType` is required. */
+  /** Fitting family id (e.g. "pipe.water.elbow_90", "duct.elbow.radius") or part type id. At least one of `family` or `fittingType` is required. */
   readonly family?: string;
-  /** Fitting kind (e.g. "elbow", "tee", "wye", "transition", "cap", "accessory"). */
+  /** Fitting kind (e.g. "elbow", "tee", "wye", "transition", "tap", "cap", "offset", "accessory"). */
   readonly fittingType?: SpoolTakeoutEntry["fittingType"];
   /** Nominal pipe size (e.g. `units.in(4)`). Omit to match any size. */
   readonly nominal?: Measure;
   /** Branch nominal pipe size (e.g. `units.in(2)`) for hosted tees/wyes. Omit to match any branch size. */
   readonly branchNominal?: Measure;
-  /** Take-out at each port (or branch outlet take-out on a hosted tee/wye). */
+  /** Rectangular or oval duct width (e.g. `units.in(24)` or `units.mm(600)`). Omit to match any width. */
+  readonly width?: Measure;
+  /** Rectangular or oval duct height (e.g. `units.in(12)` or `units.mm(300)`). Omit to match any height. */
+  readonly height?: Measure;
+  /** Round duct diameter (e.g. `units.in(12)` or `units.mm(300)`). Omit to match any diameter. */
+  readonly diameter?: Measure;
+  /** Take-out at each port (or branch outlet take-out on a hosted tee/wye/tap). */
   readonly takeout: Measure;
   /** Hosted tee/wye/accessory: distance from centre to each run cut end. Defaults to `takeout`. */
   readonly runHalf?: Measure;
-  /** Hosted tee/wye: branch outlet take-out. Defaults to `takeout`. */
+  /** Hosted tee/wye/tap: branch outlet take-out. Defaults to `takeout`. */
   readonly branchTakeout?: Measure;
   /** Per-port take-outs for asymmetric fittings, keyed by port id (e.g. `{ a: units.in(4.5), b: units.in(3) }`). */
   readonly portTakeouts?: Readonly<Record<string, Measure>>;
@@ -169,20 +178,20 @@ const TAKEOFF_OPTIONS = knownOptionKeys<SpoolTakeoffOptions>({ cutRule: true, ta
 const SHEETS_OPTIONS = knownOptionKeys<SpoolSheetsSpec>({ spools: true, firstSheet: true, scheduleSheet: true, cutRule: true, takeoutTable: true, textSize: true, isometric: true, annotateIsometric: true, stagedContext: true });
 const SPOOL_SEQ_OPTIONS = knownOptionKeys<SpoolInstallSequenceSpec>({ assembly: true, spools: true, checkpoints: true, on: true });
 const TABLE_OPTIONS = knownOptionKeys<SpoolTakeoutTableInput>({ name: true, weldGap: true, entries: true });
-const ENTRY_OPTIONS = knownOptionKeys<SpoolTakeoutEntryInput>({ family: true, fittingType: true, nominal: true, branchNominal: true, takeout: true, runHalf: true, branchTakeout: true, portTakeouts: true });
+const ENTRY_OPTIONS = knownOptionKeys<SpoolTakeoutEntryInput>({ family: true, fittingType: true, nominal: true, branchNominal: true, width: true, height: true, diameter: true, takeout: true, runHalf: true, branchTakeout: true, portTakeouts: true });
 /** The title block `create_sheet` gives a sheet when none is named. */
 const SHEET_TITLE_BLOCK = "arch_d_mutinybim";
 
 const KINDS = ["run_segment", "run_fitting", "mep_system"] as const;
 
-/** Spools read every pipe segment (a number in use elsewhere matters), their fittings and systems: refuse a partial or area-only slice. */
+/** Spools read every pipe and duct segment (a number in use elsewhere matters), their fittings and systems: refuse a partial or area-only slice. */
 function requireRuns(ctx: ScriptContext, helper: string): void {
   const slice = sliceOf(ctx);
   if (!slice) return;
   if (slice.areaOnly) throw new ScriptReadError(`${helper} reads every spool in the model. Run without a level or zone filter.`);
   const missing = KINDS.filter((k) => !sliceHoldsAll(slice, k));
   if (missing.length > 0) {
-    throw new ScriptReadError(`${helper} reads every pipe segment, its fittings and systems: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }).`);
+    throw new ScriptReadError(`${helper} reads every pipe and duct segment, its fittings and systems: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }).`);
   }
 }
 
@@ -235,6 +244,9 @@ function toKernelTakeoutTable(helper: string, input: SpoolTakeoutTableInput | un
       ...(raw.fittingType !== undefined ? { fittingType: raw.fittingType } : {}),
       ...(raw.nominal !== undefined ? { nominalMm: lengthMmValue(helper, `${label}.nominal`, raw.nominal, false) } : {}),
       ...(raw.branchNominal !== undefined ? { branchNominalMm: lengthMmValue(helper, `${label}.branchNominal`, raw.branchNominal, false) } : {}),
+      ...(raw.width !== undefined ? { widthMm: lengthMmValue(helper, `${label}.width`, raw.width, false) } : {}),
+      ...(raw.height !== undefined ? { heightMm: lengthMmValue(helper, `${label}.height`, raw.height, false) } : {}),
+      ...(raw.diameter !== undefined ? { diameterMm: lengthMmValue(helper, `${label}.diameter`, raw.diameter, false) } : {}),
       takeoutMm: lengthMmValue(helper, `${label}.takeout`, raw.takeout, true),
       ...(raw.runHalf !== undefined ? { runHalfMm: lengthMmValue(helper, `${label}.runHalf`, raw.runHalf, true) } : {}),
       ...(raw.branchTakeout !== undefined ? { branchTakeoutMm: lengthMmValue(helper, `${label}.branchTakeout`, raw.branchTakeout, true) } : {}),
@@ -289,7 +301,7 @@ function idList(helper: string, name: string, ids: unknown): readonly string[] {
   return ids;
 }
 
-/** `routes.proposeSpools`: divide pipe segments into spools for review. Writes nothing. */
+/** `routes.proposeSpools`: divide pipe or duct segments into spools for review. Writes nothing. */
 export function proposeSpools(ctx: ScriptContext, segmentIds: readonly string[], options: ProposeSpoolsOptions = {}): SpoolProposal {
   const helper = "routes.proposeSpools";
   assertKnownOptions(options, PROPOSE_OPTIONS, helper);
@@ -336,7 +348,7 @@ export function makeSpools(
   if (!Array.isArray(spools)) throw new ScriptRunError(`${helper}: pass a list of { number, segmentIds }, such as routes.proposeSpools(...).spools.`);
   const clean = Array.from(rows, (s) => {
     if (!s || typeof s !== "object") throw new ScriptRunError(`${helper}: each spool needs a number and segmentIds.`);
-    assertKnownOptions(s, knownOptionKeys<{ number: string; segmentIds: readonly string[]; fittingIds?: readonly string[]; centrelineMm?: number }>({ number: true, segmentIds: true, fittingIds: true, centrelineMm: true }), helper);
+    assertKnownOptions(s, knownOptionKeys<{ number: string; domain?: SpoolDomain; segmentIds: readonly string[]; fittingIds?: readonly string[]; centrelineMm?: number }>({ number: true, domain: true, segmentIds: true, fittingIds: true, centrelineMm: true }), helper);
     if (typeof s.number !== "string") throw new ScriptRunError(`${helper}: each spool needs a number.`);
     return { number: s.number, segmentIds: [...new Set(idList(helper, "segmentIds", s.segmentIds))] };
   });

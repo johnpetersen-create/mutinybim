@@ -597,6 +597,18 @@ Run an engineering calculation from a script and act on the answer.
 
 Uses: `ctx.calcs`, `ctx.calc`, `ctx.label`
 
+## Seismic vertical force distribution, story shear & overturning (ASCE 7-22 §12.8.3)
+
+Task: seismic vertical distribution
+
+Distribute seismic base shear V vertically across story levels with `struct.asce7_seismic_vertical_distribution` per ASCE 7-22 §12.8.3 (exponent k interpolated linearly between 1.0 at T <= 0.5 s and 2.0 at T >= 2.5 s, C_vx Eq. 12.8-12, F_x Eq. 12.8-11), cumulative story shear V_x (§12.8.4 Eq. 12.8-13), story and base overturning moments M_x and M_base (§12.8.5), and optional diaphragm design forces F_px (§12.10.1.1 Eq. 12.10-1 bounded by Eq. 12.10-2 and 12.10-3). Every seismic parameter and story weight carries `{ value, source }`; omitted sds_g and ie leave f_px_kip null with a Not checked warning.
+
+1. ctx.calc({ calc: "struct.asce7_seismic_vertical_distribution", inputs }) with base_shear_kip, period_s, levels: [{ name, height_ft, weight_kip, w_px_kip? }], and optional sds_g and ie (each as { value, source }).
+2. Read run.values by key: k, total_weight, base_shear, base_overturning_moment, effective_height, level_<i>_cvx, level_<i>_fx, level_<i>_vx, level_<i>_mx, level_<i>_f_px_kip, and f_px_kip (levels sorted ascending by height_ft).
+3. On a sheet: documents.placeCalcBlock(ctx, sheet, "struct.asce7_seismic_vertical_distribution", at, { options }) with flat sourced keys (<key> and <key>_source) and levels_json (or chunked levels_json_0, levels_json_1, ... when over 400 characters).
+
+Uses: `ctx.calc`, `ctx.calcs`, `documents.sheet`, `documents.placeCalcBlock`, `ctx.report`
+
 ## Concrete footings and columns (ACI 318-19)
 
 Task: structural design
@@ -1108,7 +1120,7 @@ Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and c
 6. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
 7. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`. Add course for a game with ordered checkpoints and an optional NPC guide.
 
-Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkMap`, `rendering.walkStart`, `rendering.walkthroughPreset`, `rendering.showcaseSnapshot`, `rendering.showcaseRelease`, `rendering.exportGlbSummary`
+Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkMap`, `rendering.walkStart`, `rendering.walkthroughPreset`, `rendering.showcaseSnapshot`, `rendering.meetingLink`, `rendering.showcaseRelease`, `rendering.exportGlbSummary`
 
 ## Connector end types
 

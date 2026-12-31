@@ -7,11 +7,11 @@
  * and the missing counts, and `documents.assetRegisterSchedule` prints the
  * same rows live, MISSING for each value the model doesn't hold.
  */
-import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, gatedRecordFeatures, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type AssetHandoverWorkbook, type AssetRegister } from "../src";
 
-const FEATURES = Object.values(PROTOCOL_FEATURES);
+const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
 
 function baseModel(): ModelState {
   const level = { id: "L1", version: 1, authoredRev: {}, kind: "level", name: "Level 1", elevationMm: 0 } as unknown as BimElement;
@@ -166,14 +166,124 @@ describe("asset register in the kit (#2263)", () => {
     await expect(run((ctx) => { schedule.assetHandover(ctx, { categories: ["boiler" as never] }); })).rejects.toThrow(/schedule\.assetHandover: "boiler" isn't a part category/);
   });
 
+  it("feeds procurement data from BOM and long-lead timeline when includeProcurement is enabled", async () => {
+    let baseReg: AssetRegister | undefined;
+    let procReg: AssetRegister | undefined;
+    let book: AssetHandoverWorkbook | undefined;
+    let schedRows: ReturnType<typeof documents.scheduleRows> | undefined;
+    await run((ctx) => {
+      place(ctx);
+      // t.pump is selected; give it a 12-week lead time and a cut sheet.
+      parts.setLeadTime(ctx, "t.pump", { weeks: 12, source: "Vendor quote Q-9" });
+      // t.panel has no manufacturer; mark it explicitly as an allowance with 10-week lead time.
+      parts.setProductSelection(ctx, "t.panel", { state: "allowance" });
+      parts.setLeadTime(ctx, "t.panel", { weeks: 10, source: "Rep estimate" });
+      // Stage P-1 for 2026-08-01 => orderBy 2026-05-09 (-23d vs 2026-06-01 => late).
+      const pumpIds = ctx.model.ofKind("part").filter((p) => p.typeId === "t.pump").map((p) => p.id);
+      const panelIds = ctx.model.ofKind("part").filter((p) => p.typeId === "t.panel").map((p) => p.id);
+      schedule.addStage(ctx, { name: "Pump Set", plannedStart: "2026-08-01", plannedFinish: "2026-08-15", elementIds: pumpIds });
+      // Stage LP-1 for 2026-08-17 => 10 wk = 70d => orderBy 2026-06-08 (+7d vs 2026-06-01 => at_risk).
+      schedule.addStage(ctx, { name: "Panel Set", plannedStart: "2026-08-17", plannedFinish: "2026-08-30", elementIds: panelIds });
+
+      baseReg = schedule.assetRegister(ctx);
+      procReg = schedule.assetRegister(ctx, {
+        includeProcurement: { longLeadOverWeeks: 8, statusDate: "2026-06-01", atRiskWindowDays: 14 },
+      });
+      book = schedule.assetHandover(ctx, {
+        includeProcurement: { longLeadOverWeeks: 8, statusDate: "2026-06-01" },
+      });
+      const view = documents.assetRegisterSchedule(ctx, { id: "view-assets-proc", includeProcurement: { longLeadOverWeeks: 8 } });
+      schedRows = documents.scheduleRows(ctx, view);
+    });
+    expect("procurement" in baseReg!).toBe(false);
+    expect(procReg!.procurement).toEqual({
+      bySelectionState: { selected: 2, allowance: 1, generic: 0 },
+      longLeadCount: 3,
+      withCutSheetCount: 0,
+      missingLeadTimeCount: 0,
+      byUrgency: { late: 2, orderNow: 0, atRisk: 1, ok: 0, scheduled: 0, noNeedDate: 0, noLeadTime: 0 },
+      thresholdWeeks: 8,
+      atRiskWindowDays: 14,
+      statusDate: "2026-06-01",
+    });
+    const p1 = procReg!.rows.find((r) => r.mark === "P-1")!;
+    expect(p1.procurement).toMatchObject({
+      selectionState: "selected",
+      leadTimeWeeks: 12,
+      leadTimeSource: "Vendor quote Q-9",
+      longLead: true,
+      earliestNeedStage: "Pump Set",
+      needDate: "2026-08-01",
+      orderByDate: "2026-05-09",
+      floatDays: -23,
+      urgency: "late",
+    });
+    const lp1 = procReg!.rows.find((r) => r.mark === "LP-1")!;
+    expect(lp1.procurement).toMatchObject({
+      selectionState: "allowance",
+      leadTimeWeeks: 10,
+      leadTimeSource: "Rep estimate",
+      longLead: true,
+      earliestNeedStage: "Panel Set",
+      needDate: "2026-08-17",
+      orderByDate: "2026-06-08",
+      floatDays: 7,
+      urgency: "at_risk",
+    });
+    expect(book!.sheets.map((s) => s.name)).toContain("Procurement");
+    expect(schedRows!.rows.find((r) => r.display.mark === "P-1")?.display).toMatchObject({
+      selection_state: "selected",
+      long_lead: "LONG LEAD",
+      need_stage: "Pump Set",
+      order_by: "2026-05-09",
+    });
+  });
+
+  it("enforces submittal and construction_stage reads and refuses bad includeProcurement options", async () => {
+    const baseKinds = ["part", "part_type", "level", "space", "room", "run_segment", "run_fitting", "mep_system", "service_link"] as const;
+    // Put a construction_stage in the model so a slice with only baseKinds is incomplete.
+    const stagedModel: ModelState = {
+      ...baseModel(),
+      elements: {
+        ...baseModel().elements,
+        "stg-1": { id: "stg-1", version: 1, authoredRev: {}, kind: "construction_stage", stage: { name: "Rough-in", order: 1, plannedStart: "2026-08-01", plannedFinish: "2026-09-01" } } as unknown as BimElement,
+      },
+    };
+    const runStaged = (body: (ctx: Ctx) => void, reads: NonNullable<Parameters<typeof defineScript>[0]["reads"]>) => {
+      const script = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => body(ctx) });
+      return runScript(script, { slice: sliceModel(stagedModel, reads, [], FEATURES), values: {}, scriptHash: "sha256:asset-register-kit-staged" });
+    };
+    // Base kinds still suffice when includeProcurement is omitted.
+    await expect(runStaged((ctx) => { ctx.report("reg", schedule.assetRegister(ctx)); }, { kinds: [...baseKinds] })).resolves.toBeDefined();
+    // Enabling includeProcurement requires submittal and construction_stage in reads.kinds.
+    await expect(runStaged((ctx) => { ctx.report("reg", schedule.assetRegister(ctx, { includeProcurement: true })); }, { kinds: [...baseKinds] }))
+      .rejects.toThrow(/add "submittal", "construction_stage" to reads\.kinds/);
+    // Unknown option key inside includeProcurement gets a typo hint.
+    await expect(run((ctx) => { schedule.assetRegister(ctx, { includeProcurement: { statusDat: "2026-06-01" } as never }); }))
+      .rejects.toThrow(/Unknown schedule\.assetRegister\.includeProcurement option "statusDat".*"statusDate"/);
+    // Invalid calendar date and negative threshold are refused.
+    await expect(run((ctx) => { schedule.assetRegister(ctx, { includeProcurement: { statusDate: "2026-02-30" } }); }))
+      .rejects.toThrow(/valid calendar date/);
+    await expect(run((ctx) => { schedule.assetRegister(ctx, { includeProcurement: { longLeadOverWeeks: -2 } }); }))
+      .rejects.toThrow(/greater than 0/);
+    await expect(run((ctx) => { schedule.assetRegister(ctx, { includeProcurement: { atRiskWindowDays: -5 } }); }))
+      .rejects.toThrow(/0 or more/);
+  });
+
   it("is in the reference and the declarations", () => {
     const decl = kitDeclarations();
     expect(decl).toContain("assetRegister(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetRegister");
     expect(decl).toContain("setAssetCare(ctx: ScriptContext, partTypeRef: string, input: AssetCareInput)");
     expect(decl).toContain("export interface AssetRegisterRow");
+    expect(decl).toContain("export interface AssetRegisterRowProcurement");
+    expect(decl).toContain("export interface AssetRegisterProcurementSummary");
+    expect(decl).toContain("export interface AssetRegisterProcurementOptions");
+    expect(decl).toContain("export type AssetProcurementUrgency");
     expect(decl).toContain("assetHandover(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetHandoverWorkbook");
     expect(decl).toContain("export interface AssetHandoverWorkbook");
     expect(searchReference("asset register handover spreadsheet cobie").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.assetHandover"]));
     expect(searchReference("asset register warranty handover").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.assetRegister"]));
+    expect(searchReference("asset register procurement lead time").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.assetRegister"]));
+    expect(searchReference("which PDF pages are linked", 3).map((h) => h.name)).toContain("documents.underlays");
   });
 });

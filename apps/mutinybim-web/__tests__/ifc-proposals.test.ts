@@ -8,13 +8,14 @@
  * - Enforces branch-creation authorization (owner/editor allowed; viewer refused;
  *   stranger 404; unauthenticated 401; bearer refused; per-user run ownership;
  *   mid-proposal revocation & linked-model mutation guards).
- * - Leaves unconvertible mesh objects on the linked model and reports them clearly
- *   in the proposal summary (until #1827 mesh storage exists).
+ * - Converts eligible generic closed-mesh proxies when model mesh storage is
+ *   configured (#1827), while leaving unconvertible meshes on the linked model
+ *   and reporting them clearly in the proposal summary.
  */
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { readIfcSource } from "@permitzip/bim-ifc";
-import type { ImportSource } from "@permitzip/bim-kernel";
+import { decodeMeshFile, MESH_FILE_KIND, meshFileInfoOf, type ImportSource } from "@permitzip/bim-kernel";
 import { AgentSession } from "@permitzip/bim-sync";
 import { WebSocket } from "ws";
 import { IfcText } from "../../../packages/bim-ifc/__tests__/i9-fixtures";
@@ -286,11 +287,11 @@ describe("Propose changes in the web app", () => {
     expect(Object.keys(branchHead!.elements).length).toBeGreaterThan(Object.keys(mainBefore.elements).length);
   }, 120_000);
 
-  test("leaves unconvertible mesh objects on the linked model and reports them clearly in the proposal summary", async () => {
+  test("converts eligible closed-mesh proxies and leaves unconvertible open meshes linked with a clear report", async () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     t.wall("Level 1", "Partition W1", [0, 0], 4000, 150, 3000);
-    // A closed pyramid proxy whose shape is a free-form mesh (needs meshFiles #1827 to convert).
+    // A closed pyramid proxy whose shape is a free-form mesh: converts with hosted mesh storage (#1827).
     const corners: readonly (readonly [number, number, number])[] = [[0, 0, 0], [1000, 0, 0], [1000, 800, 0], [0, 800, 0], [500, 400, 1200]];
     const tris: readonly (readonly [number, number, number])[] = [[0, 2, 1], [0, 3, 2], [0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
     const pointList = t.add("IFCCARTESIANPOINTLIST3D", `(${corners.map(c => `(${c.map(n => `${n}.`).join(",")})`).join(",")}),$`);
@@ -298,8 +299,13 @@ describe("Propose changes in the web app", () => {
     const meshBody = t.body([faceSet], "Body", "Tessellation");
     const placementId = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([2000, 2000, 0]));
     const proxyId = t.add("IFCBUILDINGELEMENTPROXY", `${t.guid()},$,'Freeform Pyramid',$,$,#${placementId},#${meshBody},'P-1',$`);
+    // An open two-triangle shell is not one closed solid, so it must stay linked and explain why.
+    const openFaceSet = t.add("IFCTRIANGULATEDFACESET", `#${pointList},$,.F.,((1,2,5),(2,3,5)),$`);
+    const openBody = t.body([openFaceSet], "Body", "Tessellation");
+    const openPlacement = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([5000, 2000, 0]));
+    const openProxyId = t.add("IFCBUILDINGELEMENTPROXY", `${t.guid()},$,'Open Shell',$,$,#${openPlacement},#${openBody},'P-2',$`);
     const storey = t.storeys.get("Level 1")!;
-    t.contained.set(storey, [...(t.contained.get(storey) ?? []), proxyId]);
+    t.contained.set(storey, [...(t.contained.get(storey) ?? []), proxyId, openProxyId]);
     const meshAndWallIfc = t.text();
 
     const meshAndWallReader: WebLinkedReader = ({ read }) => ({
@@ -337,13 +343,26 @@ describe("Propose changes in the web app", () => {
       expect(done.status).toBe("done");
       expect(done.branchId).toBeTruthy();
       expect(done.report).not.toBeNull();
-      expect(done.report!.converted).toBe(1);
-      expect(done.report!.stayLinked).toBeGreaterThanOrEqual(1);
-      expect(done.report!.summary).toMatch(/Converted 1 wall.*Left 1 .*linked/i);
+      expect(done.report!.converted).toBe(2);
+      expect(done.report!.stayLinked).toBe(1);
       const linkedLines = done.report!.classes.flatMap(c => c.linked);
       expect(linkedLines.length).toBeGreaterThan(0);
-      expect(linkedLines.some(l => /mesh|linked|file/i.test(l.reason))).toBe(true);
+      expect(linkedLines.some(l => /closed solid|mesh/i.test(l.reason))).toBe(true);
       expect((await app.models.head(modelId)).revision).toBe(mainBefore.revision);
+
+      // The closed pyramid landed as a native part + mesh_file record, and its bytes are served to the owner.
+      const branchHead = await app.models.headFor(modelId, `${modelId}~${done.branchId}`);
+      const meshRecords = Object.values(branchHead!.elements).filter(el => String(el.kind) === MESH_FILE_KIND);
+      expect(meshRecords).toHaveLength(1);
+      const digest = meshFileInfoOf(meshRecords[0])!.digest;
+      const got = await fetch(`${origin}/api/models/${modelId}/mesh-files/${encodeURIComponent(digest)}?branch=${done.branchId}`, { headers: { cookie } });
+      expect(got.status).toBe(200);
+      const decoded = decodeMeshFile(new Uint8Array(await got.arrayBuffer()));
+      expect(typeof decoded).toBe("object");
+      if (typeof decoded !== "string") {
+        expect(decoded.positions.length).toBe(5 * 3);
+        expect(decoded.indices.length).toBe(6 * 3);
+      }
     } finally {
       await app.close();
     }

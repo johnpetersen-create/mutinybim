@@ -39,6 +39,8 @@ export interface IssueRecordSetOptions {
   readonly signingMode?: RecordSetSigningMode;
 }
 
+export type IssueSetPurpose = "standard" | "decision" | "record";
+
 export interface IssueSetInput {
   readonly name: string;
   readonly expectedRevision: number;
@@ -46,8 +48,8 @@ export interface IssueSetInput {
   readonly addRevision?: SheetRevision;
   /** Issue although sheets draw differently than in the last set print (the caller has checked them). */
   readonly acceptChangesSincePrint?: boolean;
-  /** `"standard"` (default) or `"record"` (as-built record set signed on the host with ML-DSA-87). */
-  readonly purpose?: "standard" | "record";
+  /** `"standard"` (default), `"decision"` ("Issued for decision", e.g. site summary go/no-go), or `"record"` (as-built record set signed on the host with ML-DSA-87). */
+  readonly purpose?: IssueSetPurpose;
   /** Required when `purpose === "record"`: source provenance (`as_built` copy or named saved version) and signing mode. */
   readonly recordSet?: IssueRecordSetOptions;
 }
@@ -142,8 +144,8 @@ export type IssueSetResult =
       readonly verifyLinks: ReadonlyArray<{ readonly number: string; readonly url: string }>;
       /** Per-sheet PDFs stored with this issue (when retained by the host). */
       readonly sheetFiles?: readonly IssuedSheetFileLink[];
-      /** `"record"` when issued and signed as an as-built record set. */
-      readonly purpose?: "standard" | "record";
+      /** `"decision"` when issued for decision (e.g. site summary), or `"record"` when issued and signed as an as-built record set. */
+      readonly purpose?: IssueSetPurpose;
       /** Signed record-set manifest, envelope, digest, and verified deliverable-matrix rows. */
       readonly recordSet?: IssuedRecordSetReceipt;
     };
@@ -174,7 +176,7 @@ export const issueSummarySchema = z.object({
   issuedByName: z.string().optional(),
   pdfFile: z.string(),
   sheets: z.array(z.object({ number: z.string(), title: z.string(), revision: z.string().nullable() })),
-  purpose: z.enum(["standard", "record"]).optional(),
+  purpose: z.enum(["standard", "decision", "record"]).optional(),
   recordSet: issueRecordSetSummarySchema.optional(),
 });
 export type IssueSummary = z.infer<typeof issueSummarySchema>;

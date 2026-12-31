@@ -8,7 +8,7 @@
 import { z } from "zod";
 import { intentHolds } from "../src/command-core";
 import { asElementId, DEFAULT_SETTINGS, withUpgradePolicy, type BimElement, type ExecuteResult, type ModelState } from "../src";
-import { basisInputsOf, readValueBasis, summarizeBasis, VALUES_BASIS_FEATURE } from "../src/basis";
+import { basisInputOf, basisInputsOf, readValueBasis, rollupBasis, summarizeBasis, valueBasisProblem, VALUES_BASIS_FEATURE } from "../src/basis";
 import { elementCommandSchemas, executeElementCommand } from "../src/elements";
 
 const parse = (c: unknown) => z.discriminatedUnion("type", [...elementCommandSchemas]).parse(c);
@@ -141,6 +141,31 @@ describe("basisInputsOf and summarizeBasis", () => {
     expect(s.notRecorded.map((i) => i.key)).toEqual(["length"]);
     expect(s.unranked.map((i) => i.basis?.maturity)).toEqual(["zz.future_rung"]);
     expect(s.summary).toBe("No input has a known rung. Not recorded: wall w1 length. Rung not known here: wall w1 height (zz.future_rung).");
+  });
+
+  it("validates ValueBasis strictly and rolls up explicit counts by maturity", () => {
+    expect(valueBasisProblem({ maturity: "measured", source: { kind: "survey", ref: "Site survey" }, confidence: "high" })).toBeNull();
+    expect(valueBasisProblem({ maturity: "made_up" })).toMatch(/isn't a rung this model knows/);
+    expect(valueBasisProblem({ maturity: "measured", source: { kind: "rumor" } })).toMatch(/isn't a known source/);
+    expect(valueBasisProblem({ maturity: "measured", extra: true })).toMatch(/Unrecognized key/);
+
+    const rollup = rollupBasis([
+      basisInputOf({ elementId: "r1", key: "a", kind: "requirement" }, { maturity: "measured", source: { kind: "vendor_doc", ref: "Table 1" } }),
+      basisInputOf({ elementId: "r1", key: "b", kind: "requirement" }, { maturity: "assumed", source: { kind: "person", ref: "Placeholder" } }),
+      basisInputOf({ elementId: "r1", key: "c", kind: "requirement" }, { maturity: "rule_of_thumb" }),
+      basisInputOf({ elementId: "r1", key: "d", kind: "requirement" }, null),
+    ]);
+    expect(rollup.weakest).toBe("assumed");
+    expect(rollup.weakestWords).toBe("Assumed");
+    expect(rollup.counts).toEqual({
+      total: 4,
+      notRecorded: 1,
+      placeholder: 1,
+      unranked: 0,
+      byMaturity: { measured: 1, assumed: 1, rule_of_thumb: 1 },
+    });
+    expect(rollup.notRecorded.map((i) => i.key)).toEqual(["d"]);
+    expect(rollup.placeholders.map((i) => i.key)).toEqual(["b"]);
   });
 });
 

@@ -121,7 +121,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "attach_record_evidence": "property", "clear_classification": "property", "clear_group_typical": "property",
   "decline_question": "property", "detach_part_from_load_point": "property", "edit_ceiling": "property",
   "edit_construction_stage": "property", "edit_field_block": "property", "edit_load_point": "property",
-  "edit_local_rule": "property", "edit_question": "property", "edit_schedule": "property",
+  "edit_local_rule": "property", "edit_question": "property", "edit_room": "property", "edit_schedule": "property",
   "edit_service_link": "property", "edit_space": "property", "edit_stack": "property", "edit_text_note": "property",
   "edit_underlay": "property", "edit_zone": "property", "forward_question": "property", "link_records": "property",
   "mechanical.configure_rtu": "property", "name_stacks": "property", "pin_firm_discipline": "property", "remove_link_members": "property",

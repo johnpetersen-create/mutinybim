@@ -46,6 +46,7 @@ import { catalogCommandSchemas, executeCatalogCommand, isCatalogCommand } from "
 import { executeServiceBatchCommand, isServiceBatchCommand, serviceBatchCommandSchemas } from "./connections/batch";
 import { executeProposeCommand, isProposeCommand, proposeCommandSchemas } from "./propose/commands";
 import { architectureCommandSchemas, executeArchitectureCommand, isArchitectureCommand } from "./commands/architecture";
+import { executeRoomCommand, isRoomCommand, roomCommandSchemas } from "./commands/rooms";
 import { elementCommandSchemas, executeElementCommand, isElementCommand } from "./elements/commands";
 import { executeSystemGraphicsCommand } from "./routing/set-system-graphics";
 import { isSystemGraphicsCommand, systemGraphicsCommandSchemas } from "./routing/system-graphics";
@@ -146,6 +147,7 @@ const editStepOptions = strictCommands([
   ...catalogCommandSchemas,
   ...proposeCommandSchemas,
   ...architectureCommandSchemas,
+  ...roomCommandSchemas,
   ...elementCommandSchemas,
   ...systemGraphicsCommandSchemas,
   ...loadPointCommandSchemas,
@@ -589,7 +591,7 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
 }
 
 function isPartCommand(command: Command): command is PartCommand {
-  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isReviewAssignmentCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || command.type === "save_analysis_result" || isCeilingCommand(command) || isCopyToLevelsCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isElementCommand(command)) return false;
+  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isReviewAssignmentCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || command.type === "save_analysis_result" || isCeilingCommand(command) || isCopyToLevelsCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isRoomCommand(command) || isElementCommand(command)) return false;
   switch (command.type) {
     case "slide_branch":
     case "resize_run":
@@ -804,6 +806,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (isServiceBatchCommand(command)) return executeServiceBatchCommand(model, command);
   if (isProposeCommand(command)) return executeProposeCommand(model, command);
   if (isArchitectureCommand(command)) return executeArchitectureCommand(model, command);
+  if (isRoomCommand(command)) return executeRoomCommand(model, command);
   if (isElementCommand(command)) return executeElementCommand(model, command, { actorId: context.actorId });
   if (isSystemGraphicsCommand(command)) return guard(() => executeSystemGraphicsCommand(model, command));
   if (isLoadPointCommand(command)) return executeLoadPointCommand(model, command);

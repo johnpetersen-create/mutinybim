@@ -49,12 +49,50 @@ export interface FallHazardSpec {
   readonly maxItems?: number;
   /** Read construction stages to find edges open only while the surface is built. Default true; no effect on a model without stages. */
   readonly stages?: boolean;
+  /** Also evaluate every construction stage in chronological order, returning a per-stage timeline in `stages`. Mutually exclusive with `atStage`. */
+  readonly byStage?: boolean;
+  /** Evaluate the model as built up through this construction stage id (only elements in stages at or before it, plus unstaged elements). Mutually exclusive with `byStage`. */
+  readonly atStage?: string;
 }
 
 /** A construction stage, by id and name. */
 export interface FallHazardStage {
   readonly id: string;
   readonly name: string;
+}
+
+/** A construction stage with its sequence order and optional planned dates. */
+export interface FallHazardStageInfo extends FallHazardStage {
+  readonly order: number;
+  readonly plannedStart?: string;
+  readonly plannedFinish?: string;
+}
+
+/** Fall hazards open at one construction stage (the model as built up through that stage). */
+export interface FallHazardStageSnapshot {
+  readonly stage: FallHazardStageInfo;
+  /** Slabs and roofs present at this stage whose edges were walked. */
+  readonly checked: readonly string[];
+  readonly surfaces: readonly FallHazardSurface[];
+  readonly summary: {
+    readonly runs: number;
+    /** Total unguarded outer-edge length open at this stage (`noGuardMm + lowGuardMm`). */
+    readonly unguardedMm: number;
+    readonly noGuardMm: number;
+    readonly lowGuardMm: number;
+    /** Runs open at this stage that a later stage guards. */
+    readonly constructionOnlyRuns: number;
+    readonly constructionOnlyMm: number;
+    readonly openings: number;
+    /** Openings that are unguarded and uncovered hazards at this stage. */
+    readonly openingHazards: number;
+    /** Opening hazards at this stage that a later stage covers or guards. */
+    readonly constructionOnlyOpenings: number;
+    readonly smallOpenings: number;
+  };
+  readonly edges: readonly FallHazardEdge[];
+  readonly openings: readonly FallHazardOpening[];
+  readonly truncated: boolean;
 }
 
 /** `permanent`: open in the finished model. `construction_only`: guarded in the finished model, but only once a later construction stage is built. */
@@ -159,6 +197,8 @@ export interface FallHazardReport {
     readonly nearMm?: number;
     /** Construction stages were read (the model has some and `stages` was not false). */
     readonly stages: boolean;
+    /** Present when `atStage` was supplied: the stage at which the model was evaluated. */
+    readonly atStage?: FallHazardStageInfo;
   };
   /** Slabs and roofs whose edges were walked. */
   readonly checked: readonly string[];
@@ -169,20 +209,22 @@ export interface FallHazardReport {
   readonly summary: {
     /** All runs, permanent and construction-only, listed or not. */
     readonly runs: number;
-    /** Unguarded length in the finished model (permanent runs), and its parts with no guard and with a low one. */
+    /** Unguarded length in the finished model (permanent runs), or total open length when `atStage` is set, and its parts with no guard and with a low one. */
     readonly unguardedMm: number;
     readonly noGuardMm: number;
     readonly lowGuardMm: number;
     readonly constructionOnlyRuns: number;
     readonly constructionOnlyMm: number;
     readonly openings: number;
-    /** Openings that are a hazard in the finished model. */
+    /** Openings that are a hazard in the finished model (or at `atStage`). */
     readonly openingHazards: number;
     readonly constructionOnlyOpenings: number;
     readonly smallOpenings: number;
   };
   readonly edges: readonly FallHazardEdge[];
   readonly openings: readonly FallHazardOpening[];
+  /** Present when `byStage: true`: unguarded edges and openings at each construction stage in chronological order. */
+  readonly stages?: readonly FallHazardStageSnapshot[];
   /** True when `maxItems` cut either list. */
   readonly truncated: boolean;
   readonly note: string;
@@ -315,7 +357,7 @@ function sampledCover(hole: readonly Vec2[], z: number, pieces: readonly { outli
 export const SLAB_PART_NOT_WALKED = "An imported slab kept as a generic model: its edges are not walked.";
 
 /** The slabs and roofs to walk, each with why it was left out when it was. */
-function surfaces(model: ModelState, spec: FallHazardSpec, clock: StageClock | null): { readonly list: Surface[]; readonly earlyDecks: ReadonlySet<string>; readonly skipped: { id: string; reason: string }[] } {
+function surfaces(model: ModelState, spec: FallHazardSpec, clock: StageClock | null, notYet?: ReadonlySet<string>): { readonly list: Surface[]; readonly earlyDecks: ReadonlySet<string>; readonly skipped: { id: string; reason: string }[] } {
   const elements = model.elements;
   const skipped: { id: string; reason: string }[] = [];
   const wanted = spec.ids ? new Set(spec.ids) : null;
@@ -324,6 +366,7 @@ function surfaces(model: ModelState, spec: FallHazardSpec, clock: StageClock | n
     for (const id of [...wanted].sort()) {
       const el = Object.hasOwn(elements, id) ? elements[id] : undefined;
       if (!el) skipped.push({ id, reason: "No element has this id." });
+      else if (notYet?.has(id)) continue;
       else if (el.kind === "part" && partIsSlab(elements, el)) continue; // listed with its reason below, on the same terms as the others
       else if (el.kind !== "slab" && String(el.kind) !== ROOF_KIND) skipped.push({ id, reason: `A ${String(el.kind)}: only slabs and roofs are walked.` });
     }
@@ -331,7 +374,7 @@ function surfaces(model: ModelState, spec: FallHazardSpec, clock: StageClock | n
   const roofs: { surface: Surface; box: ReturnType<typeof bounds>; maxUnderside: number }[] = [];
   const list: Surface[] = [];
   const records = recordsOfKinds(elements, ["slab", ROOF_KIND, "part"])
-    .filter((el) => (el.kind !== "part" || partIsSlab(elements, el)) && (!wanted || wanted.has(el.id)))
+    .filter((el) => !notYet?.has(el.id) && (el.kind !== "part" || partIsSlab(elements, el)) && (!wanted || wanted.has(el.id)))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const el of records) {
     if (el.kind === "part") {
@@ -399,7 +442,7 @@ function surfaces(model: ModelState, spec: FallHazardSpec, clock: StageClock | n
       return typeof coverage !== "string" && coverage.regions.length === 0;
     });
     if (!over) return true;
-    if (clock?.stageOf(deck.el.id) && builtAt(deck) < builtAt(over.surface)) {
+    if (!notYet && clock?.stageOf(deck.el.id) && builtAt(deck) < builtAt(over.surface)) {
       earlyDecks.add(deck.el.id);
       return true;
     }
@@ -481,10 +524,13 @@ function openStations(final: readonly EdgeStation[], clock: StageClock | null, b
   });
 }
 
-type StageAt = FallHazardStage & { readonly order: number };
+type StageAt = FallHazardStageInfo;
 
 interface StageClock {
+  readonly stages: readonly StageAt[];
   readonly orders: readonly number[];
+  /** Look up a construction stage by id. */
+  stageById(id: string): StageAt | null;
   /** The stage an element is built in, or null. */
   stageOf(id: string): StageAt | null;
   /** Ids of every element in a stage ordered after `order`. */
@@ -494,11 +540,20 @@ interface StageClock {
 function stageClock(model: ModelState): StageClock | null {
   const list = constructionStages(model.elements);
   if (list.length === 0) return null;
-  const byId = new Map<string, StageAt>(list.map((s) => [String(s.id), { id: String(s.id), name: s.stage.name, order: s.stage.order }]));
+  const stages: StageAt[] = list.map((s) => ({
+    id: String(s.id),
+    name: s.stage.name,
+    order: s.stage.order,
+    ...(s.stage.plannedStart ? { plannedStart: s.stage.plannedStart } : {}),
+    ...(s.stage.plannedFinish ? { plannedFinish: s.stage.plannedFinish } : {}),
+  }));
+  const byId = new Map<string, StageAt>(stages.map((s) => [s.id, s]));
   const members = stageMembersOf(model.elements);
   const cache = new Map<number, ReadonlySet<string>>();
   return {
+    stages,
     orders: [...new Set(list.map(s => s.stage.order))].sort((a, b) => a - b),
+    stageById: (id) => byId.get(id) ?? null,
     stageOf(id) {
       const el = Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
       const stageId = el ? constructionStageIdOf(el) : null;
@@ -526,14 +581,14 @@ function openWhile(clock: StageClock, from: StageAt, laterIds: readonly string[]
   return { from: { id: from.id, name: from.name }, until: { id: until.id, name: until.name }, laterIds: [...new Set(laterIds)].sort() };
 }
 
-function nearbyOf(scene: CodeScene, surface: Surface, from: Vec2, to: Vec2, nearMm: number): FallHazardNearby[] {
+function nearbyOf(scene: CodeScene, surface: Surface, from: Vec2, to: Vec2, nearMm: number, notYet?: ReadonlySet<string>): FallHazardNearby[] {
   const box: Aabb = {
     min: { x: Math.min(from.x, to.x) - nearMm, y: Math.min(from.y, to.y) - nearMm, z: surface.minTop - 300 },
     max: { x: Math.max(from.x, to.x) + nearMm, y: Math.max(from.y, to.y) + nearMm, z: surface.maxTop + 600 },
   };
   const out: FallHazardNearby[] = [];
   for (const solid of scene.near(box)) {
-    if (solid.kind !== "part") continue;
+    if (solid.kind !== "part" || notYet?.has(solid.id)) continue;
     // Standing at the walking surface: not a footing under it, not a unit hung far above, not on another floor beside it.
     const c = { x: (solid.box.min.x + solid.box.max.x) / 2, y: (solid.box.min.y + solid.box.max.y) / 2 };
     if (!pointInPolygon(c.x, c.y, surface.rings.outline)) continue;
@@ -586,11 +641,219 @@ function positive(v: number | undefined, fallback: number): number {
   return v !== undefined && Number.isFinite(v) && v >= 0 ? v : fallback;
 }
 
+interface NormalizedBasis {
+  readonly guardHeightMm: number;
+  readonly minDropMm: number;
+  readonly reachMm: number;
+  readonly bandMm: number;
+  readonly maxGapMm: number;
+  readonly minOpeningMm: number;
+  readonly nearMm?: number;
+}
+
+/**
+ * Evaluate the model as built up through one construction stage: only surfaces, guards,
+ * covers, parts and lower floors in stages at or before `target.order` (plus unstaged elements)
+ * are present. Each open run or opening also reports whether a later stage eventually closes it.
+ */
+function evaluateAtStage(
+  model: ModelState,
+  spec: FallHazardSpec,
+  basis: NormalizedBasis,
+  maxItems: number,
+  scene: CodeScene,
+  clock: StageClock,
+  target: StageAt,
+  unread: readonly { readonly el: BimElement }[],
+): { readonly snapshot: FallHazardStageSnapshot; readonly skipped: readonly { readonly id: string; readonly reason: string }[]; readonly unstaged: readonly string[] } {
+  const notYet = clock.laterThan(target.order);
+  const { list, skipped } = surfaces(model, spec, clock, notYet);
+  for (const { el } of unread) {
+    if (!notYet.has(el.id) && !skipped.some((s) => s.id === el.id)) {
+      skipped.push({ id: el.id, reason: "Geometry unavailable. Review nearby guards and supporting surfaces manually." });
+    }
+  }
+  const unstaged: string[] = [];
+  const edges: FallHazardEdge[] = [];
+  const openings: FallHazardOpening[] = [];
+  const rows: FallHazardSurface[] = [];
+  let noGuardMm = 0, lowGuardMm = 0, constructionOnlyMm = 0, constructionOnlyOpenings = 0, smallOpenings = 0;
+
+  for (const surface of list) {
+    const self = new Set<string>([surface.el.id]);
+    const built = clock.stageOf(surface.el.id);
+    if (!built) unstaged.push(surface.el.id);
+    const fromStage = built ?? target;
+    const smallHoles = new Set<number>();
+    surface.rings.holes.forEach((h, i) => {
+      const b = bounds(h);
+      if (Math.min(b.max.x - b.min.x, b.max.y - b.min.y) < basis.minOpeningMm) smallHoles.add(i);
+    });
+    smallOpenings += smallHoles.size;
+    const holeStations = new Map<number, EdgeStation[]>();
+    const holeOpen = new Map<number, Open[]>();
+    let dropEdgeMm = 0, guardedMm = 0, surfaceEarlyMm = 0;
+    const guardIds = new Set<string>();
+
+    for (const e of ringEdges(surface.rings)) {
+      if (e.hole !== undefined && smallHoles.has(e.hole)) continue;
+      const walkSpec = {
+        a: e.a, b: e.b, out: e.out, walk: (s: number) => surface.walk(along(e, s)), walkRange: surface, self,
+        requiredMm: basis.guardHeightMm, dropMm: basis.minDropMm, reachMm: basis.reachMm, bandMm: basis.bandMm, maxGapMm: basis.maxGapMm,
+      };
+      const stationsAt = scanEdgeStations(scene, { ...walkSpec, notYet }).filter((st) => Number.isFinite(st.z));
+      let finalStations: readonly EdgeStation[] | null = null;
+      const walks = new Map<number, readonly EdgeStation[]>();
+      const atOrder = (order: number) => {
+        if (order === clock.orders.at(-1)) {
+          if (!finalStations) finalStations = scanEdgeStations(scene, walkSpec).filter((st) => Number.isFinite(st.z));
+          return finalStations;
+        }
+        const hit = walks.get(order);
+        if (hit) return hit;
+        const scanned = scanEdgeStations(scene, { ...walkSpec, notYet: clock.laterThan(order) }).filter((st) => Number.isFinite(st.z));
+        walks.set(order, scanned);
+        return scanned;
+      };
+      const open: (Open | null)[] = stationsAt.map((st, i): Open | null => {
+        if (!isBad(st)) return null;
+        if (notYet.size === 0) return { st, timing: "permanent", laterIds: [] };
+        if (!finalStations) finalStations = scanEdgeStations(scene, walkSpec).filter((st2) => Number.isFinite(st2.z));
+        const stFinal = finalStations[i];
+        if (!stFinal || isBad(stFinal)) return { st, timing: "permanent", laterIds: [] };
+        const closed = firstProtection(clock, target, (order) => {
+          const probe = atOrder(order)[i];
+          return probe ? protection(probe).filter((id) => notYet.has(id)) : [];
+        });
+        return closed ? { st, timing: "construction_only", laterIds: closed.ids, untilOrder: closed.order } : { st, timing: "permanent", laterIds: [] };
+      });
+
+      for (const st of stationsAt) {
+        if (st.state === "clear") continue;
+        dropEdgeMm += 2 * st.halfMm;
+        if (st.state !== "ok") continue;
+        guardedMm += 2 * st.halfMm;
+        for (const id of st.guardIds) guardIds.add(id);
+      }
+      if (e.hole !== undefined) {
+        holeStations.set(e.hole, [...(holeStations.get(e.hole) ?? []), ...stationsAt]);
+        holeOpen.set(e.hole, [...(holeOpen.get(e.hole) ?? []), ...open.filter((o): o is Open => o !== null)]);
+        continue;
+      }
+      for (const run of runsOf(open)) {
+        const first = run[0]?.st, last = run[run.length - 1]?.st;
+        if (!first || !last) continue;
+        const from = along(e, first.s - first.halfMm), to = along(e, last.s + last.halfMm);
+        const lengthMm = last.s + last.halfMm - (first.s - first.halfMm);
+        const mid = along(e, (first.s - first.halfMm + last.s + last.halfMm) / 2);
+        const z = surface.walk(mid);
+        const low = first.state === "low";
+        const timing = run[0]?.timing ?? "permanent";
+        const during = timing === "construction_only" ? openWhile(clock, fromStage, run.flatMap((o) => o.laterIds)) : undefined;
+        if (low) lowGuardMm += lengthMm;
+        else noGuardMm += lengthMm;
+        if (timing === "construction_only") {
+          constructionOnlyMm += lengthMm;
+          surfaceEarlyMm += lengthMm;
+        }
+        edges.push({
+          tag: "",
+          surfaceId: surface.el.id, surfaceKind: surface.kind, levelId: surface.levelId,
+          edge: e.index + 1, from: pt(from), to: pt(to), lengthMm: Math.round(lengthMm),
+          dropMm: Math.round(Math.max(...run.map((o) => o.st.dropMm))),
+          elevationMm: Math.round(z),
+          guard: low ? "low" : "none",
+          ...(low ? { guardMm: Math.round(Math.min(...run.map((o) => o.st.guardMm))) } : {}),
+          guardIds: [...new Set(run.flatMap((o) => o.st.guardIds))].sort(),
+          nearby: basis.nearMm !== undefined ? nearbyOf(scene, surface, from, to, basis.nearMm, notYet) : [],
+          timing,
+          ...(during ? { openWhile: during } : {}),
+        });
+      }
+    }
+
+    rows.push({
+      id: surface.el.id, kind: surface.kind, levelId: surface.levelId,
+      dropEdgeMm: Math.round(dropEdgeMm), guardedMm: Math.round(guardedMm), unguardedMm: Math.round(dropEdgeMm - guardedMm),
+      constructionOnlyMm: Math.round(surfaceEarlyMm), guardIds: [...guardIds].sort(),
+    });
+
+    surface.rings.holes.forEach((hole, i) => {
+      if (smallHoles.has(i)) return;
+      const stations = holeStations.get(i) ?? [];
+      const b = bounds(hole);
+      const center = { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 };
+      const z = surface.walk(center);
+      const needed = stations.filter((st) => st.state !== "clear");
+      const ok = needed.filter((st) => st.state === "ok");
+      const unguardedMm = needed.filter((st) => st.state !== "ok").reduce((s, st) => s + 2 * st.halfMm, 0);
+      const coverIds = coverOf(scene, self, hole, z, notYet);
+      const guarded = needed.length === 0 ? "not_needed" : ok.length === needed.length ? "all" : ok.length > 0 ? "partly" : "none";
+      const hazard = needed.length > 0 && coverIds.length === 0 && guarded !== "all";
+      let during: FallHazardOpenWhile | undefined;
+      if (hazard && notYet.size > 0) {
+        const finalCover = coverOf(scene, self, hole, z, new Set());
+        const openAt = holeOpen.get(i) ?? [];
+        const allClosedByGuard = openAt.length > 0 && openAt.every((o) => o.timing === "construction_only");
+        const cover = finalCover.length > 0
+          ? firstProtection(clock, target, (order) => coverOf(scene, self, hole, z, clock.laterThan(order)).filter((id) => notYet.has(id)))
+          : undefined;
+        const guardedAt = allClosedByGuard ? Math.max(...openAt.map((o) => o.untilOrder ?? -Infinity)) : Infinity;
+        if (cover || allClosedByGuard) {
+          const ids = cover && cover.order <= guardedAt ? cover.ids : openAt.flatMap((o) => o.laterIds);
+          during = openWhile(clock, fromStage, ids);
+        }
+      }
+      if (during) constructionOnlyOpenings++;
+      openings.push({
+        tag: "",
+        surfaceId: surface.el.id, surfaceKind: surface.kind, levelId: surface.levelId, opening: i + 1,
+        center: pt(center), widthMm: Math.round(b.max.x - b.min.x), depthMm: Math.round(b.max.y - b.min.y),
+        areaM2: Math.round(ringArea(hole) / 1e3) / 1e3,
+        dropMm: Math.round(Math.max(0, ...stations.map((st) => st.dropMm))),
+        covered: coverIds.length > 0, coverIds,
+        guarded, unguardedMm: Math.round(unguardedMm),
+        hazard,
+        ...(hazard ? (during ? { timing: "construction_only" as const, openWhile: during } : { timing: "permanent" as const }) : {}),
+      });
+    });
+  }
+
+  const shownEdges = edges.slice(0, maxItems).map((e, i) => ({ ...e, tag: `FH-${i + 1}` }));
+  const shownOpenings = openings.slice(0, maxItems).map((o, i) => ({ ...o, tag: `FO-${i + 1}` }));
+  return {
+    snapshot: {
+      stage: target,
+      checked: list.map((s) => s.el.id),
+      surfaces: rows,
+      summary: {
+        runs: edges.length,
+        unguardedMm: Math.round(noGuardMm + lowGuardMm),
+        noGuardMm: Math.round(noGuardMm),
+        lowGuardMm: Math.round(lowGuardMm),
+        constructionOnlyRuns: edges.filter((e) => e.timing === "construction_only").length,
+        constructionOnlyMm: Math.round(constructionOnlyMm),
+        openings: openings.length,
+        openingHazards: openings.filter((o) => o.hazard).length,
+        constructionOnlyOpenings,
+        smallOpenings,
+      },
+      edges: shownEdges,
+      openings: shownOpenings,
+      truncated: edges.length > maxItems || openings.length > maxItems,
+    },
+    skipped,
+    unstaged,
+  };
+}
+
 /** Walk the chosen slabs and roofs and report their unguarded edges and their openings. */
 export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: CodeScene): FallHazardReport {
   if (!Number.isFinite(spec.guardHeightMm) || spec.guardHeightMm <= 0) throw new Error("Supply a guard height above zero.");
   if (!Number.isFinite(spec.minDropMm) || spec.minDropMm < 0) throw new Error("Supply a drop of zero or more.");
-  const basis = {
+  if (spec.byStage && spec.atStage !== undefined) throw new Error("Supply either byStage or atStage, not both.");
+  if (spec.stages === false && (spec.byStage || spec.atStage !== undefined)) throw new Error("byStage and atStage require construction stages (do not set stages: false).");
+  const basis: NormalizedBasis = {
     guardHeightMm: spec.guardHeightMm,
     minDropMm: spec.minDropMm,
     reachMm: positive(spec.reachMm, 1000),
@@ -602,6 +865,26 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
   const maxItems = Math.max(1, Math.min(1000, Math.round(spec.maxItems ?? 200)));
   const { scene, unread } = provided ? { scene: provided, unread: [] } : modelScene(model);
   const clock = spec.stages === false ? null : stageClock(model);
+  if (spec.atStage !== undefined) {
+    const target = clock?.stageById(spec.atStage) ?? null;
+    if (!clock || !target) {
+      const names = clock?.stages.map((s) => `${s.name} (${s.id})`).join(", ");
+      throw new Error(names ? `No construction stage has id "${spec.atStage}". Stages: ${names}.` : `No construction stages exist in this model (requested "${spec.atStage}").`);
+    }
+    const { snapshot, skipped, unstaged } = evaluateAtStage(model, spec, basis, maxItems, scene, clock, target, unread);
+    return {
+      basis: { ...basis, stages: true, atStage: target },
+      checked: snapshot.checked,
+      surfaces: snapshot.surfaces,
+      skipped,
+      unstaged,
+      summary: snapshot.summary,
+      edges: snapshot.edges,
+      openings: snapshot.openings,
+      truncated: snapshot.truncated,
+      note: FALL_HAZARD_NOTE,
+    };
+  }
   const { list, skipped, earlyDecks } = surfaces(model, spec, clock);
   for (const { el } of unread) {
     if (!skipped.some(s => s.id === el.id)) skipped.push({ id: el.id, reason: "Geometry unavailable. Review nearby guards and supporting surfaces manually." });
@@ -729,6 +1012,9 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
   }
   const shownEdges = edges.slice(0, maxItems).map((e, i) => ({ ...e, tag: `FH-${i + 1}` }));
   const shownOpenings = openings.slice(0, maxItems).map((o, i) => ({ ...o, tag: `FO-${i + 1}` }));
+  const stageSnapshots = spec.byStage
+    ? (clock ? clock.stages.map((st) => evaluateAtStage(model, spec, basis, maxItems, scene, clock, st, unread).snapshot) : [])
+    : undefined;
   return {
     basis: { ...basis, stages: clock !== null },
     checked: list.map((s) => s.el.id),
@@ -749,6 +1035,7 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
     },
     edges: shownEdges,
     openings: shownOpenings,
+    ...(stageSnapshots !== undefined ? { stages: stageSnapshots } : {}),
     truncated: edges.length > maxItems || openings.length > maxItems,
     note: FALL_HAZARD_NOTE,
   };

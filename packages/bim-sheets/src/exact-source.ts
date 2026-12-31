@@ -68,6 +68,7 @@ export interface ExactSourceImageExcerpt {
 export type ExactSourceExcerpt = ExactSourcePdfExcerpt | ExactSourceWorksheetExcerpt | ExactSourceImageExcerpt;
 
 export type ExactSourceUnreadableCode =
+  | "missing_file"
   | "empty_file"
   | "file_too_large"
   | "unsupported_digest"
@@ -251,6 +252,8 @@ function parseCsvRows(text: string): readonly (readonly string[])[] {
   let row: string[] = [];
   let field = "";
   let inQuotes = false;
+  let afterQuote = false;
+  let fieldStarted = false;
   let i = 0;
 
   while (i < source.length) {
@@ -262,6 +265,7 @@ function parseCsvRows(text: string): readonly (readonly string[])[] {
           i += 2;
         } else {
           inQuotes = false;
+          afterQuote = true;
           i++;
         }
       } else {
@@ -270,12 +274,38 @@ function parseCsvRows(text: string): readonly (readonly string[])[] {
       }
       continue;
     }
-    if (ch === '"' && field.length === 0) {
+    if (afterQuote) {
+      if (ch === ",") {
+        row.push(field);
+        field = "";
+        afterQuote = false;
+        fieldStarted = false;
+        i++;
+      } else if (ch === "\r" || ch === "\n") {
+        if (ch === "\r" && source[i + 1] === "\n") i += 2;
+        else i++;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = "";
+        afterQuote = false;
+        fieldStarted = false;
+      } else {
+        throw new Error("The CSV file has unexpected characters after a closing quote.");
+      }
+      continue;
+    }
+    if (ch === '"') {
+      if (fieldStarted) {
+        throw new Error("The CSV file has an unescaped quote inside an unquoted field.");
+      }
       inQuotes = true;
+      fieldStarted = true;
       i++;
     } else if (ch === ",") {
       row.push(field);
       field = "";
+      fieldStarted = false;
       i++;
     } else if (ch === "\r" || ch === "\n") {
       if (ch === "\r" && source[i + 1] === "\n") i += 2;
@@ -284,13 +314,15 @@ function parseCsvRows(text: string): readonly (readonly string[])[] {
       rows.push(row);
       row = [];
       field = "";
+      fieldStarted = false;
     } else {
       field += ch;
+      fieldStarted = true;
       i++;
     }
   }
   if (inQuotes) throw new Error("The CSV file has an unterminated quoted field.");
-  if (field.length > 0 || row.length > 0) {
+  if (fieldStarted || afterQuote || row.length > 0) {
     row.push(field);
     rows.push(row);
   }
@@ -336,21 +368,85 @@ function readCsvCellRange(bytes: Uint8Array, sheet: string, range: string): Exac
 // ---------------------------------------------------------------------------
 // Minimal image header sniff (dimensions only, never decodes full pixel buffers).
 
+function isValidRegion(region: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }): boolean {
+  const { left, top, right, bottom } = region;
+  return (
+    Number.isFinite(left) &&
+    Number.isFinite(top) &&
+    Number.isFinite(right) &&
+    Number.isFinite(bottom) &&
+    left >= 0 &&
+    left <= 1 &&
+    top >= 0 &&
+    top <= 1 &&
+    right >= 0 &&
+    right <= 1 &&
+    bottom >= 0 &&
+    bottom <= 1 &&
+    right > left &&
+    bottom > top
+  );
+}
+
+function sniffJpegDimensions(bytes: Uint8Array): { readonly widthPx: number; readonly heightPx: number } | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 2;
+  while (offset + 4 <= bytes.length) {
+    if (bytes[offset] !== 0xff) return null;
+    while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+    if (offset >= bytes.length) return null;
+    const marker = bytes[offset++] ?? 0;
+    if (marker === 0xd9 || marker === 0xda) return null; // EOI / SOS
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue; // standalone markers
+    if (offset + 2 > bytes.length) return null;
+    const segLen = view.getUint16(offset, false);
+    if (segLen < 2 || offset + segLen > bytes.length) return null;
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf);
+    if (isSof && segLen >= 7) {
+      const heightPx = view.getUint16(offset + 3, false);
+      const widthPx = view.getUint16(offset + 5, false);
+      return widthPx > 0 && heightPx > 0 ? { widthPx, heightPx } : null;
+    }
+    offset += segLen;
+  }
+  return null;
+}
+
 function sniffImage(bytes: Uint8Array): { readonly mimeType: ExactSourceImageExcerpt["mimeType"]; readonly widthPx?: number; readonly heightPx?: number } | null {
-  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a &&
+    bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52
+  ) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    return { mimeType: "image/png", widthPx: view.getUint32(16, false), heightPx: view.getUint32(20, false) };
+    const widthPx = view.getUint32(16, false);
+    const heightPx = view.getUint32(20, false);
+    if (widthPx === 0 || heightPx === 0) return null;
+    return { mimeType: "image/png", widthPx, heightPx };
   }
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return { mimeType: "image/jpeg" };
+    const dims = sniffJpegDimensions(bytes);
+    return dims ? { mimeType: "image/jpeg", ...dims } : { mimeType: "image/jpeg" };
   }
   if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
     bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
     return { mimeType: "image/webp" };
   }
-  if (bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+  if (
+    bytes.length >= 10 &&
+    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
+  ) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    return { mimeType: "image/gif", widthPx: view.getUint16(6, true), heightPx: view.getUint16(8, true) };
+    const widthPx = view.getUint16(6, true);
+    const heightPx = view.getUint16(8, true);
+    if (widthPx === 0 || heightPx === 0) return null;
+    return { mimeType: "image/gif", widthPx, heightPx };
   }
   return null;
 }
@@ -406,6 +502,9 @@ export async function openExactSourceEvidence(
     if (!Number.isInteger(locator.page) || locator.page < 1) {
       return unreadable(target, "invalid_locator", "Unreadable: the cited PDF page number is invalid.");
     }
+    if (locator.region !== undefined && !isValidRegion(locator.region)) {
+      return unreadable(target, "invalid_locator", "Unreadable: the cited PDF region bounds are invalid.");
+    }
     try {
       const pdf = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: false });
       const pageCount = pdf.getPageCount();
@@ -448,6 +547,9 @@ export async function openExactSourceEvidence(
   }
 
   if (locator.kind === "worksheet_cells") {
+    if (!locator.sheet.trim() || !ganttRangeBounds(locator.range.trim())) {
+      return unreadable(target, "invalid_locator", `Unreadable: invalid worksheet locator "${locator.sheet}!${locator.range}".`);
+    }
     const looksXlsx = isZipHeader(bytes) || /\.xlsx$/i.test(options?.fileName ?? "") || /\.xlsx$/i.test(target.assetRef);
     try {
       if (looksXlsx) {
@@ -483,6 +585,9 @@ export async function openExactSourceEvidence(
   }
 
   if (locator.kind === "image_region") {
+    if (!isValidRegion(locator.region)) {
+      return unreadable(target, "invalid_locator", "Unreadable: the cited image region bounds are invalid.");
+    }
     const img = sniffImage(bytes);
     if (!img) {
       return unreadable(target, "parse_error", "Unreadable: the selected file is not a supported PNG, JPEG, WebP, or GIF image.");

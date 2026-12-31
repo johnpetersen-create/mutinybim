@@ -12,7 +12,7 @@ import {
   type RectBox,
 } from "./crossing-breaks";
 import { branchIntervals, drainCapacityDfu, type DrainRole } from "../calc/plumbing/drain-capacity";
-import { classifyPlumbingDevice, classifyPlumbingFixture, getPlumbingNodeMeta, type PlumbingFixtureClass } from "./plumbing-topology";
+import { classifyPlumbingDevice, classifyPlumbingFixture, getPlumbingNodeMeta, type PlumbingDeviceKind, type PlumbingFixtureClass } from "./plumbing-topology";
 import { stackLines, stackNumbers } from "./riser-stacks";
 import type { PipeRef, PipingLayout, PipingLayoutOptions } from "./piping-layout";
 
@@ -146,7 +146,7 @@ function drainMetaOf(service: string): {
     return { code: "IW", weight: "medium", dashed: true, legendLabel: "INDIRECT WASTE (IW)", defaultOutfall: "TO INDIRECT RECEPTOR" };
   }
   if (service === "condensate") {
-    return { code: "CD", weight: "medium", dashed: false, legendLabel: "CONDENSATE DRAIN (CD)", defaultOutfall: "TO RECEPTOR" };
+    return { code: "CD", weight: "medium", dashed: false, legendLabel: "CONDENSATE DRAIN (CD)", defaultOutfall: "TO APPROVED RECEPTOR" };
   }
   return { code: "SAN", weight: "medium", dashed: false, legendLabel: "SANITARY DRAIN (SAN)", defaultOutfall: "TO SEWER" };
 }
@@ -571,8 +571,9 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
     const fixturesByKey = new Map<string, DwvFixture>();
     const cleanouts: DiagramNode[] = [];
     const backwaterValves: DiagramNode[] = [];
+    const isOutfallKind = (dk: PlumbingDeviceKind) => dk === "sewer_connection" || dk === "drain_outfall";
     let greaseInterceptorNode: DiagramNode | null = null;
-    let outfallNode: DiagramNode | null = null;
+    let outfallNode: DiagramNode | null = isOutfallKind(classifyPlumbingDevice(drainRoot)) ? drainRoot : null;
     let mainDrainEdge: DiagramEdge | undefined;
     let mainDrainSize: string | undefined;
     let mainDrainSlope: string | undefined;
@@ -599,7 +600,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
       const b = band(n);
       if (n.role === "terminal" && !isCapOrOpen(n)) {
         const dk = classifyPlumbingDevice(n);
-        if (dk !== "sewer_connection" && dk !== "cleanout" && dk !== "grease_interceptor" && b < drainBottomBand) {
+        if (!isOutfallKind(dk) && dk !== "cleanout" && dk !== "grease_interceptor" && b < drainBottomBand) {
           return true;
         }
       }
@@ -655,7 +656,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
           if (dk === "cleanout") cleanouts.push(s);
           else if (dk === "grease_interceptor") greaseInterceptorNode = s;
           else if (dk === "backwater_valve") backwaterValves.push(s);
-          else if (dk === "sewer_connection") outfallNode = s;
+          else if (isOutfallKind(dk)) outfallNode = s;
           continue;
         }
         const eff = s.feed?.label ? s.feed : (lastEdge ?? s.feed);
@@ -666,7 +667,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
             continue;
           }
           const dk = classifyPlumbingDevice(s);
-          if (dk === "sewer_connection") {
+          if (isOutfallKind(dk)) {
             outfallNode = s;
             continue;
           }
@@ -1132,8 +1133,13 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
       nodeId: drainRoot.id,
     });
     const outTitle = drainRoot.lines[0]?.text ?? drainRoot.service.replace(/_/g, " ").toUpperCase();
+    const outfallMeta = outfallNode ? getPlumbingNodeMeta(outfallNode) : undefined;
     const outSub = outfallNode
-      ? `TO SEWER (${(outfallNode as DiagramNode).name.toUpperCase()})`
+      ? (() => {
+          const base = outfallMeta?.outfallText ?? "TO SEWER";
+          const tag = (outfallNode as DiagramNode).name.trim().toUpperCase();
+          return !tag || tag === base ? base : `${base} (${tag})`;
+        })()
       : greaseInterceptorNode && drainRoot.service === "grease_waste"
         ? `TO SEWER VIA ${(greaseInterceptorNode as DiagramNode).name.toUpperCase()}`
         : (drainRoot.lines[1]?.text ?? dm.defaultOutfall);

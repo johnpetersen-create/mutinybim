@@ -184,3 +184,37 @@ it("compares against existing civil.parcel zones and proposes new zones on keepO
   const afterUndoZones = Object.values(undoneModel.elements).filter((el) => el.kind === "zone" && !("deleted" in el && el.deleted));
   expect(afterUndoZones.map((z) => z.id)).toEqual(["existing-parcel-1"]);
 });
+
+it("flags mid-edge deviation on one parcel while an adjoining parcel passes tolerance in a multi-parcel FeatureCollection", async () => {
+  // Parcel 1: 100 ft x 60 ft with V-notch on north edge vs existing zone with V-notch on south edge -> corner gap 0, edge gap ~7841 mm.
+  // Parcel 2: adjoining 50 ft x 60 ft lot shifted 4 mm -> within 10 mm tolerance.
+  const ptsFt = [[0, 0], [100, 0], [100, 60], [50, 30], [0, 60]] as const;
+  const lot2Ft = [[100, 0], [150, 0], [150, 60], [100, 60]] as const;
+  const bottomNotchOutline = [ptsFt[0], ptsFt[3], ptsFt[1], ptsFt[2], ptsFt[4]].map(([e, n]) => ({ x: e * FTUS, y: n * FTUS }));
+  const lot2Outline = lot2Ft.map(([e, n]) => ({ x: e * FTUS + 4, y: n * FTUS }));
+  const baseModel = build([
+    { type: "create_zone", zoneId: "p-notch", name: "Lot Notch", purpose: "civil.parcel", outline: { levelId: "site-level", outline: bottomNotchOutline } },
+    { type: "create_zone", zoneId: "p-adj", name: "Lot Adj", purpose: "civil.parcel", outline: { levelId: "site-level", outline: lot2Outline } },
+  ]);
+  const ring1 = [...ptsFt, ptsFt[0]].map(([e, n]) => [BASE_E + e, BASE_N + n]);
+  const ring2 = [...lot2Ft, lot2Ft[0]].map(([e, n]) => [BASE_E + e, BASE_N + n]);
+  const geojson = JSON.stringify({
+    type: "FeatureCollection",
+    crs: { type: "name", properties: { name: "EPSG:2283" } },
+    features: [
+      { type: "Feature", properties: { name: "Lot Notch" }, geometry: { type: "Polygon", coordinates: [ring1] } },
+      { type: "Feature", properties: { name: "Lot Adj" }, geometry: { type: "Polygon", coordinates: [ring2] } },
+    ],
+  });
+  const result = await run({ text: geojson, fileName: "mixed-gap.geojson", compareExistingParcels: true, tolerance: units.mm(10) }, baseModel);
+  if (result.kind !== "edits") throw new Error("expected edits");
+  const review = result.report?.[0]?.value as Review;
+  const expectedMm = ((50 * FTUS) * (30 * FTUS)) / Math.hypot(50 * FTUS, 30 * FTUS);
+  expect(review.comparisons).toEqual({
+    existingZones: 2, matched: 2, withinTolerance: 1, outsideTolerance: 1, unmatchedZoneIds: [],
+  });
+  expect(review.parcels[0]?.comparison).toMatchObject({ zoneId: "p-notch", class: "outside_tolerance" });
+  expect(review.parcels[0]?.comparison?.maxGapMm).toBeCloseTo(0, 1);
+  expect(review.parcels[0]?.comparison?.maxEdgeGapMm).toBeCloseTo(expectedMm, 1);
+  expect(review.parcels[1]?.comparison).toMatchObject({ zoneId: "p-adj", maxGapMm: 4, maxEdgeGapMm: 4, class: "within_tolerance" });
+});

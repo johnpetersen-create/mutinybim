@@ -10,9 +10,11 @@
  * `@permitzip/bim-devserver/src/linked-read.ts` under the server's shared
  * `childMemory` budget) and converted elements land on a new branch of Main
  * via the shared `landImportOnBranch` helper. Main never changes directly.
- * Until #1827 mesh storage exists for hosted imports, `meshFiles` is omitted so
- * unconvertible mesh objects stay on the linked model and are clearly reported
- * in the proposal summary.
+ * When the host supplies `meshFiles` (backed by private model content storage
+ * and quota reservation), eligible generic closed-mesh objects convert and
+ * store their validated mesh files before any records land; without mesh
+ * storage (or for unconvertible meshes), those objects stay linked and are
+ * clearly reported in the proposal summary.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { fork, type ChildProcess } from "node:child_process";
@@ -669,6 +671,7 @@ export class WebProposals {
       return this.finish(run, { status: "done", report: result.report });
     } catch (err) {
       console.error("[mutinybim-web/proposals] landing the import failed", { runId: run.id, err });
+      run.branch = null;
       return this.finish(run, {
         status: "failed",
         error: err instanceof ImportRefusal || err instanceof BranchRefusal ? err.message : FAILED,

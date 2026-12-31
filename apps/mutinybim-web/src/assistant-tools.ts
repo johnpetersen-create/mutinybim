@@ -246,7 +246,7 @@ function hostedExportDestinationIssue(modelId: string | undefined): string | und
   if (modelId.includes("~") && !parseBranchModelId(modelId)) return "Give the exact copy to receive these hosted files.";
   return undefined;
 }
-const COPY_LINKS_UNVERIFIED = "Linked models are read on Main or on an open proposal you can edit, with every copy up to Main an open proposal. Linked clashes on this copy are unverified.";
+const COPY_LINKS_UNVERIFIED = "Linked models are read on Main or on an open proposal you can edit, with every copy up to Main an open proposal. View-only open proposals require an explicit reads.linkedRevisions pin from Main for report-only clash/point reads. Linked clashes on this copy are unverified.";
 const NOT_YOURS = "That model isn't in your account or shared with you. It may have been deleted, or its owner stopped sharing it.";
 const viewOnlyWords = (name: string) => `You can only view “${name}”: its owner shared it with you as view-only, so nothing was changed. Ask the owner for edit access.`;
 
@@ -747,10 +747,14 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const library = new MemoryScriptLibrary(person.id);
     const { cli } = grant;
     const accessTo = (modelId: string) => accessToCopy(person.id, modelId, cli?.kind === "branch");
-    async function canReadProposalLinks(modelId: string, baseModelId: string) {
+    async function proposalLinkAdmission(modelId: string, baseModelId: string): Promise<"edit" | "read_only" | null> {
       const main = await db.accessTo(person.id, baseModelId);
       const copy = main && await options.canEditCopy?.(person.id, modelId, main.access);
-      return copy?.openProposalLine === true && copy.canWrite && await db.assistantGrantExists(grant.grantId);
+      if (copy?.openProposalLine !== true || !await db.assistantGrantExists(grant.grantId)) return null;
+      return copy.canWrite ? "edit" : "read_only";
+    }
+    async function canReadProposalLinks(modelId: string, baseModelId: string) {
+      return (await proposalLinkAdmission(modelId, baseModelId)) === "edit";
     }
     /** Where a model's linked plans are cut from, and the check that its sheets still show what was read. */
     interface PlanSource { readonly read: HostedPlans; readonly verify?: () => Promise<boolean> }
@@ -879,7 +883,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         // A matching save or publication already exists. Reading it again
         // after a lost response needs no second approval and cannot mutate.
         if ((request.action === "save" && preview.id) || (request.action === "publish" && preview.link)) return preview;
-        const summary = request.action === "cover" ? (request.link ? "Change a public showcase cover" : "Change a private snapshot cover")
+        const summary = request.action === "meetingLink" ? "Create a 90-day meeting booking link"
+          : request.action === "revokeMeetingLink" ? "Close this meeting link and its appointment lobbies"
+          : request.action === "cover" ? (request.link ? "Change a public showcase cover" : "Change a private snapshot cover")
           : request.action === "publish"
             ? (preview.fileName ? "Make this walk, cover and included drawings public" : "Make this saved walkthrough public, including its cover")
           : request.action === "withdraw" ? "Disable the public walk, drawings, embed and listings"
@@ -890,6 +896,14 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           ...(preview.description ? ["Description: " + JSON.stringify(preview.description)] : []),
           ...(preview.slug ? ["Project slug: " + JSON.stringify(preview.slug)] : []),
         ];
+        if (request.action === "meetingLink") reasons.unshift(
+          "Anyone with the URL can see the project name and book a time on your calendar. Your assistant receives the URL.",
+          request.preview ? "Share the full current guest view and future changes with everyone who has this link." : "No public 3D model.",
+          ...(request.presentation?.model === "wireframe" ? ["Wireframe changes appearance only. The underlying guest data is shared."] : []),
+          ...(request.presentation?.album ? ["Share staged project images from album " + request.presentation.album + ". Verify image rights and labels before approving."] : []),
+          "Duration in minutes: " + (request.duration ?? "inherited"),
+        );
+        if (request.action === "revokeMeetingLink") reasons.unshift("Link: " + request.id);
         if (request.action === "save") reasons.unshift(
           "This snapshot stays private. Publishing it requires separate approval.",
         );
@@ -1308,8 +1322,21 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         linkedSurfaces: async (_extra: unknown, _project: string, modelId?: string, points?: readonly { xMm: number; yMm: number }[], pins?: readonly string[]) => {
           const branch = modelId && parseBranchModelId(modelId);
           if (modelId && branch && options.canEditCopy) {
-            // The linked models are registered on Main. A proposal reads them through its line of
-            // open proposals: pinned to the revisions the script names, or as registered now.
+            // The linked models are registered on Main.
+            // - An open proposal the caller can edit reads them pinned or as registered now.
+            // - A view-only open proposal (no branch writes) may read them ONLY with an explicit
+            //   complete Main manifest pin (`reads.linkedRevisions`) for report-only clash/point reads.
+            const initial = await proposalLinkAdmission(modelId, branch.baseModelId);
+            if (!initial) return { sources: [], note: COPY_LINKS_UNVERIFIED };
+            if (initial === "read_only") {
+              if (!pins?.length) return { sources: [], note: COPY_LINKS_UNVERIFIED };
+              let admitted = false;
+              const read = await ifcSurfaces(branch.baseModelId, async () => {
+                admitted = (await proposalLinkAdmission(modelId, branch.baseModelId)) !== null;
+                return admitted;
+              }, points, pins);
+              return admitted ? { ...read, reportOnly: true as const } : { sources: [], note: COPY_LINKS_UNVERIFIED };
+            }
             let admitted = false;
             const read = await ifcSurfaces(branch.baseModelId, async () => {
               admitted = await canReadProposalLinks(modelId, branch.baseModelId);

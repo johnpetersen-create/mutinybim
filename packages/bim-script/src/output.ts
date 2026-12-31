@@ -145,7 +145,7 @@ export interface ScriptExportRequest {
   readonly zip?: boolean;
   /** Fraction used for ideal-loads dehumidification in an epJSON export. */
   readonly indoorRelativeHumidity?: number;
-  /** The points of a `layout-points-csv`, `layout-points-dxf`, or `layout-points-landxml` file, model millimetres (`documents.layoutPoints`). */
+  /** The points of a `layout-points-csv`, `layout-points-dxf`, `layout-points-landxml`, `layout-points-geojson`, or `layout-points-gsi` file, model millimetres (`documents.layoutPoints`). */
   readonly points?: readonly ScriptLayoutPoint[];
   /** Coordinate column order of a `layout-points-csv` file (default `"northing_easting"`). */
   readonly columns?: "northing_easting" | "easting_northing";
@@ -309,6 +309,13 @@ export type ScriptBranchAction =
 
 /** A request to the authenticated host. No scene data or authority comes from the script. */
 export const showcaseRequestSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    presentation: z.strictObject({ model: z.enum(["none", "wireframe", "tour"]), album: z.uuid().optional() }).optional(),
+    action: z.literal("meetingLink"), requestId: z.uuid(), organization: z.uuid().optional(),
+    title: z.string().trim().min(1).max(90).regex(/^[^\p{Cc}]+$/u), preview: z.boolean(),
+    duration: z.number().int().min(5).max(240).optional(),
+  }),
+  z.strictObject({ action: z.literal("revokeMeetingLink"), id: z.uuid() }),
   z.strictObject({ action: z.literal("status") }),
   z.strictObject({
     action: z.literal("save"),

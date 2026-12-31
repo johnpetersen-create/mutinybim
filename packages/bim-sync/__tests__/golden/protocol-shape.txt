@@ -150,6 +150,7 @@ questionsDocumentRefs = questions:document_refs
 questionsForwardPerson = questions:forward_person
 questionsThreads = questions:threads
 recordSchemaVersion = schema:record_version
+routingAnySlope = routing:any_slope
 routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
 routingDragGrade = routing:drag_grade
@@ -197,6 +198,7 @@ tagsSlopeArrow = annotation:tag_slope_arrow
 tagsStructuralStyles = annotation:tag_structural_styles
 typicalsMirror = typicals:mirror
 underlaysCad3d = underlays:cad_3d_placement
+underlaysRevisionMetadata = underlays:revision_metadata
 underlaysVectorRecords = underlays:vector_records
 unknownMessageAck = ack:unknown_message
 validityReliance = validity:reliance
@@ -217,6 +219,7 @@ viewsAnnotated3d = views:annotated_3d
 viewsComponentFootprints = views:component_footprints
 viewsCutFill = views:cut_fill
 viewsEmbeddedBeyond = views:embedded_beyond
+viewsEquipmentBelowBottom = views:equipment_below_bottom
 viewsFloorUnderlay = views:floor_underlay
 viewsFlythrough = views:flythrough
 viewsGridHeads = views:grid_heads
@@ -239,6 +242,7 @@ viewsTypeMarkFallback = views:type_mark_fallback
 viewsWalkBehind = views:walk-behind
 viewsWalkCourse = views:walk-course
 viewsWalkGame = views:walk-game_2
+viewsWalkPhoto = views:walk-photo
 viewsWalkWear = views:walk-wear
 viewsWalker = views:walker
 walkDrive = presence:walk_drive
@@ -395,6 +399,7 @@ questions:custody
 questions:document_refs
 questions:forward_person
 questions:threads
+routing:any_slope
 routing:connect_into
 routing:connect_into_points
 routing:drag_grade
@@ -437,6 +442,7 @@ submittals:divergence
 submittals:records
 typicals:mirror
 underlays:cad_3d_placement
+underlays:revision_metadata
 underlays:vector_records
 validity:reliance
 values:basis
@@ -446,6 +452,7 @@ views:chart
 views:component_footprints
 views:cut_fill
 views:embedded_beyond
+views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
 views:grid_heads
@@ -471,6 +478,7 @@ views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
+views:walk-photo
 views:walk-wear
 views:walker
 walls:cuts
@@ -627,6 +635,7 @@ questions:custody
 questions:document_refs
 questions:forward_person
 questions:threads
+routing:any_slope
 routing:connect_into
 routing:connect_into_points
 routing:drag_grade
@@ -668,6 +677,7 @@ submittals:divergence
 submittals:records
 typicals:mirror
 underlays:cad_3d_placement
+underlays:revision_metadata
 underlays:vector_records
 validity:reliance
 values:basis
@@ -677,6 +687,7 @@ views:chart
 views:component_footprints
 views:cut_fill
 views:embedded_beyond
+views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
 views:grid_heads
@@ -702,6 +713,7 @@ views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
+views:walk-photo
 views:walk-wear
 views:walker
 walls:cuts

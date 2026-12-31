@@ -944,10 +944,10 @@ export class SyncHub {
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
       const bound = this.boundActor(conn.id, principal);
-      // A local demo admits everyone as "*". Attribute new branches and coordination records to the
+      // A local demo admits everyone as "*". Attribute new branches, saved versions, and coordination records to the
       // hello actor there, without changing the principal used for access checks.
       const isCoordinationMsg = msg.type.startsWith("coordination_");
-      const actorId = (msg.type === "branch_create" || msg.type === "branch_reverse_merge" || isCoordinationMsg) && principal.actorId === "*"
+      const actorId = (msg.type === "branch_create" || msg.type === "branch_reverse_merge" || msg.type === "version_save" || isCoordinationMsg) && principal.actorId === "*"
         ? bound?.id ?? principal.actorId
         : principal.actorId;
       const actorName = principal.displayName ?? bound?.name;

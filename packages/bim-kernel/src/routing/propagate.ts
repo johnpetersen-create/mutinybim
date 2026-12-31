@@ -1,15 +1,16 @@
 import { isFaceConnection } from "./topology";
 import { KernelError, type TrackedReader } from "../model";
 import type { BimElement, ElementId, PartInstance } from "../types";
-import { add3, dot3, len3, linkAt, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
+import { add3, dot3, isPlumbLeg, len3, linkAt, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
 import { hostedPortsAt } from "./hosted-double";
 import { straightPiece, transitionSeat, type TransitionFlat } from "./fittings/geometry";
 import { bentFlex } from "./flex";
+import { wouldTilt } from "./own-line";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { partLabelOf, runLabel } from "./validate";
 import { sizeLabel } from "./rules";
 import { lengthText, unitSystemOf } from "../display-units";
-import type { PortRef, RunFitting, RunPoint, RunSegment } from "./types";
+import { AIR_RUN_DOMAIN, type PortRef, type RunFitting, type RunPoint, type RunSegment } from "./types";
 
 const EPS = 1e-6;
 
@@ -198,6 +199,11 @@ export class RunPropagator {
     if (parallel(d, axis) && this.carryThroughTransition(seg, end, d)) return;
     if (parallel(d, axis)) {
       // Stretch or shrink: only the entered end moves. Branches keep their place in the building.
+      // `parallel` is an angle, so a long push may carry a little height or a step aside, which would tilt the piece.
+      const [held, from] = end === "start" ? [seg.end, seg.start] : [seg.start, seg.end];
+      if (wouldTilt(seg, held, round3(add3(from, d)))) {
+        throw new KernelError("unsupported_geometry", `This moves the end of ${this.label(seg)} a little off its own line, which would tilt it. Move it exactly along itself, or square to itself`, [seg.id]);
+      }
       if (end === "start") {
         const along = dot3(d, unit3(axis));
         this.set({ ...seg, start: round3(add3(seg.start, d)) });
@@ -274,16 +280,22 @@ export class RunPropagator {
     // Pure axial stretch/shrink: the far end stays put (avoids sub-micron round3 dust pushing into anchored parts on sloped or diagonal runs).
     // The angular tolerance alone can swallow millimetres of sideways
     // travel on a long extension. Test a pitched grip against the plan grid.
-    if (atGrade ? alongPitchedTrunk(seg, { ...d, z: 0 }, u) !== null : parallel(d, u)) return { x: 0, y: 0, z: 0 };
+    // An air run's end that would leave the run's own line takes the far end sideways with it, so the run never tilts.
+    const [held, from] = end === "start" ? [seg.end, seg.start] : [seg.start, seg.end];
+    const axial = parallel(d, u) && !wouldTilt(seg, held, round3(add3(from, d)));
+    if (atGrade ? alongPitchedTrunk(seg, { ...d, z: 0 }, u) !== null : axial) return { x: 0, y: 0, z: 0 };
     // A grade-preserving grip already accounts for the rounded elevations.
     // Carry only its sideways travel. Projecting in 3D here would move the
     // far elevation by the accumulated rounding error on a short drain.
-    const axis = atGrade ? unit3({ x: u.x, y: u.y, z: 0 }) : u;
+    // An upright air run a hair out of plumb is carried as upright: along its own line it would lean out further the longer it gets.
+    const upright = seg.domain === AIR_RUN_DOMAIN && !seg.flex && isPlumbLeg(sub3(seg.end, seg.start));
+    const own = upright ? { x: 0, y: 0, z: Math.sign(u.z) } : u;
+    const axis = atGrade ? unit3({ x: u.x, y: u.y, z: 0 }) : own;
     const shift = atGrade ? { x: d.x, y: d.y, z: 0 } : d;
     const square = sub3(shift, scale3(axis, dot3(shift, axis)));
     const a = this.legAxisBeyond(end === "start" ? seg.links.end : seg.links.start);
     if (!a || len3(square) < EPS) return square;
-    return absorbInto(d, u, a) ?? square;
+    return absorbInto(d, own, a) ?? square;
   }
 
   /**
