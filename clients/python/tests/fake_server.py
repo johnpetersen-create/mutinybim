@@ -98,6 +98,10 @@ class HttpServer:
         self.streams_opened = 0
         self.deleted: List[str] = []
         self.headers_seen: List[Dict[str, str]] = []
+        self.downloads: Dict[str, bytes] = {}
+        self.download_redirects: Dict[str, str] = {}
+        self.download_headers_seen: List[Dict[str, str]] = []
+        self.download_paths_seen: List[str] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -105,6 +109,24 @@ class HttpServer:
                 pass
 
             def do_GET(self) -> None:
+                if self.path in outer.download_redirects:
+                    outer.download_paths_seen.append(self.path)
+                    outer.download_headers_seen.append({k.lower(): v for k, v in self.headers.items()})
+                    self.send_response(302)
+                    self.send_header("Location", outer.download_redirects[self.path])
+                    self.send_header("content-length", "0")
+                    self.end_headers()
+                    return
+                if self.path in outer.downloads:
+                    outer.download_paths_seen.append(self.path)
+                    outer.download_headers_seen.append({k.lower(): v for k, v in self.headers.items()})
+                    data = outer.downloads[self.path]
+                    self.send_response(200)
+                    self.send_header("content-type", "application/octet-stream")
+                    self.send_header("content-length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 session = self.headers.get("mcp-session-id", "")
                 if session not in outer.outboxes or "text/event-stream" not in self.headers.get("accept", ""):
                     return self._error(400, "No such session.")
@@ -133,8 +155,12 @@ class HttpServer:
 
             def do_POST(self) -> None:
                 if self.path == "/redirect":
+                    length = int(self.headers.get("content-length") or "0")
+                    if length > 0:
+                        self.rfile.read(length)
                     self.send_response(302)
                     self.send_header("Location", "/mcp")
+                    self.send_header("content-length", "0")
                     self.end_headers()
                     return
                 outer.headers_seen.append({k.lower(): v for k, v in self.headers.items()})

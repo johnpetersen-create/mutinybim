@@ -220,7 +220,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setUnitSystem`](#buildingsetunitsystem): Sets the model display unit system (`"imperial"` or `"metric"`) via `set_model_unit_system`, reading the current unit system automatically and acting as a no-op when already set.
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site. `projectBaseElevation` ties project zero to the vertical datum (`units.ft(15)`: model z = 0 reads 15.00' NAVD88), for datum views.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
-- [`building.reviewSurveyControl`](#buildingreviewsurveycontrol): Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks, by id.
+- [`building.reviewSurveyControl`](#buildingreviewsurveycontrol): Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks and, optionally, placed part insertion points (`parts`: part ids/marks or `{ partId, pointId }`).
 - [`building.addSurveyBenchmark`](#buildingaddsurveybenchmark): Stages one site benchmark from a `new_point` row of `building.reviewSurveyControl`, through the normal preview and approval.
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): Draw a room on a level for schedules, receptacle spacing and circuit templates.
@@ -10295,13 +10295,15 @@ export default defineScript({
 
 ## building.reviewSurveyControl
 
-Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks, by id. Each point is `matches` (with received-minus-saved `deltaMm` per axis), `differs` (outside the horizontal plan-distance or vertical tolerance), `new_point` (no saved benchmark has that id) or `not_comparable` (the list's CRS, horizontal datum, vertical datum or unit differs from the site's; the reason names it). Nothing is converted and no transform is fitted: US survey feet are not international feet. Also lists saved benchmarks the list does not mention. Read only; pass a `new_point` row to `building.addSurveyBenchmark`. See the survey-control example.
+Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks and, optionally, placed part insertion points (`parts`: part ids/marks or `{ partId, pointId }`). Supports owner-received `purpose` and `recipient` metadata and an optional raw-bytes CSV digest pin (`expectedDigest`: `sha256:`, `sha384:`, or `sha512:`) that fails closed before parsing if the file changed. Each point is `matches`, `differs`, `new_point`, or `not_comparable` (CRS, datum, or unit mismatch). Nothing is converted and no transform is fitted: US survey feet are not international feet. Read only; pass a `new_point` row to `building.addSurveyBenchmark`. See the `survey-control` and `survey-control-owner` examples.
 
 ```ts
 reviewSurveyControl(ctx: ScriptContext, spec: SurveyControlSpec): SurveyControlReview
 ```
 
-Topics: survey control, control points, benchmark, benchmarks, control list, survey, crs, datum, nad83, navd88, ftus, us survey feet, international feet, tolerance, set out, setting out, owner survey, civil, reviewSurveyControl
+Topics: survey control, control points, benchmark, benchmarks, control list, survey, crs, datum, nad83, navd88, ftus, us survey feet, international feet, tolerance, set out, setting out, owner survey, purpose, recipient, digest pin, sha256, sha512, placed part, insertion point, civil, reviewSurveyControl
+
+Search phrases: owner received survey control, verify survey csv digest, check placed part insertion points against survey control
 
 <details><summary>Example script</summary>
 
@@ -10314,11 +10316,12 @@ export default defineScript({
   run(ctx) {
     building.setSiteCrs(ctx, { crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS", benchmarks: [{ id: "BM-2", name: "BM-2", easting: units.ftUS(1500), northing: units.ftUS(400), elevation: units.ftUS(98.25) }] });
     const review = building.reviewSurveyControl(ctx, {
-      source: { id: "owner-control", revision: "02" }, crs: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", units: "ftUS",
+      source: { id: "owner-control", revision: "02" }, purpose: "Owner-issued control for set-out", recipient: "Site & MEP team",
+      crs: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", units: "ftUS",
       csv: "id,easting,northing,elevation\nBM-2,1500.000,400.000,98.250\nCP-9,1620.000,455.000,97.400",
       tolerance: { horizontal: units.mm(10), vertical: units.mm(5) },
     });
-    ctx.report("Control review", review.points.map((p) => ({ id: p.id, status: p.status, deltaMm: p.deltaMm, reason: p.reason })));
+    ctx.report("Control review", { purpose: review.purpose, recipient: review.recipient, csvDigest: review.csvDigest, points: review.points.map((p) => ({ id: p.id, status: p.status, deltaMm: p.deltaMm, reason: p.reason })) });
   },
 });
 ```

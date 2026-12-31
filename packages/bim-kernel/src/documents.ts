@@ -10,7 +10,7 @@ import type { ChartDefinition } from "./charts/definition";
 import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
-import type { CropBox3d, View3dCamera, WalkCourse } from "./view3d";
+import type { CropBox3d, View3dCamera, WalkCourse, WalkPhoto } from "./view3d";
 import type { WalkProfile } from "./walk/body";
 import type { WalkGame } from "./walk/game";
 import type { ViewAtmosphere } from "./view-atmosphere";
@@ -411,7 +411,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkProfile" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
+  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkProfile" | "walkCourse" | "walkPhoto" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -531,6 +531,7 @@ const KERNEL_VIEW_KEYS = [
   "cropBox3d",
   "walkProfile",
   "walkCourse",
+  "walkPhoto",
   "walkGame",
   "atmosphere",
   "flythrough",
@@ -913,6 +914,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly walkProfile?: WalkProfile;
   /** 3D views only. Checkpoint locations and optional guide for a first-person walk. */
   readonly walkCourse?: WalkCourse;
+  /** Project picture with the original walk position, outside personal camera memory. */
+  readonly walkPhoto?: WalkPhoto;
   /** 3D views only: a game to play while walking (`walk/game.ts`). Stored only when peers advertise `views:walk-game_2`. */
   readonly walkGame?: WalkGame;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */

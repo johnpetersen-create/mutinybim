@@ -75,6 +75,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.findingLedger`](#checksfindingledger): The finding ledger for some elements, read-only (#2261): each finding about them (clashes checked near them, the model's own sources such as blocking open questions and requirements, and every decision on file that names them), where it stands on this copy (`open`, `accepted_known`, `waived`, `deferred_to_stage`, `override`, `earlier_version` for a decision on an older check version, `lapsed`), who decided, when and why, a `retracted` field when the latest decision took an earlier one back (the finding reads open again), and the questions and determinations it links to: an RFI its decision's reason cites by number or id (whole word), one linked by a typed link to `{ kind: "finding", id }`, and a determination linked to a cited question. `found` is true when a source reported it this run, false when its source was read and didn't, null when its source wasn't read. `sources` picks source ids (`"lint_rule"` is the clash check; an unknown id is refused); `open: true` keeps only those still needing someone.
 - [`checks.feasibility`](#checksfeasibility): Evaluate inherited edit locks and cross-trade checkpoint feasibility for the script's edits against its unedited input snapshot (#886).
 - [`checks.riskReport`](#checksriskreport): Where the design is weakest, read-only: every finding from the chosen sources (`"clashes"`, `"ruleset:documents"` or another lint rule set, `"questions:open"`) put once in the room or space it is in, else its level (`bucket: "level"` for levels only), with counts by source and by category (rule id or question type), floor area, density per 1,000 sf (or per 100 m² in metric) and the elements named.
+- [`checks.riskTrend`](#checksrisktrend): How design risk moves across milestones or saved versions, read-only: compares ordered `RiskReport` snapshots using the exact same `checks.riskReport` bucketing engine.
 - [`checks.compareOptions`](#checkscompareoptions): Design options side by side, read-only: the model as it stands (`baseline`) and one to four `ScenarioOverlay` options on energy, quantities, first cost, embodied carbon and annual maintenance, all from one model revision (`basis.revision`, plus a sha384 per option).
 
 ## checks.sprinklered
@@ -3537,6 +3538,41 @@ export default defineScript({
     routes.along(ctx, { level, domain: "duct", size, system: { id: "supply", kind: "supply_air" }, height: units.ft(9), points: [at(2, 10), at(18, 10)] });
     routes.along(ctx, { level, domain: "duct", size, system: { id: "return", kind: "return_air" }, height: units.ft(9), points: [at(10, 2), at(10, 18)] });
     ctx.report("Where findings cluster", checks.riskReport(ctx, { clashes: { types: ["hard"] } }));
+  },
+});
+```
+
+</details>
+
+## checks.riskTrend
+
+How design risk moves across milestones or saved versions, read-only: compares ordered `RiskReport` snapshots using the exact same `checks.riskReport` bucketing engine. Reports counts by source (`clashes`, lint rulesets, `questions:open`), density per 1,000 sf (or per 100 m² in metric), signed deltas between consecutive milestones (`deltaTotal`, `deltaBySource`, `deltaDensity`), net deltas across the span, and direction (`"down" | "up" | "unchanged" | "new" | "resolved"`) per bucket, per level rollup, and for `unlocated` findings, plus room lifecycle (`kept`, `added`, `removed`, `transient`). No single composite risk score: ranking stays the reader's call. For saved versions on a model server, declare `reads: { riskTrend: { versions: ["Issue 1", "Issue 2"] } }` (2 to 10 saved version ids or exact names, earlier first) and call `checks.riskTrend(ctx, { versions: ["Issue 1", "Issue 2"] })` (unknown, ambiguous, backwards, other-model, or >10 versions are refused in plain words). Or pass explicit `{ snapshots: [{ label, revision, report }, ...] }` built from `checks.riskReport` to compare without saved versions (see the `design-risk-trend` example).
+
+```ts
+riskTrend(ctx: ScriptContext, spec?: RiskTrendSpec): RiskTrendReport
+```
+
+Topics: risk trend, design risk trend, risk report trend, risk over versions, saved versions trend, clashes over time, finding density trend, issue to issue risk, resolved findings, new findings, deltaDensity, checks.riskTrend
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["room", "space", "question", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    building.room(ctx, { level, number: "101", name: "Mech", outline: [at(0, 0), at(20, 0), at(20, 20), at(0, 20)] });
+    const size = routes.rect(units.in(20), units.in(12));
+    const supply = routes.along(ctx, { level, domain: "duct", size, system: { id: "supply", kind: "supply_air" }, height: units.ft(9), points: [at(2, 10), at(18, 10)] });
+    routes.along(ctx, { level, domain: "duct", size, system: { id: "return", kind: "return_air" }, height: units.ft(9), points: [at(10, 2), at(10, 18)] });
+    const issue1 = checks.riskReport(ctx, { clashes: { types: ["hard"] } });
+    ctx.edit({ type: "delete_elements", ids: [supply.segment(1)], policy: "refuse" });
+    const issue2 = checks.riskReport(ctx, { clashes: { types: ["hard"] } });
+    ctx.report("Risk trend", checks.riskTrend(ctx, { snapshots: [{ label: "Issue 1", revision: 1, report: issue1 }, { label: "Issue 2", revision: 2, report: issue2 }] }));
   },
 });
 ```

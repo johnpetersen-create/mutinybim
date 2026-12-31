@@ -122,6 +122,32 @@ export { SHEAR_WALL_INPUTS_NOTE, SHEAR_WALL_SCOPE_NOTE, SHEAR_WALL_UNIT_SHEAR_CA
 export { SHEAR_WALL_UNIT_SHEAR_REFERENCES } from "./shear-wall-unit-shear-references";
 export { SHEAR_WALL_SOURCED_KEYS, SHEAR_WALL_UNIT_SHEAR_SHEET, SHEAR_WALL_UNIT_SHEAR_SHEET_ID, shearWallUnitShearInputsFromOptions, shearWallUnitShearSheetSpec } from "./shear-wall-unit-shear-sheet";
 export {
+  ASCE7_22_VERTICAL_EQ,
+  SEISMIC_VERTICAL_DISTRIBUTION_CALC,
+  SEISMIC_VERTICAL_DISTRIBUTION_CALC_ID,
+  SEISMIC_VERTICAL_DISTRIBUTION_CALC_VERSION,
+  SEISMIC_VERTICAL_DISTRIBUTION_EXAMPLE,
+  SEISMIC_VERTICAL_INPUTS_NOTE,
+  runSeismicVerticalDistribution,
+  seismicStoryLevelSchema,
+  seismicVerticalDistribution,
+  seismicVerticalDistributionInputSchema,
+  verticalDistributionExponent,
+  type DiaphragmForceGoverns,
+  type SeismicStoryResult,
+  type SeismicVerticalDistributionInput,
+  type SeismicVerticalDistributionResult,
+} from "./seismic-vertical";
+export { SEISMIC_VERTICAL_DISTRIBUTION_REFERENCES } from "./seismic-vertical-references";
+export {
+  SEISMIC_VERTICAL_DISTRIBUTION_SHEET,
+  SEISMIC_VERTICAL_DISTRIBUTION_SHEET_ID,
+  SEISMIC_VERTICAL_SOURCED_KEYS,
+  seismicVerticalDistributionInputsFromOptions,
+  seismicVerticalDistributionSheetOptions,
+  seismicVerticalDistributionSheetSpec,
+} from "./seismic-vertical-sheet";
+export {
   GEO_BEARING_CAPACITY_CALC,
   GEO_BEARING_CAPACITY_CALC_ID,
   GEO_BEARING_CAPACITY_CALC_VERSION,

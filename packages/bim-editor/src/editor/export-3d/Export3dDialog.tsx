@@ -113,6 +113,17 @@ function MeshIds({ sample }: { readonly sample: MeshIdSample }) {
   </>
 }
 
+/** Every note the writer gave, in its order. Any of them can say a part was left out, so none is held back: a long list scrolls. */
+function WriterNotes({ notes }: { readonly notes: readonly string[] }) {
+  if (notes.length === 0) return null
+  return <div>
+    <strong>Writer notes ({notes.length.toLocaleString()})</strong>
+    <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto" aria-label="Writer notes" tabIndex={0}>
+      {notes.map((text, i) => <li key={i} className="break-words text-muted-foreground">{text}</li>)}
+    </ul>
+  </div>
+}
+
 function ArtifactReview({ row, manifest, scopeName, references, sectionRef }: Pick<Extract<ExportReview, { state: 'review' }>, 'row' | 'manifest' | 'scopeName' | 'references'> & {
   readonly sectionRef: Ref<HTMLElement>
 }) {
@@ -130,11 +141,7 @@ function ArtifactReview({ row, manifest, scopeName, references, sectionRef }: Pi
         <div><dt className="inline font-medium">Saved model ID </dt><dd className="inline break-all">{row.modelId}</dd></div>
         <div><dt className="inline font-medium">Format </dt><dd className="inline">{row.target.toUpperCase()} ({row.mediaType})</dd></div>
       </dl>
-      {row.warnings.length > 0 && <div>
-        <strong>Writer notes ({row.warnings.length.toLocaleString()})</strong>
-        <ul>{row.warnings.slice(0, 3).map((text, i) => <li key={i} className="break-words text-muted-foreground">{text}</li>)}</ul>
-        {row.warnings.length > 3 && <p className="text-muted-foreground">Showing the first 3 notes.</p>}
-      </div>}
+      <WriterNotes notes={row.warnings} />
       <p className="break-all text-xs text-muted-foreground">File digest {row.digest}</p>
     </section>
   }
@@ -175,11 +182,7 @@ function ArtifactReview({ row, manifest, scopeName, references, sectionRef }: Pi
         <li>Drawing underlays not written: {references.drawingUnderlays.length.toLocaleString()}</li>
       </ul>
     </div>
-    {row.warnings.length > 0 && <div>
-      <strong>Writer notes ({row.warnings.length.toLocaleString()})</strong>
-      <ul>{(row.target === 'usdz' ? row.warnings : row.warnings.slice(0, 3)).map((text, i) => <li key={i} className="break-words text-muted-foreground">{text}</li>)}</ul>
-      {row.target !== 'usdz' && row.warnings.length > 3 && <p className="text-muted-foreground">Showing the first 3 notes.</p>}
-    </div>}
+    <WriterNotes notes={row.warnings} />
     <p className="break-all text-xs text-muted-foreground">File digest {row.digest}</p>
   </section>
 }

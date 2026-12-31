@@ -240,6 +240,7 @@ viewsTypeMarkFallback = views:type_mark_fallback
 viewsWalkBehind = views:walk-behind
 viewsWalkCourse = views:walk-course
 viewsWalkGame = views:walk-game_2
+viewsWalkPhoto = views:walk-photo
 viewsWalkWear = views:walk-wear
 viewsWalker = views:walker
 walkDrive = presence:walk_drive
@@ -473,6 +474,7 @@ views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
+views:walk-photo
 views:walk-wear
 views:walker
 walls:cuts
@@ -705,6 +707,7 @@ views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
+views:walk-photo
 views:walk-wear
 views:walker
 walls:cuts

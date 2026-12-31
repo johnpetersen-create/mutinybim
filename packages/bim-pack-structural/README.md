@@ -63,6 +63,19 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   sit in one table, `ASCE7_22_ELF_EQ`. The sheet prints Ta, Cu·Ta when a
   computed period is given, and enough digits of Cs to check the printed V
   by hand. The calculation uses the unrounded Cs.
+- **Seismic vertical force distribution, story shear & overturning**
+  (`struct.asce7_seismic_vertical_distribution`): ASCE 7-22 §12.8.3 vertical
+  distribution of lateral seismic forces (exponent $k$ linearly interpolated
+  between 1.0 for $T \le 0.5\text{ s}$ and 2.0 for $T \ge 2.5\text{ s}$,
+  Eq. 12.8-12 $C_{vx}$, Eq. 12.8-11 $F_x$), §12.8.4 cumulative story shear
+  $V_x$ (Eq. 12.8-13), §12.8.5 story and base overturning moments $M_x$ and
+  $M_{\text{base}}$, and optional §12.10.1.1 diaphragm design forces $F_{px}$
+  (Eq. 12.10-1 bounded by Eq. 12.10-2 and 12.10-3) when `sds_g` and `ie` are
+  supplied with explicit sources. Runs standalone with `ctx.calc` and as a live
+  calculation sheet block (`CALC_SHEET_POINT`). Every seismic parameter and
+  story weight carries `{ value, source }`; omitted `sds_g`/`ie` returns
+  `f_px_kip: null` with a "Not checked" warning. Three hand-worked reference
+  cases ship with it.
 - **Wind MWFRS directional pressures** (`struct.asce7_wind_mwfrs_directional`):
   ASCE 7-22 Ch. 26 & Ch. 27 directional procedure velocity pressures `qz` / `qh`
   (Eq. 26.10-1) and net design wind pressures `p = Kd·[q·G·Cp - qh·(±GCpi)]`

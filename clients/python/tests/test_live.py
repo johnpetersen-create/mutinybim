@@ -11,12 +11,15 @@ MUTINYBIM_LIVE_PORT picks the server's port (default: any free port).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -27,9 +30,10 @@ REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "examples"))
 
-from mutinybim_client import CORE_TOOLS, Approval, CoreClient, tool_names  # noqa: E402
+from mutinybim_client import CORE_TOOLS, Approval, CoreClient, exported_files, tool_names  # noqa: E402
 import preview_print_proof as example  # noqa: E402
 from preview_print_proof import preview_print_proof  # noqa: E402
+from save_export import run_and_save_metrics_export  # noqa: E402
 
 LIVE = os.environ.get("MUTINYBIM_LIVE") == "1"
 MODEL = "demo"
@@ -157,6 +161,35 @@ class LiveTest(unittest.TestCase):
             spaces = fresh.query_elements(model_id=MODEL, kinds=["space"])
             self.assertIn("Storage", str(spaces))
             self.assertIsInstance(fresh.validation_issues(model_id=MODEL), (dict, list))
+
+    def test_4_read_only_export_and_save_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            dest = os.path.join(tmp_dir, "starter-metrics.json")
+            with CoreClient(self.url()) as bim:
+                before = bim.model_summary(model_id=MODEL)["revision"]
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(printed):
+                    saved = run_and_save_metrics_export(bim, MODEL, dest)
+                self.assertEqual(bim.model_summary(model_id=MODEL)["revision"], before, "read-only export saves no model edit")
+                self.assertTrue(saved.digest_verified)
+                self.assertEqual(saved.format, "metrics-json")
+                self.assertEqual(saved.file_name, "starter-metrics.json")
+                with open(saved.path, "rb") as fh:
+                    raw = fh.read()
+                self.assertEqual(len(raw), saved.size_bytes)
+                self.assertEqual(hashlib.sha384(raw).hexdigest(), saved.sha384)
+                parsed = json.loads(raw.decode("utf-8"))
+                self.assertEqual(parsed["modelId"], MODEL)
+                self.assertEqual(parsed["set"]["id"], "starter-metrics")
+
+                # Re-running save_export into an existing path refuses overwrite by default.
+                source = bim.reference(example="metrics-package")["source"]
+                result = bim.run(source, model_id=MODEL)
+                self.assertEqual(len(exported_files(result)), 1)
+                with self.assertRaises(FileExistsError):
+                    bim.save_export(result, dest, overwrite=False)
+                replaced = bim.save_export(result, dest, overwrite=True)
+                self.assertTrue(replaced.digest_verified)
 
 
 if __name__ == "__main__":

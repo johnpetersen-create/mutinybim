@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "id": "freecad-ifc-roundtrip",
+  "name": "FreeCAD IFC Round-Trip Check",
+  "appId": "freecad",
+  "description": "Read-only IFC round-trip inspection preferring headless FreeCADCmd CLI, then direct IFC file read, then screen.",
+  "preconditions": [
+    {
+      "kind": "file_exists",
+      "id": "input-ifc-present",
+      "pathTemplate": "{{inputFile}}",
+      "required": true,
+      "description": "Source IFC file must exist before starting."
+    },
+    {
+      "kind": "app_installed",
+      "id": "freecad-known-version",
+      "appId": "freecad",
+      "allowedVersions": ["1.0.*", "1.1.*"],
+      "required": true
+    },
+    {
+      "kind": "no_other_copy_open",
+      "id": "no-duplicate-open",
+      "pathTemplate": "{{inputFile}}",
+      "matchBy": "filename",
+      "required": true
+    }
+  ],
+  "routes": [
+    {
+      "kind": "cli",
+      "id": "freecad-headless-cmd",
+      "description": "Invoke FreeCADCmd in headless read-only export mode.",
+      "argsTemplate": ["--console", "--read-only", "{{inputFile}}", "--export-ifc", "{{outputFile}}"]
+    },
+    {
+      "kind": "file",
+      "id": "direct-ifc-file",
+      "description": "Inspect or convert the IFC file directly without launching GUI.",
+      "format": "ifc",
+      "operation": "read"
+    },
+    {
+      "kind": "screen",
+      "id": "freecad-gui-window",
+      "description": "Fallback GUI inspection bound strictly to the opened document window.",
+      "windowTitlePattern": "{{documentTitle}} - FreeCAD",
+      "matchMode": "contains",
+      "openHint": "File -> Open disposable copy",
+      "exportHint": "File -> Export -> IFC4",
+      "closeWithoutSavingHint": "Close document tab without saving"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "roundtrip_ifc",
+      "pathTemplate": "{{outputFile}}",
+      "format": "ifc",
+      "description": "Re-exported IFC file checked by the round-trip evaluator."
+    }
+  ],
+  "postconditions": [
+    {
+      "kind": "output_exists",
+      "outputName": "roundtrip_ifc"
+    },
+    {
+      "kind": "newer_than_run_start",
+      "outputName": "roundtrip_ifc"
+    },
+    {
+      "kind": "min_size_bytes",
+      "outputName": "roundtrip_ifc",
+      "minBytes": 128
+    },
+    {
+      "kind": "format_parse",
+      "outputName": "roundtrip_ifc",
+      "format": "ifc"
+    }
+  ],
+  "side_effects": {
+    "may_change": ["temp_files", "recent_files_list"],
+    "reversible": true,
+    "danger": "low",
+    "notes": "Writes only to disposable temp export path; never touches user models."
+  },
+  "executable": {
+    "pathPattern": "/Applications/FreeCAD.app/Contents/Resources/bin/FreeCADCmd",
+    "sha384": "sha384:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "argsTemplate": ["--no-gui"],
+    "helperProcessRules": {
+      "noShell": true,
+      "timeoutMs": 60000,
+      "noNetwork": true
+    }
+  },
+  "open_read_only": {
+    "mode": "disposable_copy",
+    "copyPrefix": "mutinybim-freecad-ro-",
+    "cleanupAfterRun": true,
+    "avoidSavePrompts": true
+  }
+}

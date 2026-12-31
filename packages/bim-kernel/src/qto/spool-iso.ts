@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { InstallSequenceInput, InstallStepCheckpointInput } from "../calc-sheets/install-sequence";
 import { anchor3dOnElement, MIN_MEASURABLE_RATIO } from "../annotation/view3d-anchors";
 import type { Command } from "../commands";
 import { lengthText, roundedMark, unitSystemOf, type UnitSystem } from "../display-units";
 import { paperTextWidth } from "../annotation/text-layout";
+import { DEFAULT_ISOMETRIC_SCALES, fitIsometricScale, type IsometricCell, type IsometricCropBox } from "../drawing/staged-iso";
+import { isReadonlyArray } from "../is-readonly-array";
 import { geometryAt } from "../math/geometry-index";
 import { organizationOf, phaseCreatedOf } from "../organization/model";
 import { add3, scale3, segmentAxis } from "../routing/geometry";
 import { boxAabb, cameraFrame, cameraLookingFrom, cameraWindow, elementFloorMm, elementsAabb, normalizeBox, printedBodiesInCrops, type Aabb3, type Point3 } from "../view3d";
 import type { ModelState, RunFitting, RunSegment, Vec2 } from "../types";
-import { spoolMembers, type SpoolPiece, type SpoolTakeoff } from "./spools";
+import { spoolMembers, spoolTakeoff, type SpoolPiece, type SpoolTakeoff } from "./spools";
 
 /**
  * The isometric on a spool sheet (#2293): a saved 3D view of the spool alone,
@@ -28,19 +31,10 @@ import { spoolMembers, type SpoolPiece, type SpoolTakeoff } from "./spools";
  */
 
 /** A 3D crop box as `create_3d_view` takes it, model mm. */
-export interface SpoolIsoCropBox {
-  readonly center: { readonly x: number; readonly y: number; readonly z: number };
-  readonly halfSize: { readonly x: number; readonly y: number; readonly z: number };
-  readonly rotationDeg: number;
-}
+export type SpoolIsoCropBox = IsometricCropBox;
 
 /** Where on the sheet the picture goes: a cell in paper mm (x, y its top-left corner). */
-export interface SpoolIsoCell {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
+export type SpoolIsoCell = IsometricCell;
 
 /** One spool's isometric: the view to make and where it sits on the sheet. */
 export interface SpoolIsoPicture {
@@ -55,13 +49,17 @@ export interface SpoolIsoPicture {
   readonly memberIds: readonly string[];
   /** Everything else with a body inside the crop box, hidden in this view only. */
   readonly hiddenElementIds: readonly string[];
+  /** Earlier-spool elements inside the crop box kept visible and drawn halftone (when staged context is requested). */
+  readonly halftoneElementIds?: readonly string[];
+  /** The spool's own elements hatched for black-and-white print clarity (when staged context is requested). */
+  readonly hatchedElementIds?: readonly string[];
   /** The phase the view shows the model as of: the latest any member is built in. Absent when the model has no phases. */
   readonly phaseId?: string;
 }
 
 /** Room round the spool inside the crop box, model mm. */
 const PAD_MM = 300;
-const PICTURE_SCALES = [4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192] as const;
+const PICTURE_SCALES = DEFAULT_ISOMETRIC_SCALES;
 
 /**
  * The cell a spool's isometric takes on a sheet with drawing area `area`: the
@@ -79,10 +77,23 @@ interface SpoolForPicture {
   readonly fittingIds: readonly string[];
 }
 
+export interface SpoolIsoPictureRequest {
+  readonly spool: string | SpoolForPicture;
+  readonly sheetNumber: string;
+  /**
+   * Optional ids of earlier spools already installed before this spool (#2288 reuse):
+   * any of these ids that enter this spool's crop box are kept visible and greyed
+   * (`halftoneElementIds`) instead of hidden.
+   */
+  readonly earlierMemberIds?: readonly string[];
+  /** When true, hatch this spool's own pipe and fittings (`hatchedElementIds`) for B&W paper clarity. */
+  readonly hatchSpool?: boolean;
+}
+
 /** Fit all the pictures before reading other printed bodies, so one pass isolates the entire set. */
 export function spoolIsoPictures(
   model: ModelState,
-  requests: readonly { readonly spool: string | SpoolForPicture; readonly sheetNumber: string }[],
+  requests: readonly SpoolIsoPictureRequest[],
   cell: SpoolIsoCell,
 ): readonly (SpoolIsoPicture | null)[] {
   const frames = requests.map(({ spool, sheetNumber }) => {
@@ -92,11 +103,21 @@ export function spoolIsoPictures(
   });
   const hits = printedBodiesInCrops(model, frames.flatMap((p) => p ? [boxAabb(p.cropBox)] : []), "fine");
   let at = 0;
-  return frames.map((frame) => {
+  return frames.map((frame, i) => {
     if (!frame) return null;
+    const req = requests[i];
     const members = new Set(frame.memberIds);
-    const hiddenElementIds = geometryAt(hits, at++).filter((id) => !members.has(id)).sort();
-    return { ...frame, hiddenElementIds };
+    const earlier = new Set((req?.earlierMemberIds ?? []).filter((id) => !members.has(id)));
+    const inCrop = geometryAt(hits, at++);
+    const hiddenElementIds = inCrop.filter((id) => !members.has(id) && !earlier.has(id)).sort();
+    const halftoneElementIds = earlier.size > 0 ? inCrop.filter((id) => earlier.has(id)).sort() : [];
+    const hatchedElementIds = req?.hatchSpool ? [...frame.memberIds] : [];
+    return {
+      ...frame,
+      hiddenElementIds,
+      ...(halftoneElementIds.length > 0 ? { halftoneElementIds } : {}),
+      ...(hatchedElementIds.length > 0 ? { hatchedElementIds } : {}),
+    };
   });
 }
 
@@ -137,16 +158,15 @@ function fitPicture(model: ModelState, spool: SpoolForPicture, sheetNumber: stri
     halfSize: { x: Math.round((crop.max.x - crop.min.x) / 2), y: Math.round((crop.max.y - crop.min.y) / 2), z: Math.round((crop.max.z - crop.min.z) / 2) },
     rotationDeg: 0,
   };
-  // An isometric of the box: (x + y) across at cos 30°, (x + y) sin 30° plus z high.
-  const across = 2 * (cropBox.halfSize.x + cropBox.halfSize.y);
-  const width = across * Math.cos(Math.PI / 6);
-  const height = across * Math.sin(Math.PI / 6) + 2 * cropBox.halfSize.z;
-  if (![cell.x, cell.y, cell.width, cell.height].every(Number.isFinite) || cell.width <= 0 || cell.height <= 0) return null;
-  const needed = Math.max(width / (cell.width * 0.9), height / (cell.height * 0.8));
-  // A long spool can still overrun its cell at 1:192. Use a whole denominator
-  // within the range accepted by both set_view_properties and place_viewport.
-  if (!Number.isFinite(needed) || needed > 100000) return null;
-  const scale = PICTURE_SCALES.find((s) => s >= needed) ?? Math.ceil(needed);
+  // Use the shared isometric scale fitter (allowCustomScale so long spools never overflow 1:192).
+  const scale = fitIsometricScale(cropBox, cell, {
+    scales: PICTURE_SCALES,
+    widthFill: 0.9,
+    heightFill: 0.8,
+    allowCustomScale: true,
+    maxScale: 100000,
+  });
+  if (scale === null) return null;
 
   const org = organizationOf(model);
   let phaseId: string | undefined;
@@ -569,4 +589,68 @@ export function spoolIsoAnnotations(
   }
 
   return { viewId, commands, pieces: finalPieces, fittings: finalFittings };
+}
+
+// ------------------------------------------------------------------ spool -> install sequence reuse (#2288 / #2293)
+
+export interface SpoolInstallSequenceInput {
+  /** Assembly name printed on the install sheet (e.g. "Chilled Water Mains"). */
+  readonly assembly: string;
+  /** Ordered spool numbers to install, one step per spool (1 to 8 spools). */
+  readonly spools: readonly string[];
+  /** Optional per-spool inspection checkpoints (#2286), keyed by spool number. */
+  readonly checkpoints?: Readonly<Record<string, InstallStepCheckpointInput>>;
+  /** Optional YYYY-MM-DD cutoff date for reading live checkpoint inspection status. */
+  readonly on?: string;
+}
+
+/**
+ * Convert an ordered list of prefabricated spools (#2293) into an
+ * `InstallSequenceInput` (#2288) — one step per spool, carrying that spool's
+ * live pipe segments and fittings plus a plain-word joint summary note — so
+ * spool erection sheets reuse the shared install-sequence block and staged
+ * greyed/hatched step pictures without duplicating layout logic.
+ * Throws a `RangeError` if a spool is unknown or the list is empty/duplicate.
+ */
+export function spoolInstallSequence(
+  model: Pick<ModelState, "elements" | "settings">,
+  spec: SpoolInstallSequenceInput,
+): InstallSequenceInput {
+  const assembly = spec.assembly.trim();
+  if (assembly === "") throw new RangeError("name the assembly (assembly)");
+  if (!isReadonlyArray(spec.spools) || spec.spools.length === 0) throw new RangeError("list at least one spool number (spools)");
+  const spools: string[] = spec.spools.map((s) => s.trim());
+  if (spools.some((s) => s === "")) throw new RangeError("each spool number must be non-empty");
+  if (new Set(spools).size !== spools.length) throw new RangeError("a spool is listed twice");
+
+  const units = unitSystemOf(model);
+  const allMembers: string[] = [];
+  const memberSet = new Set<string>();
+  const steps = spools.map((number) => {
+    const { segments, fittings } = spoolMembers(model.elements, number);
+    if (segments.length === 0) throw new RangeError(`no segment carries spool number ${number}`);
+    const ids = [...segments.map((s) => s.id), ...fittings.map((f) => f.id)];
+    for (const id of ids) {
+      if (!memberSet.has(id)) {
+        memberSet.add(id);
+        allMembers.push(id);
+      }
+    }
+    const takeoff = spoolTakeoff(model.elements, number, { units });
+    const note = `${takeoff.pieces.length} cut piece${takeoff.pieces.length === 1 ? "" : "s"}, ${takeoff.fittings.length} fitting${takeoff.fittings.length === 1 ? "" : "s"}; ${takeoff.joints.shop} shop joint${takeoff.joints.shop === 1 ? "" : "s"}, ${takeoff.joints.field} field joint${takeoff.joints.field === 1 ? "" : "s"}.`;
+    const checkpoint = spec.checkpoints?.[number];
+    return {
+      title: `Install spool ${number}`,
+      elements: ids,
+      note,
+      ...(checkpoint !== undefined ? { checkpoint } : {}),
+    };
+  });
+
+  return {
+    assembly,
+    members: allMembers,
+    steps,
+    ...(spec.on !== undefined ? { on: spec.on } : {}),
+  };
 }

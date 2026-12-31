@@ -141,8 +141,13 @@ describe("IFC level and view scopes (#2382)", () => {
     }
 
     const l1 = elementsOfKind(model.elements, "level").find((l) => l.name === "Level 1")!;
+    const planView = elementsOfKind(model.elements, "view").find((v) => v.viewType === "floor_plan" && !v.deleted);
+    if (planView) {
+      expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "view", viewId: planView.id }, options: { schema: "IFC4" } }))
+        .toThrow(/IFC4 requires the whole model or one level/);
+    }
     expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "level", levelId: l1.id }, options: { schema: "IFC4" } }))
-      .toThrow(/IFC4 requires the whole model/);
+      .toThrow(/IFC4 architecture export stopped:.*No IFC4 file was written/);
     expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "level", levelId: l1.id }, options: { include4d: true } }))
       .toThrow(/whole-model IFC4X3_ADD2 export only/);
   });

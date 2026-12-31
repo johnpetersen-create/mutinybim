@@ -37,7 +37,7 @@ import { withinLimit } from "./answer-limit";
 import { hostedLibrary } from "./organization-library-store";
 import { hostedOrganizations } from "./organizations";
 import { ANSWERED_COLUMNS, invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
-import { answeredInvitationSchema, readRows, teamGrantSchema } from "./model-audience";
+import { answeredInvitationSchema, readRows, shareEventSchema, teamGrantSchema } from "./model-audience";
 import { modelFileId, modelFileRow, recordedFile } from "./model-files";
 import { createIssuedSheetShareResult, issuedSheetShareRow, normalizeShareEmail, revokeIssuedSheetShareResult } from "./issued-sheet-shares";
 import { transferResult, transferRow } from "./model-transfers";
@@ -579,6 +579,15 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         });
       }
       return out;
+    },
+    async shareHistoryOf(modelId, ownerId, limit) {
+      const bounded = Math.max(0, Math.min(200, Math.trunc(limit)));
+      if (bounded === 0) return [];
+      return readRows(
+        shareEventSchema,
+        await rpc("web_model_share_events", { p_model: modelId, p_owner: ownerId, p_limit: bounded }),
+        "share history",
+      );
     },
     async changeShareRole(modelId, userId, ownerId, grantId, role) {
       return (await rpc("web_update_model_share_role", {

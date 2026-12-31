@@ -96,7 +96,7 @@ import { MECHANICAL_CONNECTOR_FACE_ROWS } from "./connections/taps-faces";
 import { MECHANICAL_ROUTE_RULES } from "./constraints/rated-crossings";
 import { MECHANICAL_DESIGN_LIMIT_DEFAULTS } from "./design-limits";
 import { DESIGN_LIMIT_DEFAULT_POINT } from "@permitzip/bim-kernel/policy";
-import { MECHANICAL_MEASURE_RULE } from "./measure";
+import { DUCT_FITTING_MEASURE_RULE, MECHANICAL_MEASURE_RULE } from "./measure";
 import { spaceUseCatalog, spaceUsePressureTarget } from "@permitzip/bim-library";
 import { MECHANICAL_AGENT_TOOLS, MECHANICAL_PACK_READS } from "./agent-tools";
 import { PRESSURIZATION_TABLE_TITLE, renderPressurizationTable } from "./blocks/pressurization-table";
@@ -301,7 +301,7 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, damperPlaceholderRule, ...opposedTakeoffRules, tapRimRule, energyCodeOptionRule, occupancyBelowTableRule, equipmentAirClearanceRule, serviceSpaceRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, [...MECHANICAL_PACK_READS, RTU_READ, RTU_SIMULATION, RTU_DRAWINGS]),
-  contribute(MEASURE_RULE_POINT, [MECHANICAL_MEASURE_RULE]),
+  contribute(MEASURE_RULE_POINT, [MECHANICAL_MEASURE_RULE, DUCT_FITTING_MEASURE_RULE]),
   contribute(SCHEMATIC_ROLE_GLYPH_POINT, MECHANICAL_SCHEMATIC_GLYPHS),
   contribute(NETWORK_COUPLING_POINT, MECHANICAL_NETWORK_COUPLINGS),
   contribute(DIAGRAM_GRAPH_POINT, [AIR_SCHEMATIC_GRAPH_ROW, HYDRONIC_SCHEMATIC_GRAPH_ROW, HVAC_SYSTEM_SCHEMATIC_GRAPH_ROW, ...RTU_GRAPHS, UNIT_OPERATION_GRAPH, CAPACITY_TABLE_GRAPH, DUCT_CUT_LIST_GRAPH, EQUIPMENT_VIEWS_GRAPH]),

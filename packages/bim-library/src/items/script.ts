@@ -177,6 +177,22 @@ export const scriptReadsSchema = z
       at: z.array(z.union([text(100), z.number().int().min(0)])).min(1).max(10),
     }).strict().optional(),
     /**
+     * Risk report trend across saved versions of this model (`checks.riskTrend`, #2282):
+     * ordered list of saved version ids or exact names from the Versions panel (2 to 10, earlier first),
+     * plus optional `sources`, `bucket`, `levels`, `rooms`, `units` and `maxBuckets`. The host evaluates
+     * each saved snapshot with the same `evaluateRiskReport` engine before the script runs; it never
+     * restores a version or edits the model.
+     */
+    riskTrend: z.object({
+      versions: z.array(text(100)).min(2).max(10),
+      sources: z.array(z.enum(["clashes", "questions:open", "ruleset:default", "ruleset:coordination", "ruleset:documents", "ruleset:issue", "ruleset:constructability"])).min(1).max(7).optional(),
+      bucket: z.enum(["room", "level"]).optional(),
+      levels: z.array(text(120)).min(1).max(50).optional(),
+      rooms: z.array(text(200)).min(1).max(200).optional(),
+      units: z.enum(["imperial", "metric"]).optional(),
+      maxBuckets: z.number().int().min(1).max(200).optional(),
+    }).strict().optional(),
+    /**
      * Draft from the shared view only: the host leaves every private note out
      * of what the script reads, as an outside reader would see the model, even
      * when the person running it may read them.

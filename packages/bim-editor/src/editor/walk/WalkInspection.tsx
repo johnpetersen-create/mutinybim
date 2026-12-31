@@ -1,12 +1,15 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import Save from 'lucide-react/icons/save'
+import type { WalkPhotos } from '../views-sheets/project-photos'
+import { WalkPhotoMarkers, ProjectPhotos } from './WalkPhotos'
 import Camera from 'lucide-react/icons/camera'
 import Ruler from 'lucide-react/icons/ruler'
 import X from 'lucide-react/icons/x'
 import { toast } from 'sonner'
 import { walkDistanceMm, measurePoints, lengthText, type Point3, type UnitSystem } from '@permitzip/bim-kernel'
-import { WALK_MEASURE_KEY, WALK_PHOTO_KEY } from '@permitzip/bim-kernel/walk-keys'
+import { WALK_MEASURE_KEY, WALK_PHOTO_KEY, WALK_PROJECT_PHOTO_KEY } from '@permitzip/bim-kernel/walk-keys'
 import { to } from '@permitzip/bim-units'
 import { Button } from '@permitzip/bim-ui'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
@@ -15,7 +18,7 @@ import { typingInField } from '../input/typing-in-field'
 import { walkMeasureLabel, walkPhotoSummary } from './walk-measure-layout'
 import { useWalkControlsHidden } from '../walk-controls-hidden'
 
-type Viewer = Pick<ModelViewer3D, 'walkMeasurePoint' | 'canvasPointOf' | 'onWalkFrame' | 'captureWalkPhoto'>
+type Viewer = Pick<ModelViewer3D, 'walkMeasurePoint' | 'canvasPointOf' | 'onWalkFrame' | 'captureWalkPhoto'> & Partial<Pick<ModelViewer3D, 'walkPhotoPose' | 'walkPhotoMarker'>>
 type Span = { viewer: Viewer; start: Point3; end?: Point3 }
 type Pixel = { x: number; y: number }
 
@@ -61,7 +64,7 @@ function drawLength(ctx: CanvasRenderingContext2D, start: Pixel | null, end: Pix
 }
 
 /** The first press fixes the start in model space. The walker can move before picking the end. */
-export function WalkInspection({ viewer, units }: { viewer: Viewer; units: UnitSystem }) {
+export function WalkInspection({ viewer, units, album }: { viewer: Viewer; units: UnitSystem; album?: WalkPhotos | undefined }) {
   const hidden = useWalkControlsHidden()
   const [picked, setSpan] = useState<Span | null>(null)
   // A replacement model can have the same view id but a different coordinate frame.
@@ -121,10 +124,18 @@ export function WalkInspection({ viewer, units }: { viewer: Viewer; units: UnitS
     setSpan(span ? { ...span, end: point } : { viewer, start: point })
   }, [span, viewer])
 
-  const photo = useCallback(async () => {
+  const photo = useCallback(async (share = false) => {
     if (saving) return
     setSaving(true)
     try {
+      if (share) {
+        if (!album?.save) return
+        const pose = viewer.walkPhotoPose?.()
+        if (!pose) throw new Error('Wait for the walk to be ready before saving a project photo.')
+        await album.save(pose, viewer.captureWalkPhoto(span?.end ? annotate : undefined))
+        toast('Saved to Walk photos.')
+        return
+      }
       const blob = await viewer.captureWalkPhoto(span?.end ? annotate : undefined)
       triggerBlobDownload(blob, `Walk-${new Date().toISOString().replace(/[:.]/g, '-')}.png`)
     } catch (error) {
@@ -132,27 +143,29 @@ export function WalkInspection({ viewer, units }: { viewer: Viewer; units: UnitS
     } finally {
       setSaving(false)
     }
-  }, [annotate, saving, span, viewer])
+  }, [album, annotate, saving, span, viewer])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || typingInField(e.target)) return
-      if (e.code !== WALK_PHOTO_KEY.code && e.code !== WALK_MEASURE_KEY.code) return
+      const share = e.code === WALK_PROJECT_PHOTO_KEY.code && !!album?.save
+      if (!share && e.code !== WALK_PHOTO_KEY.code && e.code !== WALK_MEASURE_KEY.code) return
       // A number may choose a menu item or change a dialog value. This
       // listener runs before the focused control can consume the event.
       if (e.target instanceof Element && e.target.closest('dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="combobox"], [role="spinbutton"], [role="listbox"]')) return
       e.preventDefault()
       e.stopImmediatePropagation()
       if (e.repeat) return
-      if (e.code === WALK_PHOTO_KEY.code) void photo()
+      if (share || e.code === WALK_PHOTO_KEY.code) void photo(share)
       else measure()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [photo, measure])
+  }, [album, photo, measure])
 
   return (
     <>
+      {!hidden && album?.views.length && viewer.walkPhotoMarker ? <WalkPhotoMarkers album={album} viewer={viewer} /> : null}
       {span && <canvas ref={canvas} aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 size-full" />}
       {(!hidden || span) && (
         <div role="group" aria-label="Walk inspection" className="pointer-events-auto mb-1 flex max-w-full shrink-0 flex-wrap items-center justify-center gap-1 self-center rounded-lg border bg-background/95 p-1 text-foreground shadow-md">
@@ -160,6 +173,11 @@ export function WalkInspection({ viewer, units }: { viewer: Viewer; units: UnitS
             title="Download a PNG of this view" onClick={(e) => { e.currentTarget.blur(); void photo() }}>
             <Camera />{saving ? 'Saving…' : 'Photo'} <kbd className="text-xs opacity-70 pointer-coarse:hidden">{WALK_PHOTO_KEY.label}</kbd>
           </Button>
+          {album?.save && <Button type="button" size="sm" variant="ghost" className="pointer-coarse:h-10" disabled={saving}
+            title="Share the photo and this Walk location with the project team" onClick={(e) => { e.currentTarget.blur(); void photo(true) }}>
+            <Save />Save to project <kbd className="text-xs opacity-70 pointer-coarse:hidden">{WALK_PROJECT_PHOTO_KEY.label}</kbd>
+          </Button>}
+          {album && <ProjectPhotos album={album} />}
           {length && (
             <output className="flex flex-wrap justify-center gap-x-3 px-2 text-xs tabular-nums">
               <span>Length <strong>{length}</strong></span>

@@ -133,6 +133,17 @@ export function findingOnLevel(f: Finding, model: ModelState, level: string): bo
 /** The parts' shapes as `model` reads them: a mesh file can be loaded for one model and not another. */
 const geometryOf = (model: ModelState): string => withDefaultModelStatePacks(model, partGeometryEpoch);
 
+/** Whether two sets of linked models are the same links with the same bodies. Another version of a link that moved nothing is. */
+function sameLinked(a: readonly LinkedModelIndex[], b: readonly LinkedModelIndex[]): boolean {
+  if (a === b) return true;
+  const same = (x: unknown, y: unknown): boolean => x === y || JSON.stringify(x) === JSON.stringify(y);
+  return a.length === b.length && a.every((was, i) => {
+    const now = b[i];
+    return now !== undefined && was.linkId === now.linkId && was.discipline === now.discipline && was.partlyRead === now.partlyRead && same(was.storeys, now.storeys) &&
+      (was.elements === now.elements || (was.elements.length === now.elements.length && was.elements.every((el, k) => same(el, now.elements[k]))));
+  });
+}
+
 export class LintEngine {
   private state: IndexState | null = null;
   /** The parts' shapes the index last read (`partGeometryEpoch`). */
@@ -155,6 +166,9 @@ export class LintEngine {
   /** The add-ons in force when it was indexed. */
   private packs: unknown = null;
   private linkedModels: readonly LinkedModelIndex[] = [];
+  private linkUpdates = 0;
+  private linkedRead = false;
+  private linkedChanged = false;
 
   /** `rules`: a fixed list (tests, a panel). Absent: the built-in rules plus the pack set in force's, read on every run. */
   constructor(private readonly fixedRules: readonly RuleDef[] | null = null) {}
@@ -226,16 +240,20 @@ export class LintEngine {
    * two. Parts it doesn't touch keep the bodies read there. The index and its findings are the same as without it.
    */
   *buildSteps(model: ModelState, linked: readonly LinkedModelIndex[] = [], before?: { readonly engine: LintEngine; readonly changedIds: ReadonlySet<string> }): Steps<void> {
+    const linkUpdates = this.linkUpdates;
     const geometry = geometryOf(model);
     const state = new IndexState(model.elements);
     const read = before?.engine.state ? { state: before.engine.state, changedIds: before.changedIds } : undefined;
     yield* timedSteps("index a model for checks", elementCount(model.elements), inPacksOf(model, state.buildSteps(linked, read)));
+    // A replacement received during a pause is newer than the links this build started with.
+    const latest = this.linkUpdates === linkUpdates ? linked : this.linkedModels;
+    if (latest !== linked) state.setLinked(latest);
     this.current = model;
     this.state = state;
     // Shapes that arrived while it was being built are read when the next check starts.
     this.heldGeometry = geometry;
     this.packs = packsOf(model);
-    this.linkedModels = linked;
+    this.holdLinked(latest);
   }
 
   /** Read again the parts whose shape files loaded since. The model says nothing of it. */
@@ -248,8 +266,22 @@ export class LintEngine {
 
   /** Replace the linked models' read-only elements. */
   setLinked(linked: readonly LinkedModelIndex[]): void {
-    this.linkedModels = linked;
+    this.linkUpdates++;
+    this.holdLinked(linked);
     this.state?.setLinked(linked);
+  }
+
+  private holdLinked(linked: readonly LinkedModelIndex[]): void {
+    if (this.linkedRead && !sameLinked(this.linkedModels, linked)) this.linkedChanged = true;
+    this.linkedRead = true;
+    this.linkedModels = linked;
+  }
+
+  /** Whether the linked models changed since this was last asked. A changed link is not an edit, so no edit's ids name it. */
+  takeLinkedChange(): boolean {
+    const changed = this.linkedChanged;
+    this.linkedChanged = false;
+    return changed;
   }
 
   /** For a caller with other work to do: takes most of the first `advance`'s work ahead of it, in small steps. */

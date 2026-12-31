@@ -24,7 +24,7 @@ import { occupiedSlots, sqliteTransfers, SQLITE_TRANSFER_SCHEMA, type Transfers 
 import { sqliteInvitations, SQLITE_INVITATION_SCHEMA, type Invitations } from "./model-invitations";
 import { sqliteModelFiles, SQLITE_MODEL_FILES_SCHEMA, type ModelFiles } from "./model-files";
 import { sqliteIssuedSheetShares, SQLITE_ISSUED_SHEET_SHARES_SCHEMA, type IssuedSheetShares } from "./issued-sheet-shares";
-import { readRows, teamGrantSchema, type TeamGrant } from "./model-audience";
+import { readRows, recordSqliteShareEvent, shareEventSchema, SQLITE_SHARE_EVENTS_SCHEMA, teamGrantSchema, type ShareEvent, type TeamGrant } from "./model-audience";
 import { SQLITE_MODEL_ACCESS, SQLITE_SHARED_MODELS, SQLITE_TEAM_SCHEMA } from "./team-access";
 
 export interface UserRow {
@@ -544,6 +544,8 @@ export interface WebStore {
   teamGrantsOf(modelId: string): Promise<readonly TeamGrant[]>;
   /** Personal grants only. A model handover offer binds to one of these grants. */
   sharesOf(modelId: string): Promise<readonly ShareRow[]>;
+  /** Recent personal share grants, role changes and removals, newest first. Only returns rows when ownerId owns the model. */
+  shareHistoryOf(modelId: string, ownerId: string, limit: number): Promise<readonly ShareEvent[]>;
   changeShareRole(modelId: string, userId: string, ownerId: string, grantId: string, role: ShareRole): Promise<boolean>;
   share(input: { modelId: string; userId: string; role: ShareRole; invitedBy: string }): Promise<boolean>;
   unshare(modelId: string, userId: string, ownerId: string): Promise<boolean>;
@@ -903,6 +905,7 @@ export function openDb(file: string): WebStore {
     }
     db.exec(SQLITE_MODEL_FILES_SCHEMA);
     db.exec(SQLITE_ISSUED_SHEET_SHARES_SCHEMA);
+    db.exec(SQLITE_SHARE_EVENTS_SCHEMA);
   });
 
   function creationByKey(ownerId: string, key: string): ModelCreation | null {
@@ -1258,21 +1261,78 @@ export function openDb(file: string): WebStore {
         .all(modelId)
         .flatMap((r) => (isRecord(r) ? [{ grant_id: str(r, "grant_id"), user_id: str(r, "user_id"), email: str(r, "email"), display_name: str(r, "display_name"), role: shareRole(r.role), created_at: str(r, "created_at") }] : []));
     },
+    async shareHistoryOf(modelId, ownerId, limit) {
+      const bounded = Math.max(0, Math.min(200, Math.trunc(limit)));
+      if (bounded === 0) return [];
+      return readRows(
+        shareEventSchema,
+        db.prepare(`SELECT e.id, e.model_id, e.target_user_id, e.target_name, e.target_email,
+            e.actor_user_id, e.actor_name, e.event_kind, e.previous_role, e.role, e.recorded_at
+          FROM model_share_events e
+          JOIN models m ON m.id = e.model_id
+          WHERE e.model_id = ? AND m.owner_id = ?
+          ORDER BY e.recorded_at DESC, e.seq DESC
+          LIMIT ?`).all(modelId, ownerId, bounded),
+        "share history",
+      );
+    },
     async changeShareRole(modelId, userId, ownerId, grantId, role) {
-      return db.prepare(`UPDATE model_shares SET role = ? WHERE model_id = ? AND user_id = ? AND grant_id = ?
-        AND EXISTS (SELECT 1 FROM models WHERE id = model_shares.model_id AND owner_id = ? AND owner_id <> model_shares.user_id)`)
-        .run(role, modelId, userId, grantId, ownerId).changes === 1;
+      return writeTransaction(() => {
+        const existing = db.prepare(`SELECT s.role FROM model_shares s
+          JOIN models m ON m.id = s.model_id
+          WHERE s.model_id = ? AND s.user_id = ? AND s.grant_id = ?
+            AND m.owner_id = ? AND m.owner_id <> s.user_id`).get(modelId, userId, grantId, ownerId);
+        if (!isRecord(existing)) return false;
+        const previousRole = shareRole(existing.role);
+        if (previousRole !== role) {
+          db.prepare("UPDATE model_shares SET role = ? WHERE model_id = ? AND user_id = ? AND grant_id = ?")
+            .run(role, modelId, userId, grantId);
+          recordSqliteShareEvent(db, {
+            modelId, targetUserId: userId, actorUserId: ownerId,
+            eventKind: "role_changed", previousRole, role, recordedAt: now(),
+          });
+        }
+        return true;
+      });
     },
     async share(input) {
-      return db.prepare(`INSERT INTO model_shares (model_id, user_id, role, invited_by, created_at)
-        SELECT id, ?, ?, owner_id, ? FROM models WHERE id = ? AND owner_id = ? AND owner_id <> ?
-        ON CONFLICT (model_id, user_id) DO UPDATE SET role = excluded.role`)
-        .run(input.userId, input.role, now(), input.modelId, input.invitedBy, input.userId).changes === 1;
+      return writeTransaction(() => {
+        if (!db.prepare("SELECT 1 FROM models WHERE id = ? AND owner_id = ? AND owner_id <> ?").get(input.modelId, input.invitedBy, input.userId)) return false;
+        const existing = db.prepare("SELECT role FROM model_shares WHERE model_id = ? AND user_id = ?").get(input.modelId, input.userId);
+        const at = now();
+        if (!isRecord(existing)) {
+          db.prepare("INSERT INTO model_shares (model_id, user_id, role, invited_by, created_at) VALUES (?, ?, ?, ?, ?)")
+            .run(input.modelId, input.userId, input.role, input.invitedBy, at);
+          recordSqliteShareEvent(db, {
+            modelId: input.modelId, targetUserId: input.userId, actorUserId: input.invitedBy,
+            eventKind: "granted", previousRole: null, role: input.role, recordedAt: at,
+          });
+        } else {
+          const previousRole = shareRole(existing.role);
+          if (previousRole !== input.role) {
+            db.prepare("UPDATE model_shares SET role = ? WHERE model_id = ? AND user_id = ?")
+              .run(input.role, input.modelId, input.userId);
+            recordSqliteShareEvent(db, {
+              modelId: input.modelId, targetUserId: input.userId, actorUserId: input.invitedBy,
+              eventKind: "role_changed", previousRole, role: input.role, recordedAt: at,
+            });
+          }
+        }
+        return true;
+      });
     },
     async unshare(modelId, userId, ownerId) {
       return writeTransaction(() => {
         if (!db.prepare("SELECT 1 FROM models WHERE id = ? AND owner_id = ?").get(modelId, ownerId)) return false;
-        db.prepare("DELETE FROM model_shares WHERE model_id = ? AND user_id = ?").run(modelId, userId);
+        const existing = db.prepare("SELECT role FROM model_shares WHERE model_id = ? AND user_id = ?").get(modelId, userId);
+        if (isRecord(existing)) {
+          const previousRole = shareRole(existing.role);
+          db.prepare("DELETE FROM model_shares WHERE model_id = ? AND user_id = ?").run(modelId, userId);
+          recordSqliteShareEvent(db, {
+            modelId, targetUserId: userId, actorUserId: ownerId,
+            eventKind: "removed", previousRole, role: null, recordedAt: now(),
+          });
+        }
         return true;
       });
     },

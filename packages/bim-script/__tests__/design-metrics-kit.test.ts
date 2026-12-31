@@ -145,6 +145,18 @@ describe("design metrics in the kit (#2295)", () => {
     expect(kitDeclarations()).toContain("DesignMetricsEnergy");
   });
 
+  it("keeps material factors and quantity delta factors distinct in the script declarations", () => {
+    const declarations = kitDeclarations();
+    for (const prefix of ["Carbon", "DeltaCarbon"]) {
+      for (const kind of ["Module", "Factor", "FactorSourceDef"]) {
+        const definition = new RegExp(`(?:type|interface) ${prefix}${kind}\\b`, "g");
+        expect(declarations.match(definition)).toHaveLength(1);
+      }
+    }
+    expect(declarations).toContain("carbon?: CarbonFactorSourceDef");
+    expect(declarations).toContain("source: DeltaCarbonFactorSourceDef");
+  });
+
   it("estimates session-only A1-A3 carbon and reports energy freshness without writing factors to the model", async () => {
     let before: DesignMetricsRead | undefined;
     let after: DesignMetricsRead | undefined;

@@ -623,7 +623,7 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
   const sheets = useMemo(() => setOrder(elementsOfKind(model.elements, 'sheet').filter((e) => !e.deleted)), [model])
   const [picked, setPicked] = useState<Set<string>>(() => new Set(sheets.map((s) => s.id)))
   const [issueError, setIssueError] = useState<string | null>(null)
-  const [purpose, setPurpose] = useState<'standard' | 'record'>('standard')
+  const [purpose, setPurpose] = useState<'standard' | 'decision' | 'record'>('standard')
   const [recordSourceKind, setRecordSourceKind] = useState<'as_built' | 'version'>('as_built')
   const [recordVersionName, setRecordVersionName] = useState('')
   const [signingMode, setSigningMode] = useState<RecordSetSigningMode>('ml-dsa-87')
@@ -712,6 +712,7 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
   const loading = current || checkError || selected.length === 0 ? null : pending > 0 ? 'Waiting for your edits to save…' : 'Checking the set…'
   const differs = ready && ready.comparison.status !== 'matches_print'
   const isRecordSet = purpose === 'record'
+  const isDecisionIssue = purpose === 'decision'
   const recordSetSource = useMemo<RecordSetSource>(
     () => (recordSourceKind === 'as_built' ? { kind: 'as_built' } : { kind: 'version', name: recordVersionName.trim() }),
     [recordSourceKind, recordVersionName],
@@ -738,11 +739,15 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
   const recordSigningUnavailable = isRecordSet && ready?.recordSetSigningAvailable === false
     ? 'This host runtime cannot produce ML-DSA-87 signatures (requires Node 24.7+).'
     : null
-  const switchPurpose = (next: 'standard' | 'record') => {
+  const switchPurpose = (next: 'standard' | 'decision' | 'record') => {
     setPurpose(next)
     setIssueError(null)
-    if (!nameEdited.current) setName(next === 'record' ? 'As-built record set' : 'Issued for permit')
-    if (!revTextEdited.current) setRevText(next === 'record' ? 'AS-BUILT RECORD SET' : 'ISSUED FOR PERMIT')
+    if (!nameEdited.current) {
+      setName(next === 'record' ? 'As-built record set' : next === 'decision' ? 'Issued for decision' : 'Issued for permit')
+    }
+    if (!revTextEdited.current) {
+      setRevText(next === 'record' ? 'AS-BUILT RECORD SET' : next === 'decision' ? 'ISSUED FOR DECISION' : 'ISSUED FOR PERMIT')
+    }
     if (next === 'record') {
       setPicked((prev) => {
         const filtered = [...prev].filter((id) => !sheetHoldsRecordSetCheck(model, id))
@@ -762,7 +767,7 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
         ...(list ? { sheets: list } : {}),
         ...(addRow ? { addRevision: { number: revNumber.trim(), date: revDate.trim(), description: revText.trim() } } : {}),
         ...(differs ? { acceptChangesSincePrint: accepted } : {}),
-        ...(isRecordSet ? { purpose: 'record' as const, recordSet: { source: recordSetSource, signingMode } } : {}),
+        ...(isRecordSet ? { purpose: 'record' as const, recordSet: { source: recordSetSource, signingMode } } : isDecisionIssue ? { purpose: 'decision' as const } : {}),
       })
       if (result.status === 'issued' || result.status === 'already_issued') {
         setSubmitted(ready.sheets.map((s) => s.number))
@@ -958,16 +963,19 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
                 variant="outline"
                 value={purpose}
                 disabled={busy}
-                onValueChange={(v) => (v === 'standard' || v === 'record') && switchPurpose(v)}
+                onValueChange={(v) => (v === 'standard' || v === 'decision' || v === 'record') && switchPurpose(v)}
                 data-testid="issue-purpose-toggle"
               >
                 <ToggleGroupItem value="standard" data-testid="issue-purpose-standard">Standard issue</ToggleGroupItem>
+                <ToggleGroupItem value="decision" data-testid="issue-purpose-decision">Issued for decision</ToggleGroupItem>
                 <ToggleGroupItem value="record" data-testid="issue-purpose-record">As-built record set</ToggleGroupItem>
               </ToggleGroup>
               <FieldDescription>
                 {isRecordSet
                   ? 'Issues per-sheet PDFs with sha512 digests and signs the record-set manifest on the host (never the live model, never by an agent).'
-                  : 'Standard drawing-set issue for review, bid, or permit.'}
+                  : isDecisionIssue
+                    ? 'Issues a go/no-go decision record (such as a site summary) through the drawing-set flow, recorded in issue history as Issued for decision.'
+                    : 'Standard drawing-set issue for review, bid, or permit.'}
               </FieldDescription>
             </Field>
             {isRecordSet && (
@@ -1093,6 +1101,11 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
                     <li key={i.issueId} className="flex flex-wrap items-center gap-1.5">
                       <a className="underline" href={i.downloadUrl} target="_blank" rel="noopener noreferrer">{i.name}</a>, Rev {i.modelRevision}, {when(i.issuedAt)}
                       {i.issuedByName ? ` by ${i.issuedByName}` : ''} ({i.sheets.length} sheet{i.sheets.length === 1 ? '' : 's'})
+                      {i.purpose === 'decision' && (
+                        <Badge variant="secondary" className="px-1.5 py-0 text-[10px]" data-testid="history-decision-issue-badge">
+                          Issued for decision
+                        </Badge>
+                      )}
                       {i.recordSet && (
                         <>
                           <Badge variant="default" className="px-1.5 py-0 text-[10px]" data-testid="history-record-set-badge">

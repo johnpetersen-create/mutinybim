@@ -124,11 +124,45 @@ import { GroupedLintOptionsError, evaluateGroupedLint, type GroupedLintOptions, 
 import { clearanceEvidence as lintClearanceEvidence, type ClearanceEvidence as LintClearanceEvidence, type ClearanceEvidenceStatus } from "@permitzip/bim-lint";
 import { partialApplyPlan, type PartialApplyPlanReport, type PartialApplyPlanSpec } from "./kit-partial-apply";
 export type { PartialApplyChange, PartialApplyPlanReport, PartialApplyPlanSpec } from "./kit-partial-apply";
-import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskChangeInput, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
+import {
+  MAX_RISK_TREND_VERSIONS,
+  RISK_BUCKETS,
+  RISK_SOURCES,
+  evaluateRiskReport,
+  evaluateRiskTrend,
+  openQuestionsOf,
+  type RiskChangeInput,
+  type RiskFindingInput,
+  type RiskReport,
+  type RiskReportOptions,
+  type RiskSource,
+  type RiskTrendMilestoneInput,
+  type RiskTrendReport,
+} from "./risk-report";
 import type { VersionDelta } from "./kit-cost";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingPage, LintFindingPageCursor, LintFindingPageRequest, LintFindingRow, LintFindingSample, LintRuleCheck } from "@permitzip/bim-lint";
-export { evaluateRiskReport, RISK_SOURCES } from "./risk-report";
-export type { RiskBucket, RiskBucketKind, RiskChangeInput, RiskChanges, RiskLocatedBy, RiskReport, RiskSource } from "./risk-report";
+export { evaluateRiskReport, evaluateRiskTrend, MAX_RISK_TREND_VERSIONS, RISK_SOURCES, RISK_TREND_BUCKET_STATUSES, RISK_TREND_DIRECTIONS } from "./risk-report";
+export type {
+  RiskBucket,
+  RiskBucketKind,
+  RiskChangeInput,
+  RiskChanges,
+  RiskLocatedBy,
+  RiskReport,
+  RiskSource,
+  RiskSpatialSnapshot,
+  RiskTrendBucket,
+  RiskTrendBucketStatus,
+  RiskTrendDirection,
+  RiskTrendLevel,
+  RiskTrendMilestone,
+  RiskTrendMilestoneInput,
+  RiskTrendOptions,
+  RiskTrendPoint,
+  RiskTrendReport,
+  RiskTrendUnlocated,
+  RiskTrendUnlocatedPoint,
+} from "./risk-report";
 export { CONSTRUCTABILITY_CATEGORIES, CONSTRUCTABILITY_CATEGORY_WORDS } from "@permitzip/bim-lint";
 export type { ConstructabilityCategory, ConstructabilityFinding, ConstructabilityLevelRow, ConstructabilityNotChecked, ConstructabilityReview, ConstructabilityRuleRow } from "@permitzip/bim-lint";
 
@@ -1888,6 +1922,19 @@ const RISK_CLASH_OPTIONS = knownOptionKeys<NonNullable<RiskReportSpec["clashes"]
 const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: true, bucket: true, levels: true, rooms: true, units: true, maxBuckets: true, changes: true });
 const RISK_CHANGE_OPTIONS = knownOptionKeys<Omit<RiskChangeInput, "completeRead">>({ label: true, elementIds: true, changedCount: true });
 
+/** `checks.riskTrend`: compare risk reports across saved versions (declared in `reads.riskTrend`) or explicit milestone snapshots. */
+export interface RiskTrendSpec {
+  /** Saved version ids or exact names from the Versions panel (2 to 10, earlier first), matching `reads.riskTrend.versions`. */
+  readonly versions?: readonly string[];
+  /** Explicit ordered milestone snapshots (`{ label, versionId?, revision, report }`) computed in-script, when comparing without saved versions. */
+  readonly snapshots?: readonly RiskTrendMilestoneInput[];
+  /** At most this many buckets (default 20, at most 200). */
+  readonly maxBuckets?: number;
+}
+
+const RISK_TREND_OPTIONS = knownOptionKeys<RiskTrendSpec>({ versions: true, snapshots: true, maxBuckets: true });
+const RISK_TREND_SNAPSHOT_OPTIONS = knownOptionKeys<RiskTrendMilestoneInput>({ label: true, versionId: true, revision: true, report: true, spatial: true });
+
 /** `RiskReportSpec.changes` as the report takes it: a version read's measured elements, or the list given. */
 function riskChangesOf(changes: unknown): RiskChangeInput {
   const helper = "checks.riskReport";
@@ -2649,6 +2696,88 @@ export const checks = {
     };
     return onWorking(ctx, "checks.riskReport", (model) =>
       evaluateRiskReport(model, inputs, sources.has("questions:open") ? openQuestionsOf(model) : null, options));
+  },
+  /**
+   * How design risk moves across milestones (#2282): counts by source, density (per 1,000 sf or per 100 m²),
+   * signed deltas (`deltaTotal`, `deltaBySource`, `deltaDensity`) and direction (`down`, `up`, `unchanged`,
+   * `new`, `resolved`) per bucket, per level, and for unlocated findings. No single composite risk score:
+   * ranking stays the reader's call.
+   *
+   * Pass `{ versions }` (matching `reads: { riskTrend: { versions: [...] } }`) to read saved versions from the
+   * model server before the script runs, or pass `{ snapshots }` with explicit `{ label, revision, report }`
+   * milestone reports built from `checks.riskReport`.
+   */
+  riskTrend(ctx: ScriptContext, spec: RiskTrendSpec = {}): RiskTrendReport {
+    const helper = "checks.riskTrend";
+    if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+      throw new ScriptBuildError(`${helper}(ctx, spec) takes { versions } (matching reads.riskTrend) or { snapshots }.`);
+    }
+    assertKnownOptions(spec, RISK_TREND_OPTIONS, helper);
+    if (spec.maxBuckets !== undefined && (typeof spec.maxBuckets !== "number" || !Number.isInteger(spec.maxBuckets) || spec.maxBuckets < 1)) {
+      throw new ScriptBuildError(`${helper}: maxBuckets is a whole number, 1 or more.`);
+    }
+    if (spec.versions !== undefined && spec.snapshots !== undefined) {
+      throw new ScriptBuildError(`${helper}: pass either versions (saved versions declared in reads.riskTrend) or snapshots, not both.`);
+    }
+    if (spec.snapshots !== undefined) {
+      if (!Array.isArray(spec.snapshots) || spec.snapshots.length === 0) {
+        throw new ScriptBuildError(`${helper}: snapshots must be a non-empty list of { label, revision, report } milestones.`);
+      }
+      if (spec.snapshots.length > MAX_RISK_TREND_VERSIONS) {
+        throw new ScriptBuildError(`${helper}: a risk trend compares at most ${MAX_RISK_TREND_VERSIONS} versions; ${spec.snapshots.length} were given.`);
+      }
+      for (let i = 0; i < spec.snapshots.length; i++) {
+        const snap: unknown = spec.snapshots[i];
+        if (!snap || typeof snap !== "object" || Array.isArray(snap)) {
+          throw new ScriptBuildError(`${helper}: snapshots[${i}] must be a { label, revision, report } object.`);
+        }
+        assertKnownOptions(snap, RISK_TREND_SNAPSHOT_OPTIONS, `${helper} snapshots[${i}]`);
+        const candidate = snap as Partial<RiskTrendMilestoneInput>;
+        if (!candidate.report || typeof candidate.report !== "object" || !Array.isArray(candidate.report.buckets) || !Array.isArray(candidate.report.sources)) {
+          throw new ScriptBuildError(`${helper}: snapshots[${i}].report must be a RiskReport returned by checks.riskReport.`);
+        }
+      }
+      try {
+        return evaluateRiskTrend(spec.snapshots, spec.maxBuckets !== undefined ? { maxBuckets: spec.maxBuckets } : {});
+      } catch (err) {
+        throw new ScriptBuildError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (spec.versions !== undefined) {
+      if (!Array.isArray(spec.versions) || spec.versions.length < 2 || spec.versions.some((v: unknown) => typeof v !== "string" || !v.trim())) {
+        throw new ScriptBuildError(`${helper}: versions must be a list of 2 to ${MAX_RISK_TREND_VERSIONS} saved version ids or exact names.`);
+      }
+      if (spec.versions.length > MAX_RISK_TREND_VERSIONS) {
+        throw new ScriptBuildError(`${helper}: a risk trend compares at most ${MAX_RISK_TREND_VERSIONS} versions; ${spec.versions.length} were given.`);
+      }
+    }
+
+    const slice = sliceOf(ctx);
+    const declared = slice?.reads.riskTrend;
+    const wanted = spec.versions ?? declared?.versions;
+    const declare = (versions: readonly string[]) =>
+      `declare reads: { riskTrend: { versions: ${JSON.stringify(versions)} } } so the host reads those saved versions before the script runs.`;
+    if (!declared) {
+      throw new ScriptBuildError(`${helper}: ${declare(wanted ?? ["Issue 1", "Issue 2"])}`);
+    }
+    if (spec.versions && (spec.versions.length !== declared.versions.length || spec.versions.some((v, i) => v !== declared.versions[i]))) {
+      throw new ScriptBuildError(`${helper}: this script reads ${JSON.stringify(declared.versions)}. To compare other versions, ${declare(spec.versions)}`);
+    }
+    const read = slice?.riskTrend;
+    if (!read) {
+      throw new ScriptBuildError(`${helper}: this host didn't read saved versions. Run the script through a model server that keeps saved versions (the Versions panel), or pass explicit { snapshots }.`);
+    }
+    if ("refused" in read) throw new ScriptBuildError(`${helper}: ${read.refused}`);
+    if (spec.maxBuckets !== undefined && spec.maxBuckets < read.trend.buckets.length) {
+      const cap = Math.max(1, Math.min(200, Math.floor(spec.maxBuckets)));
+      return {
+        ...read.trend,
+        buckets: read.trend.buckets.slice(0, cap),
+        omittedBuckets: read.trend.omittedBuckets + Math.max(0, read.trend.buckets.length - cap),
+      };
+    }
+    return read.trend;
   },
   /**
    * Design options side by side: the baseline and one to four `ScenarioOverlay` options on energy

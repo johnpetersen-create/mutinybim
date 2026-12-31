@@ -45,7 +45,7 @@ const request = z.discriminatedUnion('action', [
     expectedRevision: z.number().int().min(0),
     acceptChangesSincePrint: z.boolean().optional(),
     addRevision: z.object({ number: z.string().trim().min(1).max(10), date: z.string().trim().min(1).max(20), description: z.string().trim().min(1).max(80) }).optional(),
-    purpose: z.enum(['standard', 'record']).optional(),
+    purpose: z.enum(['standard', 'decision', 'record']).optional(),
     recordSet: z.object({
       source: recordSetSourceSchema,
       signingMode: z.enum([ML_DSA_87_ALG, RECORD_SET_INTERIM_ALG]).optional(),

@@ -8,10 +8,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 import { toast } from 'sonner'
 import { escapeLeavesField, leftFieldHint } from '../escape-step'
-import { CircleHelp, Scan, ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
+import { CircleHelp, Scan, ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, ShieldAlert, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
 import { MAX_NOTE_ABOUT_ELEMENTS, noteAlignColumnFor, noteAlignGroupColumns, noteHasRefs, noteIn2dView, geometryAt, gridArcOf, viewPlacement, DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, isMarkupViewType, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, projectMarkupToPaper, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints, tagLines, graphicsProfileOf,
   tagLinkedDetail,
-  formatSeeDetailRef, withDrawingCapitals, drawingCaps, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewScaleText, viewTitleLook, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, gridHeadKey, layoutGridHeads, visibleViewLevelElements, withGridHeadOffset, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
+  formatSeeDetailRef, withDrawingCapitals, drawingCaps, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewScaleText, viewTitleLook, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, viewModelLevel, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, gridHeadKey, layoutGridHeads, visibleViewLevelElements, withGridHeadOffset, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
 import type { Presence } from '@permitzip/bim-sync'
 import { NOTE_LOCK_REFRESH_MS, PresenceClock, editingNoteActivity, lockMessage, noteLocks, type NoteLock } from '@permitzip/bim-sync/note-locks'
@@ -58,6 +58,9 @@ import { SpacesPlanLayer, type DrawSpaceMode } from '../spaces/SpacesPlanLayer'
 import type { SeparatorLine } from '../spaces/separator-tool'
 import type { CeilingCanvasTool } from '../ceilings/use-ceiling-tool'
 import { QuestionPinsLayer } from '../questions/QuestionPinsLayer'
+import { computeRiskPlanOverlay } from '../coordination/risk-plan-overlay'
+import { RiskBucketsPlanLayer } from '../coordination/RiskBucketsPlanLayer'
+import { RiskBucketsLegend } from '../coordination/RiskBucketsLegend'
 import { FieldBlockProperties, type FieldBlockDraft } from '../blocks/FieldBlockProperties'
 import { DiagramLayer } from '../diagrams/DiagramLayer'
 import { AnnotationProperties } from './AnnotationProperties'
@@ -277,6 +280,8 @@ interface Props {
   readonly suppressHint?: boolean
   /** Active trade-agnostic scalar heatmap overlay (space density, pressurization, velocity, critical path, or illuminance) projected onto 2D plan views. */
   readonly scalarHeatmap?: ScalarHeatmapOverlay | null
+  /** Opt-in interactive plan overlay of design risk buckets (#2282). Floor plans only; off by default; never printed. */
+  readonly riskOverlay?: { readonly open: boolean; readonly onToggle: () => void } | null
   /** Reports whether the printed PDF preview is currently preparing or rasterizing. */
   readonly onPreviewBusyChange?: (busy: boolean) => void
   /** Reports whether the sheet note fonts are still loading. */
@@ -384,7 +389,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onSheetKey, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, pdfProject, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null, onPreviewBusyChange, onFontsLoadingChange }: Props) {
+export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onSheetKey, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, pdfProject, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null, riskOverlay = null, onPreviewBusyChange, onFontsLoadingChange }: Props) {
   const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -752,6 +757,30 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
   const selectedWire = selection?.kind === 'wire' && selection.viewId === modelView?.view.id && tool === 'select' ? selection : undefined
   /** Spaces draw on floor plans only: the plan by itself, or its viewport opened on a sheet. */
   const floorPlanView = modelView && modelView.view.viewType === 'floor_plan' ? modelView : null
+  /** Interactive design risk buckets overlay (#2282): opt-in on standalone floor plan views only — never on sheets or prints. */
+  const riskPlanEligible = target.kind === 'detail' && floorPlanView !== null
+  const riskPlanLevel = useMemo(
+    () => (riskPlanEligible ? viewModelLevel(model, floorPlanView.view.props?.level, floorPlanView.view.props?.levelElevationMm) : null),
+    [riskPlanEligible, model, floorPlanView],
+  )
+  const riskOverlayActive = Boolean(riskPlanEligible && riskOverlay?.open && riskPlanLevel)
+  const [hoveredRiskRoomId, setHoveredRiskRoomId] = useState<string | null>(null)
+  const [pinnedRiskRoomId, setPinnedRiskRoomId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!riskOverlayActive) {
+      setHoveredRiskRoomId(null)
+      setPinnedRiskRoomId(null)
+    }
+  }, [riskOverlayActive, riskPlanLevel?.id])
+  const riskOverlayData = useMemo(
+    () => (riskOverlayActive && riskPlanLevel && floorPlanView ? computeRiskPlanOverlay(model, riskPlanLevel.id, { view: floorPlanView.view }) : null),
+    [riskOverlayActive, model, riskPlanLevel, floorPlanView],
+  )
+  const activeRiskRoom = useMemo(() => {
+    if (!riskOverlayData) return null
+    const id = pinnedRiskRoomId ?? hoveredRiskRoomId
+    return id ? (riskOverlayData.rooms.find((r) => r.roomId === id) ?? null) : null
+  }, [riskOverlayData, pinnedRiskRoomId, hoveredRiskRoomId])
   /** The Draw space tool owns the clicks (and Enter / Backspace / Esc) while it is on, over any drafting tool. */
   /** The Ceiling tool draws on ceiling plans only, and owns the clicks the same way while it is on. */
   const ceilingPlanView = modelView && modelView.view.viewType === 'ceiling_plan' ? modelView : null
@@ -2812,6 +2841,27 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                 <Separator orientation="vertical" className="mx-0.5 h-4" />
               </>
             )}
+            {riskPlanEligible && riskOverlay && (
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant={riskOverlay.open ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-pressed={riskOverlay.open}
+                      className={riskOverlay.open ? 'border border-(--mutiny-selection) bg-(--mutiny-accent-subtle) text-(--mutiny-text)' : undefined}
+                      onClick={riskOverlay.onToggle}
+                      data-testid="risk-overlay-toggle"
+                    >
+                      <ShieldAlert className="mr-1.5 size-3.5" />
+                      Risk buckets
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Shade rooms by finding density (counts &amp; density side by side, no score; on-screen only, printed sheets stay black on white).</TooltipContent>
+                </Tooltip>
+                <Separator orientation="vertical" className="mx-0.5 h-4" />
+              </>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="Zoom out" onClick={zoomControl.zoomOut}>
@@ -3181,6 +3231,17 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                 />
               )}
               {modelEdit && modelView && tool === 'select' && !noteEdit && !placing && !tracing && <LevelLinesLayer model={model} view={modelView} bridge={modelEdit} paperOf={paperOf} paperMmPerPx={1 / (pxPerMm || 1)} />}
+              {riskOverlayData && floorPlanView && riskPlanLevel && (
+                <RiskBucketsPlanLayer
+                  data={riskOverlayData}
+                  view={floorPlanView}
+                  elevationMm={riskPlanLevel.elevationMm}
+                  activeRoomId={activeRiskRoom?.roomId ?? null}
+                  pinnedRoomId={pinnedRiskRoomId}
+                  onHoverRoom={setHoveredRiskRoomId}
+                  onSelectRoom={(roomId) => setPinnedRiskRoomId((cur) => (cur === roomId ? null : roomId))}
+                />
+              )}
               {(() => {
                 const diagramView = active?.view.props?.diagram ? active.view : target.kind === 'detail' && openView?.props?.diagram ? openView : null
                 const diagramFrame = active?.view.props?.diagram ? active.frame : frame
@@ -4058,6 +4119,16 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
             />
           )}
         </div>
+        {riskOverlayData && riskOverlay && (
+          <RiskBucketsLegend
+            data={riskOverlayData}
+            activeRoom={activeRiskRoom}
+            pinnedRoomId={pinnedRiskRoomId}
+            onSelectRoom={(roomId) => setPinnedRiskRoomId((cur) => (cur === roomId ? null : roomId))}
+            onClearRoom={() => setPinnedRiskRoomId(null)}
+            onClose={riskOverlay.onToggle}
+          />
+        )}
         </div>
         {tool === 'keynote' ? <KeynotePicker value={keynoteKey} onChange={setKeynoteKey} /> : null}
         {toolHint && !idleSheet && !suppressHint && <ToolHintBar text={toolHint} testId="drawing-tool-hint" />}

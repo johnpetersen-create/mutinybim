@@ -12,6 +12,7 @@ import {
   type QueuedAgentProposal,
   type UseAgentProposalQueueResult,
 } from '../src/editor/proposals/AgentProposalQueue'
+import { resolveProposalReviewShortcut } from '../src/editor/proposals/proposal-review-shortcuts'
 
 const MODEL_ID = 'change-review-2267'
 
@@ -143,5 +144,173 @@ describe('stepping through an assistant proposal (#2267)', () => {
       url: '/api/dev/proposals/prop-phone/keep',
       body: { keep: ['d-104', 'note-old'], note: 'Wait for the furniture plan.', reviewVersion: 'rv-1' },
     })
+  })
+})
+
+describe('proposal review keyboard shortcuts (#2267)', () => {
+  const rowIds = ['w-new', 'd-new', 'd-104', 'note-old'] as const
+  const openState = (overrides: Partial<Parameters<typeof resolveProposalReviewShortcut>[1]> = {}) => ({
+    open: true,
+    busy: false,
+    rowIds,
+    currentIndex: 1,
+    dialogOpen: false,
+    ...overrides,
+  })
+
+  it('maps lower and upper case J/K/Y/N and clamps cleanly at queue bounds', () => {
+    expect(resolveProposalReviewShortcut({ key: 'j' }, openState({ currentIndex: 0 }))).toEqual({ type: 'step', index: 1, changed: true })
+    expect(resolveProposalReviewShortcut({ key: 'J' }, openState({ currentIndex: 3 }))).toEqual({ type: 'step', index: 3, changed: false })
+    expect(resolveProposalReviewShortcut({ key: 'k' }, openState({ currentIndex: 2 }))).toEqual({ type: 'step', index: 1, changed: true })
+    expect(resolveProposalReviewShortcut({ key: 'K' }, openState({ currentIndex: 0 }))).toEqual({ type: 'step', index: 0, changed: false })
+    expect(resolveProposalReviewShortcut({ key: 'y' }, openState({ currentIndex: 1 }))).toEqual({ type: 'keep', id: 'd-new' })
+    expect(resolveProposalReviewShortcut({ key: 'Y' }, openState({ currentIndex: 1 }))).toEqual({ type: 'keep', id: 'd-new' })
+    expect(resolveProposalReviewShortcut({ key: 'n' }, openState({ currentIndex: 2 }))).toEqual({ type: 'drop', id: 'd-104' })
+    expect(resolveProposalReviewShortcut({ key: 'N' }, openState({ currentIndex: 2 }))).toEqual({ type: 'drop', id: 'd-104' })
+    expect(resolveProposalReviewShortcut({ key: 'x' }, openState())).toBeNull()
+  })
+
+  it('ignores closed/empty queues, modifiers, busy/locked keep-drop, and editable/dialog targets', () => {
+    expect(resolveProposalReviewShortcut({ key: 'j' }, openState({ open: false }))).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'j' }, openState({ rowIds: [] }))).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'j', ctrlKey: true }, openState())).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'k', metaKey: true }, openState())).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'y', altKey: true }, openState())).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'n', repeat: true }, openState())).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'j', isComposing: true }, openState())).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'j', defaultPrevented: true }, openState())).toBeNull()
+
+    // Busy or locked items block Y/N keep-drop while preserving J/K stepping.
+    expect(resolveProposalReviewShortcut({ key: 'y' }, openState({ busy: true }))).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'n' }, openState({ busy: true }))).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'j' }, openState({ busy: true }))).toEqual({ type: 'step', index: 2, changed: true })
+    expect(resolveProposalReviewShortcut({ key: 'n' }, openState({ lockedIds: new Set(['d-new']) }))).toBeNull()
+    expect(resolveProposalReviewShortcut({ key: 'y' }, openState({ lockedIds: new Set(['d-new']) }))).toBeNull()
+
+    // Editable controls and modal dialogs own their keystrokes.
+    const input = document.createElement('input')
+    const textarea = document.createElement('textarea')
+    const select = document.createElement('select')
+    const editable = document.createElement('div')
+    editable.setAttribute('contenteditable', 'true')
+    const editableChild = document.createElement('span')
+    editable.appendChild(editableChild)
+    for (const target of [input, textarea, select, editable, editableChild]) {
+      expect(resolveProposalReviewShortcut({ key: 'j', target }, openState())).toBeNull()
+      expect(resolveProposalReviewShortcut({ key: 'n', target }, openState())).toBeNull()
+    }
+    expect(resolveProposalReviewShortcut({ key: 'j' }, openState({ dialogOpen: true }))).toBeNull()
+  })
+
+  it('steps and keeps/drops via J/K/Y/N in the drawer, exposes hints + aria-keyshortcuts, and prevents leaking to canvas listeners', () => {
+    const onShowInModel = jest.fn()
+    const canvasBubbleListener = jest.fn()
+    window.addEventListener('keydown', canvasBubbleListener)
+    try {
+      render(<AgentProposalQueueDrawer queue={queueOf([proposal])} model={model} viewer={null} selectedIds={[]} open onOpenChange={jest.fn()} onShowInModel={onShowInModel} />)
+
+      expect(screen.getByTestId('proposal-review-shortcuts-hint')).toHaveTextContent(/J.*\/.*K.*step.*Y.*keep.*N.*drop/)
+      expect(screen.getByTestId('proposal-change-prev')).toHaveAttribute('aria-keyshortcuts', 'K')
+      expect(screen.getByTestId('proposal-change-next')).toHaveAttribute('aria-keyshortcuts', 'J')
+      expect(screen.getByTestId('proposal-change-keep')).toHaveAttribute('aria-keyshortcuts', 'Y')
+      expect(screen.getByTestId('proposal-change-drop')).toHaveAttribute('aria-keyshortcuts', 'N')
+
+      // Lowercase and uppercase stepping.
+      fireEvent.keyDown(window, { key: 'j' })
+      expect(screen.getByTestId('proposal-change-position')).toHaveTextContent('Change 2 of 4 · added · opening')
+      expect(onShowInModel).toHaveBeenLastCalledWith(['d-new'], 'D108 (added)')
+
+      fireEvent.keyDown(window, { key: 'J', shiftKey: true })
+      expect(screen.getByTestId('proposal-change-position')).toHaveTextContent('Change 3 of 4 · changed · opening')
+      expect(onShowInModel).toHaveBeenLastCalledWith(['d-104'], 'D104 (modified)')
+
+      // Drop and re-keep via N / Y.
+      fireEvent.keyDown(window, { key: 'n' })
+      expect(screen.getByTestId('proposal-kept-count')).toHaveTextContent('3 of 4 kept')
+      expect(screen.getByTestId('proposal-change-d-104')).toHaveTextContent('Drop')
+
+      fireEvent.keyDown(window, { key: 'Y', shiftKey: true })
+      expect(screen.getByTestId('proposal-kept-count')).toHaveTextContent('4 of 4 kept')
+      expect(screen.getByTestId('proposal-change-d-104')).toHaveTextContent('Keep')
+
+      // Step backward with K and clamp at 0 without leaking to canvas hotkeys.
+      fireEvent.keyDown(window, { key: 'k' })
+      fireEvent.keyDown(window, { key: 'K', shiftKey: true })
+      fireEvent.keyDown(window, { key: 'k' })
+      expect(screen.getByTestId('proposal-change-position')).toHaveTextContent('Change 1 of 4 · added · wall')
+      expect(canvasBubbleListener).not.toHaveBeenCalled()
+
+      // Modifier shortcuts are ignored and pass through normally.
+      fireEvent.keyDown(window, { key: 'j', ctrlKey: true })
+      fireEvent.keyDown(window, { key: 'n', metaKey: true })
+      expect(screen.getByTestId('proposal-change-position')).toHaveTextContent('Change 1 of 4 · added · wall')
+      expect(screen.getByTestId('proposal-kept-count')).toHaveTextContent('4 of 4 kept')
+      expect(canvasBubbleListener).toHaveBeenCalledTimes(2)
+    } finally {
+      window.removeEventListener('keydown', canvasBubbleListener)
+    }
+  })
+
+  it('preserves dependency checks when dropping with N and ignores keys inside inputs, textareas, contentEditable, or closed drawer', async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = []
+    let planAnswer: unknown = {
+      ok: true,
+      plan: { ok: false, same: false, kept: ['d-new', 'd-104', 'note-old'], dropped: ['w-new'], unknown: [], missingDependencies: [{ kept: 'd-new', needs: 'w-new' }], problem: '"d-new" needs "w-new"' },
+    }
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      calls.push({ url, body })
+      return reply(planAnswer)
+    }) as typeof fetch
+
+    const { rerender } = render(
+      <div>
+        <input data-testid="outside-input" />
+        <div contentEditable suppressContentEditableWarning data-testid="outside-editable" />
+        <AgentProposalQueueDrawer queue={queueOf([proposal])} model={model} viewer={null} selectedIds={[]} open onOpenChange={jest.fn()} onShowInModel={jest.fn()} />
+      </div>,
+    )
+
+    // Typing inside input or contentEditable must not step or drop.
+    fireEvent.keyDown(screen.getByTestId('outside-input'), { key: 'j' })
+    fireEvent.keyDown(screen.getByTestId('outside-input'), { key: 'n' })
+    fireEvent.keyDown(screen.getByTestId('outside-editable'), { key: 'j' })
+    fireEvent.keyDown(screen.getByTestId('outside-editable'), { key: 'n' })
+    expect(screen.getByTestId('proposal-change-position')).toHaveTextContent('Change 1 of 4')
+    expect(screen.getByTestId('proposal-kept-count')).toHaveTextContent('4 of 4 kept')
+
+    // Drop wall with N -> plan check refuses because door depends on wall.
+    fireEvent.keyDown(window, { key: 'n' })
+    await act(async () => { fireEvent.click(screen.getByTestId('proposal-keep-apply')) })
+    expect(await screen.findByTestId('proposal-keep-refused')).toHaveTextContent('D108 needs Phone room partition, which is dropped. Keep both or drop both.')
+
+    // Step to door with J, drop with N -> check succeeds and reveals note textarea.
+    fireEvent.keyDown(window, { key: 'j' })
+    fireEvent.keyDown(window, { key: 'N', shiftKey: true })
+    planAnswer = { ok: true, plan: { ok: true, same: false, kept: ['d-104', 'note-old'], dropped: ['w-new', 'd-new'], unknown: [], missingDependencies: [] } }
+    await act(async () => { fireEvent.click(screen.getByTestId('proposal-keep-apply')) })
+    const noteField = await screen.findByTestId('proposal-keep-note')
+
+    // Typing j/k/y/n inside the note textarea must not step or change kept count.
+    fireEvent.keyDown(noteField, { key: 'j' })
+    fireEvent.keyDown(noteField, { key: 'k' })
+    fireEvent.keyDown(noteField, { key: 'y' })
+    fireEvent.keyDown(noteField, { key: 'n' })
+    expect(screen.getByTestId('proposal-change-position')).toHaveTextContent('Change 2 of 4')
+    expect(screen.getByTestId('proposal-kept-count')).toHaveTextContent('2 of 4 kept')
+
+    // Closing the drawer detaches the keyboard shortcuts completely.
+    rerender(
+      <div>
+        <input data-testid="outside-input" />
+        <div contentEditable suppressContentEditableWarning data-testid="outside-editable" />
+        <AgentProposalQueueDrawer queue={queueOf([proposal])} model={model} viewer={null} selectedIds={[]} open={false} onOpenChange={jest.fn()} onShowInModel={jest.fn()} />
+      </div>,
+    )
+    const closedEvent = new KeyboardEvent('keydown', { key: 'j', cancelable: true })
+    window.dispatchEvent(closedEvent)
+    expect(closedEvent.defaultPrevented).toBe(false)
+    expect(calls).toHaveLength(2)
   })
 })

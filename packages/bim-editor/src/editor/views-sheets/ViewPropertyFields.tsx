@@ -120,6 +120,7 @@ export type QuickProps = Partial<
     ViewPropsPatch,
     | 'hiddenCategories'
     | 'hiddenElementIds'
+    | 'halftoneElementIds'
     | 'showClearanceOutlines'
     | 'showClearanceLabels'
     | 'hideDeviceMarks'

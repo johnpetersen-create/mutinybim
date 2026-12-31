@@ -185,6 +185,12 @@ export class WalkBehind {
     this.show(on);
   }
 
+  /** A saved view starts the camera at its destination and leaves the person's own preference alone. */
+  recall(on: boolean): void {
+    this.show(on);
+    this.started = false;
+  }
+
   private show(on: boolean): void {
     if (on === this.on) return;
     this.on = on;

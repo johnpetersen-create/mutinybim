@@ -1,7 +1,7 @@
 'use client'
 
 import { activeCategoryRegistry, elementCategoryChain, elementViewCategory, VIEW_CATEGORY_LABELS, type BimElement, type CategoryId, type ModelState, type ViewCategory, type ViewElement, type ViewPropsPatch } from '@permitzip/bim-kernel'
-import { Box, ClipboardCopy, ClipboardPaste, EyeOff, Focus, Layers, PencilRuler, Pin, PinOff, Spline, Tags } from 'lucide-react'
+import { Box, ClipboardCopy, ClipboardPaste, Contrast, EyeOff, Focus, Layers, PencilRuler, Pin, PinOff, Spline, Tags } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '../../ui/dropdown-menu'
 import { isElementPinnedInModel, resolve3dPinCommands } from './pin-commands'
 
@@ -86,9 +86,10 @@ interface Props {
   /** 3D only: absent on a drawing, which hides the 3D group. */
   readonly onCrop?: () => void
   readonly onNewView?: () => void
-  /** 3D visibility actions: hide the selected element(s) or their category in the active 3D view. */
+  /** 3D visibility actions: hide or grey (halftone) the selected element(s) or hide their category in the active 3D view. */
   readonly visibility?: {
     readonly hideElement: { readonly label?: string; readonly blocked: string | null; readonly run: () => void }
+    readonly greyElement?: { readonly label?: string; readonly blocked: string | null; readonly run: () => void }
     readonly hideCategory: { readonly label: string; readonly blocked: string | null; readonly run: () => void }
   } | null
   /** 3D pin/lock toggle for the selected element(s), shown alongside Hide in this view. */
@@ -114,7 +115,7 @@ interface Props {
 /** Right-click (without dragging) on the 3D canvas or a drawing: what you can do with the selection. Esc or a click away closes it. */
 export function SelectionContextMenu({ at, onClose, selectionLabel, blocked = null, onCrop, onNewView, visibility = null, pin = null, editDefinition, copy, paste, tags }: Props) {
   const clipboardWhy = copy?.blocked ?? paste?.blocked ?? null
-  const visibilityWhy = visibility?.hideElement.blocked ?? visibility?.hideCategory.blocked ?? pin?.blocked ?? null
+  const visibilityWhy = visibility?.hideElement.blocked ?? visibility?.greyElement?.blocked ?? visibility?.hideCategory.blocked ?? pin?.blocked ?? null
   return (
     <DropdownMenu open={at !== null} onOpenChange={(open) => !open && onClose()} modal={false}>
       <DropdownMenuTrigger asChild>
@@ -152,6 +153,17 @@ export function SelectionContextMenu({ at, onClose, selectionLabel, blocked = nu
                     <EyeOff />
                     {visibility.hideElement.label ?? 'Hide in this view'}
                   </DropdownMenuItem>
+                  {visibility.greyElement && (
+                    <DropdownMenuItem
+                      disabled={visibility.greyElement.blocked !== null}
+                      onSelect={visibility.greyElement.run}
+                      title={visibility.greyElement.blocked ?? undefined}
+                      data-testid="context-grey-element-in-view"
+                    >
+                      <Contrast />
+                      {visibility.greyElement.label ?? 'Grey in this view (halftone)'}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     disabled={visibility.hideCategory.blocked !== null}
                     onSelect={visibility.hideCategory.run}

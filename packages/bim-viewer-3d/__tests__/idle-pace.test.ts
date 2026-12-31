@@ -21,6 +21,7 @@ function idleViewer(over: object = {}) {
   const pace = new IdlePace(window, () => now);
   const view = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
   Object.assign(view, {
+    walkFrames: new Set<() => void>(),
     mode: "3d", visualStyle: "shaded", activeBackend: null, realisticStyle: null, pace, renderDirty: true, referenceMaterialFrames: 0, bareDraws: [],
     controls: { update: noop, getTarget: noop }, stepWalk: noop, camera: () => camera, size: () => ({ width: 800, height: 600 }),
     origin: { visible: false }, originAxes: {}, cropOutline: { object: { visible: false } }, planarReflectionController: { activePlaneCount: () => 0 },
@@ -133,9 +134,11 @@ test("a walk rests while nothing in it moves, and draws the frame anything does"
 
 test("marks are laid out for the camera the frame is drawn from, not the eyes in front of it", () => {
   const seenFrom: number[] = [];
-  const { run, pace } = idleViewer({
+  const markerFrom: number[] = [];
+  const perspective = new THREE.PerspectiveCamera();
+  const { view, run, pace } = idleViewer({
     gameWalkOn: true,
-    perspective: new THREE.PerspectiveCamera(),
+    perspective,
     company: { step: noop }, gameWalk: { step: noop }, walkEffects: { reading: false }, avatars: { step: noop, group: {} },
     walkPlay: { step: noop, riding: () => null },
     behind: {
@@ -145,8 +148,14 @@ test("marks are laid out for the camera the frame is drawn from, not the eyes in
     },
     marks: { step: (camera: THREE.Camera) => { seenFrom.push(camera.position.z); }, group: {} },
   });
+  const stop = view.onWalkFrame(() => { markerFrom.push(perspective.position.z); });
   run(3 * FRAME);
   expect(seenFrom).toEqual([4, 4, 4]);
+  expect(markerFrom).toEqual(seenFrom);
+  expect(perspective.position.z).toBe(0);
+  stop();
+  run(FRAME);
+  expect(markerFrom).toHaveLength(3);
   pace.dispose();
 });
 

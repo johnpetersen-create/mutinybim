@@ -110,6 +110,28 @@ const LEVEL_ID_KINDS = ["run_segment", "run_fitting", "part", "space"] as const;
 const LEVEL_NAME_KINDS = ["duct_segment", "equipment", "wall", "column", "beam", "slab", "component", "room"] as const;
 const PAIR_CACHE_MAX = 200_000;
 
+/** The extent a slab, a room, an add-on's roof or deck, or a part that stands for a slab is indexed by as a surface. Null for anything else. */
+function floorBox(elements: Elements, el: BimElement, elevationOf: (name: string) => number | null): Aabb | null {
+  if (el.kind === "part") return partIsSlab(elements, el) ? (elementShape(elements, el, elevationOf)?.box ?? null) : null;
+  if (el.kind === "slab") {
+    if (el.outline.length < 3) return null;
+    const top = placedFloor(elements, el, elevationOf).floorMm;
+    return planBox(el.outline, top - el.thickness, top);
+  }
+  if (el.kind === "room") {
+    if (el.outline.length < 3) return null;
+    const bottom = elevationOf(el.partition?.level ?? "") ?? 0;
+    return planBox(el.outline, bottom, bottom + ROOM_HEIGHT_MM);
+  }
+  const row = NATIVE_SURFACE_KINDS.has(el.kind) ? null : surfaceFaceRow(el.kind);
+  const extent = row && row.role !== "ceiling" ? faceExtent(row, el, elements) : null;
+  return extent && planBox(extent.outline, extent.underside, extent.top);
+}
+
+function planBox(outline: readonly Vec2[], bottom: number, top: number): Aabb {
+  return { min: p3(Math.min(...outline.map((p) => p.x)), Math.min(...outline.map((p) => p.y)), bottom), max: p3(Math.max(...outline.map((p) => p.x)), Math.max(...outline.map((p) => p.y)), top) };
+}
+
 /** Travel close enough to straight up or down to count as a riser (wider than the kernel's own plumb test, so no riser is missed). */
 export function nearPlumb(d: RunPoint): boolean {
   return Math.hypot(d.x, d.y) < 0.15 * Math.abs(d.z);
@@ -1014,6 +1036,33 @@ export class IndexState {
         yield owner;
       }
     }
+  }
+
+  /** Our elements of one kind whose bodies meet `box`. */
+  *elementsMeeting(box: Aabb, kind: string): Iterable<BimElement> {
+    for (const slot of this.grid.query(box)) {
+      const id = this.elementKindAt(slot) === kind ? this.elementIdAt(slot) : null;
+      const el = id === null ? undefined : this.elements[id];
+      if (el) yield el;
+    }
+  }
+
+  /**
+   * Where the slabs, rooms, roofs and decks among `ids` are, in this model and in `other` (the other side of an edit, where
+   * an added or deleted one still is). The same extents their surfaces are indexed by.
+   */
+  floorBoxes(ids: readonly string[], other?: Elements): Aabb[] {
+    const out: Aabb[] = [];
+    for (const elements of other && other !== this.elements ? [this.elements, other] : [this.elements]) {
+      let levels: Map<string, number> | undefined;
+      const elevationOf = (name: string) => elevationIn((levels ??= elements === this.elements ? this.levelElevations : this.elevationsIn(elements)), name);
+      for (const id of ids) {
+        const el = elements[id];
+        const box = el && floorBox(elements, el, elevationOf);
+        if (box) out.push(box);
+      }
+    }
+    return out;
   }
 
   private indexEndAttachments(el: BimElement | undefined, add: boolean): void {

@@ -93,7 +93,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Lint rules | 45 |
 | Load sections | 3 |
 | Materials | 18 |
-| Measure rules | 1 |
+| Measure rules | 2 |
 | Network adapters | 1 |
 | Network couplings | 1 |
 | Pack reads | 10 |
@@ -152,7 +152,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Load save checks | 1 |
 | Load sections | 1 |
 | Materials | 7 |
-| Measure rules | 1 |
+| Measure rules | 2 |
 | Metric reads | 1 |
 | Metrics package sections | 1 |
 | Network adapters | 1 |
@@ -244,8 +244,8 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Bodies by class | 26 |
 | Built-in graphic styles | 7 |
 | Built-in part types | 83 |
-| Calculation sheets | 42 |
-| Calculations | 60 |
+| Calculation sheets | 43 |
+| Calculations | 61 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |
@@ -304,7 +304,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 38 |
 | Measure rules | 7 |
 | Network adapters | 1 |
-| Pack reads | 36 |
+| Pack reads | 37 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Plan graphics by class | 3 |
