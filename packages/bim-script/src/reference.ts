@@ -7026,12 +7026,12 @@ export interface FloorAreaBudgetRoom { readonly roomId: string; readonly target?
 /** over_allocated: targets plus reserve need more than the slab has. underdetermined: a checked room has no target, or a target names a room not checked on the slab. unprogrammedArea: floor less targets less reserve. */
 export interface FloorAreaBudget { readonly status: "within" | "over_allocated" | "underdetermined"; readonly floorArea: Measure; readonly targetArea: Measure; readonly reserve: Measure; readonly unprogrammedArea: Measure;
   readonly rooms: readonly FloorAreaBudgetRoom[]; readonly roomsWithoutTarget: readonly string[]; readonly targetsWithoutRoom: readonly string[]; readonly reasons: readonly string[] }
-/** verticalGap (vertical_separation only): room floor less slab top; positive is above the slab. */
+/** verticalGap (vertical_separation only): room floor less slab top (worst-case signed gap when slopes differ); positive is above the slab. */
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside" | "vertical_separation"; readonly reason: string; readonly verticalGap?: Measure }
 /** area is horizontal plan area. surfaceArea: on a sloped slab's face. outline: the true region when it is not the min to max box (diagonal edges). */
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly surfaceArea?: Measure; readonly roomIds: readonly string[]; readonly outline?: readonly PlanPoint[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
-/** floorArea is the slab outline less its openings, in plan. slabSurface: the same areas on a sloped slab's face. contactElevation: the flat slab top room floors were compared with (horizontal_contact only). budget: present when options.budget was given. */
+/** floorArea is the slab outline less its openings and readable hosted cuts, in plan. slabSurface: the same areas on a sloped slab's face. contactElevation: the flat slab top room floors were compared with (horizontal_contact on a flat slab only). budget: present when options.budget was given. */
 export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
   | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly mode: FloorRoomCoverageMode; readonly slabId: string; readonly levelId: string; readonly contactElevation?: Measure; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas;
@@ -10030,18 +10030,73 @@ export interface PathTrace {
 export interface ReachableFromOptions { readonly seeds: readonly string[]; readonly system?: string; }
 /** Every part, segment and fitting the seeds reach (part.links, run_fitting.ports[].link, run_fitting.host, run_segment.links and branches, both ways), and the segments and fittings none reaches. Ids sorted. */
 export interface RunReachability { readonly system: string | null; readonly seeds: readonly string[]; readonly reachable: readonly string[]; readonly unreachable: readonly string[]; }
-/** routes.anchorPoints: which supports, and how close to an edge, opening or beam face a hole is flagged (default 6 in.). */
-export interface AnchorPointsOptions { readonly levels?: readonly string[]; readonly supports?: readonly string[]; readonly edgeZone?: Measure; readonly beamZone?: Measure; }
+/** routes.anchorPoints: which supports, edge/beam/cover zones (geometric slab-thickness check, default 6 in. edge/beam and 0 cover), and optional caller-supplied max support spacing along runs. */
+export interface AnchorPointsOptions {
+  readonly levels?: readonly string[];
+  readonly supports?: readonly string[];
+  readonly edgeZone?: Measure;
+  readonly beamZone?: Measure;
+  readonly minSlabCover?: Measure;
+  readonly maxSpacing?: Measure;
+  readonly maxSpacingByRun?: Readonly<Record<string, Measure>>;
+  readonly maxEndDistance?: Measure;
+}
 /** Why a hole needs a second look before drilling. */
-export type AnchorFlag = "on_beam" | "near_beam" | "slab_edge" | "opening";
-/** One hole for a support's rod: model mm (z is the drill elevation) and the site's shared coordinates, mm. Distances are plan mm; null when there is no beam or opening to measure to. */
-export interface AnchorPoint { readonly id: string; readonly code: "anchor"; readonly supportId: string; readonly mark: string; readonly runId: string | null; readonly source: "rod" | "insertion"; readonly hostSlabId: string; readonly beamId: string | null; readonly at: { readonly x: number; readonly y: number; readonly z: number }; readonly site: { readonly eastWest: number; readonly northSouth: number; readonly elevation: number }; readonly dropMm: number; readonly edgeDistanceMm: number; readonly beamDistanceMm: number | null; readonly openingDistanceMm: number | null; readonly flags: readonly AnchorFlag[]; }
+export type AnchorFlag = "on_beam" | "near_beam" | "slab_edge" | "opening" | "over_embedment";
+/** One hole for a support's rod: model mm (z is the drill elevation), modeled slab thickness, optional anchorType/embedment from the support or its type (omitted when unstated), and site coordinates, mm. Distances are plan mm; null when there is no beam or opening to measure to. */
+export interface AnchorPoint {
+  readonly id: string;
+  readonly code: "anchor";
+  readonly supportId: string;
+  readonly mark: string;
+  readonly runId: string | null;
+  readonly source: "rod" | "insertion";
+  readonly hostSlabId: string;
+  readonly hostSlabThicknessMm: number;
+  readonly beamId: string | null;
+  readonly at: { readonly x: number; readonly y: number; readonly z: number };
+  readonly site: { readonly eastWest: number; readonly northSouth: number; readonly elevation: number };
+  readonly dropMm: number;
+  readonly edgeDistanceMm: number;
+  readonly beamDistanceMm: number | null;
+  readonly openingDistanceMm: number | null;
+  readonly anchorType?: string;
+  readonly embedmentMm?: number;
+  readonly embedment?: Measure;
+  readonly embedmentWarning?: string;
+  readonly flags: readonly AnchorFlag[];
+}
 /** A rod point with no slab or deck above it: reported, never exported. */
 export interface UnhostedAnchor { readonly id: string; readonly supportId: string; readonly mark: string; readonly runId: string | null; readonly at: { readonly x: number; readonly y: number }; readonly reason: string; }
-/** routes.anchorPoints: the holes, the points with nothing above, the parts that give none, and whether the model has a site (else shared coordinates are model coordinates). */
-export interface AnchorPointSet { readonly points: readonly AnchorPoint[]; readonly unhosted: readonly UnhostedAnchor[]; readonly skipped: readonly { readonly supportId: string; readonly reason: string }[]; readonly siteDefined: boolean; readonly edgeZoneMm: number; readonly beamZoneMm: number; }
+export interface RunSupportStation { readonly supportId: string; readonly mark: string; readonly stationMm: number; }
+export interface RunSupportGap { readonly fromSupportId: string; readonly toSupportId: string; readonly fromStationMm: number; readonly toStationMm: number; readonly distanceMm: number; }
+export type RunSpacingFindingKind = "between_supports" | "from_start" | "from_end" | "no_supports";
+export interface RunSpacingFinding { readonly kind: RunSpacingFindingKind; readonly supportIds: readonly string[]; readonly distanceMm: number; readonly limitMm: number; readonly message: string; }
+export interface RunSupportSpacing {
+  readonly segmentId: string;
+  readonly segmentLengthMm: number;
+  readonly supportCount: number;
+  readonly supports: readonly RunSupportStation[];
+  readonly gaps: readonly RunSupportGap[];
+  readonly maxGapMm: number | null;
+  readonly endGaps: { readonly startMm: number; readonly endMm: number } | null;
+  readonly maxSpacingMm?: number;
+  readonly maxEndDistanceMm?: number;
+  readonly overMaxSpacing: readonly RunSpacingFinding[];
+}
+/** routes.anchorPoints: the holes, unhosted rods, skipped parts, siteDefined flag, and per-run support spacing. */
+export interface AnchorPointSet {
+  readonly points: readonly AnchorPoint[];
+  readonly unhosted: readonly UnhostedAnchor[];
+  readonly skipped: readonly { readonly supportId: string; readonly reason: string }[];
+  readonly siteDefined: boolean;
+  readonly edgeZoneMm: number;
+  readonly beamZoneMm: number;
+  readonly minSlabCoverMm: number;
+  readonly runSpacing: readonly RunSupportSpacing[];
+}
 /** routes.placeAnchorPoints: the support whose holes a live block lists, the sheet and the block's top-left corner (paper mm), and optionally a floor or ceiling plan view that rings them too. */
-export interface PlaceAnchorPointsSpec extends Pick<AnchorPointsOptions, "edgeZone" | "beamZone"> { readonly support: string; readonly sheet: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly view?: string; readonly title?: string; readonly textSize?: Measure; readonly id?: string; }
+export interface PlaceAnchorPointsSpec extends Pick<AnchorPointsOptions, "edgeZone" | "beamZone" | "minSlabCover"> { readonly support: string; readonly sheet: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly view?: string; readonly title?: string; readonly textSize?: Measure; readonly id?: string; }
 /** One row of a fabricator's fitting take-out table (typed lengths). At least family or fittingType is required. */
 export interface SpoolTakeoutEntryInput { readonly family?: string; readonly fittingType?: "elbow" | "tee" | "wye" | "transition" | "cap" | "accessory" | "tap"; readonly nominal?: Measure; readonly branchNominal?: Measure; readonly takeout: Measure; readonly runHalf?: Measure; readonly branchTakeout?: Measure; readonly portTakeouts?: Readonly<Record<string, Measure>>; }
 /** Explicit fabricator take-out override table for spool cut lengths. */
@@ -12371,14 +12426,17 @@ export interface ScriptExportRequest {
   /** Raster options for a saved sheet or view PNG export (\`target: "png"\`). */
   readonly image?: ScriptPngExportOptions;
 }
-/** One point of a layout point file, model millimetres. */
-export interface ScriptLayoutPoint { readonly name: string; readonly code: string; readonly x: number; readonly y: number; readonly z: number }
-/** \`documents.layoutPoints\`: one point, \`local\` in model millimetres, \`site\` in the saved CRS unit (null without a survey basis). */
+/** One point of a layout point file, model millimetres, with optional anchor metadata (\`code: "anchor"\`). */
+export interface ScriptLayoutPoint { readonly name: string; readonly code: string; readonly x: number; readonly y: number; readonly z: number; readonly anchorType?: string; readonly embedmentMm?: number }
+/** \`documents.layoutPoints\`: one point, \`local\` in model millimetres, \`site\` in the saved CRS unit (null without a survey basis), plus optional anchorType/embedment when recorded on a support. */
 export interface LayoutPointRow {
   readonly name: string;
   readonly code: string;
   readonly local: { readonly x: number; readonly y: number; readonly z: number };
   readonly site: { readonly northing: number; readonly easting: number; readonly elevation: number } | null;
+  readonly anchorType?: string;
+  readonly embedmentMm?: number;
+  readonly embedment?: Measure;
 }
 /** One zone of a site zone file: outlines in model millimetres (counter-clockwise), floor range as project elevations in mm (topMm null: open above). */
 export interface ScriptSiteZone {
@@ -17282,6 +17340,32 @@ export interface CivilCadastralParcels {
   }[];
   readonly note: string;
 }
+export interface CivilYieldUnitTypeSpec {
+  readonly name: string;
+  /** Net rentable area of one unit of this type (an area measure). */
+  readonly area: Measure;
+  /** Target share of units (> 0 and <= 1); shares across unitMix must sum to 1.0. */
+  readonly share: number;
+  /** Optional parking stalls per unit of this type (supply once at top level or on every entry of unitMix, not both). */
+  readonly parkingPerUnit?: number;
+}
+export interface CivilYieldStepBackSpec {
+  /** First storey where this step-back applies (integer 2 or higher). */
+  readonly fromStorey: number;
+  /** Uniform inward inset from the base buildable footprint (length measure). Supply exactly one of inset, footprintFactor, or maxFootprint. */
+  readonly inset?: Measure;
+  /** Fraction of the base buildable footprint (> 0 and <= 1). */
+  readonly footprintFactor?: number;
+  /** Maximum gross floorplate area for this tier (area measure). */
+  readonly maxFootprint?: Measure;
+  readonly source?: string;
+}
+export interface CivilYieldEnvelopeSpec {
+  /** One role per parcel edge, in outline order: edge 0 runs from the parcel's first point to its second. */
+  readonly edges?: readonly CivilEdgeRole[];
+  /** Setback for each role used by edges, with its source or \`{ fromParcel: true }\`. */
+  readonly setbacks?: { readonly front?: CivilSetbackControl; readonly side?: CivilSetbackControl; readonly rear?: CivilSetbackControl };
+}
 export interface CivilYieldStudySpec {
   readonly display: "imperial" | "metric";
   /** Each control is needed; a missing one gives not_checked naming it. */
@@ -17295,27 +17379,49 @@ export interface CivilYieldStudySpec {
   readonly floorToFloor?: { readonly ground?: Measure; readonly typical?: Measure };
   /** Net-to-gross, more than 0 and at most 1. */
   readonly efficiency?: number;
-  /** Average unit size, an area measure. */
+  /** Average unit size, an area measure. Supply either unitSize or unitMix, not both. */
   readonly unitSize?: Measure;
-  /** Optional: without it stalls are null, not zero. */
+  /** Explicit unit mix in place of one average unit size (shares must sum to 1.0). Supply either unitSize or unitMix, not both. */
+  readonly unitMix?: readonly CivilYieldUnitTypeSpec[];
+  /** Optional upper-storey step-backs reducing upper floorplates (by inset, footprintFactor, or maxFootprint). */
+  readonly stepBacks?: readonly CivilYieldStepBackSpec[];
+  /** Optional: without it (and without per-type ratios in unitMix) stalls are null, not zero. */
   readonly parkingPerUnit?: number;
-  /** The setback zone to use when the parcel holds more than one, or the script doesn't read every zone. */
+  /** The setback zone to use when the parcel holds more than one, or the script doesn't read every zone. Mutually exclusive with envelope. */
   readonly buildableZone?: string;
-  /** Where the floor-to-floor, efficiency, unit size and parking assumptions come from. */
+  /** Derive the buildable footprint from parcel setbacks (via civil.zoningEnvelope) instead of a drawn setback zone. Mutually exclusive with buildableZone. */
+  readonly envelope?: CivilYieldEnvelopeSpec;
+  /** Where the floor-to-floor, efficiency, unit size/mix, step-back and parking assumptions come from. */
   readonly basis?: string;
 }
 export type CivilYieldBindingControl = "far" | "height" | "coverage" | "setbacks";
+export type CivilYieldFootprintSource =
+  | { readonly kind: "drawn_setback_zone"; readonly zoneId: string; readonly zoneName: string | null; readonly source: string }
+  | { readonly kind: "derived_setbacks"; readonly geometry: "exact" | "approximate" | null; readonly source: string };
+export interface CivilYieldUnitMixRow {
+  readonly name: string; readonly area: Measure; readonly targetShare: number; readonly actualShare: number;
+  readonly units: number; readonly allocatedArea: Measure; readonly parkingPerUnit: number | null; readonly stalls: number | null;
+}
+export interface CivilYieldStoreyRow {
+  readonly storey: number; readonly elevationFrom: Measure; readonly floorToFloor: Measure; readonly stepBack: string | null;
+  readonly buildableFootprint: Measure; readonly envelopeGross: Measure; readonly grossArea: Measure; readonly netArea: Measure;
+  readonly binding: readonly CivilYieldBindingControl[];
+}
 export interface CivilYieldStudy {
   readonly schema: "civil-site-yield/1";
   readonly parcelId: string; readonly parcelName: string | null; readonly buildableZoneId: string | null;
-  /** computed: all inputs given, every control verified. not_checked: an input missing (no figures) or a control unverified (figures shown). blocked: no parcel or buildable footprint. */
+  readonly footprintSource: CivilYieldFootprintSource | null;
+  /** computed: all inputs given, every control verified. not_checked: an input missing (no figures) or a control unverified (figures shown). blocked: no parcel or buildable footprint, or an inset fails. */
   readonly state: "computed" | "not_checked" | "blocked";
   readonly reasons: readonly string[]; readonly missing: readonly string[]; readonly unverified: readonly string[];
   readonly display: "imperial" | "metric";
   readonly storeys: number | null;
   readonly parcelArea: Measure | null; readonly buildableFootprint: Measure | null; readonly footprintPerStorey: Measure | null;
   readonly envelopeGross: Measure | null; readonly farCap: Measure | null; readonly grossArea: Measure | null; readonly netArea: Measure | null;
+  readonly weightedAverageUnitSize: Measure | null; readonly residualNetArea: Measure | null;
   readonly units: number | null; readonly stalls: number | null;
+  readonly unitMixBreakdown: readonly CivilYieldUnitMixRow[] | null;
+  readonly storeyBreakdown: readonly CivilYieldStoreyRow[] | null;
   readonly binding: readonly CivilYieldBindingControl[] | null; readonly bindingMessage: string | null;
   readonly controls: readonly { readonly control: "height" | "far" | "coverage"; readonly label: string; readonly value: string; readonly source: string; readonly verified: boolean }[];
   readonly steps: readonly { readonly label: string; readonly value: string; readonly source: string }[];
@@ -20308,24 +20414,24 @@ export interface PricedDelta {
   readonly unchanged: readonly { readonly work?: "demolition"; readonly group: string; readonly label: string; readonly ratedBy: readonly string[] }[];
   readonly total: Money; readonly coverage: PricingCoverage;
 }
-export type CarbonModule = "A1-A3";
-export interface CarbonFactor {
+export type DeltaCarbonModule = "A1-A3";
+export interface DeltaCarbonFactor {
   readonly id: string; readonly work?: "demolition";
   readonly classification?: { readonly system: string; readonly code: string };
   readonly classId?: string; readonly groupKey?: string; readonly stageId?: string;
   readonly typeId?: string; readonly sizeGroup?: string; readonly systemId?: string; readonly systemKind?: string;
   readonly measure: string; readonly per: string; readonly kgCO2ePerUnit: number;
-  readonly module?: CarbonModule; readonly description?: string;
+  readonly module?: DeltaCarbonModule; readonly description?: string;
 }
-export interface CarbonFactorSourceDef {
+export interface DeltaCarbonFactorSourceDef {
   readonly id: string; readonly source: string; readonly version: string; readonly effectiveDate?: string;
-  factors(): readonly CarbonFactor[];
+  factors(): readonly DeltaCarbonFactor[];
 }
 export type CarbonCoverageStatus = "complete" | "partial" | "unfactored";
 export interface CarbonCoverage { readonly status: CarbonCoverageStatus; readonly factoredCount: number; readonly unfactoredCount: number }
 export interface CarbonDeltaLine {
   readonly work?: "demolition"; readonly group: string; readonly measure: string; readonly label: string;
-  readonly factorId: string; readonly module: CarbonModule; readonly quantity: number; readonly per: string;
+  readonly factorId: string; readonly module: DeltaCarbonModule; readonly quantity: number; readonly per: string;
   readonly kgCO2ePerUnit: number; readonly kgCO2e: number; readonly description?: string;
 }
 export interface UnfactoredCarbonLine {
@@ -20333,7 +20439,7 @@ export interface UnfactoredCarbonLine {
 }
 export interface CarbonDelta {
   readonly source: { readonly id: string; readonly source: string; readonly version: string; readonly effectiveDate?: string };
-  readonly module: CarbonModule; readonly lines: readonly CarbonDeltaLine[];
+  readonly module: DeltaCarbonModule; readonly lines: readonly CarbonDeltaLine[];
   readonly unfactored: readonly UnfactoredCarbonLine[];
   readonly unchanged: readonly { readonly work?: "demolition"; readonly group: string; readonly label: string; readonly factoredBy: readonly string[] }[];
   readonly existing?: readonly { readonly group: string; readonly label: string }[];

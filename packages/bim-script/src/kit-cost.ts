@@ -78,7 +78,7 @@ import {
   type CompareCostSourcesOptions,
   type PricedDelta,
   type CarbonDelta,
-  type CarbonFactorSourceDef,
+  type DeltaCarbonFactorSourceDef,
   type PricedTakeoff,
   type PriceTakeoffOptions,
   type PinnedFundingMap,
@@ -256,9 +256,9 @@ export type {
   CarbonCoverageStatus,
   CarbonDelta,
   CarbonDeltaLine,
-  CarbonFactor,
-  CarbonFactorSourceDef,
-  CarbonModule,
+  DeltaCarbonFactor,
+  DeltaCarbonFactorSourceDef,
+  DeltaCarbonModule,
   UnfactoredCarbonLine,
   PricedTakeoff,
   PricedTakeoffLineMapping,
@@ -1049,16 +1049,16 @@ export const cost = {
   /**
    * Embodied carbon A1-A3 deltas over quantity delta lines (`cost.versionDelta(ctx).lines` or
    * `cost.quantityChange(ctx, { added }).lines`), evaluated in memory against a caller-supplied
-   * `CarbonFactorSourceDef` (#2274, #2147). Ships no default factors and stores none in the model.
+   * `DeltaCarbonFactorSourceDef` (#2274, #2147). Ships no default factors and stores none in the model.
    * Each factored line reports its `kgCO2e` delta, declared unit, and factor attribution; unfactored
    * lines and unit mismatches are listed explicitly in `unfactored` (never silently zeroed).
    * `totalKgCO2e` is `null` whenever no lines were factored. Scope is cradle-to-gate A1-A3; Module D
    * and biogenic carbon are never netted into A1-A3 totals.
    */
-  carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: CarbonFactorSourceDef): CarbonDelta {
+  carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: DeltaCarbonFactorSourceDef): CarbonDelta {
     if (!Array.isArray(deltas)) {
       throw new ScriptRunError(
-        "cost.carbonDelta(deltas, source) expects deltas as a list of quantity delta lines (such as change.lines from cost.versionDelta or cost.quantityChange) and a CarbonFactorSourceDef ({ id, source, version, factors }).",
+        "cost.carbonDelta(deltas, source) expects deltas as a list of quantity delta lines (such as change.lines from cost.versionDelta or cost.quantityChange) and a DeltaCarbonFactorSourceDef ({ id, source, version, factors }).",
       );
     }
     try {

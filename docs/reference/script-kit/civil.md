@@ -75,7 +75,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
 - [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
-- [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them.
+- [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, optional per-storey step-back breakdown and unit mix schedule, the binding control and the result, as civil.yieldStudy works them.
 - [`civil.zoningEnvelope`](#civilzoningenvelope): Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored.
 - [`civil.massingFit`](#civilmassingfit): Checks one massing option, the slabs in a group, against a parcel's zoning envelope, the same envelope civil.yieldStudy reads: every floor inside the setback zone, the top (lowest floor to highest slab) under the height cap, the footprint under the coverage cap and the gross area under the FAR cap.
 - [`civil.placeMassingFit`](#civilplacemassingfit): Places one massing option's fit on a sheet as a live calculation block: storeys, height, footprint and gross area against the target, each envelope check with its source and every breach, as civil.massingFit works them.
@@ -121,7 +121,7 @@ export default defineScript({
 
 ## civil.safetyZones
 
-Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: "site-zones-geojson", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file names the model revision and its metadata records the SHA-256. Reads every level, site, zone, space, room and slab, and construction stages when a zone follows one; a level or zone filtered run is refused. For the zones in force period by period, see civil.safetyZoneSeries. See site-safety-zones.
+Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: "site-zones-geojson", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file's `mutinybim` metadata names the model revision (no digest is embedded in the GeoJSON), and the host's export record carries the file's digest (`digest` as `sha384:<hex>`, alongside legacy `sha256` during transition). Reads every level, site, zone, space, room and slab, and construction stages when a zone follows one; a level or zone filtered run is refused. For the zones in force period by period, see civil.safetyZoneSeries. See site-safety-zones.
 
 ```ts
 safetyZones(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[] }): SafetyZoneSet
@@ -2843,15 +2843,15 @@ export default defineScript({
 
 ## civil.yieldStudy
 
-Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint is the setback zone drawn inside the parcel; storeys fit under the height cap, each the footprint or the coverage cap if smaller, then FAR caps the total and the binding control is named. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it, with no figures, and a control not marked verified gives not_checked with the figures. Imperial or metric. Writes nothing.
+Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint comes from either the setback zone drawn inside the parcel or derived parcel setbacks (envelope: { edges, setbacks }, via civil.zoningEnvelope), stating the footprint source explicitly. Storeys fit under the height cap with optional upper-storey stepBacks (fromStorey with inset, footprintFactor, or maxFootprint), reporting each storey's gross, net and binding control before FAR caps the total. Supply either one average unitSize or an explicit unitMix (name, area, share summing to 1.0, optional per-type parkingPerUnit) for per-type whole unit counts, weighted average unit size, residual net area and parking stalls. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it with no figures, and an unverified control or setback gives not_checked with the figures. Imperial or metric. Writes nothing.
 
 ```ts
 yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy
 ```
 
-Topics: civil, site yield, yield study, zoning envelope, buildable area, development capacity, far, floor-area ratio, lot coverage, height cap, storeys, net to gross, efficiency, unit count, dwelling units, parking ratio, binding control, not checked
+Topics: civil, site yield, yield study, zoning envelope, buildable area, development capacity, far, floor-area ratio, lot coverage, height cap, storeys, step-backs, stepBacks, upper-storey footprint, podium tower, net to gross, efficiency, unit count, unit mix, unitMix, studio 1br 2br, weighted average unit size, residual area, dwelling units, parking ratio, per-type parking, derived setbacks, binding control, not checked
 
-Search phrases: site yield, how much can I build, maximum floor area, how many units fit, zoning envelope yield, far height coverage binding, development yield study
+Search phrases: site yield, how much can I build, maximum floor area, how many units fit, zoning envelope yield, far height coverage binding, development yield study, site yield with unit mix, studio 1br 2br unit mix yield, upper storey step-backs yield, yield study from derived setbacks
 
 <details><summary>Example script</summary>
 
@@ -2913,15 +2913,15 @@ export default defineScript({
 
 ## civil.placeYieldStudy
 
-Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them. The block stores the parcel and the stated controls and assumptions, never the figures, so each time the sheet draws or prints it works the study again on the model as it is: an edit to the parcel, its stored FAR or its setback zone, or an undo, shows on the sheet without editing the block. Same spec as civil.yieldStudy. Returns the block's id.
+Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, optional per-storey step-back breakdown and unit mix schedule, the binding control and the result, as civil.yieldStudy works them. The block stores the parcel and the stated controls and assumptions (including unitMix, stepBacks and derived envelope setbacks), never the figures, so each time the sheet draws or prints it works the study again on the model as it is: an edit to the parcel, its stored FAR or its setback zone, or an undo, shows on the sheet without editing the block. Same spec as civil.yieldStudy. Returns the block's id.
 
 ```ts
 placeYieldStudy(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: CivilYieldStudySpec, options?: { id?: string; title?: string; textSize?: Measure }): string
 ```
 
-Topics: civil, site yield, yield study, live sheet, calculation block, sheet table, zoning envelope, far, C-118
+Topics: civil, site yield, yield study, live sheet, calculation block, sheet table, unit mix, step-backs, derived setbacks, zoning envelope, far, C-118
 
-Search phrases: put the yield study on a sheet, live yield table, site yield sheet
+Search phrases: put the yield study on a sheet, live yield table, site yield sheet, live unit mix yield block, step-back yield sheet
 
 <details><summary>Example script</summary>
 

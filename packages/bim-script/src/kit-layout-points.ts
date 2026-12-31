@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementsOfKind, isReadonlyArray, layoutCoordinateText, type ModelState } from "@permitzip/bim-kernel";
 import { describeLayoutBasis, layoutBasisOf, layoutPointToSite, readLayoutPoints, type LayoutPoint } from "@permitzip/bim-kernel/formats";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -43,6 +44,12 @@ export interface LayoutPointRow {
   readonly code: string;
   readonly local: { readonly x: number; readonly y: number; readonly z: number };
   readonly site: { readonly northing: number; readonly easting: number; readonly elevation: number } | null;
+  /** Optional anchor type recorded on a support (`code: "anchor"`), omitted when unstated. */
+  readonly anchorType?: string;
+  /** Optional stated embedment depth recorded on a support (`code: "anchor"`), mm, omitted when unstated. */
+  readonly embedmentMm?: number;
+  /** Optional stated embedment depth as a length Measure, omitted when unstated. */
+  readonly embedment?: Measure;
 }
 
 export interface LayoutPointSet {
@@ -103,6 +110,8 @@ export function layoutPoints(ctx: ScriptContext, spec: LayoutPointsSpec): Layout
           code: p.code,
           local: { x: p.x, y: p.y, z: p.z },
           site: site ? { northing: r4(site.northing), easting: r4(site.easting), elevation: r4(site.elevation) } : null,
+          ...(p.anchorType !== undefined ? { anchorType: p.anchorType } : {}),
+          ...(p.embedmentMm !== undefined ? { embedmentMm: p.embedmentMm, embedment: measure("length", p.embedmentMm, "mm") } : {}),
         };
       }),
       basis: basis ? describeLayoutBasis(basis) : null,
@@ -126,6 +135,15 @@ export function layoutPointsForExport(points: LayoutPointSet | readonly LayoutPo
     if (!r || typeof r.name !== "string" || typeof r.code !== "string" || !local || ![local.x, local.y, local.z].every((v) => typeof v === "number" && Number.isFinite(v))) {
       throw new ScriptRunError(`documents.exportModel points: point ${i + 1} needs a name, a code and local { x, y, z } in model millimetres.`);
     }
-    return { name: r.name, code: r.code, x: local.x, y: local.y, z: local.z };
+    const embedmentMm = r.embedmentMm ?? (r.embedment !== undefined && r.embedment.kind === "length" ? Math.round(measureIn(r.embedment, "mm") * 1000) / 1000 : undefined);
+    return {
+      name: r.name,
+      code: r.code,
+      x: local.x,
+      y: local.y,
+      z: local.z,
+      ...(r.anchorType !== undefined ? { anchorType: r.anchorType } : {}),
+      ...(embedmentMm !== undefined ? { embedmentMm } : {}),
+    };
   });
 }

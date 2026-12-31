@@ -131,4 +131,64 @@ describe("site yield study sheet", () => {
     expect(logged).toHaveBeenCalledTimes(1);
     logged.mockRestore();
   });
+
+  it("keeps existing single-unit unstepped sheets free of extra unit-mix or storey-breakdown sections", () => {
+    const { text } = sheet(model);
+    expect(text).not.toContain("Unit mix");
+    expect(text).not.toContain("Storey breakdown");
+    expect(text).not.toContain("Footprint source");
+  });
+
+  it("round-trips unitMix, stepBacks and derived envelope via flat options and prints their live sections", () => {
+    const richInput: SiteYieldInput = {
+      parcelId: "parcel",
+      display: "imperial",
+      envelope: {
+        edges: ["front", "side", "rear", "side"],
+        setbacks: {
+          front: { valueMm: 10 * FT, ...src("front setback") },
+          side: { valueMm: 10 * FT, ...src("side setback") },
+          rear: { valueMm: 10 * FT, ...src("rear setback") },
+        },
+      },
+      controls: {
+        maxHeightMm: { value: 52 * FT, ...src("height") },
+        maxFar: { value: 2.5, ...src("FAR") },
+        maxCoveragePct: { value: 80, ...src("coverage") },
+      },
+      floorToFloor: { groundMm: 12 * FT, typicalMm: 10 * FT },
+      stepBacks: [
+        { fromStorey: 4, insetMm: 15 * FT, source: "Code §4.2 upper step-back" },
+      ],
+      efficiency: 0.8,
+      unitMix: [
+        { name: "Studio", areaMm2: 550 * SF, share: 0.25, parkingPerUnit: 0.75 },
+        { name: "1BR", areaMm2: 750 * SF, share: 0.50, parkingPerUnit: 1.0 },
+        { name: "2BR", areaMm2: 1050 * SF, share: 0.25, parkingPerUnit: 1.5 },
+      ],
+      basis: "Multifamily test-fit",
+    };
+
+    const { subjectId, options } = siteYieldSheetOptions(richInput);
+    for (const v of Object.values(options)) {
+      expect(["string", "number", "boolean"]).toContain(typeof v);
+      if (typeof v === "string") expect(v.length).toBeLessThanOrEqual(400);
+    }
+    expect(study(model, siteYieldInputFromSheet(subjectId, options))).toEqual(study(model, richInput));
+
+    const { text, unresolved } = sheet(model, richInput);
+    expect(unresolved).toEqual([]);
+    expect(text).toContain("Storey breakdown");
+    expect(text).toContain("15 ft inset");
+    expect(text).toContain("Unit mix");
+    expect(text).toContain("Studio | 550 sf | 25%");
+    expect(text).toContain("1BR | 750 sf | 50%");
+    expect(text).toContain("2BR | 1,050 sf | 25%");
+    expect(text).toContain("Total | 775 sf avg");
+    expect(text).toContain("Footprint source | Derived from parcel setbacks (exact:");
+    expect(text).toContain("Result | COMPUTED");
+
+    // Malformed JSON chunk in options is refused cleanly by field name.
+    expect(() => study(model, siteYieldInputFromSheet(subjectId, { ...options, unitMix_0: "{not-json" }))).toThrow(/^unitMix:/);
+  });
 });

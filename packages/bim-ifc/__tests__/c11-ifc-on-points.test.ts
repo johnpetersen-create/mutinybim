@@ -11,7 +11,8 @@
  * Fails on round 10's code: neither point, nor `exportTo` / `planImportFrom`,
  * nor the IFC rows existed (IFC was the only reader and writer, written in).
  */
-import { asElementId, payloadDigest } from "@permitzip/bim-kernel";
+import { createHash } from "node:crypto";
+import { asElementId } from "@permitzip/bim-kernel";
 import { EXPORT_TARGET_POINT, IMPORT_SOURCE_POINT, ImportSourceError, ExportTargetError, detectImportSource, exportTargetDeterminismProblem, exportTo, planImportFrom } from "@permitzip/bim-kernel/formats";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { IFC_EXPORT_TARGET, IFC_IMPORT_SOURCE, danglingReferences, exportIfc, importIfc, readStep, rootedEntities } from "../src";
@@ -34,7 +35,7 @@ describe("c11 IFC on the format points", () => {
     const direct = exportIfc({ model, project, timeStamp: TIME_STAMP });
     const via = exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "model" } });
     expect(Buffer.from(via.bytes).equals(Buffer.from(direct.bytes))).toBe(true);
-    expect(via.row).toMatchObject({ target: "ifc", targetLabel: "IFC", modelId: model.modelId, revision: model.revision, mediaType: "application/x-step", byteLength: direct.bytes.byteLength, digest: payloadDigest(direct.bytes), timeStamp: TIME_STAMP, fileName: "0001.ifc" });
+    expect(via.row).toMatchObject({ target: "ifc", targetLabel: "IFC", modelId: model.modelId, revision: model.revision, mediaType: "application/x-step", byteLength: direct.bytes.byteLength, digest: `sha384:${createHash("sha384").update(direct.bytes).digest("hex")}`, timeStamp: TIME_STAMP, fileName: "0001.ifc" });
     expect(via.row.counts["elements"]).toBe(direct.report.counts.elements);
     expect(exportTargetDeterminismProblem("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "model" } })).toBeNull();
   });

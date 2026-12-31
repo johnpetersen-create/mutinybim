@@ -17,7 +17,7 @@ import {
   documents,
   runScript,
   sliceModel,
-  type CarbonFactorSourceDef,
+  type DeltaCarbonFactorSourceDef,
   type CostSourceDef,
 } from "../src";
 
@@ -90,7 +90,7 @@ const BOOK: CostSourceDef = {
   ],
 };
 
-const CARBON: CarbonFactorSourceDef = {
+const CARBON: DeltaCarbonFactorSourceDef = {
   id: "epd-walls-2026",
   source: "Project EPD Table",
   version: "2026.1",

@@ -66,6 +66,9 @@ it("checks nested Civil inputs and sheet options before reading or writing the m
   const rain = { durationMin: 60, depth: 2, depht: 1 };
   expect(() => kit.civil.placeYieldStudy(script, "sheet", at, "parcel", { display: "metric" }, block)).toThrow(/"textSzie".*"textSize"/);
   expect(() => kit.civil.yieldStudy(script, "parcel", { display: "metric", controls })).toThrow(/"maxCovergePct".*"maxCoveragePct"/);
+  expect(() => kit.civil.yieldStudy(script, "parcel", { display: "metric", unitMix: [{ name: "1BR", area: kit.units.of("area", 70, "m2"), shrae: 1 } as never] })).toThrow(/"shrae".*"share"/);
+  expect(() => kit.civil.yieldStudy(script, "parcel", { display: "metric", stepBacks: [{ fromStorey: 4, insed: kit.units.m(3) } as never] })).toThrow(/"insed".*"inset"/);
+  expect(() => kit.civil.yieldStudy(script, "parcel", { display: "metric", envelope: { edgs: ["front"] } as never })).toThrow(/"edgs".*"edges"/);
   expect(() => kit.civil.designStorm(script, { durationMin: 60, stepMin: 5, depths: [rain] })).toThrow(/"depht".*"depth"/);
 });
 

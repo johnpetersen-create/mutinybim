@@ -118,7 +118,7 @@ it.each(['light', 'dark'] as const)('downloads the exact reviewed GLB bytes once
   expect(blob.type).toBe('model/gltf-binary')
   const bytes = await blobBytes(blob)
   expect(bytes).toEqual(expected)
-  expect('sha256:' + createHash('sha256').update(bytes).digest('hex')).toBe(prepared.row.digest)
+  expect('sha384:' + createHash('sha384').update(bytes).digest('hex')).toBe(prepared.row.digest)
   const view = new DataView(bytes.buffer)
   const gltf = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + view.getUint32(12, true))))
   expect(gltf.nodes.map((node: { extras: { mutinybimId: string } }) => node.extras.mutinybimId)).toEqual(['wall-a'])
@@ -153,7 +153,7 @@ it.each([
   expect(blob.type).toBe(mediaType)
   const bytes = await blobBytes(blob)
   expect(bytes).toEqual(expected)
-  expect('sha256:' + createHash('sha256').update(bytes).digest('hex')).toBe(prepared.row.digest)
+  expect('sha384:' + createHash('sha384').update(bytes).digest('hex')).toBe(prepared.row.digest)
   const view = new DataView(bytes.buffer)
   const x = format === 'OBJ' ? new TextDecoder().decode(bytes).split('\n').filter((line) => line.startsWith('v ')).map((line) => Number(line.split(/ +/)[1])) : []
   if (format === 'STL') {

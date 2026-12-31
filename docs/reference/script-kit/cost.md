@@ -34,7 +34,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.runInsulation`](#costruninsulation): How much insulation the duct and pipe runs carry, read from each run's own wrap or liner.
 - [`cost.tileLayout`](#costtilelayout): Lay a tile pattern over one slab, room or floor finish and count it: whole tiles, cut tiles by size, the smallest cut, and the tiles and boxes to order.
 - [`cost.versionDelta`](#costversiondelta): The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set).
-- [`cost.carbonDelta`](#costcarbondelta): Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied CarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }).
+- [`cost.carbonDelta`](#costcarbondelta): Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied DeltaCarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }).
 - [`cost.quantityChange`](#costquantitychange): The quantity change some elements make to the model as it stands: the model without them against the model with them (what an issue that added a storm network adds).
 - [`cost.quantityChangeBlock`](#costquantitychangeblock): A live quantity change table for a sheet (Showcase G-935), with the elements counted per kind beside it.
 - [`cost.gates`](#costgates): The model's gates (#2261): each frozen stage, oldest revision first, with its id, stage, label, purpose, the recorded lineage label (lineageId), revision, who froze it (frozenBy) and when (frozenAt), its digest, intact (whether the record still matches that digest) and how many quantity lines it holds.
@@ -1768,10 +1768,10 @@ export default defineScript({
 
 ## cost.carbonDelta
 
-Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied CarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }). Ships no default factors and stores none in the model. Matches quantity lines with the same classification and native selector specificity rules as cost.priceDelta, converts units with bim-units, reports per-line kgCO2e delta and factor attribution, and explicitly lists unfactored lines and unit mismatches in unfactored (never silently zeroed). totalKgCO2e is null whenever no lines were factored. Scope is cradle-to-gate EN 15978 A1-A3; Module D and biogenic carbon are never netted into A1-A3. Pass the result to documents.changeSummarySheet.
+Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied DeltaCarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }). Ships no default factors and stores none in the model. Matches quantity lines with the same classification and native selector specificity rules as cost.priceDelta, converts units with bim-units, reports per-line kgCO2e delta and factor attribution, and explicitly lists unfactored lines and unit mismatches in unfactored (never silently zeroed). totalKgCO2e is null whenever no lines were factored. Scope is cradle-to-gate EN 15978 A1-A3; Module D and biogenic carbon are never netted into A1-A3. Pass the result to documents.changeSummarySheet.
 
 ```ts
-carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: CarbonFactorSourceDef): CarbonDelta
+carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: DeltaCarbonFactorSourceDef): CarbonDelta
 ```
 
 Topics: cost, carbon, embodied carbon, carbon delta, kgCO2e, CO2e, A1-A3, EN 15978, EPD, GWP, version delta, quantity delta, unfactored, factor source, sustainability
@@ -1804,7 +1804,7 @@ import {
   cost,
   defineScript,
   documents,
-  type CarbonFactorSourceDef,
+  type DeltaCarbonFactorSourceDef,
   type CostSourceDef,
 } from "@permitzip/bim-script";
 
@@ -1845,7 +1845,7 @@ const ILLUSTRATIVE_BOOK: CostSourceDef = {
 };
 
 // PLACEHOLDER A1-A3 carbon factors for illustration only. Replace with project EPDs or ICE/EC3 data.
-const ILLUSTRATIVE_CARBON: CarbonFactorSourceDef = {
+const ILLUSTRATIVE_CARBON: DeltaCarbonFactorSourceDef = {
   id: "illustrative-a1-a3-2026",
   source: "Illustrative A1-A3 factors (made up)",
   version: "2026.1",

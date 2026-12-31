@@ -378,7 +378,7 @@ it("refuses a selection whose diagonal edges cross too many times", () => {
   expect(result).not.toHaveProperty("coveredArea");
 });
 
-it("does not claim a shaft as floor when a lookup cannot enumerate hosted cuts", () => {
+it("refuses a lookup function when slab cutters are registered, and allows surface-mounted elements that cut no void", () => {
   const levels = Object.values(model.elements).filter((e) => e.kind === "level");
   const shaft = { id: asElementId("shaft"), kind: "zz.shaft", version: 1, authoredRev: {}, hostId: "l-floor" } as unknown as BimElement;
   const elements: ModelState["elements"] = { ...model.elements, shaft };
@@ -387,9 +387,155 @@ it("does not claim a shaft as floor when a lookup cannot enumerate hosted cuts",
     contribute(HOST_VOID_POINT, [{ kind: "zz.shaft", label: "Shaft", hostKinds: ["slab"], voidOf }]),
   ]);
   withPackSet(PackSet.create([pack]), () => {
-    expect(floorRoomCoverage(elements, "l-floor", ["l-a"], levels)).toMatchObject({ status: "not_checked", reason: expect.stringContaining("hosted cut") });
     expect(floorRoomCoverage((id) => elements[id], "l-floor", ["l-a"], levels)).toMatchObject({ status: "not_checked", reason: expect.stringContaining("hosted cut") });
+    expect(voidOf).not.toHaveBeenCalled();
     expect(floorRoomCoverage(elements, "floor", ["room-a"], levels)).toMatchObject({ status: "checked" });
     expect(voidOf).not.toHaveBeenCalled();
+    // Explicit null from voidOf means the hosted element cuts no void (e.g. surface-mounted).
+    expect(floorRoomCoverage(elements, "l-floor", ["l-a"], levels)).toMatchObject({ status: "checked", floorArea: { value: 31 }, coveredArea: { value: 23 } });
+    expect(voidOf).toHaveBeenCalledTimes(1);
   });
+});
+
+it("measures orthogonal, overlapping, edge-crossing and diagonal hosted cuts without double-subtracting", async () => {
+  const levels = Object.values(model.elements).filter((e) => e.kind === "level");
+  type ShaftEl = BimElement & { readonly hostId: string; readonly profile: readonly { readonly x: number; readonly y: number }[]; readonly role?: "open" | "fill"; readonly depthMm?: number; readonly deleted?: boolean };
+  const makeShaft = (id: string, hostId: string, profile: readonly { readonly x: number; readonly y: number }[], extra: Partial<Pick<ShaftEl, "role" | "depthMm" | "deleted">> = {}): ShaftEl =>
+    ({ id: asElementId(id), kind: "zz.shaft", version: 1, authoredRev: {}, hostId, profile, ...extra }) as unknown as ShaftEl;
+  const pack = definePack({ id: "zz", name: "Shaft fixture", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
+    contribute(HOST_VOID_POINT, [{
+      kind: "zz.shaft", label: "Shaft", hostKinds: ["slab"],
+      voidOf: (el, host) => {
+        const s = el as ShaftEl;
+        return { elementId: el.id, hostId: host.id, role: s.role ?? "open", profile: s.profile, ...(s.depthMm === undefined ? {} : { depthMm: s.depthMm }) };
+      },
+    }]),
+  ]);
+
+  const set = PackSet.create([pack]);
+  const elements: ModelState["elements"] = {
+    ...model.elements,
+    "cut-a": makeShaft("cut-a", "floor", nativeRect(1000, 3000, 0, 1000)),
+    "cut-b": makeShaft("cut-b", "floor", nativeRect(2000, 4000, 500, 1500), { role: "fill", depthMm: 200 }),
+    "cut-edge": makeShaft("cut-edge", "floor", nativeRect(8000, 11000, -500, 1000)),
+    "cut-outside": makeShaft("cut-outside", "floor", nativeRect(20000, 22000, 0, 2000)),
+    "cut-deleted": makeShaft("cut-deleted", "floor", nativeRect(5000, 6000, 0, 2000), { deleted: true }),
+  };
+
+  withPackSet(set, () => {
+    // 1. Orthogonal interior cut + overlapping second cut + cut overhanging slab edge + cut completely outside slab.
+    // "floor" is [0,10000]x[0,2000] (20 m²); room-a covers [0,6000]x[0,2000] (12 m²); room-b covers [4000,8000]x[0,2000] (8 m²).
+    // cut-a: [1000,3000]x[0,1000] (2 m² inside room-a, touches bottom edge)
+    // cut-b: [2000,4000]x[500,1500] (2 m², overlaps cut-a by 0.5 m² -> union of a & b is 3.5 m² inside room-a)
+    // cut-edge: [8000,11000]x[-500,1000] (overhangs right & bottom edges -> removes [8000,10000]x[0,1000] = 2 m² of unclaimed floor)
+    // cut-outside: [20000,22000]x[0,2000] (completely outside -> removes 0 m²)
+    // cut-deleted: [5000,6000]x[0,2000] marked deleted -> ignored
+    const res = floorRoomCoverage(elements, "floor", ["room-a", "room-b"], levels);
+    expect(res).toMatchObject({ status: "checked", checkedRoomIds: ["room-a", "room-b"], excluded: [] });
+    if (res.status !== "checked") throw new Error(res.reason);
+    // Net floor = 20 - 3.5 - 2 = 14.5 m²; covered = 16 - 3.5 = 12.5 m²; unclaimed = 4 - 2 = 2 m²; overlap = 4 m².
+    expect(res.floorArea.value).toBeCloseTo(14.5, 9);
+    expect(res.coveredArea.value).toBeCloseTo(12.5, 9);
+    expect(res.unclaimed.area.value).toBeCloseTo(2, 9);
+    expect(res.overlap.area.value).toBeCloseTo(4, 9);
+
+    // 2. Hosted cut overlapping a native slab opening on l-floor (31 m² net: 32 m² minus native hole [4500,5500]x[500,1500]).
+    // Adding hosted cut [4500,6500]x[500,1500] (2 m²) overlaps the 1 m² native hole, so only 1 extra m² is removed -> 30 m² net.
+    // Also a room sitting wholly inside the hosted cut is excluded as "outside".
+    const overlapHoleElements: ModelState["elements"] = {
+      ...model.elements,
+      "cut-hole": makeShaft("cut-hole", "l-floor", nativeRect(4500, 6500, 500, 1500)),
+      "in-hosted-cut": { ...model.elements["in-hole"]!, id: asElementId("in-hosted-cut"), outline: nativeRect(5600, 6400, 600, 1400), placement: undefined } as BimElement,
+    };
+    const holeRes = floorRoomCoverage(overlapHoleElements, "l-floor", ["l-a", "l-b", "in-hosted-cut"], levels);
+    expect(holeRes).toMatchObject({ status: "checked", checkedRoomIds: ["l-a", "l-b"], excluded: [{ roomId: "in-hosted-cut", code: "outside" }] });
+    if (holeRes.status !== "checked") throw new Error(holeRes.reason);
+    expect(holeRes.floorArea.value).toBeCloseTo(30, 9);
+    expect(holeRes.coveredArea.value).toBeCloseTo(26, 9);
+    expect(holeRes.overlap.area.value).toBeCloseTo(2.5, 9);
+
+    // 3. Diagonal hosted cut on diagonal-square (100 m²), triangle-a covers lower-right 50 m², triangle-b covers lower-left 50 m².
+    // Cut triangle [(0,0), (4000,0), (0,4000)] has area 8 m²: 4 m² in overlap (x+y<=4000, y<=x), 4 m² in triangle-b only (x+y<=4000, y>=x).
+    const diagElements: ModelState["elements"] = {
+      ...model.elements,
+      "diag-cut": makeShaft("diag-cut", "diagonal-square", [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 0, y: 4000 }]),
+    };
+    const diagRes = floorRoomCoverage(diagElements, "diagonal-square", ["triangle-a", "triangle-b"], levels);
+    if (diagRes.status !== "checked") throw new Error(diagRes.reason);
+    expect(diagRes.floorArea.value).toBeCloseTo(92, 9);
+    expect(diagRes.coveredArea.value).toBeCloseTo(67, 9);
+    expect(diagRes.unclaimed.area.value).toBeCloseTo(25, 9);
+    expect(diagRes.overlap.area.value).toBeCloseTo(21, 9);
+
+    // 4. Hosted cut on a sloped slab scales slabSurface areas consistently.
+    // sloped-floor is 100 m² less 1 m² native hole = 99 m², rise = -0.75 (surface factor = 1.25).
+    // Adding a 3 m² hosted cut at [0,3000]x[0,1000] leaves 96 m² plan and 120 m² sloped surface.
+    const slopedElements: ModelState["elements"] = {
+      ...model.elements,
+      "sloped-cut": makeShaft("sloped-cut", "sloped-floor", nativeRect(0, 3000, 0, 1000)),
+    };
+    const slopedRes = floorRoomCoverage(slopedElements, "sloped-floor", ["perforated-a"], levels);
+    if (slopedRes.status !== "checked" || !slopedRes.slabSurface) throw new Error("Expected checked sloped slab with cut.");
+    expect(slopedRes.floorArea.value).toBeCloseTo(96, 9);
+    expect(slopedRes.coveredArea.value).toBeCloseTo(53, 9);
+    expect(slopedRes.slabSurface.floorArea.value).toBeCloseTo(120, 9);
+    expect(slopedRes.slabSurface.coveredArea.value).toBeCloseTo(66.25, 9);
+
+    // 5. Hosted cut removing 100% of the slab refuses cleanly (no positive net area).
+    const fullCut = floorRoomCoverage({ ...model.elements, "all": makeShaft("all", "floor", nativeRect(-500, 10500, -500, 2500)) }, "floor", ["room-a"], levels);
+    expect(fullCut).toMatchObject({ status: "not_checked", reason: expect.stringContaining("positive net plan area") });
+  });
+
+  // 6. Script-level read: refuses when reads.kinds omits zz.shaft, succeeds when included.
+  const modelWithCut: ModelState = { ...model, elements };
+  const runWithPack = (script: ScriptDefinition) =>
+    runScript(script, { slice: sliceModel(modelWithCut, script.manifest.reads, [], SERVER_FEATURES), packs: set, values: {}, scriptHash: "sample" });
+  const omitCuts = defineScript({
+    kind: "layout",
+    reads: { ids: ["floor", "room-a"], levels: true },
+    parameters: {},
+    run(ctx) { ctx.report("Missing cut kind", building.floorRoomCoverage(ctx, "floor", ["room-a"])); },
+  });
+  const missingOut = await runWithPack(omitCuts);
+  if (missingOut.kind !== "edits") throw new Error("Expected report.");
+  expect(missingOut.report?.[0]?.value).toMatchObject({ status: "not_checked", reason: expect.stringContaining("zz.shaft") });
+  const withAll = defineScript({
+    kind: "layout",
+    reads: { all: true },
+    parameters: {},
+    run(ctx) { ctx.report("Cut coverage", building.floorRoomCoverage(ctx, "floor", ["room-a", "room-b"])); },
+  });
+  const out = await runWithPack(withAll);
+  if (out.kind !== "edits") throw new Error("Expected report.");
+  expect(out.report?.[0]?.value).toMatchObject({ status: "checked", floorArea: { value: 14.5 }, coveredArea: { value: 12.5 } });
+});
+
+it("fails closed when a hosted cut has unreadable, self-intersecting, partial-depth or throwing geometry", () => {
+  const levels = Object.values(model.elements).filter((e) => e.kind === "level");
+  const shaft = { id: asElementId("bad-shaft"), kind: "zz.shaft", version: 1, authoredRev: {}, hostId: "floor" } as unknown as BimElement;
+  const elements: ModelState["elements"] = { ...model.elements, "bad-shaft": shaft };
+
+  const cases: readonly [string, () => unknown][] = [
+    ["throws", () => { throw new Error("boom"); }],
+    ["undefined", () => undefined],
+    ["wrong host", () => ({ elementId: "bad-shaft", hostId: "l-floor", role: "open", profile: nativeRect(1000, 2000, 500, 1500) })],
+    ["invalid role", () => ({ elementId: "bad-shaft", hostId: "floor", role: "mystery", profile: nativeRect(1000, 2000, 500, 1500) })],
+    ["too few corners", () => ({ elementId: "bad-shaft", hostId: "floor", role: "open", profile: [{ x: 1000, y: 500 }, { x: 2000, y: 500 }] })],
+    ["non-finite coord", () => ({ elementId: "bad-shaft", hostId: "floor", role: "open", profile: [{ x: 1000, y: 500 }, { x: NaN, y: 500 }, { x: 2000, y: 1500 }] })],
+    ["self-intersecting", () => ({ elementId: "bad-shaft", hostId: "floor", role: "open", profile: [{ x: 1000, y: 500 }, { x: 3000, y: 1500 }, { x: 3000, y: 500 }, { x: 1000, y: 1500 }] })],
+    ["partial depth", () => ({ elementId: "bad-shaft", hostId: "floor", role: "open", depthMm: 80, profile: nativeRect(1000, 2000, 500, 1500) })],
+    ["non-positive depth", () => ({ elementId: "bad-shaft", hostId: "floor", role: "open", depthMm: 0, profile: nativeRect(1000, 2000, 500, 1500) })],
+    ["too many corners", () => ({ elementId: "bad-shaft", hostId: "floor", role: "open", profile: Array.from({ length: 510 }, (_, i) => ({ x: 1000 + i, y: 500 + (i % 2) * 100 })) })],
+  ];
+
+  for (const [label, makeVoid] of cases) {
+    const pack = definePack({ id: "zz", name: `Bad ${label}`, version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
+      contribute(HOST_VOID_POINT, [{ kind: "zz.shaft", label: "Shaft", hostKinds: ["slab"], voidOf: makeVoid as never }]),
+    ]);
+    withPackSet(PackSet.create([pack]), () => {
+      const res = floorRoomCoverage(elements, "floor", ["room-a"], levels);
+      expect({ label, status: res.status }).toEqual({ label, status: "not_checked" });
+      expect(res).not.toHaveProperty("coveredArea");
+    });
+  }
 });

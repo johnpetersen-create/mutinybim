@@ -6830,7 +6830,7 @@ export default defineScript({
 
 ## Compare plan coverage with modeled floor contact
 
-Builds a 30 m² mezzanine deck hosted on the ground level 2.7 m up, a workshop under it and two mezzanine rooms on it. Plan mode counts the workshop on the deck's level; horizontal_contact mode counts the two rooms whose floors are at the deck top (24 m², 6 m² unclaimed) and gives the workshop's 2700 mm gap. With showcase on it reads the saved Level 2 slab with the four Level 2 spaces and sp-103 on Level 1 below, in both modes, without editing.
+Builds a 30 m² mezzanine deck hosted on the ground level 2.7 m up, a workshop under it and two mezzanine rooms on it, plus a 5% sloped ramp with a matching sloped room and a flat room. Plan mode counts the workshop on the deck's level; horizontal_contact mode counts the rooms whose modeled floors stand on the slab's top plane (both flat and sloped) and excludes separated or differently sloped rooms with verticalGap. With showcase on it reads the saved Level 2 slab with the four Level 2 spaces and sp-103 on Level 1 below, in both modes, without editing.
 
 Run it: `npm run example -- floor-room-contact`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/floor-room-contact.ts`](../../packages/bim-script/examples/floor-room-contact.ts).
 
@@ -6868,6 +6868,15 @@ export default defineScript({
     ctx.report("Plan mode", building.floorRoomCoverage(ctx, deck, [workshop, office, store]));
     // Contact mode reads the deck's top: the office and store claim 24 m², the workshop floor is 2700 mm below.
     ctx.report("Contact mode", building.floorRoomCoverage(ctx, deck, [workshop, office, store], { mode: "horizontal_contact" }));
+    // Contact mode also reads a planar sloped slab: a room matching the ramp's slope counts, while a flat room is excluded with vertical_separation.
+    const ramp = building.floor(ctx, { level: ground, thickness: units.mm(200), points: rect(15000, 25000, 0, 5000), slope: { directionDeg: 0, pitch: 0.05 } });
+    const rampRoom = building.room(ctx, { level: ground, name: "Ramp bay", number: "102", outline: rect(15000, 21000, 0, 5000) });
+    ctx.edit({ type: "set_element_placement", elementId: rampRoom, placement: {
+      kind: "area", levelId: ground, outline: [{ x: 15000, y: 0 }, { x: 21000, y: 0 }, { x: 21000, y: 5000 }, { x: 15000, y: 5000 }],
+      offsetMm: 0, vertical: "bottom", slope: { directionDeg: 0, rise: 0.05 },
+    } });
+    const flatOnRamp = building.room(ctx, { level: ground, name: "Flat landing", number: "103", outline: rect(15000, 25000, 0, 5000) });
+    ctx.report("Sloped contact mode", building.floorRoomCoverage(ctx, ramp, [rampRoom, flatOnRamp], { mode: "horizontal_contact" }));
   },
 });
 ```
@@ -31912,7 +31921,7 @@ import {
   cost,
   defineScript,
   documents,
-  type CarbonFactorSourceDef,
+  type DeltaCarbonFactorSourceDef,
   type CostSourceDef,
 } from "@permitzip/bim-script";
 
@@ -31953,7 +31962,7 @@ const ILLUSTRATIVE_BOOK: CostSourceDef = {
 };
 
 // PLACEHOLDER A1-A3 carbon factors for illustration only. Replace with project EPDs or ICE/EC3 data.
-const ILLUSTRATIVE_CARBON: CarbonFactorSourceDef = {
+const ILLUSTRATIVE_CARBON: DeltaCarbonFactorSourceDef = {
   id: "illustrative-a1-a3-2026",
   source: "Illustrative A1-A3 factors (made up)",
   version: "2026.1",
@@ -38528,7 +38537,7 @@ export default defineScript({
 
 ## Ceiling anchor drill points
 
-List where to drill for the run supports on Level 1: RS-1's two rods on E-104 projected up to the Level 2 slab underside, in model and site coordinates, with slab edge, beam and opening distances and flags. Changes nothing unless onSheet is on: then each support's holes go on a new sheet as a live list (routes.placeAnchorPoints).
+List where to drill for the run supports on Level 1: RS-1's two rods on E-104 projected up to the Level 2 slab underside, in model and site coordinates, with any anchor type and embedment recorded on the support or its type, slab edge, beam and opening distances and flags, plus optional per-run support spacing against maxSpacingFt. Changes nothing unless onSheet is on: then each support's holes go on a new sheet as a live list (routes.placeAnchorPoints).
 
 Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/anchor-drill-points.ts`](../../packages/bim-script/examples/anchor-drill-points.ts).
 
@@ -38537,11 +38546,14 @@ Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to an a
 /**
  * Where to drill the ceiling anchors for the run supports on Level 1: each
  * support's rods projected up to the underside of the slab above, in model
- * and site coordinates, with the distance to the slab edge, beams and
- * openings. On the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs
- * from two rods; E-105 rings the two holes on a reflected ceiling plan and
- * lists them in a live block, both read from the model at every print.
- * Nothing in the model changes. Layout data, not anchor design.
+ * and site coordinates, with any anchor type and embedment recorded on the
+ * support or its type, the distance to the slab edge, beams and openings,
+ * and optional run support spacing against a caller-supplied maxSpacing. On
+ * the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs from two rods;
+ * E-105 rings the two holes on a reflected ceiling plan and lists them in a
+ * live block, both read from the model at every print. Nothing in the model
+ * changes. Layout and geometric slab-thickness checks only, not anchor
+ * capacity design.
  *
  * Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to
  * an assistant connected to the MutinyBIM tool server ("run this script").
@@ -38553,11 +38565,17 @@ export default defineScript({
   reads: { all: true },
   parameters: {
     zoneIn: { type: "number", default: 6, min: 0, max: 48, label: "Flag holes closer than this to an edge, opening or beam, in." },
+    maxSpacingFt: { type: "number", default: 0, min: 0, max: 60, label: "Optional max support spacing along a run, ft (0 = do not flag against a limit)" },
     onSheet: { type: "boolean", default: false, label: "Also list each support's holes live on a new sheet (an edit to preview and approve)" },
   },
-  run(ctx, { zoneIn, onSheet }) {
+  run(ctx, { zoneIn, maxSpacingFt, onSheet }) {
     const zone = units.in(zoneIn);
-    const anchors = routes.anchorPoints(ctx, { levels: ["Level 1"], edgeZone: zone, beamZone: zone });
+    const anchors = routes.anchorPoints(ctx, {
+      levels: ["Level 1"],
+      edgeZone: zone,
+      beamZone: zone,
+      ...(maxSpacingFt > 0 ? { maxSpacing: units.ft(maxSpacingFt) } : {}),
+    });
     ctx.report("Anchor points", anchors.points.length ? anchors.points.map((p) => ({
       point: p.id,
       support: p.mark,
@@ -38570,11 +38588,24 @@ export default defineScript({
       edge_mm: p.edgeDistanceMm,
       beam_mm: p.beamDistanceMm,
       opening_mm: p.openingDistanceMm,
+      ...(p.anchorType !== undefined ? { anchorType: p.anchorType } : {}),
+      ...(p.embedmentMm !== undefined ? { embedment_mm: p.embedmentMm } : {}),
+      ...(p.embedmentWarning !== undefined ? { embedmentWarning: p.embedmentWarning } : {}),
       flags: p.flags.length ? p.flags : ["clear"],
     })) : anchors.unhosted.length
       ? "No drill points. See the supports listed under No structure above."
       : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
     ctx.report("No structure above", anchors.unhosted.length ? anchors.unhosted.map((u) => `${u.mark || u.supportId}: ${u.reason}`) : "none");
+    if (maxSpacingFt > 0) {
+      ctx.report("Run support spacing", anchors.runSpacing.map((r) => ({
+        segment: r.segmentId,
+        length_mm: r.segmentLengthMm,
+        supports: r.supportCount,
+        maxGap_mm: r.maxGapMm,
+        endGaps_mm: r.endGaps,
+        overMaxSpacing: r.overMaxSpacing.map((f) => f.message),
+      })));
+    }
     if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
     const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);
     if (onSheet && supports.length > 0) {
@@ -42244,6 +42275,84 @@ export default defineScript({
       unitSize: units.of("area", 79, "m2"),
     });
     ctx.report("Without a coverage limit", { state: incomplete.state, missing: incomplete.missing, grossArea: incomplete.grossArea });
+  },
+});
+```
+
+## Site yield study with unit mix, step-backs and derived setbacks
+
+Works Parcel B-1's yield from setbacks derived off the parcel outline, with an upper-storey step-back inset and a 3-type residential unit mix (Studio, 1BR, 2BR) with per-type parking ratios, reporting per-storey gross/net areas and reconciled unit counts. Reads only.
+
+Run it: `npm run example -- site-yield-unit-mix --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/site-yield-unit-mix.ts`](../../packages/bim-script/examples/site-yield-unit-mix.ts).
+
+```ts
+/**
+ * Site yield study with an explicit unit mix, upper-storey step-backs, and a
+ * buildable footprint derived directly from parcel setbacks (without needing a
+ * drawn setback zone). Runs on the Showcase's Parcel B-1 using made-up C-2
+ * zoning figures, reporting per-storey gross/net areas, per-type whole unit
+ * counts with residual area, and per-type parking stalls. Reads only; writes
+ * nothing.
+ *
+ * Run: npm run example -- site-yield-unit-mix --showcase
+ */
+import { defineScript, civil, units } from "@permitzip/bim-script";
+
+const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["zone"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Work Parcel B-1 yield with unit mix, step-backs and derived setbacks");
+    const study = civil.yieldStudy(ctx, "civil-parcel-1", {
+      display: "imperial",
+      envelope: {
+        edges: ["front", "side", "rear", "side"],
+        setbacks: {
+          front: { value: units.ft(15), source: table + ", front setback", verified: true },
+          side: { value: units.ft(10), source: table + ", side setback", verified: true },
+          rear: { value: units.ft(15), source: table + ", rear setback", verified: true },
+        },
+      },
+      controls: {
+        maxHeight: { value: units.ft(65), source: table + ", maximum height", verified: true },
+        maxFar: { value: 2.5, source: table + ", maximum FAR", verified: true },
+        maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+      },
+      floorToFloor: { ground: units.ft(15), typical: units.ft(10.5) },
+      stepBacks: [
+        { fromStorey: 4, inset: units.ft(15), source: table + ", upper-storey step-back above 3rd floor" },
+      ],
+      efficiency: 0.82,
+      unitMix: [
+        { name: "Studio", area: units.of("area", 550, "ft2"), share: 0.25, parkingPerUnit: 0.75 },
+        { name: "1BR", area: units.of("area", 750, "ft2"), share: 0.50, parkingPerUnit: 1.0 },
+        { name: "2BR", area: units.of("area", 1050, "ft2"), share: 0.25, parkingPerUnit: 1.5 },
+      ],
+      basis: "Showcase multifamily test-fit assumptions (made up)",
+    });
+    ctx.report("Parcel B-1 unit-mix yield", {
+      state: study.state,
+      footprintSource: study.footprintSource,
+      storeys: study.storeys,
+      grossSf: study.grossArea ? Math.round(units.in_(study.grossArea, "ft2")) : null,
+      netSf: study.netArea ? Math.round(units.in_(study.netArea, "ft2")) : null,
+      residualSf: study.residualNetArea ? Math.round(units.in_(study.residualNetArea, "ft2")) : null,
+      units: study.units,
+      stalls: study.stalls,
+      binding: study.binding,
+      bindingMessage: study.bindingMessage,
+      unitMixBreakdown: study.unitMixBreakdown?.map((r) => ({
+        name: r.name, units: r.units, stalls: r.stalls,
+      })),
+      storeyBreakdown: study.storeyBreakdown?.map((s) => ({
+        storey: s.storey, stepBack: s.stepBack,
+        grossSf: Math.round(units.in_(s.grossArea, "ft2")),
+        binding: s.binding,
+      })),
+    });
   },
 });
 ```
@@ -55470,7 +55579,13 @@ export default defineScript({
       level: "Level 1",
       include: withSupports ? ["anchors", { parts: supports }] : ["anchors"],
     });
-    ctx.report("Drill points", pts.points.map((p) => ({ name: p.name, code: p.code, ...(p.site ?? {}) })));
+    ctx.report("Drill points", pts.points.map((p) => ({
+      name: p.name,
+      code: p.code,
+      ...(p.site ?? {}),
+      ...(p.anchorType !== undefined ? { anchorType: p.anchorType } : {}),
+      ...(p.embedmentMm !== undefined ? { embedment_mm: p.embedmentMm } : {}),
+    })));
     ctx.report("Left out", pts.skipped.length ? pts.skipped : "none");
     if (pts.basisProblem) {
       ctx.report("Point file", pts.basisProblem);
@@ -55506,8 +55621,9 @@ Run it: `npm run example -- site-safety-zones --showcase`, or paste it to an ass
  * own bottom and top, otherwise its level's floor up to the next storey.
  *
  * The coordinates are easting and northing in the saved projected coordinate
- * system, never WGS 84: the file names the system, its unit, the vertical
- * datum and the model revision, and its metadata records its SHA-256. A model
+ * system, never WGS 84: the file's `mutinybim` block names the system, its
+ * unit, the vertical datum and the model revision (it carries no digest of its
+ * own; the host's export record carries the file's `sha384` digest). A model
  * with no saved survey basis gets the zones and a sentence saying what to set,
  * and no file.
  *

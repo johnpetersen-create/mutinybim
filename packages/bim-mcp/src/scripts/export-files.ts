@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { asElementId, documentIndex, sheetExportFileStem, type LinkedSurfaceSource, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
+import { asElementId, documentIndex, parseContentDigest, sheetExportFileStem, type ContentDigest, type LinkedSurfaceSource, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import {
   describeExport,
   projectModelForExport,
@@ -29,8 +29,30 @@ export interface ExportArtifactToPersist {
   readonly bytes: Uint8Array;
   readonly fileName: string;
   readonly mime: string;
+  /** Content digest of `bytes` (`sha384:<hex>`). Preferred over legacy `sha256` (#3581). */
+  readonly digest: ContentDigest;
+  /** Legacy hex SHA-256 of `bytes`. Kept alongside `digest` for one transition release (#3581). */
   readonly sha256: string;
   readonly revision: number;
+}
+
+const BARE_SHA256_RE = /^[a-f0-9]{64}$/;
+
+/**
+ * Read an export record's content digest (`<alg>:<hex>`), preferring `digest`
+ * (`sha384:<hex>` for new exports) and falling back to legacy `sha256`
+ * (`sha256:<hex>`) for older saved records (#3581). Fails closed (returns
+ * `null`) when `digest` is present but malformed rather than falling back.
+ */
+export function exportFileDigest(record: { readonly digest?: string | null; readonly sha256?: string | null }): ContentDigest | null {
+  if (record.digest !== undefined && record.digest !== null) {
+    return typeof record.digest === "string" && parseContentDigest(record.digest) ? (record.digest as ContentDigest) : null;
+  }
+  if (typeof record.sha256 === "string") {
+    if (parseContentDigest(record.sha256)) return record.sha256 as ContentDigest;
+    if (BARE_SHA256_RE.test(record.sha256)) return `sha256:${record.sha256}`;
+  }
+  return null;
 }
 
 export interface PersistedExportLocation {
@@ -482,6 +504,7 @@ export async function exportScriptRequests(
   for (const { req, artifact, render } of ready) {
     const bytes = artifact.bytes;
     const mime = artifact.row.mediaType;
+    const digest: ContentDigest = `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const fallbackStem = defaultFileStem(model, req);
     const fileName = uniqueBatchFileName(
@@ -495,6 +518,7 @@ export async function exportScriptRequests(
           bytes,
           fileName,
           mime,
+          digest,
           sha256,
           revision: model.revision,
         })
@@ -516,6 +540,7 @@ export async function exportScriptRequests(
       fileName,
       mime,
       sizeBytes: bytes.byteLength,
+      digest,
       sha256,
       revision: model.revision,
       scope: req.scope,
@@ -605,7 +630,7 @@ function pngArtifact(model: ModelState, req: ScriptExportRequest, image: ScriptR
       fileName: req.fileName ?? `${defaultFileStem(model, req)}.png`,
       mediaType: "image/png",
       byteLength: bytes.byteLength,
-      digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+      digest: `sha384:${createHash("sha384").update(bytes).digest("hex")}`,
       timeStamp,
       summary: `Saved ${image.kind} PNG (${image.targetName}, ${image.widthPx} × ${image.heightPx} px at ${image.dpi} dpi) at revision ${model.revision}.`,
       warnings: image.pdfPlaceholderCount
@@ -629,7 +654,7 @@ function renderArtifact(model: ModelState, req: ScriptExportRequest, render: Pre
       fileName: `${defaultFileStem(model, req)}${render.extension}`,
       mediaType: render.mime,
       byteLength: render.bytes.byteLength,
-      digest: `sha256:${createHash("sha256").update(render.bytes).digest("hex")}`,
+      digest: `sha384:${createHash("sha384").update(render.bytes).digest("hex")}`,
       timeStamp,
       summary: render.summary,
       warnings: render.warnings,

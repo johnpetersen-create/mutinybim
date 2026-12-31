@@ -154,5 +154,67 @@ describe("layout points from parts and ceiling anchors", () => {
       const p = points[i]!;
       expect(Math.hypot(back.x - p.x, back.y - p.y, back.z - p.z)).toBeLessThan(0.1);
     }
+    // Without anchor metadata on any support, the CSV keeps the original 5-column header.
+    expect(new TextDecoder().decode(bytes).split("\r\n")[0]).toBe("name,northing,easting,elevation,code");
+  });
+
+  it("carries support anchor type and embedment into layout points and round-trips CSV with quoting", () => {
+    const typedTrapeze = partTypeDefinitionSchema.parse({
+      familyName: "Support",
+      typeName: "trapeze-anchored",
+      category: "generic",
+      typeParams: [
+        { name: "anchor_type", label: "Anchor type", kind: "text" },
+        { name: "anchor_embedment", label: "Anchor embedment", kind: "length", unit: "mm", min: 0 },
+      ],
+      typeValues: { anchor_type: '3/8" drop-in, carbon steel', anchor_embedment: 50.8 },
+      instanceParams: [],
+      connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 0], size: [900, 41, 41] }, rod(-400), rod(400)],
+      symbol: [{ kind: "rect", center: [0, 0], size: [100, 100] }],
+      tagFields: ["mark"],
+      source: { kind: "builtin", libraryVersion: "test" },
+    });
+    const m = withSite(
+      frame([
+        { ...ver, id: asElementId("trapeze-anchored"), kind: "part_type", definition: typedTrapeze } as BimElement,
+        clevis,
+        part("t1", "trapeze-anchored", { x: 2000, y: 2000 }),
+        part("h1", "clevis", { x: 5000, y: 3000 }),
+        part("eq-1", "clevis", { x: 4000, y: 6000 }, { supportedRunId: undefined, offsetMm: 450, mark: "AHU-1" }),
+      ]),
+      [
+        { type: "set_site_crs", crs: { crsCode: "EPSG:2283", linearUnit: "ftUS", gridScaleFactor: 0.99995, verticalDatum: "NAVD88" } },
+        { type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 3_000_000 * 304.8, northSouth: 1_000_000 * 304.8, elevation: 102 * 304.8 } },
+      ],
+    );
+    const { points } = readLayoutPoints(m, { levelId: "L1", parts: ["eq-1"], anchors: true });
+    expect(points.find((p) => p.name === "T1-A1")).toMatchObject({ anchorType: '3/8" drop-in, carbon steel', embedmentMm: 50.8 });
+    expect(points.find((p) => p.name === "H1-A1")?.anchorType).toBeUndefined();
+    expect(points.find((p) => p.name === "H1-A1")?.embedmentMm).toBeUndefined();
+    expect(points.find((p) => p.name === "AHU-1")?.anchorType).toBeUndefined();
+
+    const { bytes, row } = exportTo("layout-points-csv", {
+      model: m, project: { id: "layout", name: "Layout" }, timeStamp: "2026-12-28T00:00:00Z", scope: { kind: "model" }, options: { points },
+    });
+    const text = new TextDecoder().decode(bytes);
+    expect(text.split("\r\n")[0]).toBe("name,northing,easting,elevation,code,anchor_type,embedment_mm");
+    expect(row.summary).toContain("anchor_type, embedment_mm");
+    const parsed = readLayoutPointsCsv(text);
+    expect(parsed.find((r) => r.name === "T1-A1")).toMatchObject({ code: "anchor", anchorType: '3/8" drop-in, carbon steel', embedmentMm: 50.8 });
+    expect(parsed.find((r) => r.name === "T1-A2")).toMatchObject({ code: "anchor", anchorType: '3/8" drop-in, carbon steel', embedmentMm: 50.8 });
+    expect(parsed.find((r) => r.name === "H1-A1")?.anchorType).toBeUndefined();
+    expect(parsed.find((r) => r.name === "H1-A1")?.embedmentMm).toBeUndefined();
+    expect(parsed.find((r) => r.name === "AHU-1")?.anchorType).toBeUndefined();
+
+    // Invalid anchor metadata is refused cleanly.
+    expect(() => exportTo("layout-points-csv", {
+      model: m, project: { id: "layout", name: "Layout" }, timeStamp: "2026-12-28T00:00:00Z", scope: { kind: "model" },
+      options: { points: [{ name: "BAD-1", code: "anchor", x: 0, y: 0, z: 0, embedmentMm: -10 }] },
+    })).toThrow(/embedmentMm must be a finite length greater than zero/);
+    expect(() => exportTo("layout-points-csv", {
+      model: m, project: { id: "layout", name: "Layout" }, timeStamp: "2026-12-28T00:00:00Z", scope: { kind: "model" },
+      options: { points: [{ name: "BAD-2", code: "anchor", x: 0, y: 0, z: 0, anchorType: "line1\nline2" }] },
+    })).toThrow(/anchorType must be 1 to 80 characters without line breaks/);
   });
 });
