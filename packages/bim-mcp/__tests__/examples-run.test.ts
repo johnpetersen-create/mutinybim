@@ -6603,4 +6603,100 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     const onStarter = await runExample(KIT_EXAMPLE_SOURCES["classroom-starter"] ?? "", { repoRoot: REPO_ROOT, start: starterModel("cr-existing") });
     expect(ofKind(onStarter.model, "space").some((s) => field<string>(s, "name") === "Classroom (Age 9+)")).toBe(true);
   }, 120_000);
+
+  it("ifc-export-report and ifc-qto-coverage-check run cleanly on an empty starter model and pass on a covered synthetic building (#2155)", async () => {
+    const emptyReport = await run("ifc-export-report");
+    expect(emptyReport.steps).toBe(0);
+    expect(emptyReport.report?.find((r) => r.label === "IFC export")?.value).toMatchObject({ schema: "IFC4X3_ADD2", elements: 0 });
+    expect(emptyReport.report?.find((r) => r.label === "Coverage by IFC class")?.value).toMatch(/Nothing to write yet/);
+
+    const emptyQto = await run("ifc-qto-coverage-check");
+    expect(emptyQto.steps).toBe(0);
+    expect(emptyQto.report?.find((r) => r.label === "IFC quantity-set check")?.value).toMatchObject({
+      status: "empty",
+      schema: "IFC4X3_ADD2",
+      missing: [],
+    });
+
+    // Build a small covered model (wall, slab, beam, column) and verify both examples pass with zero edits.
+    const buildSource = `import { building, defineScript, units } from "@permitzip/bim-script";
+      export default defineScript({
+        kind: "layout",
+        reads: { all: true },
+        parameters: {},
+        run(ctx) {
+          const { ft, in: inch } = units;
+          const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+          const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+          building.wall(ctx, { level: l1, from: { x: ft(0), y: ft(0) }, to: { x: ft(20), y: ft(0) }, thickness: inch(8), height: ft(12) });
+          building.floor(ctx, { level: l1, points: [{ x: ft(0), y: ft(0) }, { x: ft(20), y: ft(0) }, { x: ft(20), y: ft(12) }, { x: ft(0), y: ft(12) }], thickness: inch(6) });
+          building.column(ctx, { level: l1, topLevel: l2, at: { x: ft(0), y: ft(12) }, section: "W10X33", mark: "C1" });
+          building.column(ctx, { level: l1, topLevel: l2, at: { x: ft(20), y: ft(12) }, section: "W10X33", mark: "C2" });
+          building.beam(ctx, { level: l2, from: { x: ft(0), y: ft(12) }, to: { x: ft(20), y: ft(12) }, section: "W16X26", mark: "B1" });
+          ctx.label("Build sample covered building");
+          ctx.note({ publicNote: "Sample covered building for IFC Qto check." });
+        },
+      });`;
+    const built = await runScriptThroughCoreTools(starterModel("ifc-qto-covered"), buildSource, { repoRoot: REPO_ROOT, apply: true });
+    expect(built).toMatchObject({ ok: true });
+    const revBefore = built.model.revision;
+    const passed = await runScriptThroughCoreTools(built.model, KIT_EXAMPLE_SOURCES["ifc-qto-coverage-check"] ?? "", {
+      repoRoot: REPO_ROOT,
+      apply: false,
+      acceptReports: true,
+      values: { strict: true },
+    });
+    expect(passed.ok).toBe(true);
+    expect(passed.model.revision).toBe(revBefore);
+    const passedReport = passed.preview?.report as { label: string; value: unknown }[] | undefined;
+    expect(passedReport?.find((r) => r.label === "IFC quantity-set check")?.value).toMatchObject({
+      status: "pass",
+      schema: "IFC4X3_ADD2",
+      missing: [],
+      message: expect.stringContaining("PASS:"),
+    });
+    const covered = await runExample(KIT_EXAMPLE_SOURCES["ifc-export-report"] ?? "", {
+      repoRoot: REPO_ROOT,
+      start: built.model,
+    });
+    expect(covered.steps).toBe(0);
+    expect(covered.report?.find((r) => r.label === "Building elements with no quantity set")?.value).toBe("none");
+  }, 180_000);
+
+  it("ifc-qto-coverage-check fails in plain words on a model whose slab lacks a base quantity set, and stops when strict is true (#2155)", async () => {
+    // Showcase currently has IfcSlab instances without base quantity sets (while walls, beams and columns are covered).
+    const start = freshShowcase();
+    const res = await runExample(KIT_EXAMPLE_SOURCES["ifc-qto-coverage-check"] ?? "", {
+      repoRoot: REPO_ROOT,
+      start,
+    });
+    expect(res.model.revision).toBe(start.revision);
+    expect(res.steps).toBe(0);
+    const verdict = res.report?.find((r) => r.label === "IFC quantity-set check")?.value as {
+      status: string;
+      schema: string;
+      message: string;
+      missing: string[];
+      classes: { ifcClass: string; elements: number; withQuantitySet: number; missingQuantitySet: number; status: string }[];
+    };
+    expect(verdict.schema).toBe("IFC4X3_ADD2");
+    expect(verdict.status).toBe("fail");
+    expect(verdict.message).toMatch(/FAIL: IFC export would leave building elements without base quantity sets/);
+    expect(verdict.missing.some((line) => line.startsWith("IfcSlab:"))).toBe(true);
+    for (const coveredClass of ["IfcWall", "IfcBeam", "IfcColumn"]) {
+      const row = verdict.classes.find((c) => c.ifcClass === coveredClass);
+      expect(row?.elements).toBeGreaterThan(0);
+      expect(row?.status).toBe("pass");
+    }
+    // Strict mode stops the script in plain words naming the missing class.
+    const strictRun = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["ifc-qto-coverage-check"] ?? "", {
+      repoRoot: REPO_ROOT,
+      apply: false,
+      acceptReports: true,
+      values: { strict: true },
+    });
+    expect(strictRun.ok).toBe(false);
+    expect(strictRun.model.revision).toBe(start.revision);
+    expect(JSON.stringify(strictRun.preview)).toMatch(/FAIL: IFC export would leave building elements without base quantity sets.*IfcSlab/);
+  }, 180_000);
 });

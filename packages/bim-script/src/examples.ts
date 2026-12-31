@@ -2696,6 +2696,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Works Parcel B-1's yield from setbacks derived off the parcel outline, with an upper-storey step-back inset and a 3-type residential unit mix (Studio, 1BR, 2BR) with per-type parking ratios, reporting per-storey gross/net areas and reconciled unit counts. Reads only.",
     topics: ["civil.yieldStudy", "site yield", "unit mix", "step-backs", "upper-storey footprint", "derived setbacks", "zoning envelope", "parking ratio", "residual area"],
   },
+  {
+    name: "yield-to-massing",
+    title: "Block massing from Parcel B-1's site yield study",
+    fixture: "showcase",
+    builds: "Turns Parcel B-1's site yield study (with an upper-storey step-back) into a reviewable block massing of ordinary levels, mixed-use floor slabs and a roof slab in a named group, verified inside setbacks, height, coverage and FAR via civil.massingFit.",
+    topics: ["civil.yieldMassing", "civil.yieldStudy", "civil.massingFit", "yield massing", "block massing", "site yield", "step-backs", "zoning envelope"],
+  },
   { name: "pool", title: "Lay out a pool", builds: "A freeform pool with a sloping floor, entry steps, a bench, tiled finish, a stone coping and a deck, and a sheet with its plan, a section and live quantities. Layout only: no shell, water systems or pool code.", topics: ["civil.pool", "civil.poolReport", "pool", "swimming pool", "coping", "deck", "pool steps", "depth", "live block", "C-133"] },
   {
     name: "zoning-envelope",
@@ -3549,6 +3556,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Read what an IFC export would write",
     builds: "Runs the IFC writer without writing a file and reports its schema, counts, what it leaves out, and coverage by IFC class: which classes carry property and quantity sets of their own. Showcase G-932 shows it. Makes no edits.",
     topics: ["ifc", "export ifc", "export report", "ifc coverage", "quantity set", "property set", "base quantities", "before exporting", "G-932"],
+  },
+  {
+    name: "ifc-qto-coverage-check",
+    title: "Fail when walls, slabs, beams or columns lack IFC quantity sets",
+    builds: "Runs ifc.exportReport without writing a file and checks that every modeled IfcWall, IfcSlab, IfcBeam and IfcColumn carries a base quantity set of its own, reporting missing classes and counts in plain words (or throwing when strict is true). Showcase G-932 shows this check beside the coverage table. Makes no edits.",
+    topics: ["ifc", "export ifc", "export report", "quantity set", "base quantities", "qto", "ifc coverage", "IfcWall", "IfcSlab", "IfcBeam", "IfcColumn", "qto check", "missing quantity set", "before exporting", "G-932"],
   },
   {
     name: "review-vector-mark-transforms",

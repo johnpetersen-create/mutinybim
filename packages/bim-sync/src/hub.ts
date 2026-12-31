@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   addedInterest,
   branchAcceptsEdits,
+  branchClosedMessage,
   changesetInInterest,
   elementCount,
   elementKindTable,
@@ -421,6 +422,8 @@ export class SyncHub {
   private readonly scheduleHeld = new Map<string, Array<{ readonly revision: number; readonly message: ScheduleServerMessage }>>();
   /** What each connection said it reads in its hello (version 1, no features, when it said nothing). */
   private readonly peers = new Map<string, Protocol>();
+  /** Connections whose write access was suspended solely because this branch stopped accepting edits. */
+  private readonly branchSuspendedWriteIds = new Set<string>();
   /** The model this hub serves, once its head has been read (its add-on set lowers records for older peers). */
   private modelId: string | null = null;
   /** Resolved from a trusted head. Undefined means the model's setup changed and must be reread. */
@@ -468,7 +471,26 @@ export class SyncHub {
     // A branch closed or merged (here or, through the host, on another machine): every page that reads it hears once, in place.
     options.branches?.onStateChange((branch) => {
       this.announceBranchState(branch);
-      if (!branchAcceptsEdits(branch.state)) this.link?.closed();
+      if (!branchAcceptsEdits(branch.state)) {
+        this.link?.closed();
+        // Drop write rights in place for every live connection on this ended branch
+        // so no observer retains stale write capability while keeping their socket open.
+        for (const [id, principal] of this.principals) {
+          if (principal.canWrite) {
+            this.setPrincipal(id, { ...principal, canWrite: false });
+            this.branchSuspendedWriteIds.add(id);
+          }
+        }
+      } else {
+        // Restore write rights for connections whose access was only suspended by closing the branch.
+        for (const id of [...this.branchSuspendedWriteIds]) {
+          this.branchSuspendedWriteIds.delete(id);
+          const principal = this.principals.get(id);
+          if (principal && !principal.canWrite) {
+            this.setPrincipal(id, { ...principal, canWrite: true });
+          }
+        }
+      }
     });
     this.schedules = options.schedules
       ? new ScheduleSubscriptions(options.schedules, (subscriber, revision, message) => this.deliverSchedule(subscriber, revision, message), {
@@ -624,6 +646,7 @@ export class SyncHub {
 
   /** The person's access changed mid-session (for example edit removed, view kept). */
   setPrincipal(connectionId: string, principal: ConnectionPrincipal): void {
+    this.branchSuspendedWriteIds.delete(connectionId);
     const conn = this.connections.get(connectionId);
     if (!conn) return;
     const before = this.principals.get(connectionId);
@@ -642,6 +665,7 @@ export class SyncHub {
     this.releaseHolds(connectionId);
     this.meeting.gone(connectionId, "access");
     this.principals.delete(connectionId);
+    this.branchSuspendedWriteIds.delete(connectionId);
     this.clearPendingCamera(connectionId);
     this.sendTo(conn, { type: "denied", reason });
   }
@@ -667,6 +691,7 @@ export class SyncHub {
     }
     this.connections.delete(conn.id);
     this.principals.delete(conn.id);
+    this.branchSuspendedWriteIds.delete(conn.id);
     this.stopWalking(conn.id);
     this.pointing.delete(conn.id);
     this.presence.delete(conn.id);
@@ -1071,9 +1096,14 @@ export class SyncHub {
         const wrongActor = principal.canonicalActor
           ? msg.request.actor.kind !== principal.canonicalActor.kind
           : principal.actorId !== "*" && (principal.actorId !== msg.request.actor.id || (expectedKind !== null && msg.request.actor.kind !== expectedKind));
-        const readOnlyReason = principal.canWrite ? undefined : principal.lineage
-          ? readOnlyWords(principal.lineage.rights, principal.lineage.lineageId)
-          : "You can view this model but not edit it. Ask a project admin for model editing access.";
+        const currentBranch = this.options.branches?.current();
+        const readOnlyReason = principal.canWrite
+          ? undefined
+          : currentBranch && !branchAcceptsEdits(currentBranch.state)
+            ? branchClosedMessage(currentBranch.state)
+            : principal.lineage
+              ? readOnlyWords(principal.lineage.rights, principal.lineage.lineageId)
+              : "You can view this model but not edit it. Ask a project admin for model editing access.";
         const refusal = wrongActor ? "You can only edit as yourself" : this.options.readSaveReceipt ? undefined : readOnlyReason;
         if (refusal) {
           this.sendTo(conn, {

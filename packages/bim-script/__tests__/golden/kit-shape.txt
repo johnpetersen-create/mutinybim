@@ -366,6 +366,7 @@ checks.clearanceEvidence :: clearanceEvidence(ctx: ScriptContext, spec: Clearanc
 checks.collapseHistoryRows :: collapseHistoryRows(ctx: ScriptContext, spec: { nodes: readonly Record<string, unknown>[]; edges: readonly Record<string, unknown>[]; minRunLength?: number; expandedGroupIds?: readonly string[] }): { rows: readonly Record<string, unknown>[]; rowIndexByNodeId: Record<string, number> }
 checks.compareOptions :: compareOptions(ctx: ScriptContext, spec: CompareOptionsSpec): DesignOptionComparison
 checks.compareRegisters :: compareRegisters(ctx: ScriptContext, spec: CompareRegistersSpec): RegisterComparison
+checks.compareScannedServices :: compareScannedServices(ctx: ScriptContext, spec: CompareScannedServicesSpec): CompareScannedServicesResult
 checks.configureFloorFinishCoverage :: configureFloorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverageTargetSpec): { readonly targetId: string; readonly phaseId: string; readonly finishIds: readonly string[] }
 checks.configureRules :: configureRules(ctx: ScriptContext, spec: ConfigureRulesSpec): ConfigureRulesResult
 checks.confirmFloorFinishExclusion :: confirmFloorFinishExclusion(ctx: ScriptContext, spec: FloorFinishExclusionConfirmationSpec): { readonly targetId: string; readonly digest: string }
@@ -514,6 +515,7 @@ civil.terrainWallFindings :: terrainWallFindings(ctx: ScriptContext, id: string,
 civil.timeOfConcentration :: timeOfConcentration(ctx: ScriptContext, spec: CivilTimeOfConcentrationSpec): RunResult
 civil.utilityDemand :: utilityDemand(ctx: ScriptContext, spec: CivilUtilityDemandSpec): RunResult
 civil.utilityGroundProfile :: utilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfileSpec): CivilUtilityGroundProfile
+civil.yieldMassing :: yieldMassing(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec, options?: CivilYieldMassingOptions): CivilYieldMassing
 civil.yieldStudy :: yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy
 civil.zoningEnvelope :: zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope
 controls.addPoints :: addPoints(ctx: ScriptContext, spec: AddControlPointsSpec): AddedControlPoints
@@ -1076,6 +1078,8 @@ mechanical.airBalance :: airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): 
 mechanical.compareDuctRoutes :: compareDuctRoutes(ctx: ScriptContext, spec: DuctRouteComparisonSpec): DuctRouteComparison
 mechanical.compareDuctSize :: compareDuctSize(ctx: ScriptContext, segment: string, alternative: RunSize): DuctSizeComparison
 mechanical.compareNativeDesignDayRuns :: compareNativeDesignDayRuns(baseline: SavedNativeDesignDayRun, candidate: SavedNativeDesignDayRun): DesignDayComparison
+mechanical.condensationRisk :: condensationRisk(ctx: ScriptContext, spec: CondensationRiskSpec): RunResult
+mechanical.condensationRiskBlock :: condensationRiskBlock(spec: CondensationRiskBlockSpec): CondensationRiskBlock
 mechanical.connectDiffusers :: connectDiffusers(ctx: ScriptContext, spec: ConnectDiffusersSpec): ConnectDiffusersResult
 mechanical.createSchematicView :: createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult
 mechanical.designDayLoads :: designDayLoads(ctx: ScriptContext, spec?: DesignDayLoadsSpec): DesignDayLoadsResult

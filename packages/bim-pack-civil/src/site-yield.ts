@@ -2,9 +2,9 @@ import { insetPlanOutline, outlineAreaMm2, type Vec2 } from "@permitzip/bim-kern
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
-import { containsOutline, findBuildable, formatter, zoningControlsSchema, type ZoningControlsInput } from "./site-yield-shared";
+import { containsOutline, derivedSetbackSummary, envelopeInputSchema, findBuildable, formatter, zoningControlsSchema, type ZoningControlsInput } from "./site-yield-shared";
 import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
-import { EDGE_ROLES, evaluateZoningEnvelope, type EdgeRole } from "./zoning-envelope";
+import { evaluateZoningEnvelope } from "./zoning-envelope";
 
 export { containsOutline, findBuildable, formatter, zoningControlsSchema, type ZoningControlsInput };
 
@@ -58,7 +58,6 @@ const cleanFloat = (v: number) => (Math.abs(v - Math.round(v)) <= 4 * Number.EPS
 const id = z.string().trim().min(1).max(200);
 const source = z.string().trim().min(1).max(240);
 const positive = z.number().finite().positive();
-const verified = z.boolean().optional();
 
 const unitMixEntrySchema = z.strictObject({
   name: z.string().trim().min(1).max(80),
@@ -73,20 +72,6 @@ const stepBackSchema = z.strictObject({
   footprintFactor: z.number().finite().gt(0).max(1).optional(),
   maxFootprintMm2: positive.optional(),
   source: source.optional(),
-});
-
-const envelopeSetbackSchema = z.union([
-  z.strictObject({ valueMm: z.number().finite().min(0).max(1e7), source, verified }),
-  z.strictObject({ fromParcel: z.literal(true), source: source.optional(), verified }),
-]);
-
-const envelopeInputSchema = z.strictObject({
-  edges: z.array(z.enum(EDGE_ROLES)).max(500).readonly().optional(),
-  setbacks: z.strictObject({
-    front: envelopeSetbackSchema.optional(),
-    side: envelopeSetbackSchema.optional(),
-    rear: envelopeSetbackSchema.optional(),
-  }).optional(),
 });
 
 const inputSchema = z.strictObject({
@@ -368,19 +353,13 @@ function reconcileUnitMix(
   return { weightedAvgMm2, totalUnits, allocatedAreaMm2, residualNetAreaMm2, totalStalls, rawStallsSum, rows };
 }
 
-/** Summarise derived setbacks by role for the footprint source string. */
-function derivedSetbackSummary(
-  edges: readonly { readonly role: EdgeRole | null; readonly setbackMm: number | null }[],
-  fmt: ReturnType<typeof formatter>,
-): string {
-  const seen = new Map<EdgeRole, number>();
-  for (const e of edges) {
-    if (e.role && e.setbackMm !== null && !seen.has(e.role)) seen.set(e.role, e.setbackMm);
-  }
-  return EDGE_ROLES.flatMap((r) => {
-    const mm = seen.get(r);
-    return mm === undefined ? [] : [`${r} ${fmt.length(mm)}`];
-  }).join(", ");
+/** Internal geometry alongside a worked yield study, shared with `civil.site_yield_massing_plan` so zoning math is never duplicated. */
+export interface SiteYieldInternalResult {
+  readonly study: SiteYieldResult;
+  readonly parcelLevelId: string | null;
+  readonly maxHeightMm: number | null;
+  readonly buildableOutline: readonly Vec2[] | null;
+  readonly activeTierOutlines: readonly { readonly fromStorey: number; readonly insetMm: number; readonly outline: readonly Vec2[] }[];
 }
 
 /** Works the yield study on a model. Pure: reads zones, writes nothing. */
@@ -390,6 +369,12 @@ export function evaluateSiteYield(model: ModelState, input: SiteYieldInput, scop
 
 /** `evaluateSiteYield` for input nothing has checked yet, from a script or a sheet. Refuses a wrong field by name. */
 export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, scope?: PackReadScope): SiteYieldResult | { readonly refused: string } {
+  const res = evaluateSiteYieldInternal(model, input, scope);
+  return "refused" in res ? res : res.study;
+}
+
+/** Shared single-source-of-truth evaluator returning the yield study plus the exact resolved buildable & stepped outlines. */
+export function evaluateSiteYieldInternal(model: ModelState, input: unknown, scope?: PackReadScope): SiteYieldInternalResult | { readonly refused: string } {
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -401,6 +386,9 @@ export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, sc
 
   const fmt = formatter(request.display);
   const parcel = model.elements[request.parcelId];
+  const parcelLevelId = parcel?.kind === "zone" && parcel.bounds?.kind === "outline" && typeof parcel.bounds.levelId === "string"
+    ? parcel.bounds.levelId
+    : null;
   const base = {
     parcelId: request.parcelId,
     parcelName: parcel?.kind === "zone" ? (parcel.name || null) : null,
@@ -408,10 +396,13 @@ export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, sc
     footprintSource: null as SiteYieldFootprintSource | null,
     display: request.display,
   };
-  if (parcel?.kind !== "zone") return blocked(base, `No zone "${request.parcelId}" in the script's reads. Add its id to reads.ids or "zone" to reads.kinds.`);
-  if (!isZoneOfCivilClass(parcel, SITE_LAYOUT_CLASS.parcel)) return blocked(base, `Zone "${request.parcelId}" is not a parcel (civil.parcel).`);
+  const emptyInternal = (study: SiteYieldResult, outline: readonly Vec2[] | null = null, maxHeightMm: number | null = null): SiteYieldInternalResult => ({
+    study, parcelLevelId, maxHeightMm, buildableOutline: outline, activeTierOutlines: [],
+  });
+  if (parcel?.kind !== "zone") return emptyInternal(blocked(base, `No zone "${request.parcelId}" in the script's reads. Add its id to reads.ids or "zone" to reads.kinds.`));
+  if (!isZoneOfCivilClass(parcel, SITE_LAYOUT_CLASS.parcel)) return emptyInternal(blocked(base, `Zone "${request.parcelId}" is not a parcel (civil.parcel).`));
   const parcelOutline = zoneOutlineOf(parcel);
-  if (!parcelOutline) return blocked(base, `Parcel "${request.parcelId}" has no outline.`);
+  if (!parcelOutline) return emptyInternal(blocked(base, `Parcel "${request.parcelId}" has no outline.`));
 
   const parcelAreaMm2 = outlineAreaMm2(parcelOutline);
   const missing: string[] = [];
@@ -435,11 +426,11 @@ export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, sc
     }, scope);
     if ("refused" in env) return { refused: env.refused };
     if (env.state === "blocked") {
-      return blocked({
+      return emptyInternal(blocked({
         ...base,
         buildableZoneId: null,
         footprintSource: { kind: "derived_setbacks", geometry: null, source: "Derived from parcel setbacks (blocked)" },
-      }, env.reasons.join(" "));
+      }, env.reasons.join(" ")));
     }
     if (env.missing.length > 0 || env.footprint === null || env.footprintAreaMm2 === null) {
       for (const m of env.missing) missing.push(`envelope.${m}`);
@@ -466,7 +457,7 @@ export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, sc
     }
   } else {
     const buildable = findBuildable(model, parcelOutline, request, scope);
-    if ("error" in buildable) return blocked(base, buildable.error as string);
+    if ("error" in buildable) return emptyInternal(blocked(base, buildable.error as string));
     buildableZoneId = buildable.zone.id;
     buildableOutline = buildable.outline;
     footprintMm2 = outlineAreaMm2(buildable.outline);
@@ -542,11 +533,11 @@ export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, sc
     || groundMm === undefined || typicalMm === undefined || request.efficiency === undefined
     || (request.unitSizeMm2 === undefined && request.unitMix === undefined)
     || footprintMm2 === null || buildableOutline === null) {
-    return {
+    return emptyInternal({
       ...blocked(withFootprint, ""), state: "not_checked",
       reasons: missing.map((m) => `Missing input: ${m}. Nothing is assumed in its place.`),
       missing, unverified, parcelAreaMm2, buildableFootprintMm2: footprintMm2, controls, steps: parcelSteps,
-    };
+    }, buildableOutline, height?.value ?? null);
   }
 
   // 1. Storeys under the height cap: the ground storey, then typical storeys.
@@ -558,6 +549,7 @@ export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, sc
   const coverageCapMm2 = coveragePct === null ? null : (coveragePct / 100) * parcelAreaMm2;
   const sortedStepBacks: readonly ParsedStepBack[] = [...(request.stepBacks ?? [])].sort((a, b) => a.fromStorey - b.fromStorey);
   const activeTiers: { readonly fromStorey: number; readonly label: string; readonly areaMm2: number; readonly source: string }[] = [];
+  const activeTierOutlines: { readonly fromStorey: number; readonly insetMm: number; readonly outline: readonly Vec2[] }[] = [];
 
   for (const tier of sortedStepBacks) {
     if (tier.fromStorey > storeys) continue;
@@ -569,9 +561,10 @@ export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, sc
         tierLabel = `${fmt.length(tier.insetMm)} inset`;
       } else {
         const inset = insetPlanOutline(buildableOutline, tier.insetMm, request.display);
-        if (!inset.ok) return blocked(withFootprint, `Step-back from storey ${tier.fromStorey}: ${inset.message}`);
+        if (!inset.ok) return emptyInternal(blocked(withFootprint, `Step-back from storey ${tier.fromStorey}: ${inset.message}`), buildableOutline, height.value);
         tierAreaMm2 = outlineAreaMm2(inset.points);
         tierLabel = `${fmt.length(tier.insetMm)} inset`;
+        activeTierOutlines.push({ fromStorey: tier.fromStorey, insetMm: tier.insetMm, outline: inset.points });
       }
     } else if (tier.footprintFactor !== undefined) {
       tierAreaMm2 = footprintMm2 * tier.footprintFactor;
@@ -838,12 +831,13 @@ export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, sc
     ...extraReasons,
   ];
   const state = unverified.length > 0 ? "not_checked" : "computed";
-  return {
+  const study: SiteYieldResult = {
     schema: "civil-site-yield/1", ...withFootprint, state, reasons,
     missing: [], unverified, storeys, parcelAreaMm2, buildableFootprintMm2: footprintMm2, footprintPerStoreyMm2: perStoreyMm2,
     envelopeGrossMm2, farCapMm2, grossAreaMm2, netAreaMm2, weightedAverageUnitSizeMm2, residualNetAreaMm2,
     units, stalls, unitMixBreakdown, storeyBreakdown, binding, bindingMessage, controls, steps,
   };
+  return { study, parcelLevelId, maxHeightMm: height.value, buildableOutline, activeTierOutlines };
 }
 
 export const CIVIL_SITE_YIELD_READ = {

@@ -75,6 +75,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
 - [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT GEOMETRYCOLLECTION, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
+- [`civil.yieldMassing`](#civilyieldmassing): Writes a parcel's site yield study as a reviewable block massing staged as ordinary model edits: reuses matching levels or creates storey levels, places one floor slab per active storey tagged with struct.occupancy (use / groundUse) and a roof slab (struct.roof_ordinary), and groups them under one named element group ready for civil.massingFit and civil.compareMassing.
 - [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, optional per-storey step-back breakdown and unit mix schedule, the binding control and the result, as civil.yieldStudy works them.
 - [`civil.zoningEnvelope`](#civilzoningenvelope): Derives a parcel's buildable footprint and optional 3D envelope prism from per-edge setbacks and typed zoning controls (heightCap with explicit measurement datum/basis such as grade or datum, maxLotCoverage, maxFar, and recordedLotArea): give each parcel edge a role (front, side or rear, in outline order) and each control a typed Measure or ratio with its source, verified state, and optional ValueBasis provenance, or fromParcel: true to read stored parcel values and their ValueBasis (unit-neutral mm or legacy ft).
 - [`civil.checkZoning`](#civilcheckzoning): Checks a parcel's real modeled buildings — or a specific massing option group (spec.group) — directly against the derived buildable footprint and 3D height cap (not only a hand-drawn setback zone): footprint encroachments (area, regions, and vertices outside the derived envelope), building height vs heightCap (explicitly naming the height datum/basis), lot coverage vs maxLotCoverage (reporting both recorded and drawn lot areas and stating which one ratios use), and FAR vs maxFar.
@@ -2913,6 +2914,102 @@ export default defineScript({
       unitSize: units.of("area", 79, "m2"),
     });
     ctx.report("Without a coverage limit", { state: incomplete.state, missing: incomplete.missing, grossArea: incomplete.grossArea });
+  },
+});
+```
+
+</details>
+
+## civil.yieldMassing
+
+Writes a parcel's site yield study as a reviewable block massing staged as ordinary model edits: reuses matching levels or creates storey levels, places one floor slab per active storey tagged with struct.occupancy (use / groundUse) and a roof slab (struct.roof_ordinary), and groups them under one named element group ready for civil.massingFit and civil.compareMassing. Runs the exact civil.yieldStudy calculation first (never duplicating zoning, step-back, coverage, FAR or storey-height math), shrinks storey footprints inside the setback boundary when coverage, stepBacks or FAR trims an area, refuses cleanly with zero staged elements when the study is blocked or missing controls, and verifies envelope compliance via civil.massingFit in the returned result.
+
+```ts
+yieldMassing(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec, options?: CivilYieldMassingOptions): CivilYieldMassing
+```
+
+Topics: civil, yield massing, site yield, yield study, block massing, massing option, zoning envelope, step-backs, far, lot coverage, massing fit, compare massing
+
+Search phrases: yield study to massing, generate massing from yield study, write site yield as block massing, turn yield study into massing slabs, build block massing from site yield, yield massing inside setbacks
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Turn Showcase Parcel B-1's site yield study into a reviewable block massing
+ * staged as ordinary levels, floor slabs and a roof slab in a named group, and
+ * verify full zoning envelope compliance with civil.massingFit in the preview.
+ * Uses made-up C-2 zoning controls with an upper-storey step-back above the
+ * 3rd floor and mixed-use retail/residential occupancy tags.
+ *
+ * Run: npm run example -- yield-to-massing --showcase
+ */
+import { defineScript, civil, units } from "@permitzip/bim-script";
+
+const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
+const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Generate a reviewable block massing on Showcase Parcel B-1 directly from its site yield study and verify envelope compliance." },
+  run(ctx) {
+    ctx.label("Build a reviewable block massing from Parcel B-1's site yield study");
+    const studySpec = {
+      display: "imperial" as const,
+      controls: {
+        maxHeight: { value: units.ft(65), source: table + ", maximum height", verified: true },
+        maxFar: { fromParcel: true as const, verified: true },
+        maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+      },
+      floorToFloor: { ground: units.ft(15), typical: units.ft(10.5) },
+      stepBacks: [
+        { fromStorey: 4, inset: units.ft(15), source: table + ", upper-storey step-back above 3rd floor" },
+      ],
+      efficiency: 0.82,
+      unitSize: units.of("area", 850, "ft2"),
+      parkingPerUnit: 1,
+      basis: "Showcase test-fit assumptions (made up)",
+    };
+    const check = civil.yieldStudy(ctx, "civil-parcel-1", studySpec);
+    // Without the Showcase's parcel and setback zone there is nothing to stage.
+    if (check.state === "blocked") {
+      ctx.report("Parcel B-1 yield massing", { state: check.state, reasons: check.reasons });
+      return;
+    }
+    const massing = civil.yieldMassing(
+      ctx,
+      "civil-parcel-1",
+      studySpec,
+      {
+        group: "parcel-b1-yield-massing",
+        groupName: "Parcel B-1 yield massing",
+        visibility: "hide",
+        groundUse: "retail",
+        use: "residential",
+      },
+    );
+
+    ctx.report("Parcel B-1 yield massing", {
+      groupId: massing.groupId,
+      storeysBuilt: massing.storeysBuilt,
+      levelIds: massing.levelIds,
+      floorSlabIds: massing.floorSlabIds,
+      roofSlabId: massing.roofSlabId,
+      heightFt: Math.round(units.in_(massing.height, "ft") * 10) / 10,
+      studyGrossSf: sf(massing.study.grossArea),
+      builtGrossSf: sf(massing.grossArea),
+      units: massing.study.units,
+      stalls: massing.study.stalls,
+      binding: massing.study.binding,
+      fit: {
+        state: massing.fit.state,
+        envelope: massing.fit.envelope,
+        breaches: massing.fit.breaches.map((b) => b.message),
+        checks: massing.fit.checks.map((c) => `${c.label}: ${c.value} vs ${c.limit} (${c.result})`),
+      },
+    });
   },
 });
 ```

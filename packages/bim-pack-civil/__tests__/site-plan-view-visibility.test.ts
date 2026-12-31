@@ -75,6 +75,19 @@ describe("civil overlay view visibility", () => {
     expect(words).toEqual(["BUILDING SETBACK LINE"]);
   });
 
+  it("names each service in the utility legend without a pipe material, class or size", () => {
+    expect(texts(draw(modelOf(), "utilities", {}, { maskBuildingInterior: false }))).toEqual([
+      "SITE UTILITY LEGEND",
+      "W", "Domestic Water Main",
+      "FP", "Fire Protection Main (NFPA 24)",
+      "SS", "Sanitary Sewer",
+      "SD", "Storm Drainage (Halftone Ref.)",
+      "WMV", "Water Meter Vault / 5' Bldg POC",
+      "FH", "Fire Hydrant / PIV / FDC Assembly",
+      "SAN", "Sanitary Manhole / CO",
+    ]);
+  });
+
   it("prints a shown parcel's bearings, not a hidden parcel's", () => {
     const first = zone("first", SITE_LAYOUT_CLASS.parcel, 0, 10_000);
     const second = zone("second", SITE_LAYOUT_CLASS.parcel, 30_000, 40_000);

@@ -477,7 +477,7 @@ export function renderLoadAssumptionsTable(
   });
 
   lines.push(
-    `Design Conditions: ${simulationBasis.siteLabel} (${fmtFixed(simulationBasis.latitudeDeg, 2)}N, ${fmtFixed(simulationBasis.longitudeDeg, 2)}E, ${metric ? `Elev ${fmtFixed(convert(simulationBasis.elevationFt, "ft", "m"), 1)} m, Patm ${fmtFixed(simulationBasis.barometricPressureKPa, 1)} kPa` : `Elev ${fmtInt(simulationBasis.elevationFt)} ft, Patm ${fmtFixed(simulationBasis.barometricPressurePsia, 2)} psia`}, CZ ${simulationBasis.climateZone})`,
+    `Design Conditions: ${simulationBasis.siteLabel} (${simulationBasis.locationAssumed ? "assumed location " : ""}${fmtFixed(simulationBasis.latitudeDeg, 2)}N, ${fmtFixed(simulationBasis.longitudeDeg, 2)}E, ${metric ? `Elev ${fmtFixed(convert(simulationBasis.elevationFt, "ft", "m"), 1)} m, Patm ${fmtFixed(simulationBasis.barometricPressureKPa, 1)} kPa` : `Elev ${fmtInt(simulationBasis.elevationFt)} ft, Patm ${fmtFixed(simulationBasis.barometricPressurePsia, 2)} psia`}, CZ ${simulationBasis.climateZone})`,
   );
   if (ddParts.length > 0) {
     lines.push(`Design Days: ${ddParts.join(" · ")}`);

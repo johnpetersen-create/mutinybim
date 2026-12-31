@@ -717,7 +717,7 @@ export class ModelStore {
   }
 
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
-  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly openProposalLine?: boolean } | null> {
+  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly state: Lineage["state"]; readonly openProposalLine?: boolean } | null> {
     const opened = await this.served(baseModelId);
     const chain = await opened.host.chainOf(modelId);
     const here = chain?.[0];
@@ -735,7 +735,7 @@ export class ModelStore {
       chain.length >= 2 && root?.parent === null && root.state === "open" &&
       chain.slice(0, -1).every(({ lineage }, i) => lineage.state === "open" && lineage.role === "proposal" &&
         lineage.parent?.lineageId === chain[i + 1]?.lineage.id);
-    return mine.has("read") ? { ...(openProposalLine ? { openProposalLine } : {}), lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
+    return mine.has("read") ? { ...(openProposalLine ? { openProposalLine } : {}), lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name, state: here.lineage.state } : null;
   }
 
   /** Copy access settings are visible only to each private working copy's creator. */

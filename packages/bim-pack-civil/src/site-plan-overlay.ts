@@ -1510,13 +1510,13 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     // 3. Site utility key. The pipes print black (storm halftone) with their line codes, so the samples do too.
     if (hints.showLegend !== false) {
       drawCompactLegend(prims, ctx, "SITE UTILITY LEGEND", [
-        { code: "W", label: "Domestic Water Main (DI, Cl. 52)" },
-        { code: "FP", label: "Fire Protection Main (6\" DI, NFPA 24)" },
-        { code: "SS", label: "Sanitary Sewer (PVC SDR-35)" },
-        { code: "SD", label: "Storm Drainage (RCP, Halftone Ref.)", tone: "halftone" },
+        { code: "W", label: "Domestic Water Main" },
+        { code: "FP", label: "Fire Protection Main (NFPA 24)" },
+        { code: "SS", label: "Sanitary Sewer" },
+        { code: "SD", label: "Storm Drainage (Halftone Ref.)", tone: "halftone" },
         { code: "WMV", label: "Water Meter Vault / 5' Bldg POC" },
         { code: "FH", label: "Fire Hydrant / PIV / FDC Assembly" },
-        { code: "SAN", label: "Sanitary Manhole (48\" Precast) / CO" },
+        { code: "SAN", label: "Sanitary Manhole / CO" },
       ]);
     }
     return;

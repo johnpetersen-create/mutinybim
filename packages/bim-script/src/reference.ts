@@ -10940,6 +10940,60 @@ export interface ServicesInResult {
   readonly notChecked: readonly { readonly id: string; readonly element: string; readonly reason: string }[];
   readonly note: string;
 }
+export type ScannedServiceStatus = "confirmed" | "shifted" | "unverified";
+export interface CompareScannedServicesSpec {
+  readonly zone: ServicesInSpec;
+  readonly scan: string;
+  readonly tolerance?: Measure;
+  readonly searchRadius?: Measure;
+  readonly minPoints?: number;
+}
+export interface ScannedServiceOffset { readonly dx: Measure; readonly dy: Measure; readonly dz: Measure }
+export interface ScannedServicePoint3 { readonly x: Measure; readonly y: Measure; readonly z: Measure }
+export interface ScannedServiceResult {
+  readonly service: ServiceInZone;
+  readonly status: ScannedServiceStatus;
+  readonly pointCount: number;
+  readonly meanDeviation: Measure | null;
+  readonly maxDeviation: Measure | null;
+  readonly shiftDistance: Measure | null;
+  readonly offset: ScannedServiceOffset | null;
+  readonly scannedCenter: ScannedServicePoint3 | null;
+  readonly message: string;
+}
+export interface UnmodeledScanClusterResult {
+  readonly id: string;
+  readonly pointCount: number;
+  readonly center: ScannedServicePoint3;
+  readonly bounds: { readonly min: ScannedServicePoint3; readonly max: ScannedServicePoint3 };
+  readonly warning: string;
+}
+export interface CompareScannedServicesResult {
+  readonly zone: ServicesInResult["zone"];
+  readonly margin: Measure;
+  readonly tolerance: Measure;
+  readonly searchRadius: Measure;
+  readonly minPoints: number;
+  readonly scan: {
+    readonly linkId: string;
+    readonly label: string;
+    readonly synthetic: boolean;
+    readonly totalPoints: number;
+    readonly samplePoints: number;
+    readonly sampleSpacing: Measure;
+    readonly pointsInZone: number;
+  };
+  readonly counts: {
+    readonly confirmed: number;
+    readonly shifted: number;
+    readonly unverified: number;
+    readonly unmodeled: number;
+  };
+  readonly services: readonly ScannedServiceResult[];
+  readonly unmodeled: readonly UnmodeledScanClusterResult[];
+  readonly notChecked: ServicesInResult["notChecked"];
+  readonly note: string;
+}
 export interface ServicesInLayoutPointsOptions {
   readonly includeZoneBounds?: boolean;
   readonly endpoints?: boolean;
@@ -18674,6 +18728,47 @@ export interface DryerExhaustSpec {
   readonly transitionDuct?: Measure;
 }
 
+/** One envelope layer ordered from interior to exterior, for mechanical.condensationRisk. */
+export interface CondensationRiskLayerSpec {
+  readonly name: string;
+  /** Length Measure (e.g. units.mm(140)) or finite number in mm. */
+  readonly thickness: Measure | number;
+  readonly thermalConductivityWMK?: number;
+  readonly rValueM2KW?: number;
+  readonly mu?: number;
+  readonly sdM?: number;
+  readonly source?: string;
+}
+
+/** Inputs for mechanical.condensationRisk (ISO 13788 / ASHRAE Ch. 25 Glaser method). */
+export interface CondensationRiskSpec {
+  readonly assemblyName?: string;
+  readonly basis?: string;
+  /** Temperature Measure or finite number in degC. */
+  readonly interiorTemp: Measure | number;
+  readonly interiorRhPct: number;
+  /** Temperature Measure or finite number in degC. */
+  readonly exteriorTemp: Measure | number;
+  readonly exteriorRhPct: number;
+  readonly rSiM2KW?: number;
+  readonly rSeM2KW?: number;
+  readonly sdSiM?: number;
+  readonly sdSeM?: number;
+  readonly layers: readonly CondensationRiskLayerSpec[];
+  readonly condensationDurationHours?: number;
+}
+
+/** Inputs for mechanical.condensationRiskBlock: same as CondensationRiskSpec plus optional sheet title mark. */
+export interface CondensationRiskBlockSpec extends CondensationRiskSpec {
+  readonly mark?: string;
+}
+
+/** Live calculation sheet block payload ready for documents.placeCalcBlock. */
+export interface CondensationRiskBlock {
+  readonly template: "mech.condensation_risk";
+  readonly options: Readonly<Record<string, string | number>>;
+}
+
 export interface DuctAcousticsSpec {
   readonly title?: string;
   /** One path on its own, for its attenuation. */
@@ -19901,6 +19996,34 @@ export interface CivilYieldStudy {
   readonly controls: readonly { readonly control: "height" | "far" | "coverage"; readonly label: string; readonly value: string; readonly source: string; readonly verified: boolean }[];
   readonly steps: readonly { readonly label: string; readonly value: string; readonly source: string }[];
 }
+/** Options for civil.yieldMassing: grouping, level, occupancy tags, thickness and roof. */
+export interface CivilYieldMassingOptions {
+  readonly group?: string; readonly groupName?: string; readonly level?: string;
+  readonly visibility?: "show" | "halftone" | "hide";
+  /** Occupancy tag (struct.occupancy) for floor slabs; default "residential". */
+  readonly use?: string;
+  /** Optional occupancy tag for storey 1 (e.g. "retail"); default same as use. */
+  readonly groundUse?: string;
+  /** Default 300 mm. */
+  readonly thickness?: Measure;
+  /** Add a roof slab (struct.roof_ordinary, sets height without adding floor area). Default true. */
+  readonly roof?: boolean;
+  readonly baseOffset?: Measure; readonly target?: Measure;
+}
+export interface CivilYieldMassingStorey {
+  readonly storey: number; readonly levelId: string; readonly slabId: string;
+  readonly elevation: Measure; readonly floorToFloor: Measure; readonly use: string; readonly stepBack: string | null;
+  readonly targetArea: Measure; readonly actualArea: Measure;
+}
+/** Reviewable block massing staged by civil.yieldMassing and verified by civil.massingFit. */
+export interface CivilYieldMassing {
+  readonly study: CivilYieldStudy;
+  readonly groupId: string; readonly groupName: string;
+  readonly levelIds: readonly string[]; readonly floorSlabIds: readonly string[]; readonly roofSlabId: string | null;
+  readonly storeysBuilt: number; readonly height: Measure; readonly grossArea: Measure;
+  readonly floors: readonly CivilYieldMassingStorey[];
+  readonly fit: MassingFit;
+}
 export type CivilEdgeRole = "front" | "side" | "rear";
 /** Explicit height measurement datum or basis (e.g. "grade", "datum", or ordinance text). */
 export type CivilHeightBasis = "grade" | "datum" | (string & {});
@@ -20058,7 +20181,7 @@ export interface MassingFitBreachRead {
   readonly over: Measure | null; readonly elementIds: readonly string[];
   readonly regions: readonly { readonly elementId: string; readonly storey: number; readonly outline: readonly { readonly x: Measure; readonly y: Measure }[]; readonly area: Measure }[];
 }
-export interface MassingFitSpec { readonly group: string; readonly controls?: CivilYieldStudySpec["controls"]; readonly buildableZone?: string; readonly display?: "imperial" | "metric"; readonly target?: Measure }
+export interface MassingFitSpec { readonly group: string; readonly controls?: CivilYieldStudySpec["controls"]; readonly buildableZone?: string; readonly envelope?: CivilYieldEnvelopeSpec; readonly display?: "imperial" | "metric"; readonly target?: Measure }
 export interface MassingFit {
   readonly schema: "civil-massing-fit/1";
   readonly groupId: string; readonly groupName: string | null; readonly parcelId: string; readonly parcelName: string | null; readonly buildableZoneId: string | null;
@@ -20093,7 +20216,7 @@ export interface StackedOption {
 }
 /** What civil.compareMassing compares: one to six options (group ids) on one parcel. proForma is your own cost.proForma assumptions, without groups. */
 export interface CompareMassingSpec {
-  readonly options: readonly string[]; readonly controls?: CivilYieldStudySpec["controls"]; readonly buildableZone?: string; readonly display?: "imperial" | "metric"; readonly target?: Measure;
+  readonly options: readonly string[]; readonly controls?: CivilYieldStudySpec["controls"]; readonly buildableZone?: string; readonly envelope?: CivilYieldEnvelopeSpec; readonly display?: "imperial" | "metric"; readonly target?: Measure;
   readonly proForma?: Omit<ProFormaInput, "groups">;
 }
 export interface MassingComparisonRow {

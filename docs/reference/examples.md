@@ -46144,6 +46144,92 @@ export default defineScript({
 });
 ```
 
+## Block massing from Parcel B-1's site yield study
+
+Turns Parcel B-1's site yield study (with an upper-storey step-back) into a reviewable block massing of ordinary levels, mixed-use floor slabs and a roof slab in a named group, verified inside setbacks, height, coverage and FAR via civil.massingFit.
+
+Run it: `npm run example -- yield-to-massing --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/yield-to-massing.ts`](../../packages/bim-script/examples/yield-to-massing.ts).
+
+```ts
+/**
+ * Turn Showcase Parcel B-1's site yield study into a reviewable block massing
+ * staged as ordinary levels, floor slabs and a roof slab in a named group, and
+ * verify full zoning envelope compliance with civil.massingFit in the preview.
+ * Uses made-up C-2 zoning controls with an upper-storey step-back above the
+ * 3rd floor and mixed-use retail/residential occupancy tags.
+ *
+ * Run: npm run example -- yield-to-massing --showcase
+ */
+import { defineScript, civil, units } from "@permitzip/bim-script";
+
+const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
+const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Generate a reviewable block massing on Showcase Parcel B-1 directly from its site yield study and verify envelope compliance." },
+  run(ctx) {
+    ctx.label("Build a reviewable block massing from Parcel B-1's site yield study");
+    const studySpec = {
+      display: "imperial" as const,
+      controls: {
+        maxHeight: { value: units.ft(65), source: table + ", maximum height", verified: true },
+        maxFar: { fromParcel: true as const, verified: true },
+        maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+      },
+      floorToFloor: { ground: units.ft(15), typical: units.ft(10.5) },
+      stepBacks: [
+        { fromStorey: 4, inset: units.ft(15), source: table + ", upper-storey step-back above 3rd floor" },
+      ],
+      efficiency: 0.82,
+      unitSize: units.of("area", 850, "ft2"),
+      parkingPerUnit: 1,
+      basis: "Showcase test-fit assumptions (made up)",
+    };
+    const check = civil.yieldStudy(ctx, "civil-parcel-1", studySpec);
+    // Without the Showcase's parcel and setback zone there is nothing to stage.
+    if (check.state === "blocked") {
+      ctx.report("Parcel B-1 yield massing", { state: check.state, reasons: check.reasons });
+      return;
+    }
+    const massing = civil.yieldMassing(
+      ctx,
+      "civil-parcel-1",
+      studySpec,
+      {
+        group: "parcel-b1-yield-massing",
+        groupName: "Parcel B-1 yield massing",
+        visibility: "hide",
+        groundUse: "retail",
+        use: "residential",
+      },
+    );
+
+    ctx.report("Parcel B-1 yield massing", {
+      groupId: massing.groupId,
+      storeysBuilt: massing.storeysBuilt,
+      levelIds: massing.levelIds,
+      floorSlabIds: massing.floorSlabIds,
+      roofSlabId: massing.roofSlabId,
+      heightFt: Math.round(units.in_(massing.height, "ft") * 10) / 10,
+      studyGrossSf: sf(massing.study.grossArea),
+      builtGrossSf: sf(massing.grossArea),
+      units: massing.study.units,
+      stalls: massing.study.stalls,
+      binding: massing.study.binding,
+      fit: {
+        state: massing.fit.state,
+        envelope: massing.fit.envelope,
+        breaches: massing.fit.breaches.map((b) => b.message),
+        checks: massing.fit.checks.map((c) => `${c.label}: ${c.value} vs ${c.limit} (${c.result})`),
+      },
+    });
+  },
+});
+```
+
 ## Lay out a pool
 
 A freeform pool with a sloping floor, entry steps, a bench, tiled finish, a stone coping and a deck, and a sheet with its plan, a section and live quantities. Layout only: no shell, water systems or pool code.
@@ -61028,6 +61114,109 @@ export default defineScript({
       ? { byKind, first: r.approximated.slice(0, 5).map((a) => `${a.ifcClass} ${a.why}`) }
       : "none");
     ctx.report("Left out of the file", r.skipped.slice(0, 5).map((s) => `${s.count} ${s.label}: ${s.reason}`));
+  },
+});
+```
+
+## Fail when walls, slabs, beams or columns lack IFC quantity sets
+
+Runs ifc.exportReport without writing a file and checks that every modeled IfcWall, IfcSlab, IfcBeam and IfcColumn carries a base quantity set of its own, reporting missing classes and counts in plain words (or throwing when strict is true). Showcase G-932 shows this check beside the coverage table. Makes no edits.
+
+Run it: `npm run example -- ifc-qto-coverage-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-qto-coverage-check.ts`](../../packages/bim-script/examples/ifc-qto-coverage-check.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check that every modeled wall, slab, beam and column would leave an IFC
+ * export with a base quantity set of its own.
+ *
+ * `ifc.exportReport` runs the same IFC writer as
+ * `documents.exportModel(ctx, { format: "ifc" })` without writing a file and
+ * returns per-class `coverage` (`elements`, `withPropertySet`,
+ * `withQuantitySet`). This script checks `IfcWall`, `IfcSlab`, `IfcBeam` and
+ * `IfcColumn` and fails in plain words naming every class and count that would
+ * leave without a quantity set.
+ *
+ * Pass `strict: true` to stop the script with an error when any of those four
+ * classes has missing quantity sets. On an empty model with no walls, slabs,
+ * beams or columns it reports cleanly with zero edits. On Showcase, sheet
+ * G-932 shows the per-class coverage table alongside this check.
+ *
+ * Run it: `npm run example -- ifc-qto-coverage-check --showcase`. Writes no
+ * file and makes no edit.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const REQUIRED_QTO_CLASSES = ["IfcWall", "IfcSlab", "IfcBeam", "IfcColumn"] as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    strict: {
+      type: "boolean",
+      label: "Stop with an error when quantity sets are missing",
+      default: false,
+    },
+  },
+  run(ctx, { strict }) {
+    // Walks the whole model once, like an IFC export, without writing a file.
+    const report = ifc.exportReport(ctx);
+    const classes = REQUIRED_QTO_CLASSES.map((ifcClass) => {
+      const row = report.coverage[ifcClass];
+      const elements = row?.elements ?? 0;
+      const withQuantitySet = row?.withQuantitySet ?? 0;
+      const missingQuantitySet = Math.max(0, elements - withQuantitySet);
+      return {
+        ifcClass,
+        elements,
+        withPropertySet: row?.withPropertySet ?? 0,
+        withQuantitySet,
+        missingQuantitySet,
+        status: elements === 0 ? "empty" : missingQuantitySet === 0 ? "pass" : "fail",
+      };
+    });
+
+    const modeled = classes.filter((row) => row.elements > 0);
+    if (modeled.length === 0) {
+      ctx.report("IFC quantity-set check", {
+        status: "empty",
+        schema: report.schema,
+        message: "No walls, slabs, beams or columns in the model yet; draw a building element or run with --showcase.",
+        classes,
+        missing: [],
+      });
+      ctx.label("Check IFC base quantity sets (no building elements yet)");
+      return;
+    }
+
+    const missing = modeled.filter((row) => row.missingQuantitySet > 0);
+    if (missing.length > 0) {
+      const details = missing.map(
+        (row) => `${row.ifcClass}: ${row.missingQuantitySet} of ${row.elements} without a base quantity set`,
+      );
+      const message = `FAIL: IFC export would leave building elements without base quantity sets — ${details.join("; ")}.`;
+      ctx.report("IFC quantity-set check", {
+        status: "fail",
+        schema: report.schema,
+        message,
+        classes,
+        missing: details,
+      });
+      ctx.label(`IFC quantity-set check failed (${missing.map((row) => row.ifcClass).join(", ")})`);
+      if (strict) throw new Error(message);
+      return;
+    }
+
+    const summary = modeled.map((row) => `${row.ifcClass} (${row.withQuantitySet}/${row.elements})`).join(", ");
+    ctx.report("IFC quantity-set check", {
+      status: "pass",
+      schema: report.schema,
+      message: `PASS: every modeled wall, slab, beam and column carries a base quantity set (${summary}).`,
+      classes,
+      missing: [],
+    });
+    ctx.label("IFC quantity-set check passed");
   },
 });
 ```

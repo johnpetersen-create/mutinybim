@@ -33,7 +33,7 @@ import type { NotePublicationModels } from "./note-publication";
  * A replicated host must route hubFor to its shared model owner; independent
  * per-process authorities would allow conflicting writes to the same model.
  */
-export type WebModelHub = Pick<SyncHub, "join" | "handle" | "leave"> & Partial<Pick<SyncHub, "meetingPeople" | "openToGuests" | "leftOutForGuests" | "closeToGuests" | "guestsKept" | "membersHere" | "putOut" | "inMeeting" | "namedForGuests" | "wornForGuests">>;
+export type WebModelHub = Pick<SyncHub, "join" | "handle" | "leave"> & Partial<Pick<SyncHub, "setPrincipal" | "meetingPeople" | "openToGuests" | "leftOutForGuests" | "closeToGuests" | "guestsKept" | "membersHere" | "putOut" | "inMeeting" | "namedForGuests" | "wornForGuests">>;
 
 export interface WebModels extends Pick<ModelStore,
   "head" | "headFor" | "copyAdmission" | "copySharing" | "changeCopyShare" |

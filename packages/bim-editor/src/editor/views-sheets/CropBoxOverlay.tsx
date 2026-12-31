@@ -138,6 +138,10 @@ export function CropBoxOverlay({ viewer, view, crop, elevationMm, canEdit, block
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={() => setDrag(null)}
+      // With text selected, the browser would drag that text and cancel the grip.
+      onDragStart={(e) => {
+        if (drag) e.preventDefault()
+      }}
       aria-label={`Crop box of ${view.name}`}
       data-testid="crop-overlay"
       data-crop={`${Math.round(shown.min.x)},${Math.round(shown.min.y)},${Math.round(shown.max.x)},${Math.round(shown.max.y)}`}
@@ -146,7 +150,7 @@ export function CropBoxOverlay({ viewer, view, crop, elevationMm, canEdit, block
         <g data-testid="annotation-crop-region">
           <polygon points={notesPolygon.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeOpacity={0.7} strokeWidth={1} strokeDasharray="2 3" />
           {notesPolygon[2] && (
-            <text x={notesPolygon[2].x - 4} y={notesPolygon[2].y - 6} fontSize={11} textAnchor="end" fill="var(--mutiny-selection)">
+            <text x={notesPolygon[2].x - 4} y={notesPolygon[2].y - 6} fontSize={11} textAnchor="end" fill="var(--mutiny-selection)" className="select-none">
               Annotation crop: notes, tags and dimensions may reach this far
             </text>
           )}
@@ -156,7 +160,7 @@ export function CropBoxOverlay({ viewer, view, crop, elevationMm, canEdit, block
         <>
           <polygon points={polygon.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="var(--mutiny-selection)" strokeWidth={1.5} strokeDasharray="8 4" />
           {polygon[3] && (
-            <text x={polygon[3].x + 4} y={polygon[3].y - 6} fontSize={11} fill="var(--mutiny-selection)">
+            <text x={polygon[3].x + 4} y={polygon[3].y - 6} fontSize={11} fill="var(--mutiny-selection)" className="select-none">
               {drag ? `Crop box ${feet(size.w)} × ${feet(size.h)} ft. Release to save, Esc to cancel.` : 'Crop box'}
             </text>
           )}

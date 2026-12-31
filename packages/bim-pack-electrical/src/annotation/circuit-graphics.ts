@@ -1,6 +1,6 @@
 import { parseConductorSize, sizeLabel } from "@permitzip/bim-calc";
 import { isPlanSwitchLoad } from "../controls/plan-switch-load";
-import { electricalLinkDesign } from "../catalog/feeder-types";
+import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
 import { readBranchWireSettings, DEFAULT_BRANCH_WIRE_SETTINGS } from "../circuiting/wire-settings";
 import {
   drawingCaps,
@@ -164,7 +164,8 @@ export function circuitConductorMarks(model: Pick<ModelState, "elements">, linkI
   const upstream = rawSrc?.kind === "part" && isLocalDisconnectPart(model, rawSrc) ? upstreamLinkOfPart(model, rawSrc.id) : null;
   const link = upstream ?? raw;
   const hots = linkHotConductors(model.elements, link);
-  const neutral = hots === 1 || link.electrical?.conductors?.neutralSize !== undefined;
+  const neutralSize: unknown = linkConstruction(model.elements, link).conductors?.neutralSize;
+  const neutral = hots === 1 || (typeof neutralSize === "string" && neutralSize.trim() !== "");
   return [...Array.from({ length: hots }, () => "hot" as const), ...(neutral ? ["neutral" as const] : []), ...(style === "hots_neutral_ground" ? ["ground" as const] : [])];
 }
 

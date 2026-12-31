@@ -1,4 +1,4 @@
-import { isReadonlyArray, optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { ELEMENT_LABEL_MAX_LENGTH, elementsOfKind, explicitGroupMemberIds, isReadonlyArray, optionPieces, type Command, type PackCommand, type Vec2, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { valueBasisProblem } from "@permitzip/bim-kernel/basis";
 import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassingFit, type CompareMassingSpec, type MassingComparison, type MassingFit, type MassingFitSpec } from "./kit-massing";
 import { type ValueBasisInput } from "./kit-value-basis";
@@ -35,7 +35,7 @@ import {
   type CivilCadastralParcel, type CivilCadastralParcels, type CivilCadastralParcelSpec, type CivilCadastralParcelsSpec,
 } from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onCompleteWorking, onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, onWorkingIfAny, sliceOf, withWorkingEdits } from "./working";
 import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpec } from "./kit-pools";
 import { pointsBesideRoad, type RoadPoints, type RoadPointsSpec } from "./kit-road-points";
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec, joinRoads, type JunctionSpec, type RoadJunctionReport, type RoadNetwork } from "./kit-roads";
@@ -1616,6 +1616,117 @@ function featureLineIdsIn(ids: unknown, fn: string): readonly string[] | undefin
   return normalized;
 }
 
+/** Options for `civil.yieldMassing`: how to group, tag, and level the generated reviewable block massing. */
+export interface CivilYieldMassingOptions {
+  /** Group id for the massing's slabs. Made if absent; refused if it already holds elements. Default: a deterministic fresh id. */
+  readonly group?: string;
+  /** Display name for the massing group (and label prefix for levels and slabs). Default: parcel name + " yield massing". */
+  readonly groupName?: string;
+  /** Base level (id or unique name) where storey 1 starts. Default: the parcel zone's own level. */
+  readonly level?: string;
+  /** Default visibility when the group is created ("hide" keeps a study massing out of other views). Default "show". */
+  readonly visibility?: "show" | "halftone" | "hide";
+  /** Occupancy tag (`struct.occupancy`) written on floor slabs (what `cost.proForma` reads). Default `"residential"`. */
+  readonly use?: string;
+  /** Optional occupancy tag for storey 1 (e.g. `"retail"` for a mixed-use ground floor). Default: same as `use`. */
+  readonly groundUse?: string;
+  /** Floor and roof slab thickness. Default 300 mm. */
+  readonly thickness?: Measure;
+  /** Add a roof slab (`struct.roof_ordinary`, sets height without adding floor area). Default true. */
+  readonly roof?: boolean;
+  /** Height of storey 1's top above the base level. Default 0. */
+  readonly baseOffset?: Measure;
+  /** Optional target gross floor area passed through to `civil.massingFit`. */
+  readonly target?: Measure;
+}
+
+/** One storey slab staged by `civil.yieldMassing`. */
+export interface CivilYieldMassingStorey {
+  readonly storey: number;
+  readonly levelId: string;
+  readonly slabId: string;
+  readonly elevation: Measure;
+  readonly floorToFloor: Measure;
+  readonly use: string;
+  readonly stepBack: string | null;
+  readonly targetArea: Measure;
+  readonly actualArea: Measure;
+}
+
+/** Reviewable block massing staged by `civil.yieldMassing`, verified by `civil.massingFit`. */
+export interface CivilYieldMassing {
+  /** The exact site yield study (`civil.yieldStudy`) this massing was built from. */
+  readonly study: CivilYieldStudy;
+  /** Element group holding every floor slab and the roof slab (pass directly to `civil.massingFit` or `civil.compareMassing`). */
+  readonly groupId: string;
+  readonly groupName: string;
+  /** Levels reused or created for the storeys (and roof), bottom to top, deduplicated. */
+  readonly levelIds: readonly string[];
+  /** Floor slab ids, bottom to top. */
+  readonly floorSlabIds: readonly string[];
+  /** Roof slab id (`struct.roof_ordinary`), or null when `roof: false`. */
+  readonly roofSlabId: string | null;
+  /** Number of floor storeys built (may be fewer than `study.storeys` when FAR caps area below the height cap). */
+  readonly storeysBuilt: number;
+  /** Total height from storey 1 top to roof top (or top floor top when `roof: false`). */
+  readonly height: Measure;
+  /** Sum of the built floor slabs' plan areas. */
+  readonly grossArea: Measure;
+  readonly floors: readonly CivilYieldMassingStorey[];
+  /** Live `civil.massingFit` verification of the generated group against the parcel's zoning envelope. */
+  readonly fit: MassingFit;
+}
+
+interface SiteYieldMassingPlanStoreyRead {
+  readonly storey: number;
+  readonly elevationFromMm: number;
+  readonly floorToFloorMm: number;
+  readonly stepBack: string | null;
+  readonly outline: readonly Vec2[];
+  readonly targetAreaMm2: number;
+  readonly actualAreaMm2: number;
+}
+
+type SiteYieldMassingPlanRead =
+  | { readonly state: "refused"; readonly study: SiteYieldReadResult; readonly reasons: readonly string[] }
+  | {
+    readonly state: "ready";
+    readonly study: SiteYieldReadResult;
+    readonly parcelLevelId: string | null;
+    readonly maxHeightMm: number;
+    readonly storeys: readonly SiteYieldMassingPlanStoreyRead[];
+    readonly roof: { readonly outline: readonly Vec2[]; readonly offsetMm: number };
+  };
+
+const YIELD_MASSING_OPTIONS = knownOptionKeys<CivilYieldMassingOptions>({
+  group: true, groupName: true, level: true, visibility: true, use: true, groundUse: true, thickness: true, roof: true, baseOffset: true, target: true,
+});
+const YIELD_ROOF_USE_PREFIX = "struct.roof";
+const YIELD_ROOF_USE = `${YIELD_ROOF_USE_PREFIX}_ordinary`;
+
+function yieldStudyOut(out: SiteYieldReadResult): CivilYieldStudy {
+  const {
+    parcelAreaMm2, buildableFootprintMm2, footprintPerStoreyMm2, envelopeGrossMm2, farCapMm2, grossAreaMm2, netAreaMm2,
+    weightedAverageUnitSizeMm2, residualNetAreaMm2, unitMixBreakdown, storeyBreakdown, ...rest
+  } = out;
+  return {
+    ...rest,
+    parcelArea: yieldArea(parcelAreaMm2), buildableFootprint: yieldArea(buildableFootprintMm2), footprintPerStorey: yieldArea(footprintPerStoreyMm2),
+    envelopeGross: yieldArea(envelopeGrossMm2), farCap: yieldArea(farCapMm2), grossArea: yieldArea(grossAreaMm2), netArea: yieldArea(netAreaMm2),
+    weightedAverageUnitSize: yieldArea(weightedAverageUnitSizeMm2), residualNetArea: yieldArea(residualNetAreaMm2),
+    unitMixBreakdown: unitMixBreakdown === null ? null : unitMixBreakdown.map((u) => ({
+      name: u.name, area: measure("area", u.areaMm2, "mm2"), targetShare: u.targetShare, actualShare: u.actualShare,
+      units: u.units, allocatedArea: measure("area", u.allocatedAreaMm2, "mm2"), parkingPerUnit: u.parkingPerUnit, stalls: u.stalls,
+    })),
+    storeyBreakdown: storeyBreakdown === null ? null : storeyBreakdown.map((s) => ({
+      storey: s.storey, elevationFrom: measure("length", s.elevationFromMm, "mm"), floorToFloor: measure("length", s.floorToFloorMm, "mm"),
+      stepBack: s.stepBack, buildableFootprint: measure("area", s.buildableFootprintMm2, "mm2"),
+      envelopeGross: measure("area", s.envelopeGrossMm2, "mm2"), grossArea: measure("area", s.grossAreaMm2, "mm2"),
+      netArea: measure("area", s.netAreaMm2, "mm2"), binding: s.binding,
+    })),
+  };
+}
+
 const YIELD_BLOCK_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof civil.placeYieldStudy>[5]>>({ id: true, title: true, textSize: true });
 const YIELD_CONTROLS = knownOptionKeys<NonNullable<CivilYieldStudySpec["controls"]>>({ maxHeight: true, maxFar: true, maxCoveragePct: true });
 const YIELD_FLOORS = knownOptionKeys<NonNullable<CivilYieldStudySpec["floorToFloor"]>>({ ground: true, typical: true });
@@ -2456,27 +2567,256 @@ export const civil = {
    * setback gives `not_checked` with the figures. Writes nothing.
    */
   yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy {
-    const out = ctx.read<SiteYieldReadResult>("civil.site_yield_study", yieldReadInput(parcelId, spec, "civil.yieldStudy"));
-    const {
-      parcelAreaMm2, buildableFootprintMm2, footprintPerStoreyMm2, envelopeGrossMm2, farCapMm2, grossAreaMm2, netAreaMm2,
-      weightedAverageUnitSizeMm2, residualNetAreaMm2, unitMixBreakdown, storeyBreakdown, ...rest
-    } = out;
-    return {
-      ...rest,
-      parcelArea: yieldArea(parcelAreaMm2), buildableFootprint: yieldArea(buildableFootprintMm2), footprintPerStorey: yieldArea(footprintPerStoreyMm2),
-      envelopeGross: yieldArea(envelopeGrossMm2), farCap: yieldArea(farCapMm2), grossArea: yieldArea(grossAreaMm2), netArea: yieldArea(netAreaMm2),
-      weightedAverageUnitSize: yieldArea(weightedAverageUnitSizeMm2), residualNetArea: yieldArea(residualNetAreaMm2),
-      unitMixBreakdown: unitMixBreakdown === null ? null : unitMixBreakdown.map((u) => ({
-        name: u.name, area: measure("area", u.areaMm2, "mm2"), targetShare: u.targetShare, actualShare: u.actualShare,
-        units: u.units, allocatedArea: measure("area", u.allocatedAreaMm2, "mm2"), parkingPerUnit: u.parkingPerUnit, stalls: u.stalls,
-      })),
-      storeyBreakdown: storeyBreakdown === null ? null : storeyBreakdown.map((s) => ({
-        storey: s.storey, elevationFrom: measure("length", s.elevationFromMm, "mm"), floorToFloor: measure("length", s.floorToFloorMm, "mm"),
-        stepBack: s.stepBack, buildableFootprint: measure("area", s.buildableFootprintMm2, "mm2"),
-        envelopeGross: measure("area", s.envelopeGrossMm2, "mm2"), grossArea: measure("area", s.grossAreaMm2, "mm2"),
-        netArea: measure("area", s.netAreaMm2, "mm2"), binding: s.binding,
-      })),
+    return yieldStudyOut(ctx.read<SiteYieldReadResult>("civil.site_yield_study", yieldReadInput(parcelId, spec, "civil.yieldStudy")));
+  },
+
+  /**
+   * Turns a parcel's site yield study into a reviewable block massing staged as ordinary model edits: levels (reusing
+   * existing matching elevations or creating new storey levels), one floor slab per active storey tagged with its
+   * occupancy (`struct.occupancy`, readable by `cost.proForma`), and a roof slab (`struct.roof_ordinary`), grouped
+   * under one named element group ready for `civil.massingFit` and `civil.compareMassing`.
+   *
+   * Single source of truth: runs the exact `civil.yieldStudy` calculation first — never duplicating zoning, step-back,
+   * coverage, FAR, or storey-height math. Fail-closed: if the study is blocked, has missing controls/assumptions, or
+   * produces zero storeys or zero floor area, refuses cleanly with the study's exact reasons and stages zero elements.
+   * Every generated storey polygon stays strictly inside the parcel's buildable setback boundary and within the storey
+   * below it, and the returned `fit` runs `civil.massingFit` directly on the staged group.
+   */
+  yieldMassing(
+    ctx: ScriptContext,
+    parcelId: string,
+    spec: CivilYieldStudySpec,
+    options: CivilYieldMassingOptions = {},
+  ): CivilYieldMassing {
+    const fn = "civil.yieldMassing";
+    if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) {
+      throw new ScriptRunError(`${fn}: options must be an object.`);
+    }
+    assertKnownOptions(options ?? {}, YIELD_MASSING_OPTIONS, fn);
+    const readInput = yieldReadInput(parcelId, spec, fn);
+
+    const thicknessMm = options.thickness === undefined ? 300 : yieldLength(options.thickness, "thickness", fn);
+    if (thicknessMm <= 0) throw new ScriptRunError(`${fn}: thickness must be more than zero.`);
+    const baseOffsetMm = options.baseOffset === undefined ? 0 : yieldLength(options.baseOffset, "baseOffset", fn);
+    if (options.target !== undefined) yieldAreaIn(options.target, "target", fn);
+    if (options.roof !== undefined && typeof options.roof !== "boolean") throw new ScriptRunError(`${fn}: roof must be true or false.`);
+    if (options.visibility !== undefined && options.visibility !== "show" && options.visibility !== "halftone" && options.visibility !== "hide") {
+      throw new ScriptRunError(`${fn}: visibility must be "show", "halftone", or "hide".`);
+    }
+    if (options.groupName !== undefined && typeof options.groupName !== "string") throw new ScriptRunError(`${fn}: groupName must be text.`);
+
+    const validateUse = (raw: string | undefined, fallback: string, label: string): string => {
+      const value = raw === undefined ? fallback : raw;
+      if (typeof value !== "string" || value.trim() === "" || value.length > 120) {
+        throw new ScriptRunError(`${fn}: ${label} must be non-empty text, at most 120 characters.`);
+      }
+      const trimmed = value.trim();
+      if (trimmed.startsWith(YIELD_ROOF_USE_PREFIX)) {
+        throw new ScriptRunError(`${fn}: ${label} cannot start with "${YIELD_ROOF_USE_PREFIX}", which is reserved for roofs. The roof slab is added automatically unless roof is false.`);
+      }
+      return trimmed;
     };
+    const use = validateUse(options.use, "residential", "use");
+    const groundUse = validateUse(options.groundUse, use, "groundUse");
+
+    if (options.group !== undefined && (typeof options.group !== "string" || options.group.trim() === "")) {
+      throw new ScriptRunError(`${fn}: group must be a non-empty group id.`);
+    }
+    const groupId = options.group?.trim() ?? ctx.id("group");
+
+    // Run the single-source-of-truth yield study + polygon planner BEFORE staging any edits.
+    const plan = ctx.read<SiteYieldMassingPlanRead>("civil.site_yield_massing_plan", readInput);
+    if (plan.state === "refused") {
+      throw new ScriptRunError(`${fn}: ${plan.reasons.join(" ")}`);
+    }
+
+    for (const s of plan.storeys) {
+      if (s.floorToFloorMm <= thicknessMm) {
+        throw new ScriptRunError(`${fn}: slab thickness must be less than storey ${s.storey}'s floor-to-floor height.`);
+      }
+    }
+
+    // Resolve the base level before writing anything.
+    const baseLevelId = options.level !== undefined
+      ? levelOf(ctx, options.level, `${fn}: the level`)
+      : plan.parcelLevelId !== null
+        ? levelOf(ctx, plan.parcelLevelId, `${fn}: the parcel's level`)
+        : (() => { throw new ScriptRunError(`${fn}: pass level (a level id or name) for storey 1.`); })();
+    const baseLevelEl = onWorkingIfAny(ctx, (model) => model.elements[baseLevelId]);
+    if (baseLevelEl?.kind !== "level") {
+      throw new ScriptRunError(`${fn}: level "${baseLevelId}" isn't in the script's reads. Set reads.levels to true.`);
+    }
+    const baseElevMm = baseLevelEl.elevationMm + baseOffsetMm;
+
+    // Never add to or overwrite a group that already holds elements.
+    const existingGroupKind = onWorkingIfAny(ctx, (model) => model.elements[groupId]?.kind);
+    if (existingGroupKind && existingGroupKind !== "organization") {
+      throw new ScriptRunError(`${fn}: "${groupId}" is a ${existingGroupKind}, not a group. Pick a new group id.`);
+    }
+    if (existingGroupKind) {
+      const count = onCompleteWorking(ctx, fn, (model) => [...explicitGroupMemberIds(model.elements, groupId)].length);
+      if (count > 0) {
+        throw new ScriptRunError(`${fn}: group "${groupId}" already holds ${count} element${count === 1 ? "" : "s"}. Pick a new group id, or delete what is there first.`);
+      }
+    }
+
+    const defaultName = plan.study.parcelName ? `${plan.study.parcelName} yield massing` : `${parcelId} yield massing`;
+    const groupLabel = (options.groupName?.trim() || defaultName).slice(0, 80);
+    const includeRoof = options.roof !== false;
+
+    return withWorkingEdits(ctx, fn, () => {
+      if (!existingGroupKind) {
+        ctx.edit({
+          type: "create_group",
+          groupId,
+          name: groupLabel,
+          ...(options.visibility !== undefined ? { defaultVisibility: options.visibility } : {}),
+        });
+      }
+
+      // Track existing and newly staged levels so matching elevations reuse levels and new names never collide.
+      const knownLevels: { readonly id: string; readonly name: string; readonly elevationMm: number }[] = [];
+      const usedNames = new Set<string>();
+      onWorking(ctx, fn, (model) => {
+        for (const el of elementsOfKind(model.elements, "level")) {
+          knownLevels.push({ id: el.id, name: el.name, elevationMm: el.elevationMm });
+          usedNames.add(el.name.toLowerCase());
+        }
+      });
+
+      const uniqueLevelName = (preferred: string): string => {
+        if (!usedNames.has(preferred.toLowerCase())) {
+          usedNames.add(preferred.toLowerCase());
+          return preferred;
+        }
+        for (let k = 2; ; k++) {
+          const candidate = `${preferred} (${k})`;
+          if (!usedNames.has(candidate.toLowerCase())) {
+            usedNames.add(candidate.toLowerCase());
+            return candidate;
+          }
+        }
+      };
+
+      const levelIds: string[] = [];
+      const recordLevel = (id: string) => {
+        if (!levelIds.includes(id)) levelIds.push(id);
+      };
+
+      const ensureLevel = (targetElevMm: number, preferredName: string, buildingStory: boolean): { readonly id: string; readonly elevationMm: number } => {
+        const roundedElev = Math.round(targetElevMm * 1000) / 1000;
+        const match = knownLevels.find((l) => Math.abs(l.elevationMm - roundedElev) <= 0.001);
+        if (match) {
+          recordLevel(match.id);
+          return { id: match.id, elevationMm: match.elevationMm };
+        }
+        const levelId = ctx.id("level");
+        const name = uniqueLevelName(preferredName);
+        ctx.edit({ type: "create_level", levelId, name, elevationMm: roundedElev, buildingStory });
+        knownLevels.push({ id: levelId, name, elevationMm: roundedElev });
+        recordLevel(levelId);
+        return { id: levelId, elevationMm: roundedElev };
+      };
+
+      const slabLabel = (storey: number, occ: string): string => {
+        const prefix = `${groupLabel}: storey ${storey} (`;
+        const space = ELEMENT_LABEL_MAX_LENGTH - prefix.length - 1;
+        return prefix + (occ.length > space ? occ.slice(0, Math.max(0, space - 1)) + "…" : occ) + ")";
+      };
+
+      const floorSlabIds: string[] = [];
+      const floors: CivilYieldMassingStorey[] = [];
+      let grossAreaMm2 = 0;
+      let firstFloorTopMm = baseElevMm;
+      let topFloorTopMm = baseElevMm;
+
+      for (const s of plan.storeys) {
+        const storeyUse = s.storey === 1 ? groundUse : use;
+        const targetElevMm = baseElevMm + s.elevationFromMm;
+        const lvl = ensureLevel(targetElevMm, `${groupLabel} — Level ${s.storey}`, true);
+        const slabId = ctx.id("slab");
+        ctx.edit({
+          type: "create_element",
+          elementId: slabId,
+          levelId: lvl.id,
+          kind: "slab",
+          placement: { kind: "area", outline: s.outline.map((p) => ({ x: p.x, y: p.y })) },
+          baseOffsetMm: 0,
+          size: { thicknessMm },
+          values: { "struct.occupancy": storeyUse },
+          label: slabLabel(s.storey, storeyUse),
+        });
+        floorSlabIds.push(slabId);
+        grossAreaMm2 += s.actualAreaMm2;
+        if (s.storey === plan.storeys[0]?.storey) firstFloorTopMm = lvl.elevationMm;
+        topFloorTopMm = lvl.elevationMm;
+        floors.push({
+          storey: s.storey,
+          levelId: lvl.id,
+          slabId,
+          elevation: measure("length", lvl.elevationMm, "mm"),
+          floorToFloor: measure("length", s.floorToFloorMm, "mm"),
+          use: storeyUse,
+          stepBack: s.stepBack,
+          targetArea: measure("area", s.targetAreaMm2, "mm2"),
+          actualArea: measure("area", s.actualAreaMm2, "mm2"),
+        });
+      }
+
+      let roofSlabId: string | null = null;
+      let highestTopMm = topFloorTopMm;
+      if (includeRoof) {
+        // Clamp rounded roof elevation so 0.0005 mm rounding never nudges an exact-cap roof past maxHeight.
+        const rawRoofElevMm = baseElevMm + plan.roof.offsetMm;
+        const maxTopMm = firstFloorTopMm + plan.maxHeightMm;
+        const clampedRoofElevMm = Math.round(rawRoofElevMm * 1000) / 1000 > maxTopMm
+          ? Math.floor(maxTopMm * 1000) / 1000
+          : rawRoofElevMm;
+        const roofLvl = ensureLevel(clampedRoofElevMm, `${groupLabel} — Roof`, false);
+        roofSlabId = ctx.id("slab");
+        ctx.edit({
+          type: "create_element",
+          elementId: roofSlabId,
+          levelId: roofLvl.id,
+          kind: "slab",
+          placement: { kind: "area", outline: plan.roof.outline.map((p) => ({ x: p.x, y: p.y })) },
+          baseOffsetMm: 0,
+          size: { thicknessMm },
+          values: { "struct.occupancy": YIELD_ROOF_USE },
+          label: `${groupLabel}: roof`.slice(0, ELEMENT_LABEL_MAX_LENGTH),
+        });
+        highestTopMm = roofLvl.elevationMm;
+      }
+
+      ctx.edit({
+        type: "assign_elements_to_group",
+        groupId,
+        ids: roofSlabId ? [...floorSlabIds, roofSlabId] : floorSlabIds,
+      });
+
+      const fit = readMassingFit(ctx, parcelId, {
+        group: groupId,
+        ...(spec.controls !== undefined ? { controls: spec.controls } : {}),
+        ...(spec.buildableZone !== undefined ? { buildableZone: spec.buildableZone } : {}),
+        ...(spec.envelope !== undefined ? { envelope: spec.envelope } : {}),
+        display: spec.display,
+        ...(options.target !== undefined ? { target: options.target } : {}),
+      }, fn);
+
+      return {
+        study: yieldStudyOut(plan.study),
+        groupId,
+        groupName: groupLabel,
+        levelIds,
+        floorSlabIds,
+        roofSlabId,
+        storeysBuilt: floorSlabIds.length,
+        height: measure("length", highestTopMm - firstFloorTopMm, "mm"),
+        grossArea: measure("area", grossAreaMm2, "mm2"),
+        floors,
+        fit,
+      };
+    });
   },
 
   /**
@@ -2563,7 +2903,11 @@ export const civil = {
   ): string {
     assertKnownOptions(options, YIELD_BLOCK_OPTIONS, "civil.placeMassingFit");
     const input = massingFitReadInput(ctx, parcelId, spec, "civil.placeMassingFit");
-    const flat = yieldSheetOptions({ parcelId, display: input.display, controls: input.controls ?? {}, floorToFloor: {}, ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}) });
+    const flat = yieldSheetOptions({
+      parcelId, display: input.display, controls: input.controls ?? {}, floorToFloor: {},
+      ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}),
+      ...(input.envelope !== undefined ? { envelope: input.envelope } : {}),
+    });
     return documents.placeCalcBlock(ctx, sheet, "civil.massing_fit", at, {
       subjectId: input.groupId,
       title: options.title ?? "MASSING FIT",
@@ -2606,7 +2950,11 @@ export const civil = {
     assertKnownOptions(options, YIELD_BLOCK_OPTIONS, "civil.placeMassingComparison");
     if (spec && typeof spec === "object" && "proForma" in spec) throw new ScriptRunError("civil.placeMassingComparison: a sheet doesn't store pro forma assumptions. Leave proForma out; read units and cost with civil.compareMassing.");
     const input = massingCompareReadInput(ctx, parcelId, spec, "civil.placeMassingComparison");
-    const flat = yieldSheetOptions({ parcelId, display: input.display, controls: input.controls ?? {}, floorToFloor: {}, ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}) });
+    const flat = yieldSheetOptions({
+      parcelId, display: input.display, controls: input.controls ?? {}, floorToFloor: {},
+      ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}),
+      ...(input.envelope !== undefined ? { envelope: input.envelope } : {}),
+    });
     const groups = Object.fromEntries(input.groupIds.map((g, i) => [`group${i + 1}`, g]));
     return documents.placeCalcBlock(ctx, sheet, "civil.massing_compare", at, {
       subjectId: parcelId,

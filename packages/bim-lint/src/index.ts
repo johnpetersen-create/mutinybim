@@ -128,6 +128,21 @@ export {
   type ServicesInZoneSpec,
 } from "./services-in";
 export {
+  SERVICES_SCAN_COMPARE_NOTE,
+  SERVICES_SCAN_DEFAULT_MIN_POINTS,
+  SERVICES_SCAN_DEFAULT_SEARCH_RADIUS_MM,
+  SERVICES_SCAN_DEFAULT_TOLERANCE_MM,
+  ServicesScanCompareError,
+  compareScannedServicesInZone,
+  type CompareScannedServicesInZoneOptions,
+  type CompareScannedServicesInZoneResult,
+  type CompareScannedServicesInZoneSpec,
+  type ScannedServiceComparison,
+  type ScannedServiceOffsetMm,
+  type ScannedServiceStatus,
+  type UnmodeledScanCluster,
+} from "./services-scan-compare";
+export {
   discoverFeasibilityImpact,
   evaluateCheckpointFeasibility,
   runCheckpointSequence,

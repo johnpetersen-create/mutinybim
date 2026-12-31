@@ -44,6 +44,12 @@ describe.each(drags)('dragging %s', (_name, overlay, grip, surface) => {
     expect(setNavigationEnabled.mock.calls).toEqual([[false], [true]])
   })
 
+  it('keeps the browser from dragging selected text instead, which would cancel it', () => {
+    render(overlay)
+    press(screen.getByTestId(grip))
+    expect(fireEvent.dragStart(screen.getByTestId(grip))).toBe(false)
+  })
+
   it('gives the camera back on Esc', () => {
     render(overlay)
     press(screen.getByTestId(grip))

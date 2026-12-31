@@ -34,6 +34,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.confirmFloorFinishExclusion`](#checksconfirmfloorfinishexclusion): Attach an explicit exclusion or uncovered-strip confirmation bound to the confirmationDigest returned by checks.validateFloorFinishCoverage onto the script's emitted edit batch.
 - [`checks.floorFinishCoverageTargets`](#checksfloorfinishcoveragetargets): List all opted-in floor-finish coverage targets configured on the model (target room/zone, phaseId, finishIds, permanent exclusions, and tolerance).
 - [`checks.servicesIn`](#checksservicesin): What is inside or behind a wall, a floor or a ceiling before anyone cuts or cores it.
+- [`checks.compareScannedServices`](#checkscomparescannedservices): Compare a linked point-cloud scan (#2272) against the modeled hidden services in a cut or core zone (#2281) to show services that are not where the model says.
 - [`checks.servicesInLayoutPoints`](#checksservicesinlayoutpoints): Convert the hidden services found by checks.servicesIn in a wall, wall opening, floor slab, floor opening, ceiling plenum or 3D box into field stakeout layout points with model coordinates and `#2277` survey site coordinates (northing, easting, elevation in the saved projected CRS unit), ready for documents.exportModel in "layout-points-csv", "layout-points-dxf" or "layout-points-landxml".
 - [`checks.insulationPenetration`](#checksinsulationpenetration): Check one selected insulation proxy against one solid of any material.
 - [`checks.insulationFit`](#checksinsulationfit): Check a selected insulation and lining pair over a convex plan outline on the insulation top or underside.
@@ -1431,6 +1432,47 @@ export default defineScript({
     ctx.report("Inside the wall, or within 4 in. of it, from the north face", wholeWall.items.map(row));
     ctx.report("Note", cut.note);
     ctx.label(`Plan a wall opening: it would cut ${cut.items.length} service item(s)`);
+  },
+});
+```
+
+</details>
+
+## checks.compareScannedServices
+
+Compare a linked point-cloud scan (#2272) against the modeled hidden services in a cut or core zone (#2281) to show services that are not where the model says. Pass `{ zone, scan, tolerance?, searchRadius?, minPoints? }`: `zone` takes the same wall, opening, floor, ceiling, or box spec as `checks.servicesIn`; `scan` is a linked point-cloud id from `building.scanLinks`; `tolerance` (default 1 in. / 25.4 mm) sets how close scan points must lie to a modeled service body to confirm it; `searchRadius` (default 300 mm, must be >= tolerance) searches for shifted/relocated runs; `minPoints` (default 5) filters stray noise points. Each modeled service is classified honestly as `confirmed` (with `pointCount`, `meanDeviation`, `maxDeviation`, `offset`), `shifted` (with `shiftDistance`, `offset`, `scannedCenter`, and a warning that the scanned service is not where the model says), or `unverified` (when fewer than `minPoints` scan points reach it — never assuming a concealed service is absent). Remaining dense scan clusters inside the cut/core zone (excluding host wall, floor, and ceiling face planes) are reported in `unmodeled` as possible unmodeled services. Preserves `notChecked` and the field-safety note. Strictly read-only. Requires `reads: { all: true, pointClouds: true }`.
+
+```ts
+compareScannedServices(ctx: ScriptContext, spec: CompareScannedServicesSpec): CompareScannedServicesResult
+```
+
+Topics: compare scanned services, scan comparison, point cloud, hidden services, shifted pipe, shifted duct, relocated service, unmodeled service, unverified service, as-built scan, before cutting, before coring, services in scan, point cloud deviation, servicesIn
+
+Search phrases: compare point cloud scan against hidden services, services not where the model says, shifted pipe from point cloud, unmodeled service in scan
+
+<details><summary>Example script</summary>
+
+```ts
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, pointClouds: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare a linked point-cloud scan against modeled hidden services in a cut zone." });
+    const [scan] = building.scanLinks(ctx);
+    if (!scan) {
+      ctx.report("Scan comparison", "No linked point cloud on this model.");
+      return;
+    }
+    const cmp = checks.compareScannedServices(ctx, {
+      zone: { wall: "w-l1-wet", face: "left", region: { from: units.ft(1), to: units.ft(9), bottom: units.ft(0), top: units.ft(8) } },
+      scan: scan.link,
+      tolerance: units.mm(25),
+      searchRadius: units.mm(300),
+      minPoints: 5,
+    });
+    ctx.report("Scan comparison", { counts: cmp.counts, services: cmp.services, unmodeled: cmp.unmodeled, note: cmp.note });
   },
 });
 ```
