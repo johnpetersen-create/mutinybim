@@ -48,3 +48,9 @@ html.dark {
 :root {
   --vp-layout-max-width: 1600px;
 }
+
+/* A picture with a light and a dark version (assemble.ts) shows the one for the site's theme. */
+html.dark .light-only,
+html:not(.dark) .dark-only {
+  display: none;
+}

@@ -252,8 +252,17 @@ it("lists every default it used, and drops the line once the model gives the val
   // The third room is in no zone, so it is left out and named.
   expect(topics(r, "rooms").map((i) => i.where)).toEqual([["103 Room 3"]]);
 
+  // The location named is the one the energy model of the same building gets.
+  const siteLocation = compileModelToEpJson(model).epJson["Site:Location"] as Record<string, { latitude: number; longitude: number; elevation: number }>;
+  const { latitude, longitude, elevation } = siteLocation["Default Site"]!;
+  expect(elevation).toBe(0);
+  expect(topics(r, "site")[0]?.message).toContain(`${latitude.toFixed(2)}, ${longitude.toFixed(2)} at sea level is assumed`);
+  const loadBasis = (m: ModelState) => renderLoadAssumptionsTable(m as unknown as BlockTableModel, { kind: "model" }).text;
+  expect(loadBasis(model)).toContain(`(assumed location ${latitude.toFixed(2)}N, ${longitude.toFixed(2)}E,`);
+
   const given = report(building({ tons: 10 }));
   expect(topics(given, "site")).toEqual([]);
+  expect(loadBasis(building())).not.toContain("assumed location");
   expect(topics(given, "weather")).toEqual([]);
   expect(topics(given, "fan").map((i) => i.where)).toEqual([["RTU-1"]]);
   // A nameplate is not the capacity at these conditions, so that line stays.

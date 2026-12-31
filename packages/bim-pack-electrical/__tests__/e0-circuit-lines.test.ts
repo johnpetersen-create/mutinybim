@@ -681,6 +681,24 @@ describe("power and switched lighting on the same plan", () => {
     expect(labels.find(l => l.memberId === "f1")).toMatchObject({ custom: true, hintKey: "switch:a", atPaper: { x: 280, y: 75 } });
   });
 
+  it("keeps a letter-based label editable beside a controller's saved wire route", () => {
+    const m = row();
+    const v = view(m);
+    const bend = { x: 1000, y: 350 };
+    const offset = { x: 280, y: 75 };
+    const hints = {
+      "switch:sw": { waypoints: { "f1|f2": [bend] }, memberLabelOffsets: { f2: { x: 120, y: 50 } } },
+      "switch:a": { memberLabelOffsets: { f1: offset, f2: offset } },
+    };
+    const edited = { ...v, props: { ...v.props, circuitGraphics: { hints } } };
+    const shown = shownParts(m);
+    const joins = circuitJoinsOnPaper(m, edited, shown, SCALE, p => p);
+    expect(joins.find(j => j.waypointsModel.length)).toMatchObject({ linkId: "switch:sw", waypointsModel: [bend] });
+    const labels = circuitSwitchLegLabelsOnPaper(m, edited, shown, SCALE, p => p);
+    expect(labels.find(l => l.memberId === "f1")).toMatchObject({ custom: true, hintKey: "switch:a", atPaper: offset });
+    expect(labels.find(l => l.memberId === "f2")).toMatchObject({ custom: true, hintKey: "switch:sw", atPaper: { x: 2120, y: 50 } });
+  });
+
   it("leaves manual bends, reversed arcs and switch-only drawings alone", () => {
     const m = row();
     const v = view(m);

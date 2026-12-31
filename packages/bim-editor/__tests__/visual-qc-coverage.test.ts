@@ -1,10 +1,14 @@
 /** @jest-environment node */
 // @mutinybim-bare-kernel
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import {
   buildVisualQcReport,
   computeVisualQcCoverage,
   evaluateAbsenceCheck,
   formatVisualQcCoverageSummary,
+  hasUnknownCoverage,
+  hasVisualQcFindings,
   parseVisualQcSnapshot,
   visualQcReportSchema,
   type VisualQcRunSnapshot,
@@ -96,7 +100,7 @@ describe('computeVisualQcCoverage', () => {
       partlySeen: 0,
       notSeen: 0,
       skippedChecks: 0,
-      line: '3 of 3 regions fully checked',
+      line: '3 of 3 top-level regions fully checked',
     })
     expect(report.coverage.regions.map((r) => [r.id, r.status, r.reasons])).toEqual([
       ['ribbon', 'seen', []],
@@ -366,12 +370,12 @@ describe('computeVisualQcCoverage', () => {
       partlySeen: 2,
       notSeen: 1,
       skippedChecks: 1,
-      line: '2 of 5 regions fully checked (2 partly seen, 1 not seen); 1 check not run',
+      line: '2 of 5 top-level regions fully checked (2 partly seen, 1 not seen); 1 check not run',
     })
 
     const text = formatVisualQcCoverageSummary(report)
     expect(text).toContain(
-      'Visual QC coverage: 2 of 5 regions fully checked (2 partly seen, 1 not seen); 1 check not run',
+      'Visual QC coverage: 2 of 5 top-level regions fully checked (2 partly seen, 1 not seen); 1 check not run',
     )
     expect(text).toContain('[seen]        Ribbon (ribbon)')
     expect(text).toContain('[partly_seen] Properties panel (panel) — 240 rows, 40 seen')
@@ -484,5 +488,95 @@ describe('computeVisualQcCoverage', () => {
       const report = buildVisualQcReport(withExtras.snapshot)
       expect(report.findings[0]).toMatchObject({ axNodeId: 'node-42' })
     }
+  })
+
+  it('reports missing theme+width contrast checks explicitly and renders findings beside coverage', () => {
+    const snapshot: VisualQcRunSnapshot = {
+      ...baseCleanSnapshot(),
+      expectedThemes: ['light', 'dark'],
+      expectedWidthsPx: [1440, 1024],
+      requestedChecks: [
+        {
+          id: 'contrast-dark-1024',
+          label: 'contrast',
+          kind: 'visual',
+          requiresScreenshot: true,
+          theme: 'dark',
+          viewportWidthPx: 1024,
+        },
+        {
+          id: 'unnamed-controls',
+          label: 'no unnamed controls',
+          kind: 'absence',
+        },
+      ],
+      findings: [
+        {
+          checkId: 'unnamed-controls',
+          regionId: 'ribbon',
+          severity: 'error',
+          message: 'Overflow button missing accessible name',
+        },
+      ],
+    }
+
+    const report = buildVisualQcReport(snapshot)
+    expect(report.coverage.skippedChecks).toEqual([
+      {
+        checkId: 'contrast-dark-1024',
+        label: 'contrast',
+        reason: 'contrast not checked: no dark screenshot at 1024 px',
+        theme: 'dark',
+        viewportWidthPx: 1024,
+      },
+    ])
+    expect(hasVisualQcFindings(report)).toBe(true)
+    expect(hasUnknownCoverage(report)).toBe(true)
+
+    const text = formatVisualQcCoverageSummary(report)
+    expect(text).toContain('contrast not checked: no dark screenshot at 1024 px')
+    expect(text).toContain('Findings (1):')
+    expect(text).toContain('[error] unnamed-controls [ribbon]: Overflow button missing accessible name')
+  })
+
+  it('evaluates the committed live Showcase coverage fixture with honest partial coverage and unknown absence verdicts', () => {
+    const fixturePath = path.resolve(__dirname, 'fixtures/showcase-visual-qc-coverage.json')
+    const raw: unknown = JSON.parse(readFileSync(fixturePath, 'utf8'))
+    const parsed = parseVisualQcSnapshot(raw, fixturePath)
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+
+    const report = buildVisualQcReport(parsed.snapshot)
+    expect(visualQcReportSchema.safeParse(report).success).toBe(true)
+    expect(report.target).toBe('showcase-demo')
+    expect(report.findings).toEqual([])
+    expect(report.coverage.skippedChecks).toEqual([])
+    expect(report.coverage.summary).toEqual({
+      totalRegions: 4,
+      seen: 1,
+      partlySeen: 3,
+      notSeen: 0,
+      skippedChecks: 0,
+      line: '1 of 4 top-level regions fully checked (3 partly seen)',
+    })
+    expect(report.coverage.regions.map((r) => [r.id, r.status, r.reasons])).toEqual([
+      ['ribbon', 'partly_seen', ['tool-tray: 16 rows, 14 seen']],
+      ['sheet', 'partly_seen', ['subtree not walked']],
+      ['explorer', 'partly_seen', ['Browser: 305 rows, 24 seen']],
+      ['inspector', 'seen', []],
+    ])
+    expect(report.absenceChecks?.map((c) => [c.checkId, c.outcome])).toEqual([
+      ['unnamed-controls', 'unknown'],
+      ['clipped-text', 'unknown'],
+    ])
+    expect(hasVisualQcFindings(report)).toBe(false)
+    expect(hasUnknownCoverage(report)).toBe(true)
+
+    // Narrowing an absence check strictly to the fully-seen Properties panel still passes.
+    const inspectorAbsence = evaluateAbsenceCheck(report.coverage, report.findings, {
+      checkId: 'unnamed-controls',
+      regionIds: ['inspector'],
+    })
+    expect(inspectorAbsence.outcome).toBe('pass')
   })
 })

@@ -7,7 +7,7 @@ Data an imported IFC object kept when it became a native element: every property
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`ifc.checkIds`](#ifccheckids): Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`.
-- [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged.
+- [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2" or "IFC4"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets, plus workSchedules/tasks/milestones/nestedTasks/baselineTasks/taskSequences/taskAssignments when `include4d: true`), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged.
 - [`ifc.importChoices`](#ifcimportchoices): What the person chose at import where an imported element's IFC file was unclear: `pipe_material`, the product chosen for pipes whose file names a material this model doesn't know ("Plastic"; `fileMaterial` null when it named none), and `pipe_size`, a listed size reviewed for a pipe the file draws at its nominal size (`drawnMm` across in the file, `outsideMm` now).
 - [`ifc.keptSets`](#ifckeptsets): Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own.
 - [`ifc.keptValue`](#ifckeptvalue): One property or quantity an imported element kept from its IFC file, by set and name (`ifc.keptValue(ctx, id, "Pset_WallCommon", "FireRating")`), as `ifc.keptSets` reads it: `{ kind: "single", value, measure, unit? }`, a list's `values`, a range's `lower`/`upper`/`setPoint`, a choice's `values` and `enumeration`, a table's `defining`/`defined`, a group's `properties`, or a quantity's `value` and `unit`.
@@ -153,10 +153,10 @@ export default defineScript({
 
 ## ifc.exportReport
 
-What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged. An export's answer carries the same schema, notes, coverage and approximated in exported_files[].metadata (approximated: the first 100 and approximated_total past that). It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, and drops the bytes. Makes no edit. Needs reads: { all: true }; it walks the whole model like an export, so call it once. Examples: ifc-export-report and ifc-qto-coverage-check. Showcase sheet G-932 shows the coverage table.
+What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2" or "IFC4"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets, plus workSchedules/tasks/milestones/nestedTasks/baselineTasks/taskSequences/taskAssignments when `include4d: true`), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged. Pass `{ include4d: true }` to preflight 4D work schedules or `{ schema: "IFC4", include4d: true }` to preflight the bounded IFC4 Reference-View profile. An export's answer carries the same schema, notes, coverage and approximated in exported_files[].metadata (approximated: the first 100 and approximated_total past that). It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, and drops the bytes. Makes no edit. Needs reads: { all: true }; it walks the whole model like an export, so call it once. Examples: ifc-export-report and ifc-qto-coverage-check. Showcase sheet G-932 shows the coverage table.
 
 ```ts
-exportReport(ctx: ScriptContext): IfcExportReportRead
+exportReport(ctx: ScriptContext, options?: IfcExportReportOptions): IfcExportReportRead
 ```
 
 Topics: ifc, export, export report, coverage, property set, quantity set, base quantities, qto, pset, IfcWall, IfcBuildingElementProxy, proxy, byEntity, skipped, warnings, schema, IFC4X3_ADD2, approximated, placeholder body, no body, mesh, predefined type, G-932
@@ -779,9 +779,10 @@ Search phrases: did the import keep the IFC class, check the storey of an import
  * Run with npm run example -- ifc-import-checks --showcase
  *
  * Checks whether objects brought in from an IFC file kept what the file
- * says of them. Showcase sheet G-934 has five: a wall in one storey, an
+ * says of them. Showcase sheet G-934 has six: a wall in one storey, an
  * IFC2X3 IfcWallStandardCase the file puts in two storeys, a floor slab,
- * a slab sunk 300 mm below Level 1, and a supply duct in one system.
+ * a slab sunk 300 mm below Level 1, a supply duct in one system, and a pipe in
+ * "Domestic Hot Water Return", which comes in as a hot water return.
  *
  * `ifc.importChecks(ctx, id, file)` compares what you say the file states
  * (its IFC entity, the storey of one explicit containment, the one system
@@ -797,6 +798,8 @@ import { defineScript, ifc } from "@permitzip/bim-script";
 
 const STOREY = "0cHeCkStOrEyL1dQX3x8v1";
 const SYSTEM_GUID = "0cHeCkSuPpLyAiRdQX3x81";
+const RETURN_GUID = "0cHeCkHoTrEtUrNdQX3x82";
+const RETURN_ID = "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82";
 // What the file says of each object, as its import report reads it. W-CHK-2 is in two storeys, so no storey is stated.
 const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", file: { entity: "IfcWall", storeyId: STOREY } },
@@ -804,6 +807,7 @@ const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -200, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -500, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", file: { entity: "IfcDuctSegment", storeyId: STOREY, systemId: SYSTEM_GUID } },
+  { id: "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", file: { entity: "IfcPipeSegment", storeyId: STOREY, systemId: RETURN_GUID } },
 ];
 
 export default defineScript({
@@ -813,6 +817,7 @@ export default defineScript({
       "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2",
       "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34",
       "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "imp.showcase-ifc-checks.0cHeCkSuPpLyAiRdQX3x81",
+      "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82",
     ],
     levels: true,
   },
@@ -834,6 +839,9 @@ export default defineScript({
     ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
       .filter((c) => c.status === "changed" || c.status === "not_carried")
       .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
+    // What the import made of the system's name.
+    const system = ctx.model.find(RETURN_ID);
+    if (system?.kind === "mep_system") ctx.report("What the pipe's system came in as", { name: system.name, kind: system.systemKind });
   },
 });
 ```

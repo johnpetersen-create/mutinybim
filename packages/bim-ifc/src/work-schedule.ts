@@ -159,6 +159,31 @@ export function completionRatio(stage: ConstructionStageElement): number | null 
   return Math.round(clamped * 10) / 1000;
 }
 
+/** Valid split-work segments on a non-milestone stage, preserving their 1-based source indices. */
+export interface ValidStageSegment {
+  readonly index: number;
+  readonly start: string;
+  readonly finish: string;
+  readonly label: string;
+}
+
+/** Return the valid split-work segments a non-milestone stage emits as nested child `IfcTask`s via `IfcRelNests`. */
+export function validStageSegments(stage: ConstructionStageElement): readonly ValidStageSegment[] {
+  const body = stage.stage;
+  if (body.kind === "milestone" || !isReadonlyArray(body.segments) || body.segments.length === 0) return [];
+  const name = typeof body.name === "string" ? body.name : stage.id;
+  const out: ValidStageSegment[] = [];
+  for (let i = 0; i < body.segments.length; i++) {
+    const seg = body.segments[i];
+    const start = typeof seg?.start === "string" ? seg.start.slice(0, 10) : "";
+    const finish = typeof seg?.finish === "string" ? seg.finish.slice(0, 10) : "";
+    if (!isPlannedDate(start) || !isPlannedDate(finish) || start > finish) continue;
+    const label = typeof seg?.label === "string" && seg.label.trim() !== "" ? seg.label.trim() : `${name} — Segment ${i + 1}`;
+    out.push({ index: i + 1, start, finish, label });
+  }
+  return out;
+}
+
 /** Write the model's construction stages as IFC work schedule(s). Writes nothing when the model has none. */
 export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>, sink: WorkScheduleSink): IfcWorkScheduleReport {
   const stages = constructionStages(elements);
@@ -212,30 +237,24 @@ export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>
     } else undated.push({ stageId: stage.id, name, why: window.why });
 
     // Split stage segments as ordered nested child IfcTasks via IfcRelNests.
-    if (!milestone && isReadonlyArray(body.segments) && body.segments.length > 0) {
+    const segments = validStageSegments(stage);
+    if (segments.length > 0) {
       const childRefs: StepRef[] = [];
-      for (let i = 0; i < body.segments.length; i++) {
-        const seg = body.segments[i];
-        const segStart = typeof seg?.start === "string" ? seg.start.slice(0, 10) : "";
-        const segFinish = typeof seg?.finish === "string" ? seg.finish.slice(0, 10) : "";
-        if (!isPlannedDate(segStart) || !isPlannedDate(segFinish) || segStart > segFinish) continue;
-        const segDays = daysBetween(segStart, segFinish);
+      for (const seg of segments) {
+        const segDays = daysBetween(seg.start, seg.finish);
         const segTime = g.add("IFCTASKTIME", [
-          $, $, $, en("ELAPSEDTIME"), str(isoDays(segDays)), str(dayTime(segStart)), str(dayTime(segFinish)),
+          $, $, $, en("ELAPSEDTIME"), str(isoDays(segDays)), str(dayTime(seg.start)), str(dayTime(seg.finish)),
           $, $, $, $, $, $, $, $, $, $, $, $, $,
         ]);
-        const segGuid = guids.derived(`work-schedule:segment:${stage.id}:${i + 1}`);
-        const segLabel = typeof seg?.label === "string" && seg.label.trim() !== "" ? seg.label.trim() : `${name} — Segment ${i + 1}`;
+        const segGuid = guids.derived(`work-schedule:segment:${stage.id}:${seg.index}`);
         const segRef = g.add("IFCTASK", [
-          str(segGuid), $, str255(segLabel), $, $, str255(`${stage.id}.${i + 1}`), $, $, $, bool(false), $, segTime, en("CONSTRUCTION"),
+          str(segGuid), $, str255(seg.label), $, $, str255(`${stage.id}.${seg.index}`), $, $, $, bool(false), $, segTime, en("CONSTRUCTION"),
         ]);
         sink.tally("IfcTask");
         childRefs.push(segRef);
         nestedTasks++;
       }
-      if (childRefs.length > 0) {
-        g.add("IFCRELNESTS", [str(guids.rel("IfcRelNests", [guid, "segments"])), $, $, $, ref, list(childRefs)]);
-      }
+      g.add("IFCRELNESTS", [str(guids.rel("IfcRelNests", [guid, "segments"])), $, $, $, ref, list(childRefs)]);
     }
   };
   for (const stage of stages) sink.guarded(stage, writeTask);

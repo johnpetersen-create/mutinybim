@@ -15,7 +15,18 @@ function isDialogFloatingSurfaceTarget(target: Element | null): boolean {
   return !!target?.closest(DIALOG_FLOATING_SURFACE_SELECTOR)
 }
 
-const Dialog = DialogPrimitive.Root
+const DialogModalContext = React.createContext<boolean>(true)
+
+function Dialog({
+  modal = true,
+  ...props
+}: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  return (
+    <DialogModalContext.Provider value={modal}>
+      <DialogPrimitive.Root modal={modal} {...props} />
+    </DialogModalContext.Provider>
+  )
+}
 
 const DialogTrigger = DialogPrimitive.Trigger
 
@@ -86,11 +97,14 @@ const DialogContent = React.forwardRef<
   }
 
   const container = usePortalContainer()
+  const isModal = React.useContext(DialogModalContext)
   return (
     <DialogPortal container={container}>
       <DialogOverlay />
       <DialogPrimitive.Content
         ref={ref}
+        data-slot="dialog-content"
+        aria-modal={isModal ? true : undefined}
         onInteractOutside={handleInteractOutside}
         onPointerDownOutside={handlePointerDownOutside}
         className={cn(

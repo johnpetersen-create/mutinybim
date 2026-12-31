@@ -382,6 +382,7 @@ export type {
   ProFormaColumn,
   ProFormaColumnBy,
   ProFormaCountInput,
+  ProFormaExisting,
   ProFormaFigures,
   ProFormaIncomeRate,
   ProFormaInput,
@@ -1378,8 +1379,9 @@ export const cost = {
    * A schematic development pro forma of the working model, per design phase, construction stage or building:
    * gross floor area by use from the floors' use tags (the takeoff's own floor areas), dwelling units and parking
    * stalls from the model when modelled (else from `input`), then hard and soft cost, land, total development cost,
-   * rent, vacancy, NOI, yield on cost, value at the cap rate, profit and residual land value. The assumptions are the
-   * script's own and are never written to the model; `sources` says where each count came from. Reads the whole model.
+   * rent, vacancy, NOI, yield on cost, value at the cap rate, profit and residual land value. What was there before the
+   * job counts toward area and rent and adds no hard cost (`existing`). The assumptions are the script's own and are
+   * never written to the model; `sources` says where each count came from. Reads the whole model.
    */
   proForma(ctx: ScriptContext, input: ProFormaInput): ProFormaReport {
     if (Array.isArray(ctx) || !input || typeof input !== "object") {

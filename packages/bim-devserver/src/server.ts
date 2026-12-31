@@ -57,6 +57,7 @@ import { createElectricalDemoModel } from "./electrical-demo";
 import { createArchOverhaulDemoModel } from "./arch-overhaul-demo";
 import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
+import { createCivilSiteDemoModel } from "./civil-site-demo";
 import { createWinterSiteDemoModel } from "./winter-site-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
@@ -143,6 +144,8 @@ const startingModel =
         ? createElectricalDemoModel("electrical-plan-demo")
         : process.env.BIM_DEV_MODEL === "mechanical-details"
           ? await createMechanicalDetailsDemoModel("mechanical-details-demo")
+          : process.env.BIM_DEV_MODEL === "civil-site"
+            ? await createCivilSiteDemoModel("civil-site-demo")
           : process.env.BIM_DEV_MODEL === "site-7301"
             ? createPlacedDemoModel("site-7301", SITE_7301_ORIGIN)
             : process.env.BIM_DEV_MODEL === "open-issue"

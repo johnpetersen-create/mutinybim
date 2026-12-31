@@ -233,7 +233,7 @@ export const ToolTray = memo(function ToolTray({ tabs, value, title }: Pick<Tool
               ))}
             </ScrollStrip>
             <TooltipHint text={compact ? 'Show tool names' : 'Use compact tools'}>
-              <Button variant="ghost" size="icon-sm" aria-label={compact ? 'Show tool names' : 'Use compact tools'} onClick={() => setCompact(!compact)}>
+              <Button variant="ghost" size="icon-sm" aria-label={compact ? 'Show tool names' : 'Use compact tools'} aria-pressed={compact} onClick={() => setCompact(!compact)}>
                 {compact ? <Maximize2 /> : <Minimize2 />}
               </Button>
             </TooltipHint>

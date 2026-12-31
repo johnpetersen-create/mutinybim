@@ -8,9 +8,10 @@
  * model, so `faultCurrentAt`, `conductorFaultStep`, `transformerFaultStep`
  * and `sizeFeederFromDemand` did not exist and every expectation below fails.
  */
-import { type ParamDef, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { withUpgradePolicy, type ParamDef, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { necEdition, PERMITZIP_DESIGN_CRITERIA } from "@permitzip/bim-calc";
 import { conductorFaultStep, FEEDER_SIZING_NEEDS_EDITION, faultCurrentAt, faultCurrentSummary, sizeFeederFromDemand, transformerFaultStep } from "@permitzip/bim-pack-electrical";
+import { ELECTRICAL_FIELD_PROVIDER } from "../src/fields/providers/electrical";
 import { Building, distributionType, TRANSFORMER } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const SQRT3 = Math.sqrt(3);
@@ -79,6 +80,29 @@ describe("fault current read from the model", () => {
       "Feeder T1 to L1: no length, taken as 0 ft, so L1 sees all 3,325 A (the most it could)",
     ]);
     expect(l1?.chain).toEqual(["22,000 A at MDP", "25 ft #1 Cu", "T1 75 kVA 5.75%Z", "no length (0 ft)"]);
+  });
+
+  it("reads the feeder's length, breaker and conductors from its design record once it has one", () => {
+    const b = service({ zPct: 5.75 });
+    // What the older field holds: a stale length and breaker.
+    b.ok({ type: "edit_service_link", linkId: "f-t1", electrical: { ratingA: 20, lengthFt: 900 } });
+    const read = (electrical: Record<string, unknown>) => {
+      withUpgradePolicy(() => true, () => b.ok({ type: "edit_service_link", linkId: "f-t1", design: { electrical } }));
+      const { elements } = b.head;
+      return {
+        step: faultCurrentAt(elements, "t1")?.chain[1],
+        breaker: ELECTRICAL_FIELD_PROVIDER.fields?.find((f) => f.path === "rating_a")?.read?.(b.el("f-t1"), { elements }),
+      };
+    };
+    const conductors = { sets: 1, phaseSize: "1", material: "cu" };
+    expect(read({ ratingA: 125, lengthFt: 25, conductors })).toEqual({ step: "25 ft #1 Cu", breaker: 125 });
+    expect(Math.round(faultCurrentAt(b.head.elements, "t1")?.availableA ?? 0)).toBe(17_682);
+    // Left out of the current record: not entered, whatever the older field says.
+    expect(read({ conductors })).toEqual({ step: "no length (0 ft)", breaker: null });
+    // The record is open. A value the step can't use is never calculated with.
+    for (const bad of [-200, 0, 1e6, Infinity]) expect(read({ ratingA: bad, lengthFt: bad, conductors })).toEqual({ step: "no length (0 ft)", breaker: null });
+    expect(read({ ratingA: 10_000, lengthFt: 100_000, conductors })).toEqual({ step: "100000 ft #1 Cu", breaker: 10_000 });
+    expect(read({ lengthFt: 25, conductors: { phaseSize: "1", sets: 1 } }).step).toBe("incomplete conductors (0 ft)");
   });
 
   it("without the transformer's %Z, L1 is not calculated, and says why (no guess)", () => {

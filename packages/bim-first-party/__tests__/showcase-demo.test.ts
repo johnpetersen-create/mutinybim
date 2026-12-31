@@ -2165,6 +2165,7 @@ describe("createShowcaseDemoModel", () => {
       "M-622",
       "M-701",
       "M-710",
+      "M-713",
       "M-715",
       "M-720",
       "M-730",
@@ -3637,7 +3638,7 @@ describe("createShowcaseDemoModel", () => {
         expect(printed).toEqual(["15 GPM", "15 GPM", "15 GPM", "30 GPM", "30 GPM", "30 GPM", "5 GPM", "5 GPM", "5 GPM", "50 GPM"]);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-934") {
-        // A table of the import receipt's object checks and a small plan of five objects (showcase-ifc-import-checks-g934.test.ts).
+        // A table of the import receipt's object checks and a small plan of six objects (showcase-ifc-import-checks-g934.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(100);
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["Preserved", "Changed", "Unread", "Not carried"]) expect(printed).toContain(drawingCaps(text));
@@ -3743,6 +3744,10 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "P-148") {
         // One live block of fixture units and their sources, no views (showcase-fixture-unit-sources.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(100);
+      } else if (sh.number === "M-713") {
+        // One live commissioning summary block by system, no views (showcase-commissioning.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-944") {
         // This sheet is a text report. Check the three IDS outcomes and their evidence on paper.
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
@@ -4164,6 +4169,7 @@ describe("createShowcaseDemoModel", () => {
       if (sh.number === "C-105") {
         const plainSvg = joined(svg);
         expect(plainSvg).toContain("EXTERIOR SITE LUMINAIRE SCHEDULE");
+        expect(plainSvg).toContain("WP-4");
         expect(plainSvg).toContain("EXTERIOR SITE PHOTOMETRICS &amp; DARK-SKY SUMMARY");
         expect(plainSvg).toContain("LP-1");
         expect(plainSvg).not.toContain("TRESPASS");

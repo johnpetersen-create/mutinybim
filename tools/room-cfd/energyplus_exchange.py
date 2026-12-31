@@ -58,7 +58,7 @@ def box(model):
     return zone, sizes, mapped
 
 
-def prepare(source, start, loads):
+def prepare(source, start, loads, terminal_loads=None):
     # Only accept the passive thermal subset. Never let a case load plugins,
     # file schedules, external interfaces or a second owner of convection.
     allowed = {"Version", "Building", "Timestep", "SimulationControl", "Site:Location",
@@ -77,6 +77,14 @@ def prepare(source, start, loads):
         if row is not None:
             require(set(row) == set(PATCHES) and all(type(q) in (float, int) and math.isfinite(q)
                     and abs(q) <= 1e6 for q in row.values()), "Expected six finite wall-to-air rates in W.")
+    if terminal_loads is not None:
+        require(isinstance(terminal_loads, list) and len(terminal_loads) == len(loads)
+                and all(q is None if row is None else
+                        type(q) in (float, int) and math.isfinite(q) and abs(q) <= 1e6
+                        for row, q in zip(loads, terminal_loads)),
+                "Supply one signed terminal rate in W per coupled interval and null for native intervals.")
+        model.setdefault("Schedule:Constant", {})["mbx_vent"] = {"hourly_value": 0}
+        model.setdefault("OtherEquipment", {})["mbx_vent"] = convective_load(zone, "mbx_vent")
     for patch, face in mapped.items():
         sid = "mbx_"+patch
         for key in (sid, sid+"_air"):
@@ -84,16 +92,19 @@ def prepare(source, start, loads):
         model.setdefault("SurfaceProperty:HeatBalanceSourceTerm", {})[sid] = {
             "surface_name": face["id"], "inside_face_heat_source_term_schedule_name": sid}
         # The signed schedule multiplies a 1 W, all-convective, fuel-free load.
-        model.setdefault("OtherEquipment", {})[sid] = {
-            "zone_or_zonelist_or_space_or_spacelist_name": zone, "schedule_name": sid+"_air",
-            "design_level": 1, "fuel_type": "None", "fraction_latent": 0,
-            "fraction_radiant": 0, "fraction_lost": 0}
+        model.setdefault("OtherEquipment", {})[sid] = convective_load(zone, sid+"_air")
     return model, zone, sizes, mapped
 
 
-def replay(source, start, loads, weather=None):
+def convective_load(zone, schedule):
+    return {"zone_or_zonelist_or_space_or_spacelist_name": zone, "schedule_name": schedule,
+            "design_level": 1, "fuel_type": "None", "fraction_latent": 0,
+            "fraction_radiant": 0, "fraction_lost": 0}
+
+
+def replay(source, start, loads, weather=None, terminal_loads=None):
     """Replay the entire accepted prefix, then one candidate, in a fresh process."""
-    model, zone, sizes, mapped = prepare(source, start, loads)
+    model, zone, sizes, mapped = prepare(source, start, loads, terminal_loads)
     from pyenergyplus.api import EnergyPlusAPI
     api = EnergyPlusAPI()
     state = api.state_manager.new_state()
@@ -102,6 +113,9 @@ def replay(source, start, loads, weather=None):
     variables = {"air": ("Zone Mean Air Temperature", zone),
                  "internal": ("Zone Total Internal Convective Heating Rate", zone)}
     actuators = {}
+    if terminal_loads is not None:
+        variables["terminal"] = ("Other Equipment Convective Heating Rate", "mbx_vent")
+        actuators["mbx_vent"] = ("Schedule:Constant", "Schedule Value", "mbx_vent")
     for patch, face in mapped.items():
         name, sid = face["id"], "mbx_"+patch
         for key, var in [("t", "Temperature"), ("h", "Convection Heat Transfer Coefficient"),
@@ -137,6 +151,8 @@ def replay(source, start, loads, weather=None):
             return
         initial = read("air")+273.15
         row = loads[index-start]
+        if terminal_loads is not None:
+            exchange.set_actuator_value(state, handles["mbx_vent"], terminal_loads[index-start] or 0)
         for patch, face in mapped.items():
             sid = "mbx_"+patch
             if row is None:
@@ -173,10 +189,17 @@ def replay(source, start, loads, weather=None):
                         f"Unconfirmed convection replacement on {patch}: {h}, {native}, {air}, {wall}.")
             faces[patch] = {**face, "temperatureK": read(patch+"t")+273.15, "nativeToAirW": -native,
                             "coefficient": h, "toSolidW": wall, "toAirW": air}
-        output.append({"index": index-1, "durationS": exchange.zone_time_step(state)*3600,
+        extra = {}
+        terminal = 0
+        if terminal_loads is not None:
+            terminal = read("terminal")
+            require(abs(terminal-(terminal_loads[index-start-1] or 0)) < 1e-6,
+                    "Unconfirmed terminal sensible heat.")
+            extra["terminalW"] = terminal
+        output.append({**extra, "index": index-1, "durationS": exchange.zone_time_step(state)*3600,
                        "environment": exchange.current_environment_num(state),
                        "initialK": initial, "airK": read("air")+273.15, "faces": faces,
-                       "internalW": read("internal")-sum(f["toAirW"] for f in faces.values())})
+                       "internalW": read("internal")-terminal-sum(f["toAirW"] for f in faces.values())})
         if len(output) == len(loads):
             runtime.stop_simulation(state)
 
@@ -213,5 +236,6 @@ def replay(source, start, loads, weather=None):
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
-    result = replay(request["model"], request["start"], request["loads"], *sys.argv[1:])
+    result = replay(request["model"], request["start"], request["loads"], *sys.argv[1:],
+                    terminal_loads=request.get("terminalLoads"))
     print(json.dumps(result, allow_nan=False))

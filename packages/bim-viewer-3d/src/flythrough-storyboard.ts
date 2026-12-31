@@ -8,6 +8,7 @@ import {
   type FlythroughPresentationTheme,
   type FlythroughSamplerOptions,
   type FlythroughSoundtrack,
+  type FlythroughStateBadge,
   type ResolvedFlythroughPresentationTheme,
   type RgbColor,
 } from "@permitzip/bim-kernel";
@@ -50,6 +51,71 @@ const FONT_STACKS: Readonly<Record<FlythroughFontFamily, string>> = {
 
 function rgba(rgb: RgbColor, alpha: number): string {
   return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+function finishRevealStageLabel(reveal: number): string {
+  if (reveal < 0.25) return "Drawing";
+  if (reveal < 0.75) return "3D Geometry";
+  return "Material Finishes";
+}
+
+function stateRoleTag(role: FlythroughStateBadge["role"]): string {
+  if (role === "before") return "BEFORE";
+  if (role === "after") return "AFTER";
+  return "STATE";
+}
+
+function drawTopRightStatusBadge(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    readonly tag: string;
+    readonly text: string;
+    readonly safeRect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+    readonly unit: number;
+    readonly fontStack: string;
+    readonly textScale: number;
+    readonly bgStyle: string;
+    readonly fgStyle: string;
+    readonly accentStyle: string;
+    readonly accentTextStyle: string;
+  },
+): void {
+  const { tag, text, safeRect, unit, fontStack, textScale, bgStyle, fgStyle, accentStyle, accentTextStyle } = opts;
+  const fontPx = Math.max(11, Math.round(24 * unit * textScale));
+  const tagFontPx = Math.max(10, Math.round(20 * unit * textScale));
+  const padX = Math.max(8, Math.round(18 * unit));
+  const padY = Math.max(6, Math.round(11 * unit));
+  const gap = Math.max(6, Math.round(12 * unit));
+  const tagPadX = Math.max(6, Math.round(12 * unit));
+
+  ctx.save();
+  ctx.font = `700 ${tagFontPx}px ${fontStack}`;
+  const tagW = Math.round(ctx.measureText(tag).width + tagPadX * 2);
+  ctx.font = `500 ${fontPx}px ${fontStack}`;
+  const maxTextW = Math.max(40, safeRect.width - tagW - padX * 2 - gap);
+  const labelLine = wrapLines(ctx, text, maxTextW, 1)[0] ?? "";
+  const labelW = Math.round(ctx.measureText(labelLine).width);
+  const boxW = Math.min(safeRect.width, tagW + gap + labelW + padX * 2);
+  const boxH = Math.max(fontPx, tagFontPx) + padY * 2;
+  const x = Math.max(safeRect.x, Math.round(safeRect.x + safeRect.width - boxW));
+  const y = safeRect.y;
+
+  ctx.fillStyle = bgStyle;
+  ctx.fillRect(x, y, boxW, boxH);
+  ctx.fillStyle = accentStyle;
+  ctx.fillRect(x, y, tagW, boxH);
+
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.font = `700 ${tagFontPx}px ${fontStack}`;
+  ctx.fillStyle = accentTextStyle;
+  ctx.fillText(tag, x + tagW / 2, y + boxH / 2);
+
+  ctx.textAlign = "left";
+  ctx.font = `500 ${fontPx}px ${fontStack}`;
+  ctx.fillStyle = fgStyle;
+  ctx.fillText(labelLine, x + tagW + gap, y + boxH / 2);
+  ctx.restore();
 }
 
 /** Optional overlay styling arguments shared by live preview and exported frames. */
@@ -168,6 +234,40 @@ export function drawFlythroughOverlay(
     return;
   }
   const unit = Math.max(0.25, Math.min(width, height) / 1080);
+  const titleOpaque = (frame.titleCard?.opacity ?? 0) >= 0.98;
+  if (!titleOpaque && (frame.stateBadge || frame.finishReveal !== undefined)) {
+    const marginX = Math.min(Math.floor(width * 0.25), Math.max(12, Math.round(width * 0.06)));
+    const marginY = Math.min(Math.floor(height * 0.25), Math.max(12, Math.round(height * 0.06)));
+    const safeRect = { x: marginX, y: marginY, width: Math.max(60, width - marginX * 2), height: Math.max(60, height - marginY * 2) };
+    if (frame.stateBadge) {
+      drawTopRightStatusBadge(ctx, {
+        tag: stateRoleTag(frame.stateBadge.role),
+        text: `${frame.stateBadge.label} · ${frame.stateBadge.stateRef}`,
+        safeRect,
+        unit,
+        fontStack: FONT_STACK,
+        textScale: 1,
+        bgStyle: `${PAPER}0.92)`,
+        fgStyle: `${INK}1)`,
+        accentStyle: frame.stateBadge.role === "after" ? "rgba(31, 95, 168, 0.95)" : `${RULE}0.9)`,
+        accentTextStyle: `${PAPER}1)`,
+      });
+    } else if (frame.finishReveal !== undefined) {
+      const pct = Math.round(Math.max(0, Math.min(1, frame.finishReveal)) * 100);
+      drawTopRightStatusBadge(ctx, {
+        tag: finishRevealStageLabel(frame.finishReveal).toUpperCase(),
+        text: `Finish ${pct}%`,
+        safeRect,
+        unit,
+        fontStack: FONT_STACK,
+        textScale: 1,
+        bgStyle: `${PAPER}0.92)`,
+        fgStyle: `${INK}1)`,
+        accentStyle: `${RULE}0.88)`,
+        accentTextStyle: `${PAPER}1)`,
+      });
+    }
+  }
   if (frame.caption && frame.caption.opacity > 0) {
     const o = frame.caption.opacity;
     const fontPx = Math.round(34 * unit);
@@ -227,6 +327,41 @@ function drawThemedFlythroughOverlay(
   layout: FlythroughOverlayLayout,
 ): void {
   const { width, height, unit, safeRect, fontStack, theme } = layout;
+  const titleOpaque = (frame.titleCard?.opacity ?? 0) >= 0.98;
+
+  if (!titleOpaque && (frame.stateBadge || frame.finishReveal !== undefined)) {
+    const isAfter = frame.stateBadge?.role === "after";
+    const accentStyle = isAfter ? rgba(theme.accentRgb, 0.96) : rgba(theme.foregroundRgb, 0.9);
+    const accentTextStyle = rgba(theme.backgroundRgb, 1);
+    if (frame.stateBadge) {
+      drawTopRightStatusBadge(ctx, {
+        tag: stateRoleTag(frame.stateBadge.role),
+        text: `${frame.stateBadge.label} · ${frame.stateBadge.stateRef}`,
+        safeRect,
+        unit,
+        fontStack,
+        textScale: theme.textScale,
+        bgStyle: rgba(theme.backgroundRgb, 0.93),
+        fgStyle: rgba(theme.foregroundRgb, 1),
+        accentStyle,
+        accentTextStyle,
+      });
+    } else if (frame.finishReveal !== undefined) {
+      const pct = Math.round(Math.max(0, Math.min(1, frame.finishReveal)) * 100);
+      drawTopRightStatusBadge(ctx, {
+        tag: finishRevealStageLabel(frame.finishReveal).toUpperCase(),
+        text: `Finish ${pct}%`,
+        safeRect,
+        unit,
+        fontStack,
+        textScale: theme.textScale,
+        bgStyle: rgba(theme.backgroundRgb, 0.93),
+        fgStyle: rgba(theme.foregroundRgb, 1),
+        accentStyle: rgba(theme.accentRgb, 0.95),
+        accentTextStyle,
+      });
+    }
+  }
 
   if (frame.caption && frame.caption.opacity > 0) {
     const o = frame.caption.opacity;

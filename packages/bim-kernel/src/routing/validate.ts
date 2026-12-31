@@ -43,7 +43,7 @@ export function branchClearance(domain: RunSegment["domain"], settings: ModelSet
 
 /** A part as people name it: its mark, else what it is ("Ceiling diffuser", from the family name). */
 export function partLabelOf(elements: Elements, part: PartInstance): string {
-  if (part.mark) return part.mark;
+  if (part.mark?.trim()) return part.mark;
   const type = elements[part.typeId];
   return type?.kind === "part_type" ? (type.definition.familyName.split(",")[0] ?? type.definition.familyName).trim() : part.id;
 }

@@ -26,6 +26,7 @@
     "demo:electrical": "node scripts/devserver.mjs electrical-plan",
     "demo:enlarged": "node scripts/devserver.mjs enlarged-plans",
     "demo:details": "node scripts/devserver.mjs mechanical-details",
+    "demo:civil": "node scripts/devserver.mjs civil-site",
     "demo:mechanical": "node --import tsx packages/bim-devserver/src/server.ts",
     "web": "node scripts/web.mjs apps/mutinybim-web/src/server.ts",
     "web:reset-password": "node scripts/web.mjs apps/mutinybim-web/src/admin.ts reset-password",

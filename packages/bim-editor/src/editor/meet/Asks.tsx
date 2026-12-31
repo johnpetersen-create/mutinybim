@@ -199,7 +199,7 @@ function KeepOrDrop({ approvals, item, dropped }: { readonly approvals: EditorAp
       {/* The app's words for what it would approve. The line above is the assistant's, and could be about something else. */}
       {item && <p className="break-words" data-testid="meet-approves">Waiting for your approval: {item.title}</p>}
       {item && (
-        <div className="flex flex-wrap items-center gap-1" data-testid="meet-keep">
+        <div className="flex flex-wrap items-center gap-1" data-testid="meet-keep" data-mutiny-approval="meet-approval">
           {item.here && <Button size="sm" className="h-7 text-xs" disabled={busy} onClick={(e) => { e.currentTarget.blur(); void answer(item.id, true) }}>Keep</Button>}
           <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={(e) => { e.currentTarget.blur(); void answer(item.id, false) }}>Drop</Button>
           <a className="underline" href={item.href} target="_blank" rel="noopener noreferrer">{item.outdated ? 'See what changed' : item.here ? 'See all of it' : 'Review it to keep it'}</a>

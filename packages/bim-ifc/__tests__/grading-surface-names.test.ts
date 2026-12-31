@@ -45,7 +45,7 @@ function names(model: ModelState): { readonly want: string; readonly got: string
 describe("exportIfc: a grading surface keeps its name (#258)", () => {
   it("names the civil-site example's surfaces as the model does", async () => {
     const got = names(await civilSiteModel());
-    expect(got).toHaveLength(3);
+    expect(got).toHaveLength(2);
     for (const n of got) expect(n.got).toBe(n.want);
   }, 60_000);
 

@@ -4,7 +4,13 @@ import { z } from "zod";
 import { isRegistryIdShape } from "../ids";
 import { PART_CATEGORIES, isKnownPartCategory, paramNamed, parameterOfParamDef, paramValue, type PartCategory, type PartTypeDefinition } from "../parts";
 import { elementsOfKind } from "../store";
-import type { BimElement, ParamValue, PartInstance } from "../types";
+import type { BimElement, CommissioningTolerance, ParamValue, PartInstance } from "../types";
+import {
+  buildToleranceSchema,
+  evaluateCommissioningResult,
+  readCommissioningResults,
+  type CommissioningRowResult,
+} from "./results";
 
 /**
  * Commissioning checklists for any equipment (#2287): a template names the
@@ -51,6 +57,8 @@ export interface CommissioningStep {
   /** No condition may hold, or the step drops out. */
   readonly unless?: readonly CommissioningCondition[];
   readonly target?: CommissioningTarget;
+  /** Optional default tolerance for comparing recorded measurements against `target`. */
+  readonly tolerance?: CommissioningTolerance;
 }
 
 /** Which placed parts a template is for. Each list: omitted means no limit; an empty list takes nothing. Give at least one. */
@@ -109,6 +117,8 @@ export interface CommissioningChecklistRow {
   readonly target: CommissioningTargetValue | null;
   /** Why a target is missing, unconfirmed or withheld. */
   readonly reason?: string;
+  /** Recorded field test result evaluated against the live design target and tolerance, or null if not recorded. */
+  readonly result: CommissioningRowResult | null;
 }
 
 export interface CommissioningSkippedStep {
@@ -141,6 +151,14 @@ export interface CommissioningChecklist {
     readonly targetsUnconfirmed: number;
     readonly targetsWithheld: number;
     readonly skipped: number;
+  };
+  /** Counts of recorded field results across `rows` above. */
+  readonly resultCounts: {
+    readonly passed: number;
+    readonly failed: number;
+    readonly notTested: number;
+    readonly outOfTolerance: number;
+    readonly passToleranceConflicts: number;
   };
   /** Parts a template takes that could not be read (their type is not in the model). */
   readonly problems: readonly CommissioningChecklistProblem[];
@@ -180,10 +198,11 @@ function checklistSchemas(stored: boolean) {
     unit: z.string().refine(isUnitCode, { error: (issue) => `target.unit "${String(issue.input)}" isn't a unit code (for example mm, ft or kg)` }).optional(),
   }, "a target key; use param or unit");
   const conditions = (key: string) => z.array(condition).min(1, `${key} is a list of one or more conditions; leave it out for none`).optional();
+  const tolerance = buildToleranceSchema(stored);
   const step: z.ZodType<CommissioningStep> = object({
     key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, "key is lower case, digits and underscores, starting with a letter (at most 40)"),
-    text: words(COMMISSIONING_STEP_TEXT_MAX), when: conditions("when"), unless: conditions("unless"), target: target.optional(),
-  }, "a step key; use key, text, when, unless, target");
+    text: words(COMMISSIONING_STEP_TEXT_MAX), when: conditions("when"), unless: conditions("unless"), target: target.optional(), tolerance: tolerance.optional(),
+  }, "a step key; use key, text, when, unless, target, tolerance");
   const category = z.custom<PartCategory>(isKnownPartCategory, {
     error: (issue) => `"${String(issue.input)}" isn't a part category; use ${PART_CATEGORIES.join(", ")}`,
   });
@@ -387,6 +406,10 @@ export function checklistForValidatedOptions(elements: Elements, options: Commis
   for (const { part, def, typeId, templates } of found) {
     const mark = part.mark.trim() || null;
     const type = { id: typeId, label: `${def.familyName}: ${def.typeName}`, category: def.category };
+    const stored = readCommissioningResults(part);
+    for (const msg of stored.problems) {
+      problems.push({ elementId: part.id, message: `${mark ?? part.id}: ${msg}` });
+    }
     for (const t of templates) {
       for (const step of t.steps) {
         const because = dropsOut(step, def, part);
@@ -395,12 +418,26 @@ export function checklistForValidatedOptions(elements: Elements, options: Commis
           continue;
         }
         const target = step.target ? targetOf(step.target, def, part) : { targetStatus: "none" as const, target: null };
-        rows.push({ elementId: part.id, mark, type, template: t.id, step: { key: step.key, text: step.text.trim() }, ...target });
+        const rawResult = stored.results?.[t.id]?.[step.key] ?? null;
+        const result = evaluateCommissioningResult(target.targetStatus, target.target, step.tolerance, rawResult);
+        rows.push({ elementId: part.id, mark, type, template: t.id, step: { key: step.key, text: step.text.trim() }, ...target, result });
       }
     }
   }
   const count = (s: CommissioningTargetStatus) => rows.filter((r) => r.targetStatus === s).length;
-  problems.sort((a, b) => a.elementId.localeCompare(b.elementId));
+  let passed = 0;
+  let failed = 0;
+  let notTested = 0;
+  let outOfTolerance = 0;
+  let passToleranceConflicts = 0;
+  for (const r of rows) {
+    if (!r.result || r.result.status === "not_tested") notTested++;
+    else if (r.result.status === "pass") passed++;
+    else if (r.result.status === "fail") failed++;
+    if (r.result?.withinTolerance === false) outOfTolerance++;
+    if (r.result?.passConflictsWithTolerance) passToleranceConflicts++;
+  }
+  problems.sort((a, b) => a.elementId.localeCompare(b.elementId) || a.message.localeCompare(b.message));
   return {
     rows,
     skipped,
@@ -409,6 +446,7 @@ export function checklistForValidatedOptions(elements: Elements, options: Commis
       equipment: found.length, steps: rows.length, targetsRead: count("read"), targetsMissing: count("missing"),
       targetsUnconfirmed: count("no-unit"), targetsWithheld: count("withheld"), skipped: skipped.length,
     },
+    resultCounts: { passed, failed, notTested, outOfTolerance, passToleranceConflicts },
     problems,
     notPlaced: notPlaced.sort(),
     unknownElements,

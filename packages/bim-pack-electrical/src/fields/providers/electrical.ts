@@ -1,5 +1,6 @@
 import { linkAdapterId, fieldProviderSupport, type FieldProvider, type ProviderField } from "@permitzip/bim-kernel";
 
+import { electricalLinkDesign } from "../../catalog/feeder-types";
 import { outageFrom } from "../../connections/outage";
 import { standbyReport } from "../../connections/standby";
 
@@ -106,7 +107,7 @@ const linkFields: ProviderField[] = [
   text(LINK, "Circuit", command("edit_service_link", "electrical.loadClass"))(["load_class", "Load class"]),
   quantity(LINK, "Circuit", "current", "A", command("edit_service_link", "electrical.ratingA"))(["rating_a", "Breaker rating", {
     ifc: { pset: "MutinyBIM_Circuit", property: "Rating" },
-    read: (el) => el.kind === "service_link" && linkAdapterId(el) === "electrical" ? el.electrical?.ratingA ?? null : null,
+    read: (el) => el.kind === "service_link" && linkAdapterId(el) === "electrical" ? electricalLinkDesign(el)?.ratingA ?? null : null,
   }]),
   quantity(LINK, "Circuit", "length", "ft", command("edit_service_link", "electrical.lengthFt"))(["length", "Length"]),
   quantity(LINK, "Circuit", "power_apparent", "VA", locked("Added up from what is on the circuit."))(["load_va", "Load"]),

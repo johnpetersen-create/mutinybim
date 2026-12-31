@@ -15,6 +15,7 @@ import {
   COMMAND_POINT,
   FIELD_PROVIDER_POINT,
   LINT_RULE_POINT,
+  METRIC_READ_POINT,
   NETWORK_ADAPTER_POINT,
   OCCUPANT_DENSITY_SOURCE_POINT,
   OUTDOOR_AIR_READER_POINT,
@@ -87,6 +88,13 @@ describe("the Mechanical add-on", () => {
     }
     // Declared by lane T: none yet (the duct and airflow tools are generic host tools).
     expect(count(AGENT_TOOL_POINT)).toBe(0);
+    // Performance metrics package reads (#2298): design value, embodied carbon, and measured energy.
+    const metricReads = MECHANICAL_PACK.contributions.filter((c) => c.pointId === METRIC_READ_POINT.id).flatMap((c) => c.items);
+    expect(metricReads.map((r) => (typeof r === "object" && r !== null && "id" in r ? r.id : null))).toEqual([
+      "mech.design_value",
+      "carbon.embodied",
+      "mech.measured_energy",
+    ]);
     // Mechanical airflow clearance purpose (`mechanical.airflow`).
     expect(count(CLEARANCE_PURPOSE_POINT)).toBe(1);
     const reads = MECHANICAL_PACK.contributions.filter((c) => c.pointId === PACK_READ_POINT.id).flatMap((c) => c.items);

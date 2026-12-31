@@ -65,9 +65,11 @@ export function useAirPlans(input: AirPlanInput): { readonly connectToDuct: Mech
   }, [open, model, selectedIds, serverFeatures])
   const size = useMemo(() => {
     if (open?.kind !== 'size' || !model) return null
-    const plan = planSizeAirSystems(model, airSystemsOfSelection(model.elements, selectedIds))
+    // Like the connect planner, this one tries the real edit, so it needs the peer's answers too.
+    const work = () => planSizeAirSystems(model, airSystemsOfSelection(model.elements, selectedIds))
+    const plan = serverFeatures ? withUpgradePolicy((feature) => serverFeatures.includes(feature), work) : work()
     return { plan, ...sizeDuctsLines(plan) }
-  }, [open, model, selectedIds])
+  }, [open, model, selectedIds, serverFeatures])
 
   // Stable while nothing they depend on changes, so the published ribbon doesn't change every render.
   const connectToDuct = useMemo<MechanicalAction>(() => ({ run: () => start('connect'), blocked: peerMissing ?? connectBlocked }), [start, peerMissing, connectBlocked])

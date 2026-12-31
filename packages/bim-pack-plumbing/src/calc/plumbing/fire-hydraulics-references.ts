@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { CalcReferenceCase } from "@permitzip/bim-calc";
+import { FIRE_HYDRAULICS_CALC_ID, FIRE_HYDRAULICS_CALC_VERSION } from "./fire-hydraulics-id";
+
+/**
+ * Four hand-worked NFPA 13 (2022) reference cases for `plumbing.fire_hydraulics`,
+ * pinned to calc version 1.0.0:
+ *  1. Light Hazard (0.10 gpm/ft²) wet Sch 40 steel (C=120) — PASS
+ *  2. Ordinary Hazard Grp 2 (0.20 gpm/ft²) wet Sch 10 steel with 30 ft elevation,
+ *     inside/outside hose, and 12 psi RPZ backflow preventer — PASS
+ *  3. High-demand / low-supply dry Sch 40 steel (C=100, Table 28.2.3.2.1 fitting
+ *     multiplier) — FAIL (edge)
+ *  4. Light Hazard CPVC (SDR 13.5, C=150, Table 28.2.3.2.1 fitting multiplier) — PASS (edge)
+ */
+export const FIRE_HYDRAULICS_REFERENCES: readonly CalcReferenceCase[] = [
+  {
+    calc: FIRE_HYDRAULICS_CALC_ID,
+    version: FIRE_HYDRAULICS_CALC_VERSION,
+    label: "Light Hazard 0.10 gpm/sf wet Sch 40 steel (C=120) remote branch + riser — PASS",
+    inputs: {
+      hazard_class: "light",
+      design_density_gpm_sqft: 0.1,
+      min_operating_psi: 7,
+      system_type: "wet",
+      pipe_schedule: "sch40_steel",
+      active_branch_lines: 2,
+      branch_heads: [
+        { id: "H1", k_factor: 5.6, coverage_area_sqft: 130, length_to_next_ft: 12, nominal_size_in: 1 },
+        { id: "H2", k_factor: 5.6, coverage_area_sqft: 130, length_to_next_ft: 12, nominal_size_in: 1.25 },
+        { id: "H3", k_factor: 5.6, coverage_area_sqft: 130, length_to_next_ft: 10, nominal_size_in: 1.5, fittings: [{ kind: "tee_90", count: 1 }] },
+      ],
+      main_segments: [
+        { name: "Feed Main FM-1", nominal_size_in: 3, length_ft: 80, fittings: [{ kind: "elbow_90", count: 2 }] },
+        { name: "Riser R-1", nominal_size_in: 4, length_ft: 20, elevation_rise_ft: 15, fittings: [{ kind: "swing_check", count: 1 }, { kind: "gate_valve", count: 1 }] },
+      ],
+      outside_hose_gpm: 100,
+      water_supply: { static_psi: 65, residual_psi: 50, test_flow_gpm: 500, safety_margin_psi: 5 },
+    },
+    expect: {
+      remote_head_pressure_psi: { value: 7.0, unit: "psi", tol: 0.001 },
+      remote_head_flow_gpm: { value: 14.816, unit: "gpm", tol: 0.005 },
+      branch_flow_gpm: { value: 47.161, unit: "gpm", tol: 0.01 },
+      cross_main_pressure_psi: { value: 10.218, unit: "psi", tol: 0.01 },
+      branch_k_factor: { value: 14.754, unit: null, tol: 0.005 },
+      total_flow_gpm: { value: 194.322, unit: "gpm", tol: 0.01 },
+      demand_pressure_psi: { value: 18.015, unit: "psi", tol: 0.01 },
+      available_supply_psi: { value: 62.389, unit: "psi", tol: 0.01 },
+      pressure_margin_psi: { value: 44.374, unit: "psi", tol: 0.01 },
+      utilization: { value: 0.2888, unit: "ratio", tol: 0.001 },
+      max_velocity_fps: { value: 7.432, unit: "fps", tol: 0.01 },
+      status: { value: "PASS" },
+    },
+    source: {
+      kind: "hand",
+      steps: [
+        "Head H1: density Q = 0.10 * 130 = 13.0 gpm -> P_density = (13/5.6)^2 = 5.389 psi < 7.0 psi floor (NFPA 13 §28.2.4.11), so P1 = 7.000 psi and Q1 = 5.6 * sqrt(7) = 14.816 gpm.",
+        "H1->H2 (1\" Sch 40 ID 1.049\", C=120, L=12 ft): p = 4.52 * 14.816^1.85 / (120^1.85 * 1.049^4.87) = 0.07470 psi/ft -> dPf = 0.896 psi -> P2 = 7.896 psi, Q2 = 15.736 gpm, Q_cum = 30.553 gpm.",
+        "H2->H3 (1.25\" Sch 40 ID 1.380\", C=120, L=12 ft): p = 0.07495 psi/ft -> dPf = 0.899 psi -> P3 = 8.796 psi, Q3 = 16.608 gpm, Q_branch = 47.161 gpm.",
+        "H3->CM (1.5\" Sch 40 ID 1.610\", C=120, L=10 + 8 ft tee_90 = 18 ft): p = 0.07898 psi/ft -> dPf = 1.422 psi -> P_cm = 10.218 psi, K_branch = 47.161 / sqrt(10.218) = 14.754.",
+        "2 active branch lines -> Q_main = 94.322 gpm. Feed Main (3\" ID 3.068\", L=80 + 14 ft 2x elbow_90 = 94 ft): dPf = 1.158 psi -> P = 11.376 psi.",
+        "Riser (4\" ID 4.026\", L=20 + 22 swing_check + 2 gate_valve = 44 ft, rise 15 ft): dPf = 0.144 psi, dPe = 0.433 * 15 = 6.495 psi -> P_demand = 18.015 psi.",
+        "Supply at Q_total = 94.322 + 100 = 194.322 gpm: P_avail = 65 - (65 - 50) * (194.322 / 500)^1.85 = 62.389 psi; margin = 44.374 psi >= 5 psi -> PASS.",
+      ],
+    },
+  },
+  {
+    calc: FIRE_HYDRAULICS_CALC_ID,
+    version: FIRE_HYDRAULICS_CALC_VERSION,
+    label: "Ordinary Hazard Group 2 (0.20 gpm/sf) Sch 10 steel with 30 ft elevation, inside hose & 12 psi RPZ — PASS",
+    inputs: {
+      hazard_class: "ordinary_2",
+      design_density_gpm_sqft: 0.2,
+      min_operating_psi: 7,
+      system_type: "wet",
+      pipe_schedule: "sch10_steel",
+      active_branch_lines: 2,
+      branch_heads: [
+        { id: "H1", k_factor: 8.0, coverage_area_sqft: 100, length_to_next_ft: 10, nominal_size_in: 1.25 },
+        { id: "H2", k_factor: 8.0, coverage_area_sqft: 100, length_to_next_ft: 10, nominal_size_in: 1.5 },
+        { id: "H3", k_factor: 8.0, coverage_area_sqft: 100, length_to_next_ft: 10, nominal_size_in: 2 },
+        { id: "H4", k_factor: 8.0, coverage_area_sqft: 100, length_to_next_ft: 10, nominal_size_in: 2, fittings: [{ kind: "tee_90", count: 1 }] },
+      ],
+      main_segments: [
+        { name: "Cross Main CM-1", nominal_size_in: 3, length_ft: 40, fittings: [{ kind: "elbow_90", count: 1 }] },
+        {
+          name: "Riser & RPZ",
+          nominal_size_in: 4,
+          length_ft: 35,
+          elevation_rise_ft: 30,
+          add_inside_hose: true,
+          device_loss_psi: 12,
+          device_label: "RPZ backflow preventer",
+          fittings: [{ kind: "butterfly_valve", count: 1 }, { kind: "swing_check", count: 1 }],
+        },
+      ],
+      inside_hose_gpm: 50,
+      outside_hose_gpm: 200,
+      water_supply: { static_psi: 80, residual_psi: 62, test_flow_gpm: 800, safety_margin_psi: 5 },
+    },
+    expect: {
+      remote_head_pressure_psi: { value: 7.0, unit: "psi", tol: 0.001 },
+      remote_head_flow_gpm: { value: 21.166, unit: "gpm", tol: 0.005 },
+      branch_flow_gpm: { value: 88.080, unit: "gpm", tol: 0.01 },
+      cross_main_pressure_psi: { value: 9.393, unit: "psi", tol: 0.01 },
+      sprinkler_and_inside_flow_gpm: { value: 226.160, unit: "gpm", tol: 0.01 },
+      total_flow_gpm: { value: 426.160, unit: "gpm", tol: 0.01 },
+      total_elevation_psi: { value: 12.990, unit: "psi", tol: 0.005 },
+      total_device_loss_psi: { value: 12.0, unit: "psi", tol: 0.001 },
+      demand_pressure_psi: { value: 36.619, unit: "psi", tol: 0.01 },
+      available_supply_psi: { value: 74.386, unit: "psi", tol: 0.01 },
+      pressure_margin_psi: { value: 37.767, unit: "psi", tol: 0.01 },
+      status: { value: "PASS" },
+    },
+    source: {
+      kind: "hand",
+      steps: [
+        "Head H1: density Q = 0.20 * 100 = 20.0 gpm -> P_density = (20/8)^2 = 6.25 psi < 7.0 psi floor, so P1 = 7.000 psi and Q1 = 8 * sqrt(7) = 21.166 gpm.",
+        "Branch balancing through 1.25\" (ID 1.442\"), 1.5\" (1.682\"), 2\" (2.157\"), and 2\" + 10 ft tee_90 Sch 10 steel (C=120) yields Q_branch = 88.080 gpm at P_cm = 9.393 psi (K_branch = 28.739).",
+        "2 active branch lines -> Q_cm = 176.160 gpm. Cross Main (3\" Sch 10 ID 3.260\", L=40 + 7 ft elbow_90 = 47 ft): adds friction loss to riser base.",
+        "Riser adds 50 gpm inside hose -> Q_riser = 226.160 gpm through 4\" Sch 10 (ID 4.260\", L=35 + 12 butterfly + 22 swing_check = 69 ft), plus elevation 0.433 * 30 = 12.990 psi and 12.0 psi RPZ -> P_demand = 36.619 psi.",
+        "Total flow with 200 gpm outside hose = 426.160 gpm; P_avail = 80 - (80 - 62) * (426.160 / 800)^1.85 = 74.386 psi; margin = 37.767 psi >= 5 psi -> PASS.",
+      ],
+    },
+  },
+  {
+    calc: FIRE_HYDRAULICS_CALC_ID,
+    version: FIRE_HYDRAULICS_CALC_VERSION,
+    label: "High-demand / low-supply dry Sch 40 steel (C=100, Table 28.2.3.2.1 multiplier) — FAIL",
+    edge: true,
+    inputs: {
+      hazard_class: "ordinary_2",
+      design_density_gpm_sqft: 0.2,
+      min_operating_psi: 7,
+      system_type: "dry",
+      pipe_schedule: "sch40_steel",
+      active_branch_lines: 2,
+      branch_heads: [
+        { id: "H1", k_factor: 5.6, coverage_area_sqft: 130, length_to_next_ft: 12, nominal_size_in: 1 },
+        { id: "H2", k_factor: 5.6, coverage_area_sqft: 130, length_to_next_ft: 12, nominal_size_in: 1.25 },
+        { id: "H3", k_factor: 5.6, coverage_area_sqft: 130, length_to_next_ft: 12, nominal_size_in: 1.5 },
+        { id: "H4", k_factor: 5.6, coverage_area_sqft: 130, length_to_next_ft: 12, nominal_size_in: 1.5, fittings: [{ kind: "tee_90", count: 1 }] },
+      ],
+      main_segments: [
+        { name: "Feed Main FM-1", nominal_size_in: 2.5, length_ft: 60, fittings: [{ kind: "elbow_90", count: 2 }] },
+        { name: "Dry Riser R-1", nominal_size_in: 3, length_ft: 25, elevation_rise_ft: 25, fittings: [{ kind: "alarm_valve", count: 1 }, { kind: "gate_valve", count: 1 }] },
+      ],
+      outside_hose_gpm: 250,
+      water_supply: { static_psi: 55, residual_psi: 40, test_flow_gpm: 500, safety_margin_psi: 5 },
+    },
+    expect: {
+      remote_head_pressure_psi: { value: 21.556, unit: "psi", tol: 0.005 },
+      remote_head_flow_gpm: { value: 26.0, unit: "gpm", tol: 0.005 },
+      branch_flow_gpm: { value: 116.056, unit: "gpm", tol: 0.02 },
+      cross_main_pressure_psi: { value: 42.973, unit: "psi", tol: 0.02 },
+      total_flow_gpm: { value: 482.112, unit: "gpm", tol: 0.02 },
+      demand_pressure_psi: { value: 75.163, unit: "psi", tol: 0.02 },
+      available_supply_psi: { value: 40.978, unit: "psi", tol: 0.02 },
+      pressure_margin_psi: { value: -34.185, unit: "psi", tol: 0.02 },
+      utilization: { value: 1.8342, unit: "ratio", tol: 0.002 },
+      status: { value: "FAIL" },
+    },
+    source: {
+      kind: "hand",
+      steps: [
+        "Dry black steel uses C=100 (NFPA 13 Table 28.2.2.1); Table 28.2.3.2.1 fitting multiplier = (100 / 120)^1.85 = 0.7137.",
+        "Head H1: Q1 = 0.20 * 130 = 26.0 gpm -> P1 = (26 / 5.6)^2 = 21.556 psi (> 7.0 psi floor).",
+        "4-head branch balancing through 1\", 1.25\", 1.5\", 1.5\" (+ 8 * 0.7137 = 5.710 ft tee_90) gives Q_branch = 116.056 gpm at P_cm = 42.973 psi.",
+        "2 active branches -> Q_main = 232.112 gpm through 2.5\" feed main (60 + 12 * 0.7137 ft) and 3\" dry riser (25 + 16 * 0.7137 ft, rise 25 ft = 10.825 psi) -> P_demand = 75.163 psi.",
+        "At Q_total = 232.112 + 250 = 482.112 gpm: P_avail = 55 - 15 * (482.112 / 500)^1.85 = 40.978 psi -> margin = -34.185 psi -> FAIL.",
+      ],
+    },
+  },
+  {
+    calc: FIRE_HYDRAULICS_CALC_ID,
+    version: FIRE_HYDRAULICS_CALC_VERSION,
+    label: "Light Hazard CPVC (SDR 13.5, C=150) with C-factor fitting equivalent-length adjustment — PASS",
+    edge: true,
+    inputs: {
+      hazard_class: "light",
+      design_density_gpm_sqft: 0.1,
+      min_operating_psi: 7,
+      system_type: "wet",
+      pipe_schedule: "cpvc",
+      active_branch_lines: 1,
+      branch_heads: [
+        { id: "H1", k_factor: 5.6, coverage_area_sqft: 150, length_to_next_ft: 12, nominal_size_in: 1, fittings: [{ kind: "elbow_90", count: 1 }] },
+        { id: "H2", k_factor: 5.6, coverage_area_sqft: 150, length_to_next_ft: 15, nominal_size_in: 1.25, fittings: [{ kind: "tee_90", count: 1 }] },
+      ],
+      main_segments: [
+        {
+          name: "CPVC Main & Riser",
+          nominal_size_in: 2,
+          length_ft: 50,
+          elevation_rise_ft: 10,
+          fittings: [{ kind: "elbow_90", count: 2 }, { kind: "swing_check", count: 1 }],
+        },
+      ],
+      outside_hose_gpm: 100,
+      water_supply: { static_psi: 60, residual_psi: 48, test_flow_gpm: 400 },
+    },
+    expect: {
+      remote_head_pressure_psi: { value: 7.175, unit: "psi", tol: 0.005 },
+      remote_head_flow_gpm: { value: 15.0, unit: "gpm", tol: 0.005 },
+      branch_flow_gpm: { value: 30.615, unit: "gpm", tol: 0.01 },
+      cross_main_pressure_psi: { value: 8.916, unit: "psi", tol: 0.01 },
+      total_flow_gpm: { value: 130.615, unit: "gpm", tol: 0.01 },
+      demand_pressure_psi: { value: 13.909, unit: "psi", tol: 0.01 },
+      available_supply_psi: { value: 58.487, unit: "psi", tol: 0.01 },
+      pressure_margin_psi: { value: 44.578, unit: "psi", tol: 0.01 },
+      max_velocity_fps: { value: 6.436, unit: "fps", tol: 0.01 },
+      status: { value: "PASS" },
+    },
+    source: {
+      kind: "hand",
+      steps: [
+        "CPVC SDR 13.5 uses C=150 (NFPA 13 Table 28.2.2.1); Table 28.2.3.2.1 fitting multiplier = (150 / 120)^1.85 = 1.5111.",
+        "Head H1: Q1 = 0.10 * 150 = 15.0 gpm -> P1 = (15 / 5.6)^2 = 7.175 psi (> 7.0 psi floor).",
+        "H1->H2 (1\" CPVC ID 1.101\", L=12 + 2 * 1.5111 = 15.022 ft): dPf = 0.600 psi -> P2 = 7.775 psi, Q2 = 15.615 gpm, Q_branch = 30.615 gpm.",
+        "H2->CM (1.25\" CPVC ID 1.394\", L=15 + 6 * 1.5111 = 24.067 ft): dPf = 1.141 psi -> P_cm = 8.916 psi.",
+        "Main (2\" CPVC ID 2.003\", L=50 + (10 + 11) * 1.5111 = 81.732 ft, rise 10 ft = 4.330 psi): dPf = 0.663 psi -> P_demand = 13.909 psi.",
+        "At Q_total = 30.615 + 100 = 130.615 gpm: P_avail = 60 - 12 * (130.615 / 400)^1.85 = 58.487 psi; margin = 44.578 psi -> PASS.",
+      ],
+    },
+  },
+];

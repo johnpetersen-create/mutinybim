@@ -621,7 +621,7 @@ export function applyTextOffsets(
     const key = diagramTextKey(it.nodeId, role, ordinal);
     const text = it.shape === "oval" ? it.text : (it.lines[0]?.text ?? "");
     const off = offsets?.[key];
-    const isMoved = off !== undefined && (off.dx !== 0 || off.dy !== 0 || off.elbow !== undefined || off.anchor !== undefined);
+    const isMoved = off !== undefined && (off.dx !== 0 || off.dy !== 0 || off.elbow !== undefined || off.anchor !== undefined || off.freeEnd !== undefined);
     const builtInLdrIdx = builtInLeaderIdxByTextIdx.get(i);
     const builtInLdr = builtInLdrIdx !== undefined ? items[builtInLdrIdx] : undefined;
     const builtInPts = builtInLdr && builtInLdr.shape === "polyline" && builtInLdr.points.length >= 2 ? builtInLdr.points : null;
@@ -672,14 +672,16 @@ export function applyTextOffsets(
       replacedBuiltInLeaderIndices.add(builtInLdrIdx);
     }
     const hadBuiltInLeader = builtInPts !== null;
-    if (off.leader === false || (off.leader === undefined && !hadBuiltInLeader && Math.hypot(off.dx, off.dy) < TEXT_LEADER_MM && !off.elbow && !off.anchor)) continue;
+    if (off.leader === false || (off.leader === undefined && !hadBuiltInLeader && Math.hypot(off.dx, off.dy) < TEXT_LEADER_MM && !off.elbow && !off.anchor && !off.freeEnd)) continue;
     const there = oneLineItemsExtent([next]);
     // Still overlapping where it was: a leader would only run through its own words (unless user explicitly placed an elbow/anchor or the label already had a built-in leader).
-    if (!hadBuiltInLeader && !off.elbow && !off.anchor && there.min.x < home.max.x && home.min.x < there.max.x && there.min.y < home.max.y && home.min.y < there.max.y) continue;
+    if (!hadBuiltInLeader && !off.elbow && !off.anchor && !off.freeEnd && there.min.x < home.max.x && home.min.x < there.max.x && there.min.y < home.max.y && home.min.y < there.max.y) continue;
     const thereCentre = { x: (there.min.x + there.max.x) / 2, y: (there.min.y + there.max.y) / 2 };
     const homeCentre = { x: (home.min.x + home.max.x) / 2, y: (home.min.y + home.max.y) / 2 };
     let to: Vec2;
-    if (off.anchor) {
+    if (off.freeEnd) {
+      to = round(off.freeEnd);
+    } else if (off.anchor) {
       // Constrain any hand-dragged anchor dot to stay strictly on the host pipe segments or equipment perimeter!
       if (hostSegments && hostSegments.length > 0) {
         to = snapPointToSegments(hostSegments, off.anchor) ?? round(off.anchor);
@@ -711,7 +713,7 @@ export function applyTextOffsets(
         elbow: elbowPt,
         end: endPt,
         customElbow: off.elbow !== undefined,
-        customAnchor: off.anchor !== undefined,
+        customAnchor: off.anchor !== undefined || off.freeEnd !== undefined,
         ...hostConstraint,
       };
     }

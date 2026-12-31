@@ -1,4 +1,4 @@
-import { branchApprovalsOf, canonicalJson, COORDINATION_POLICY_MANAGER_ONLY, coordinationPolicyEquals, coordinationPolicyOf, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, isModelSetupRecordId, modelSetupOf, resolveModelSetup, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy, branchReviewRulesOf, sameBranchReviewRules } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, branchReviewRulesOf, canonicalJson, COMMISSIONING_RESULTS_FEATURE, COORDINATION_POLICY_MANAGER_ONLY, coordinationPolicyEquals, coordinationPolicyOf, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, isModelSetupRecordId, modelSetupOf, resolveModelSetup, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, sameBranchReviewRules, UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { missingAddOnsMessage, type Pack } from "@permitzip/bim-kernel/packs";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
@@ -456,6 +456,14 @@ export class Sequencer {
           if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
           if (this._upgradePolicy(INSTALL_STATUS_FEATURE)) break;
           return { ok: false, error: { code: request.command.type === "undo" ? "undo_refused" : "invalid_value", message: "This changes recorded installation progress. Update the connected apps first.", elementIds: [next.id] } };
+        }
+        for (const next of decision.changeset.elements) {
+          const prior = head.elements[next.id];
+          const a = prior && prior.kind === "part" ? prior.commissioningResults : undefined;
+          const b = next.kind === "part" ? next.commissioningResults : undefined;
+          if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
+          if (this._upgradePolicy(COMMISSIONING_RESULTS_FEATURE)) break;
+          return { ok: false, error: { code: request.command.type === "undo" ? "undo_refused" : "invalid_value", message: "This changes recorded commissioning results. Update the connected apps first.", elementIds: [next.id] } };
         }
         if (!this._upgradePolicy(UNDERLAYS_VECTOR_RECORDS_FEATURE)) {
           for (const next of decision.changeset.elements) {

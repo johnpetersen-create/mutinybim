@@ -167,3 +167,27 @@ class TestExchange(unittest.TestCase):
             self.assertGreater(surface["coefficient"], 0)
             self.assertAlmostEqual(surface["toSolidW"], 0)
             self.assertAlmostEqual(surface["toAirW"], 0)
+
+    def test_terminal_rates_refusals(self):
+        for bad in ([0], [None, True], [0, 0], [None, None], [None, float("inf")], [None, 1e7]):
+            with self.assertRaisesRegex(ValueError, "terminal"):
+                prepare(room(), 0, [None, dict.fromkeys(PATCHES, 0)], terminal_loads=bad)
+
+    @unittest.skipUnless(os.getenv("RUN_ENERGYPLUS"), "Set RUN_ENERGYPLUS with EnergyPlus 26.1 on PYTHONPATH")
+    def test_actual_terminal_exchange(self):
+        q = dict.fromkeys(PATCHES, 0)
+        q["xMin"] = 12
+        data = dict(model=room(), start=2, loads=[q, q, None], terminalLoads=[30, -30, None])
+
+        def run(request):
+            return json.loads(subprocess.check_output(
+                [sys.executable, Path(__file__).with_name("energyplus_exchange.py")],
+                input=json.dumps(request), text=True, timeout=40))["steps"]
+
+        hot, cold, restored = run(data)
+        control = run({**data, "terminalLoads": [0, 0, None]})
+        self.assertGreater(hot["airK"], control[0]["airK"])
+        for step, watts in [(hot, 30), (cold, -30), (restored, 0)]:
+            self.assertAlmostEqual(step["terminalW"], watts)
+            self.assertAlmostEqual(step["internalW"], 60)
+        self.assertEqual(hot["faces"]["xMin"]["toAirW"], 12)

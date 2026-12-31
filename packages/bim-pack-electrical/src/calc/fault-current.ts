@@ -1,7 +1,7 @@
 import { deviceRating } from "./equipment-ratings";
 export { interruptingRatingA } from "./equipment-ratings";
 import { IMPEDANCE_PCT_PARAM, isLiveElement, livePartType, paramValue, serviceLinkName, type BimElement, type PartInstance } from "@permitzip/bim-kernel";
-import { linkConstruction } from "../catalog/feeder-types";
+import { electricalLinkDesign, feederTypeSchema, linkConstruction } from "../catalog/feeder-types";
 import { distributionOf } from "../connections/systems";
 import { feederOf } from "../connections/panel";
 import { z } from "zod";
@@ -312,12 +312,15 @@ function racewayOf(type: string | undefined): { readonly raceway: Raceway; reado
   return /pvc|hdpe|fiber|alum|nonmet/i.test(type) ? { raceway: "nonmagnetic", assumed: false } : /emt|imc|rmc|rgs|steel|gal/i.test(type) ? { raceway: "steel", assumed: false } : { raceway: "nonmagnetic", assumed: true };
 }
 
-/** How feeder length is obtained when `link.electrical.lengthFt` is not explicitly entered. */
+/** What a feeder step needs from its conductors. Design records are open, so it is checked before use. */
+const stepConductors = feederTypeSchema.shape.conductors.pick({ sets: true, phaseSize: true, material: true });
+
+/** How feeder length is obtained when the feeder has none entered. */
 export type FeederLengthMode = "explicit" | "shortest" | "manhattan";
 
 export interface FaultCurrentOptions {
   /**
-   * - `"explicit"` (default): use only `link.electrical.lengthFt` (absent -> 0 ft worst-case).
+   * - `"explicit"` (default): use only the entered length (absent -> 0 ft worst-case).
    * - `"shortest"`: fall back to 3D straight-line ("as the crow flies") distance between equipment — conservative for fault current.
    * - `"manhattan"`: fall back to 3D rectilinear (|Δx| + |Δy| + |Δz|) routing distance — conservative for voltage drop.
    */
@@ -415,14 +418,14 @@ function nodeAt(elements: ModelElements, partId: string, memo: Map<string, Model
   const voltageV = system.lineToLine;
   const feederName = serviceLinkName(elements, feeder);
   const construction = linkConstruction(elements, feeder);
-  const explicitLen = feeder.electrical?.lengthFt;
+  const explicitLen = electricalLinkDesign(feeder)?.lengthFt;
   const derivedLen = explicitLen === undefined && mode !== "explicit" ? estimatedFeederLengthFt(elements, feeder.source.elementId, partId, mode) : null;
   const lengthFt = explicitLen ?? derivedLen ?? undefined;
   const lengthNote = derivedLen !== null ? ` (estimated ${mode === "manhattan" ? "X+Y+Z" : "shortest 3D"})` : "";
-  const conductors = construction.conductors;
+  const conductors = stepConductors.safeParse(construction.conductors).data;
   const size = conductors ? parseConductorSize(conductors.phaseSize) : null;
   if (lengthFt === undefined || !conductors || !size) {
-    const missing = lengthFt === undefined ? "no length" : "no conductor size";
+    const missing = lengthFt === undefined ? "no length" : construction.conductors && !conductors ? "incomplete conductors" : "no conductor size";
     trail.push(`Feeder ${feederName}: ${missing}, taken as 0 ft, so ${info.name} sees all ${amps(startA)} (the most it could)`);
     chain.push(`${missing} (0 ft)`);
     return done(startA, trail, null, chain);

@@ -65,6 +65,31 @@ export type { PipeGradeChainEnd, PipeGradeFrame, PipeGradePiece, PipeGradePrevie
 import { placeRoofScupper as placeRoofScupperImpl, type PlacedRoofScupper, type PlaceRoofScupperSpec } from "./kit-roof-scupper";
 export type { PlacedRoofScupper, PlaceRoofScupperSpec } from "./kit-roof-scupper";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
+import {
+  fireHydraulics,
+  fireHydraulicsBlock,
+  type FireHydraulicsBlockResult,
+  type FireHydraulicsBlockSpec,
+  type FireHydraulicsResult,
+  type FireHydraulicsSpec,
+} from "./kit-fire-hydraulics";
+export type {
+  FireBranchHeadSpec,
+  FireFittingKind,
+  FireFittingSpec,
+  FireHazardClass,
+  FireHydraulicsBlockResult,
+  FireHydraulicsBlockSpec,
+  FireHydraulicsHeadOutput,
+  FireHydraulicsResult,
+  FireHydraulicsSegmentOutput,
+  FireHydraulicsSpec,
+  FireHydraulicsSupplyOutput,
+  FireMainSegmentSpec,
+  FirePipeSchedule,
+  FireSystemType,
+  FireWaterSupplySpec,
+} from "./kit-fire-hydraulics";
 import { READ_FIXTURE_SYMBOLS_OPTIONS, readFixtureSymbols, type FixtureSymbolRead, type ReadFixtureSymbolsSpec } from "./underlay-reads";
 export type { FixtureSymbol, FixtureSymbolRead, ReadFixtureSymbolsSpec } from "./underlay-reads";
 
@@ -3512,6 +3537,27 @@ export const plumbing = {
    */
   serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport {
     return serviceDemand(ctx, spec);
+  },
+
+  /**
+   * NFPA 13 (2022) Hazen-Williams fire sprinkler remote branch-line and feed-main
+   * hydraulic demand calculation (`plumbing.fire_hydraulics`): balances K-factor
+   * discharge from remote end head #1 (with the 7.0 psi floor per §28.2.4.11)
+   * through Table 28.2.3.1.1 / 28.2.3.2.1 fittings, mains, risers, elevation head,
+   * and explicit backflow/device losses, and compares total demand against a
+   * hydrant flow test supply curve. Tree/remote-branch scope only (no looped grids).
+   */
+  fireHydraulics(ctx: ScriptContext, spec: FireHydraulicsSpec): FireHydraulicsResult {
+    return fireHydraulics(ctx, spec);
+  },
+
+  /**
+   * Validates and places a live NFPA 13 (2022) fire sprinkler hydraulic demand
+   * calculation block (`plumbing.fire_hydraulics`) on a sheet: design basis,
+   * branch and main segment schedule, and water supply margin summary.
+   */
+  fireHydraulicsBlock(ctx: ScriptContext, spec: FireHydraulicsBlockSpec): FireHydraulicsBlockResult {
+    return fireHydraulicsBlock(ctx, spec);
   },
 
   /**
