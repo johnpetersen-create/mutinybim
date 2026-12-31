@@ -1,5 +1,5 @@
 import type { BimElement, MepSystem, ModelState, PortRef, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef, PipeSlopeRead, SlopedSystem } from "@permitzip/bim-kernel";
-import { outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isPumpedRunElement, isVerticalLeg, nominalInOf, slopeInPerFt, slopeMeets, turnOrientation, unitSystemOf } from "@permitzip/bim-kernel";
+import { outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, elementsOfKind, nominalSizeText, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isPumpedRunElement, isVerticalLeg, nominalInOf, slopeInPerFt, slopeMeets, turnOrientation, unitSystemOf } from "@permitzip/bim-kernel";
 import { projectPlumbingSettings } from "./plumbing-catalog";
 import { drainSlopeEditionDefaults, resolvePlumbingCodeRulesFromEntry, type DrainMinSlopeBand } from "./plumbing-settings";
 
@@ -243,29 +243,55 @@ export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
 }
 
 /** A drain of 8 in. or more (DN 200 included). */
-export const isLargeDrain = (seg: RunSegment): boolean => seg.domain === "pipe" && seg.size.shape === "pipe" && nominalInOf(seg.size) > LARGE_DRAIN_OVER_IN;
+export const isLargePipe = (el: BimElement | undefined): el is RunSegment =>
+  el?.kind === "run_segment" && el.domain === "pipe" && el.size.shape === "pipe" && nominalInOf(el.size) > LARGE_DRAIN_OVER_IN;
+
+/** The large pipes of each system, found once per model: the note is asked of every system. */
+const LARGE_PIPES = new WeakMap<Elements, ReadonlyMap<string, readonly RunSegment[]>>();
+function largePipesOf(elements: Elements, systemId: string): readonly RunSegment[] {
+  let bySystem = LARGE_PIPES.get(elements);
+  if (!bySystem) {
+    const found = new Map<string, RunSegment[]>();
+    for (const el of elementsOfKind(elements, "run_segment")) {
+      if (!isLargePipe(el)) continue;
+      const list = found.get(el.systemId);
+      if (list) list.push(el);
+      else found.set(el.systemId, [el]);
+    }
+    LARGE_PIPES.set(elements, (bySystem = found));
+  }
+  return bySystem.get(systemId) ?? [];
+}
 
 /**
- * What to tell the person about a drain of 8 in. or more laid flatter than 1/8 in. per ft where that is allowed, or
- * null. It is a note to check the local code: not every code allows it. The IPC is named only where the project is on
- * it and its table covers the drain. A drain the slope check refuses has that message instead.
+ * What to tell the person about a system's drains of 8 in. or more laid flatter than 1/8 in. per ft where that is
+ * allowed, or null: one note, with the drains flattest first. It says to check the local code, as not every code allows
+ * it. The IPC is named only where the project is on it and its table covers every one of them. A drain the slope check
+ * refuses has that message instead.
  */
-export function largeDrainNote(model: Pick<ModelState, "elements" | "settings">, seg: RunSegment): string | null {
-  if (!isLargeDrain(seg) || !isPitchedOrLevel(seg)) return null;
+export function largeDrainNote(model: Pick<ModelState, "elements" | "settings">, system: MepSystem): { readonly drains: readonly RunSegment[]; readonly message: string } | null {
+  if (serviceOf(system.systemKind) !== "drainage") return null;
   const { elements } = model;
-  const system = systemOf(elements, seg);
-  if (!system || serviceOf(system.systemKind) !== "drainage" || isPumpedRunElement(elements, seg)) return null;
-  if (slopeAssessment(seg, LARGE_DRAIN_USUAL_IN_PER_FT) !== "below" || slopeIssue(elements, seg)) return null;
-  const label = (inPerFt: number) => inPerFtLabel(inPerFt, unitSystemOf(model));
-  const has = slopeInPerFt(seg);
+  const drains = largePipesOf(elements, system.id)
+    .filter((seg) => isPitchedOrLevel(seg) && !isPumpedRunElement(elements, seg) && slopeAssessment(seg, LARGE_DRAIN_USUAL_IN_PER_FT) === "below" && !slopeIssue(elements, seg))
+    .sort((a, b) => slopeInPerFt(a) - slopeInPerFt(b) || (a.id < b.id ? -1 : 1));
+  const flattest = drains[0];
+  if (!flattest) return null;
+  const units = unitSystemOf(model);
+  const usual = inPerFtLabel(LARGE_DRAIN_USUAL_IN_PER_FT, units);
+  const eight = nominalSizeText({ shape: "pipe", nominalMm: 203.2, material: "pvc" }, units);
+  const has = slopeInPerFt(flattest);
   const entry = projectPlumbingSettings(elements);
   const { codeBasis } = resolvePlumbingCodeRulesFromEntry(entry);
   const byTable = LARGE_DRAIN_KINDS.has(system.systemKind) && /\bIPC\b|international plumbing/i.test(codeBasis)
-    && slopeMeets(seg, bandFor(drainSlopeEditionDefaults(codeBasis), nominalInOf(seg.size)) ?? Infinity);
+    && drains.every((seg) => slopeMeets(seg, bandFor(drainSlopeEditionDefaults(codeBasis), nominalInOf(seg.size)) ?? Infinity));
   const table = !byTable ? "" : entry.codeRules?.codeBasis
-    ? ` The IPC allows it from 8" up (Table 704.1).`
-    : ` No plumbing code is set, so the IPC's Table 704.1 is used, which allows it from 8" up.`;
-  return `The ${runLabel(elements, seg)} ${has < 1e-3 ? "is level" : `falls ${label(has)}`}, flatter than ${label(LARGE_DRAIN_USUAL_IN_PER_FT)}.${table} Check that the local code allows it`;
+    ? ` The IPC allows it from ${eight} up (Table 704.1).`
+    : ` No plumbing code is set, so the IPC's Table 704.1 is used, which allows it from ${eight} up.`;
+  const what = drains.length === 1
+    ? `The ${runLabel(elements, flattest, units)} ${has < 1e-3 ? "is level" : `falls ${inPerFtLabel(has, units)}`}, flatter than ${usual}`
+    : `${drains.length} drains of ${eight} or larger in ${system.name} are flatter than ${usual}; the flattest ${has < 1e-3 ? "is level" : `falls ${inPerFtLabel(has, units)}`}`;
+  return { drains, message: `${what}.${table} Check that the local code allows it` };
 }
 
 /** Drainage's pipe run checks (`PIPE_RUN_CHECK_POINT`): slope on a drain, direction and flow through its fittings. */

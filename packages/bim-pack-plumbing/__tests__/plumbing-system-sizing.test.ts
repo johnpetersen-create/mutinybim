@@ -12,7 +12,7 @@
  * the sanitary main runs 20 → 26 → 59 → 88 DFU to the outfall.
  */
 import { PackSet, activePackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
-import { DEFAULT_SETTINGS, PIPE_RUN_CHECK_POINT, executeCommand, planCommit, type BimElement, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, PIPE_RUN_CHECK_POINT, executeCommand, planCommit, slopeInPerFt, type BimElement, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { PLUMBING_SETTINGS_NAME, flowTestSupplyPsi, hunterStyleGpm, waterReportOf } from "../src";
 import { sampleMarketLoadPointCommand, sampleMarket } from "../../bim-kernel/__tests__/fixtures/sample-market";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
@@ -237,6 +237,28 @@ describe("auto-sizing on edit", () => {
     expect(nominal(m, "san-P01-1-s1")).toBe(3);
     expect(nominal(m, "san-s1")).toBe(3);
     expect(planAutoSize(registry, m, { state: "VA" }, { idPrefix: "auto" }).edits).toEqual([]);
+  });
+
+  it("never changes a slope: 8\" drains keep their 1/8, or the 1/16 a person gave them", () => {
+    const mains = ["san-s1", "san-s2", "san-s3", "san-s4"];
+    /** Fall in sixteenths of an inch per ft: 2 is 1/8. */
+    const pitches = (m: ModelState) => mains.map((id) => Math.round(slopeInPerFt(m.elements[id] as RunSegment) * 16 * 10) / 10);
+    const start = sampleMarketModel("auto");
+    const sanitary = Object.values(start.elements).flatMap((e) => (e.kind === "run_segment" && e.systemId === "sys-san" ? [e.id] : []));
+    const eighth = commit(start, { type: "set_pipe_sizes", idPrefix: "big", systemId: "sys-san", sizes: sanitary.map((segmentId) => ({ segmentId, nominalIn: 8 })) });
+    expect(pitches(eighth)).toEqual([2, 2, 2, 2]);
+    // The sizes proposed at 1/8 are those of the same drains drawn smaller.
+    expect(mains.map((id) => proposed(size(eighth, "sys-san"), id))).toEqual(["3", "3", "4", "4"]);
+    const flat = [...mains].reverse().reduce((m, segmentId) => commit(m, { type: "set_slope", segmentId, inPerFt: 0.0625, keep: "downstream" }), eighth);
+    for (const m of [eighth, flat]) {
+      const plan = planAutoSize(registry, m, { state: "VA" }, { idPrefix: "auto", systemIds: ["sys-san"] });
+      expect(plan.edits.length).toBeGreaterThan(0);
+      expect(plan.edits.every((e) => e.command.type === "set_pipe_sizes")).toBe(true);
+    }
+    // At 1/16 the mains stay 8", as no smaller drain may lie that flat, and the edit leaves their fall alone.
+    const sized = planAutoSize(registry, flat, { state: "VA" }, { idPrefix: "auto", systemIds: ["sys-san"] }).edits.reduce((m, e) => commit(m, e.command), flat);
+    expect(pitches(sized)).toEqual([1, 1, 1, 1]);
+    expect(mains.map((id) => nominal(sized, id))).toEqual([8, 8, 8, 8]);
   });
 
   it("a system set to check keeps its sizes when the project is on auto", () => {

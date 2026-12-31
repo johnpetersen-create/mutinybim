@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  collectHeightChange, isPumpedSegment, collectRiserElements, elementsOfKind, fineLengthText, isPlumbRiserSegment, levelOf, linksOf, leastSlopeFor, serviceOf, unitSystemOf,
+  collectHeightChange, isPumpedSegment, collectRiserElements, elementsOfKind, fineLengthText, isPlumbRiserSegment, levelOf, linksOf, serviceOf, unitSystemOf,
   type BimElement, type Command, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, elementShape, measurePair, type Aabb, type Convex } from "@permitzip/bim-lint";
@@ -9,7 +9,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { contactInfo, holeRuleRows, type HoleRuleSpec, type ServiceContactInfo } from "./kit-framing-cuts";
 import { slopeInPerFt, type Slope } from "./kit-routes";
-import { applyRouteEdits, aroundOf, build, commandsFor, digest, len, lengthMm, readBuilt, searchRun, whole, type Around, type BuiltConflict } from "./kit-service-routes";
+import { applyRouteEdits, aroundOf, build, commandsFor, digest, len, lengthMm, readBuilt, searchLeastSlope, searchRun, whole, type Around, type BuiltConflict } from "./kit-service-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { routeLinkLimits } from "./route-link-coverage";
 import { onCompleteWorking, withWorkingEdits } from "./working";
@@ -191,17 +191,20 @@ function groupsOf(elements: Elements, ids: readonly string[]) {
 }
 const signature = (elements: Elements, ids: readonly string[]) => groupsOf(elements, ids).map((g) => `${g.parts.join(",")}/${g.open}`).sort().join(" | ");
 
+const nominalOf = (s: Run) => (s.size.shape === "pipe" ? s.size.nominalMm : null);
 /** Falls that are too flat or go the wrong way: each drain at or over its least slope, and every drain and vent rising, or level, all the way out from its lowest end. */
 function fallProblems(elements: Elements, ids: readonly string[], least: number | null, was: Elements): { readonly ids: readonly string[]; readonly key: string; readonly text: string }[] {
   const out: { ids: string[]; key: string; text: string }[] = [];
+  // A piece a step made has no fall of its own to go by: the flattest its system had at that size. `searchRun` holds the piece it replaces to its own.
+  const flattestWas = (s: Run) => Math.min(Infinity, ...elementsOfKind(was, "run_segment").flatMap((r) => (r.systemId === s.systemId && nominalOf(r) === nominalOf(s) && !isPlumbRiserSegment(r) && planLength(r) >= 25 ? [pitch(r)] : [])));
   for (const g of groupsOf(elements, ids)) {
     const runs = g.ids.flatMap((id) => { const e = elements[id]; return e?.kind === "run_segment" ? [e] : []; });
     const kind = runs[0] ? gravityOf(elements, runs[0]) : null;
     if (!kind) continue;
     if (kind === "drainage") for (const s of runs) {
       if (isPumpedSegment(s) || s.flex || isPlumbRiserSegment(s) || planLength(s) < 25) continue;
-      const system = elements[s.systemId], old = was[s.id];
-      const need = least ?? (s.size.shape === "pipe" && system?.kind === "mep_system" ? leastSlopeFor(elements, system, s.size.nominalMm / 25.4) : 0);
+      const old = was[s.id];
+      const need = least ?? searchLeastSlope(elements, s, old?.kind === "run_segment" ? pitch(old) : flattestWas(s)).floor;
       // Heights are kept to the thousandth of an inch, so a short piece's slope is only that good.
       if (pitch(s) < need - 0.002 - 0.3 / planLength(s) * 12 && !(least === null && old?.kind === "run_segment" && pitch(s) >= pitch(old) - 0.002)) out.push({ ids: [s.id], key: `slope|${s.id}`, text: `a drain would fall ${pitch(s).toFixed(3)} in per ft: ${need.toFixed(3)} is the least` });
     }

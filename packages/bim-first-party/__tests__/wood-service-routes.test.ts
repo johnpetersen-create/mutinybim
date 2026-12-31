@@ -6,7 +6,7 @@
  */
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type Command, type LinkedSurfaceSource, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { woodTrussLayout, woodTrussPartType } from "@permitzip/bim-pack-structural";
-import { building, defineScript, routes, runScript, sliceModel, structural, units, type ScriptContext, type ServiceRouteSuggestions } from "@permitzip/bim-script";
+import { building, defineScript, routes, runScript, sliceModel, structural, units, type NetworkRouteSuggestions, type ScriptContext, type ServiceRouteSuggestions } from "@permitzip/bim-script";
 import { measureIn } from "@permitzip/bim-units";
 import { installFirstPartyAddOns } from "../src";
 import { linkedPipe } from "./fixtures/linked-pipe";
@@ -221,3 +221,54 @@ it("keeps clear of a linked model's pipe, by its clash rules and by the clearanc
   // Where nothing is in its way it still goes in.
   expect((await run(m, (ctx) => { structural.useServiceRoute(ctx, free, first); }, [linkedPipe({ ...mid, z: 300 })])).elements[ids.linked!]).toBeUndefined();
 }, 90_000);
+
+describe("a drain with room only for a flatter way round", () => {
+  // 40 ft beside the house with a riser in its line. Its ends are fixed, so any way round is longer and flatter.
+  const beside = async (size: number, fall: number, own?: number) => {
+    const m = await run(house, (ctx) => {
+      ids.dr = lay(ctx, "dr", routes.pipe(inch(size), "pvc"), 6, 80, { system: drainSystem, points: [at(-12, -4), at(28, -4)], slope: slope(fall) });
+      routes.along(ctx, { level: ids.l1!, domain: "pipe", size: routes.pipe(inch(1), "copper"), system: { id: "s-w", kind: "domestic_cold_water", name: "W" }, height: inch(2), points: [{ ...at(8, -4), height: inch(2) }, { ...at(8, -4), height: inch(160) }] });
+    });
+    return own === undefined ? m : apply(m, [{ type: "set_system_design", systemId: "s-dr", design: { pipe: { slopes: [{ maxNominalIn: 1000, inPerFt: own }] } } }]);
+  };
+  const look = (m: ModelState, more: { minSlope?: ReturnType<typeof slope> } = {}) => suggest(m, ids.dr!, { reach: ft(6), ...more });
+  const network = async (m: ModelState, more: { minSlope?: ReturnType<typeof slope> } = {}) => {
+    let got: NetworkRouteSuggestions | undefined;
+    await run(m, (ctx) => { got = structural.suggestNetworkRoutes(ctx, { of: "Drain", clearance: inch(0.5), reach: ft(6), ...more }); ctx.report("Status", got.status); });
+    return got!;
+  };
+
+  it("8 in. at 1/8 is never laid flatter unless the script asks", async () => {
+    const m = await beside(8, 0.125);
+    expect(await look(m)).toMatchObject({ status: "none_found", suggestions: [], message: expect.stringMatching(/0\.125 is the least/) });
+    const asked = await look(m, { minSlope: slope(0.0625) });
+    expect(asked.status).toBe("found");
+    for (const s of asked.suggestions) expect(s.slopeInPerFt!).toBeCloseTo((5 / inches(s.length)) * 12, 2);
+    expect(asked.suggestions[0]!.slopeInPerFt!).toBeLessThan(0.12);
+  }, 90_000);
+
+  it("the network search keeps to the same", async () => {
+    const m = await beside(8, 0.125);
+    expect((await network(m)).suggestions.filter((s) => s.leastSlopeInPerFt! < 0.123)).toEqual([]);
+    const asked = await network(m, { minSlope: slope(0.0625) });
+    expect(asked.status).toBe("found");
+    expect(Math.min(...asked.suggestions.map((s) => s.leastSlopeInPerFt!))).toBeLessThan(0.12);
+  }, 90_000);
+
+  it("8 in. already at 0.1 stays there and goes no flatter", async () => {
+    const m = await beside(8, 0.1);
+    expect(await look(m)).toMatchObject({ status: "none_found", message: expect.stringMatching(/0\.100 is the least/) });
+    expect((await network(m)).suggestions.filter((s) => s.leastSlopeInPerFt! < 0.098)).toEqual([]);
+  }, 90_000);
+
+  it("a system with its own 1/16 slopes, and a 3 in. drain, are routed down to their own least", async () => {
+    const own = await beside(8, 0.125, 0.0625);
+    expect((await look(own)).suggestions[0]!.slopeInPerFt!).toBeLessThan(0.12);
+    expect(Math.min(...(await network(own)).suggestions.map((s) => s.leastSlopeInPerFt!))).toBeLessThan(0.12);
+    const small = await look(await beside(3, 0.25));
+    expect(small.status).toBe("found");
+    expect(small.suggestions[0]!.slopeInPerFt!).toBeLessThan(0.25);
+    expect(small.suggestions[0]!.slopeInPerFt!).toBeGreaterThanOrEqual(0.125);
+    expect(await look(await beside(3, 0.125))).toMatchObject({ status: "none_found", message: expect.stringMatching(/flatter than the 1\/8" per ft/) });
+  }, 90_000);
+});

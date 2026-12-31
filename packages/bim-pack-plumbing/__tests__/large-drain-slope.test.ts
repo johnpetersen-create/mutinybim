@@ -137,6 +137,57 @@ describe("what keeps its own minimum", () => {
   });
 });
 
+describe("a model drawn before this", () => {
+  it("8 in. drains at 1/8 have no slope finding, note or other drainage finding", () => {
+    const b = project({ codeBasis: "IPC 2021" });
+    b.ok(run(inch(8), EIGHTH));
+    const m = b.ok({ ...run(inch(10), EIGHTH), idPrefix: "e", points: [{ x: 0, y: 5 * FT }, { x: 10 * FT, y: 5 * FT }] } as Command);
+    const found = () => { const engine = new LintEngine(drainageRules); engine.build(m, []); return engine.check({ config: DEFAULT_LINT_CONFIG }).map((f) => f.rule); };
+    expect([validateModel(m).map((i) => i.message), found()]).toEqual([[], []]);
+  });
+});
+
+describe("one note per system", () => {
+  const second = (slope: number, size = inch(10)): Command => ({ ...run(size, slope), idPrefix: "e", points: [{ x: 0, y: 5 * FT }, { x: 10 * FT, y: 5 * FT }] }) as Command;
+
+  it("lists every flat drain, the flattest first, and leaves out the steeper ones", () => {
+    const b = project({ codeBasis: "IPC 2021" });
+    b.ok(run(inch(8), 0.09));
+    b.ok(second(SIXTEENTH));
+    const m = b.ok({ ...second(EIGHTH), idPrefix: "f", points: [{ x: 0, y: 9 * FT }, { x: 10 * FT, y: 9 * FT }] } as Command);
+    const found = notes(m);
+    expect(found).toHaveLength(1);
+    expect([...found[0]!.elementIds].sort()).toEqual(["d-s1", "e-s1"]);
+    expect(found[0]!.message).toMatch(/^2 drains of 8" or larger in Drain are flatter than 1\/8" per ft; the flattest falls 1\/16" per ft\. The IPC allows it/);
+  });
+
+  it("two systems get one each", () => {
+    const b = project();
+    b.ok(run(inch(8), SIXTEENTH));
+    expect(notes(b.ok({ ...second(SIXTEENTH), system: { id: "sys-e", kind: "sanitary", name: "Other" } } as Command))).toHaveLength(2);
+  });
+
+  it("follows an edit to one pipe", () => {
+    const b = project();
+    b.ok(run(inch(8), SIXTEENTH));
+    const before = b.ok(second(SIXTEENTH));
+    const engine = new LintEngine(drainageRules);
+    engine.build(before, []);
+    const after = b.ok(setSlope(EIGHTH));
+    engine.advance(after, ["d-s1"]);
+    const found = engine.run(engine.scopeFor(["d-s1"], [], [], FT), { config: DEFAULT_LINT_CONFIG, previous: before }).filter((f) => f.rule === RULE);
+    expect(found.map((f) => f.elementIds)).toEqual([["e-s1"]]);
+  });
+
+  it("does not name the IPC when one of them is flatter than its table", () => {
+    const b = project({ codeBasis: "IPC 2021" });
+    b.ok(run(inch(8)));
+    b.ok(ownSlopes(0));
+    b.ok(setSlope(SIXTEENTH));
+    expect(notes(b.ok(second(0.062))).map((f) => f.message).join()).not.toMatch(/IPC/);
+  });
+});
+
 describe("what the note says", () => {
   const said = (codeRules?: Record<string, unknown>, own = false, kind: SystemKind = "sanitary") => {
     const b = project(codeRules);
@@ -154,6 +205,24 @@ describe("what the note says", () => {
     const text = said({ codeBasis }, true, kind);
     expect(text).toMatch(/flatter than 1\/8" per ft\. Check that the local code allows it$/);
     expect(text).not.toMatch(/IPC/);
+  });
+
+  it.each([["level", 0, /is level, flatter than/], ["a hair under 1/16", 0.062, /flatter than/]] as const)("does not name the IPC for a drain that is %s", (_what, fall, text) => {
+    const b = project({ codeBasis: "IPC 2021" });
+    b.ok(run(inch(8)));
+    b.ok(ownSlopes(0));
+    const said = notes(b.ok(setSlope(fall))).map((f) => f.message).join();
+    expect(said).toMatch(text);
+    expect(said).not.toMatch(/IPC/);
+  });
+
+  it("speaks metric in a metric project", () => {
+    const b = project({ codeBasis: "IPC 2021" });
+    b.ok(run(inch(8), SIXTEENTH));
+    const m: ModelState = { ...b.head, settings: { ...b.head.settings, unitSystem: "metric" } };
+    const text = notes(m)[0]!.message;
+    expect(text).not.toMatch(/"/);
+    expect(text).toMatch(/^The DN200 PVC .* The IPC allows it from DN200 up/);
   });
 
   it("is given again when only the project's code changes", () => {

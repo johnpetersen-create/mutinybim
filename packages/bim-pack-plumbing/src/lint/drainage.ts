@@ -5,7 +5,7 @@ import { indirectWasteSolidJoints } from "../drainage/indirect";
 import { drainageLoadsByFloor, drainageParts, drainageProtectionOf, drainageRoleOf, sewerConnectionOf } from "../drainage/read";
 import { drainOverDrainageUnits } from "../drainage/walk";
 import { outfallWalkFindingsAt, type OutfallWalkFindingCode } from "../drainage/outfall";
-import { isLargeDrain, largeDrainNote } from "../routing/pipe/drainage";
+import { isLargePipe, largeDrainNote } from "../routing/pipe/drainage";
 import { PLUMBING_SETTINGS_NAME } from "../routing/pipe/plumbing-settings";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
@@ -22,7 +22,7 @@ import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint"
  *   sewer-elevation-unverified    an assumed or field-verify invert with no question asking for it
  *   sewage-pump-inflow-unknown    a pump with no inflow, head or rating typed (fixture units become a flow only through a cited firm flow table, on the pump sheet)
  *   drain-over-drainage-units     a drawn drain carrying more drainage units than the firm's table allows at its size and slope
- *   large-drain-flat-slope        a drain of 8 in. or more laid flatter than 1/8 in. per ft where the slope rule allows it: check the local code
+ *   large-drain-flat-slope        a system's drains of 8 in. or more laid flatter than 1/8 in. per ft where the slope rule allows it: check the local code
  *   sewage-pump-undersized        a pump rated below the inflow or head typed for it (712.4.2)
  *   indirect-waste-no-air-gap     an indirect waste line joined solid to a floor sink or a drain, with no air gap (IPC 802.2)
  *
@@ -319,27 +319,29 @@ export const drainageRules: readonly RuleDef[] = [
     version: 1,
     pack: "systems",
     severity: "info",
-    title: "A drain of 8 in. or more laid flatter than 1/8 in. per ft: check that the local code allows it",
+    title: "Drains of 8 in. or more laid flatter than 1/8 in. per ft: check that the local code allows it",
     scope: "element",
-    kinds: ["run_segment"],
-    // The project's plumbing code and a system's own slopes decide what is allowed and what the note says.
-    readersOf({ model: elements }, changed) {
-      const ids = new Set<string>(changed);
-      const settings = ids.has(catalogElementId("plumbing_settings", PLUMBING_SETTINGS_NAME));
-      if (!settings && !changed.some((id) => elements[id]?.kind === "mep_system")) return [];
-      return elementsOfKind(elements, "run_segment").filter((el) => isLargeDrain(el) && (settings || ids.has(el.systemId)));
+    kinds: ["mep_system"],
+    // One note per system: its large drains, and the project's plumbing code, decide what it says.
+    readersOf({ model: elements }, changed, otherElements) {
+      const settings = catalogElementId("plumbing_settings", PLUMBING_SETTINGS_NAME);
+      if (changed.some((id) => id === settings)) return elementsOfKind(elements, "mep_system");
+      const systems = new Set(changed.flatMap((id) => [elements[id], otherElements?.[id]].flatMap((el) => (isLargePipe(el) ? [el.systemId] : []))));
+      return [...systems].flatMap((id) => elements[id] ?? []);
     },
     run: (ctx, el) => {
-      if (el.kind !== "run_segment") return;
+      if (el.kind !== "mep_system") return;
       const note = largeDrainNote(ctx.model, el);
-      if (!note) return;
+      const flattest = note?.drains[0];
+      if (!note || !flattest) return;
       ctx.emit({
         rule: "large-drain-flat-slope",
         severity: "info",
-        elementIds: [el.id],
-        at: { level: ctx.levelNameOf(el), x_ft: feet(el.start.x), y_ft: feet(el.start.y), z_ft: feet(el.start.z) },
-        message: clip(note, 260),
-        fix: { tool: "bim_set_slope", hint: "steepen it to 1/8 in. per ft if the local code doesn't allow it" },
+        elementIds: note.drains.map((d) => d.id),
+        dependencyIds: [el.id],
+        at: { level: ctx.levelNameOf(flattest), x_ft: feet(flattest.start.x), y_ft: feet(flattest.start.y), z_ft: feet(flattest.start.z) },
+        message: clip(note.message, 280),
+        fix: { tool: "bim_set_slope", hint: "steepen them to 1/8 in. per ft if the local code doesn't allow it" },
       });
     },
   },
