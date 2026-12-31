@@ -97,8 +97,13 @@ class Drains {
     return this;
   }
 
-  text(): string {
-    this.t.pset("Mechanical", this.ids, { "System Classification": "Sanitary", "System Name": "Sanitary 1" });
+  /** `by`: whether the file names the system in a property set, or only with a system object. */
+  text(by: "words" | "object" = "words"): string {
+    if (by === "words") this.t.pset("Mechanical", this.ids, { "System Classification": "Sanitary", "System Name": "Sanitary 1" });
+    else {
+      const system = this.t.add("IFCDISTRIBUTIONSYSTEM", `${this.t.guid()},$,'Sanitary',$,$,$,.NOTDEFINED.`);
+      this.t.add("IFCRELASSIGNSTOGROUP", `${this.t.guid()},$,$,$,(${this.ids.map((id) => `#${id}`).join(",")}),$,#${system}`);
+    }
     material(this.t, "PVC", this.ids);
     return this.t.text();
   }
@@ -187,10 +192,10 @@ describe("a drain flatter than its system asks for", () => {
   });
 });
 
-function textOf(draw: (d: Drains) => unknown): string {
+function textOf(draw: (d: Drains) => unknown, by?: "words" | "object"): string {
   const d = new Drains();
   draw(d);
-  return d.text();
+  return d.text(by);
 }
 
 describe("editing one", () => {
@@ -388,8 +393,10 @@ describe("a level trunk with several wyes", () => {
 });
 
 describe("overlaps the plan can't show yet", () => {
-  it("finds a drain that is too flat only once its bend is refused, in any order", () => {
+  it.each(["first", "last"])("finds a drain that is too flat only once its bend is refused, in any order: the pipe across drawn %s", (drawn) => {
     const text = textOf((d) => {
+      const across = () => d.pipe("Steep across", [1_000, 1_500, 3_010], [3_000, 1_500, 2_950]);
+      if (drawn === "first") across();
       const za = 3_000 - 1_910 * QUARTER;
       const zb = za + 0.4;
       const a = d.pipe("In", [0, 0, 3_000], [1_910, 0, za]);
@@ -397,7 +404,7 @@ describe("overlaps the plan can't show yet", () => {
       const bend = d.fitting("Bend", [2_000, 0, za], [[1_910, 0, za], [2_000, 90, zb]], "$");
       join(d.t, a.ports[1]!, bend.ports[0]!);
       join(d.t, b.ports[0]!, bend.ports[1]!);
-      d.pipe("Steep across", [1_000, 1_500, 3_010], [3_000, 1_500, 2_950]);
+      if (drawn === "last") across();
     });
     const want = land(text);
     expect(want.run("Steep across")).toBeDefined();
@@ -478,16 +485,37 @@ describe("writing it back", () => {
       spy.mockRestore();
     }
   };
-  const bent = (fall: number) => textOf((d) => {
+  const bend = (fall: number) => (d: Drains) => {
     const a = d.pipe("Flat", [0, 0, 3_000], [1_910, 0, 3_000]);
     const b = d.pipe("Steep", [2_000, 90, 3_000 - 90 * fall], [2_000, 3_000, 3_000 - 3_000 * fall]);
-    const bend = d.fitting("Bend", [2_000, 0, 3_000], [[1_910, 0, 3_000], [2_000, 90, 3_000 - 90 * fall]], "$");
-    join(d.t, a.ports[1]!, bend.ports[0]!);
-    join(d.t, b.ports[0]!, bend.ports[1]!);
-  });
+    const e = d.fitting("Bend", [2_000, 0, 3_000], [[1_910, 0, 3_000], [2_000, 90, 3_000 - 90 * fall]], "$");
+    join(d.t, a.ports[1]!, e.ports[0]!);
+    join(d.t, b.ports[0]!, e.ports[1]!);
+  };
+  const bent = (fall: number) => textOf(bend(fall));
+  /** A floor drain at the end of a flat pipe. */
+  const equipment = (d: Drains) => {
+    const a = d.pipe("Flat", [0, 0, 3_000], [2_000, 0, 3_000]);
+    const at = d.t.body([d.t.extrude(d.t.rect(200, 200), 200, d.t.axis3([2_100, 0, 2_900]))]);
+    const drain = d.t.product("Level 1", "IFCWASTETERMINAL", "Floor drain", [0, 0, 0], at, ".FLOORTRAP.");
+    d.ids.push(drain);
+    join(d.t, a.ports[1]!, port(d.t, drain, "In", [2_000, 0, 3_000], [-1, 0, 0]));
+    d.pipe("Steep", [0, 9_000, 3_000], [2_000, 9_000, 2_900]);
+  };
+  /** A flat branch on a steep main. */
+  const branch = (d: Drains) => {
+    const seat: P3 = [2_000, 0, 3_000 - 2_000 * QUARTER];
+    const out: P3 = [-Q, Q, 0];
+    const mouth = add(seat, out, 0.001);
+    const main = d.pipe("Steep", [0, 0, 3_000], [4_000, 0, 3_000 - 4_000 * QUARTER]);
+    const side = d.pipe("Flat", add(seat, out, 1_500), mouth);
+    const wye = d.fitting("Wye", seat, [mouth], ".JUNCTION.");
+    join(d.t, port(d.t, main.id, "Side", seat, out), port(d.t, wye.id, "On", seat, [0, -1, 0]));
+    join(d.t, side.ports[1]!, wye.ports[0]!);
+  };
 
   it("gives the original file back byte for byte, one left out or not, with and without the import's record", () => {
-    for (const text of [textOf((d) => d.cutTrunk([5_000, 0, 3_000], 700)), textOf((d) => d.wye(-1)), bent(QUARTER)]) {
+    for (const text of [textOf((d) => d.cutTrunk([5_000, 0, 3_000], 700)), textOf((d) => d.wye(-1)), bent(QUARTER), textOf(bend(QUARTER), "object"), textOf(equipment), textOf(branch, "object")]) {
       const { model } = importInto(hostModel(), text);
       expect(onto(model, text)).toBe(text);
       expect(onto(withoutRecord(model), text)).toBe(text);
@@ -498,7 +526,7 @@ describe("writing it back", () => {
     const text = textOf((d) => d.pipe("Flat", [0, 0, 3_000], [3_000, 0, 3_000]));
     const { model } = importInto(hostModel(), text);
     const id = Object.values(model.elements).find((e) => e.kind === "run_segment")!.id;
-    for (const c of [{ type: "drag_run", elementId: id, delta: { x: 0, y: 0, z: 50 } }, { type: "set_slope", segmentId: id, inPerFt: 0.25 }]) expect(refusal(edited(model, c), text)).toMatch(/IfcPipeSegment "Flat".*(start|end)/);
+    for (const c of [{ type: "drag_run", elementId: id, delta: { x: 0, y: 0, z: 50 } }, { type: "set_slope", segmentId: id, inPerFt: 0.25 }]) for (const m of [edited(model, c), withoutRecord(edited(model, c))]) for (const keep of [false, true]) expect(refusal(m, text, keep)).toMatch(/IfcPipeSegment "Flat".*(start|end)/);
   });
 
   it("writes a jogged one: its new pieces are new objects, never the file's", () => {
@@ -522,13 +550,29 @@ describe("writing it back", () => {
     const model = earlier(text);
     expect(Object.values(model.elements).filter((e) => e.kind === "run_segment")).toHaveLength(1);
     expect(onto(model, text)).toBe(text);
+    expect(onto(withoutRecord(model), text)).toBe(text);
   });
 
-  it("stops on an older import whose bend joins one, and names the bend", () => {
-    const text = bent(QUARTER);
+  // What an older import holds gains a join to a flat drain that now comes in. Each answer: as is, and with keepOriginal.
+  type Answer = "stops" | "same file";
+  it.each<[string, (d: Drains) => void, "words" | "object", RegExp, [Answer, Answer]]>([
+    ["a bend, system in a property set", bend(QUARTER), "words", /IfcPipeFitting "Bend".*ports/, ["stops", "stops"]],
+    ["a bend, system object only", bend(QUARTER), "object", /IfcPipeFitting "Bend".*ports/, ["stops", "same file"]],
+    ["equipment, system in a property set", equipment, "words", /IfcWasteTerminal "Floor drain"/, ["stops", "stops"]],
+    ["equipment, system object only", equipment, "object", /IfcWasteTerminal "Floor drain"/, ["same file", "same file"]],
+    ["a pipe with a branch, system in a property set", branch, "words", /IfcPipeSegment "Steep".*branches/, ["stops", "same file"]],
+    ["a pipe with a branch, system object only", branch, "object", /IfcPipeSegment "Steep".*branches/, ["stops", "same file"]],
+  ])("on an older import, %s: stops and names it, or gives the file back", (_name, draw, by, named, withRecord) => {
+    const text = textOf(draw, by);
     const model = earlier(text);
-    expect(Object.values(model.elements).filter((e) => e.kind === "run_segment")).toHaveLength(1);
-    for (const keep of [false, true]) expect(refusal(model, text, keep)).toMatch(/IfcPipeFitting "Bend".*ports/);
+    const count = (m: ModelState) => Object.values(m.elements).filter((e) => e.kind === "run_segment").length;
+    expect(count(importInto(hostModel(), text).model)).toBe(count(model) + 1);
+    [false, true].forEach((keep, i) => {
+      if (withRecord[i] === "stops") expect(refusal(model, text, keep)).toMatch(named);
+      else expect(onto(model, text, keep)).toBe(text);
+      // Without the import's own record, all of them stop.
+      expect(refusal(withoutRecord(model), text, keep)).toMatch(named);
+    });
   });
 
   it("comes in a second time from a plain export, level and marked", () => {
