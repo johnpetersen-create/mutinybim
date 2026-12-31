@@ -694,6 +694,18 @@ Each stack's DFU once per row and total; floors are stories only.
 
 Uses: `documents.schedule`, `documents.scheduleRows`, `building.isBuildingStory`, `building.setBuildingStory`
 
+## Split a schedule too tall for its sheet
+
+Task: long schedule on sheets
+
+Fill a sheet with a long live schedule from its top margin to its bottom margin, carry the rows left on in a second column and on a second sheet, then add rows and read how they fall across the sections.
+
+1. Make the schedule with documents.schedule and its sheets with documents.sheet.
+2. Call documents.continueSchedule once per section, in reading order: without `at` the first fills the sheet from top to bottom margin and the next goes beside it. `maxHeight` makes one shorter.
+3. Read documents.scheduleSections(ctx, view): rows per section, and `problems` when there isn't enough room. Add another section until it is empty.
+
+Uses: `documents.continueSchedule`, `documents.scheduleSections`, `documents.schedule`, `documents.sheet`
+
 ## Vent stack, vent header & VTR schedule
 
 Task: schedule values

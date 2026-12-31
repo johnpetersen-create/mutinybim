@@ -21,6 +21,7 @@ export const DOCUMENT_FIELDS = {
   titleOffsetMm: "doc.titleOffsetMm",
   titleRuleMm: "doc.titleRuleMm",
   viewportTitle: "doc.viewportTitle",
+  scheduleSection: "doc.scheduleSection",
   points: "doc.points",
   text: "doc.text",
   dim: "doc.dim",
@@ -91,6 +92,7 @@ export function documentFieldValue(el: BimElement, field: string): AuthoredValue
       if (key === "titleOffsetMm") return canonicalJson(el.titleOffsetMm ?? null);
       if (key === "titleRuleMm") return canonicalJson(el.titleRuleMm ?? null);
       if (key === "viewportTitle") return el.title ?? "default";
+      if (key === "scheduleSection") return canonicalJson(el.scheduleSection ?? null);
       return undefined;
     case "drawing_item":
       if (key === "points") return canonicalJson(el.points);

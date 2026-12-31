@@ -2029,6 +2029,11 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["motor heat balance", "motor losses", "shaft power", "motor efficiency", "motor heat gain"],
   },
   {
+    name: "rack-heat-balance", title: "Balance a refrigeration rack's heat with the condenser outdoors, indoors or not placed", fixture: "showcase",
+    builds: "Balance the heat of a refrigeration rack at a stated operating point. The condenser gives off the case loads plus the compressor input, less any casing loss. Reports the watts into the selected room, below zero where the cases take out more than comes back. The room gain stays unknown until you say where the condenser gives its heat off.",
+    topics: ["refrigeration rack heat", "heat of rejection", "condenser heat", "compressor heat", "display cases", "room heat gain"],
+  },
+  {
     name: "energy-performance",
     title: "Client energy performance report",
     builds: "An annual energy report with monthly electricity and natural gas, cost, intensity, peak demand and end use shares. Adds a sample office only if the model has no spaces.",
@@ -2565,6 +2570,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "A corner with a low hedge under the band, a tall wall that crosses the triangle's edge, a palm outside whose stored spread may reach in, and a hedge that is clear of it.",
     topics: ["clear vision", "sight triangle", "vision clearance", "corner", "driveway", "fence", "hedge", "tree", "civil.clearVision"],
   },
+  { name: "area-ground", title: "Check a flat planting bed against sloping ground", builds: "Imports a small sloping surface, lays two flat ground-cover beds on it, and reports the ground under each: its area in plan and on the slope, what is missing, and how far the bed floats or is buried.", topics: ["civil", "landscape", "ground cover", "terrain", "slope area", "missing terrain", "civil.areaGround", "civil.groundcover", "C-143"] },
   {
     name: "plant-spread",
     title: "Find plants whose mature spreads overlap or cross the parcel line",
@@ -3861,6 +3867,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Foundation pedestals on pad footings",
     builds: "Two pad footings, each with a 30 in. concrete pedestal (one 24 in. square, one 24 in. round) standing on its top, and a steel column on each pedestal. Pedestals stay out of the footing schedule, report their own concrete volume, and pass the column load to the footing below.",
     topics: ["pedestal", "pier", "foundation pedestal", "concrete pier", "footing", "foundation", "round pier", "structure", "concrete volume"],
+  },
+  {
+    name: "split-schedule",
+    title: "Split a schedule too tall for its sheet",
+    builds: "Places 170 floor drains and their schedule, fills the first sheet with it from top to bottom margin, then carries the rest on in a second column and on a second sheet with documents.continueSchedule. Adding 12 drains moves the rows along by themselves, and documents.scheduleSections reports how many each section prints.",
+    topics: ["split schedule", "schedule too long", "schedule too tall", "continue schedule", "schedule columns on sheet", "continued on next sheet", "schedule runs off sheet", "schedule overflow"],
   },
   {
     name: "keep-tags-on-replacement",

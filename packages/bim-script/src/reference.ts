@@ -1401,6 +1401,14 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     example: kitExampleSource("motor-heat-balance"),
   },
   {
+    name: "thermal.rackHeatBalance",
+    summary: "Balance the heat of a refrigeration rack at a stated operating point. The condenser gives off the case loads plus the compressor input, less any casing loss. Reports the watts into the selected room, below zero where the cases take out more than comes back. The room gain stays unknown until you say where the condenser gives its heat off.",
+    topics: ["refrigeration rack heat", "heat of rejection", "condenser heat", "compressor heat", "display cases", "room heat gain"],
+    searchPhrases: ["how much heat does the refrigeration rack reject", "heat a condenser gives off", "do display cases cool or heat the store"],
+    signature: "rackHeatBalance(spec: RackHeatBalanceSpec): RackHeatBalanceResult",
+    example: kitExampleSource("rack-heat-balance"),
+  },
+  {
     name: "thermal.exportEpJson",
     summary: "Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: \"epjson\"`) for the whole model or a single level. Set `indoorRelativeHumidity` to the same dehumidification fraction used for compilation and simulation (default 0.5).",
     topics: ["thermal", "energyplus", "epjson", "export", "download", "hvac", "simulation"],
@@ -3249,7 +3257,7 @@ export interface PlanVisibilityReport {
   readonly findings: readonly PlanVisibilityFinding[];
 }
 
-export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "note_overhang" | "faces_unordered";
+export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered";
 export interface SheetProofFinding {
   readonly kind: SheetProofKind; readonly ids: readonly string[]; readonly at: { readonly x: number; readonly y: number }; readonly message: string;
   readonly source?: "generated" | "typed" | "nominal"; readonly viewId?: string; readonly dense?: boolean;
@@ -20105,6 +20113,29 @@ export interface CivilBucketCutSpec {
   /** Your site's figures: loose volume per in-place volume (1 to 2), density in place, and what one truck carries. */
   readonly haul: { readonly swellLow: number; readonly swellHigh: number; readonly bankKgPerM3: number; readonly payloadKg: number; readonly bodyM3: number };
 }
+export interface CivilAreaGroundSpec {
+  /** The flat area's id: what \`civil.groundcover\` returned, or any slab. */
+  readonly area: string;
+  /** The grading surface's id. */
+  readonly surface: string;
+}
+export interface CivilAreaGroundReview {
+  readonly areaId: string;
+  readonly surfaceId: string;
+  readonly status: "covered" | "partly_covered" | "no_ground";
+  /** The area in plan, less its openings, mm². */
+  readonly planMm2: number;
+  /** The ground found under it, in plan and measured on the slope, mm². */
+  readonly ground: { readonly planMm2: number; readonly slopeMm2: number };
+  /** The part with no ground under it. The first 200 pieces are listed with their outline. */
+  readonly missing: { readonly planMm2: number; readonly pieceCount: number; readonly pieces: readonly (readonly { readonly x: number; readonly y: number }[])[] };
+  /** Null with no ground. */
+  readonly top: CivilAreaFaceHeights | null;
+  readonly underside: CivilAreaFaceHeights | null;
+}
+/** Heights above the ground, mm. Below zero is under it. */
+export interface CivilAreaFaceHeights { readonly lowestMm: number; readonly highestMm: number }
+
 export interface CivilBuildGradingSurfaceSpec {
   readonly id?: string; readonly name: string; readonly role?: "existing" | "proposed" | "unassigned";
   readonly linearUnit?: "ft" | "m" | "mm" | "in"; readonly featureLineIds?: readonly string[];
@@ -25945,6 +25976,37 @@ export interface MotorHeatBalanceResult {
   readonly destinations: readonly { readonly id: string; readonly watts: number }[];
   readonly roomId: string;
   readonly roomGainW: number;
+}
+
+export interface RackHeatBalanceSpec {
+  readonly rackId: string;
+  readonly source: string;
+  readonly interval: string;
+  /** What the rack cools, with the heat each takes out of its room. */
+  readonly cases: readonly { readonly id: string; readonly roomId: string; readonly loadW: number }[];
+  /** Electrical input to the compressors only. Case fans, lights and condenser fans are loads of their own. */
+  readonly compressorW: number;
+  /** Compressor heat that leaves through the casing, and the room it goes to. Absent: all of the input goes into the refrigerant. */
+  readonly casing?: { readonly watts: number; readonly roomId: string };
+  /** Where the condenser gives its heat off: a room, or a name such as "outdoors". Absent: not known, and never taken as outdoors. */
+  readonly condenserTo?: string;
+  readonly roomId: string;
+}
+
+export interface RackHeatBalanceResult {
+  readonly rackId: string;
+  readonly source: string;
+  readonly interval: string;
+  readonly caseLoadW: number;
+  readonly compressorW: number;
+  readonly casingLossW: number;
+  /** What the condenser gives off. */
+  readonly rejectedW: number;
+  readonly condenserTo: string | null;
+  readonly roomId: string;
+  /** Heat into the chosen room: below zero where the cases take out more than comes back. Null while the condenser's place is not known. */
+  readonly roomGainW: number | null;
+  readonly missing: readonly string[];
 }
 
 export interface ExportEpJsonSpec {

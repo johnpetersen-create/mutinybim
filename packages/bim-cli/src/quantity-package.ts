@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  ambiguousSheetReferenceMessage, buildSheetSceneFor, canonicalJson, elementsOfKind, modelSetupOf, resolveModelSetup, scheduleV2Paper, sheetReferenceMatches, sheetViewportOverhangs,
+  ambiguousSheetReferenceMessage, buildSheetSceneFor, canonicalJson, elementsOfKind, modelSetupOf, resolveModelSetup, scheduleSectionPlan, scheduleV2Paper, sheetReferenceMatches, sheetViewportOverhangs,
   sheetViewports, takeoffWithContributors, type ModelState,
 } from "@permitzip/bim-kernel";
 import { installedFirstPartyPacks, withPackSet } from "@permitzip/bim-kernel/packs";
@@ -85,6 +85,7 @@ function prepareQuantityPackage(model: ModelState, options: QuantityPackageSelec
     throw new QuantityPackageError("Name a schedule view placed exactly once on the selected sheet.");
   }
   const { view, viewport } = selected;
+  if (scheduleSectionPlan(model, view)) throw new QuantityPackageError("The takeoff schedule is split into sections, so no one place prints all its rows. Join it before exporting.");
   const def = view.props?.scheduleV2;
   if (view.props?.schedule || view.props?.formSchedule || def?.presentation.kind !== "list" ||
       def.source.kind !== "classes" || def.source.scope?.links ||

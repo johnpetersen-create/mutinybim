@@ -1,6 +1,7 @@
 import { readPartition } from "./element-discipline";
 import {
   headlineKindValue,
+  scheduleSectionPlan,
   isDedicatedKeynoteTag,
   keynoteOf,
   noteText,
@@ -33,6 +34,7 @@ import {
   type Discipline,
   type ElementKind,
   type ModelState,
+  type ViewElement,
   type ParamDef,
   type PartCategory,
   type PartTypeDefinition,
@@ -324,6 +326,7 @@ function kindFacts(el: BimElement, model: ModelState): Record<string, string | n
         view: view?.kind === "view" ? `${view.name} (${view.id})` : el.viewId,
         scale: scaleLabel(el.scale, unitSystemOf(model)),
         title: el.title ?? "with_line",
+        ...(view?.kind === "view" ? sectionFacts(model, view, el.id) : {}),
         ...(el.northArrow !== undefined ? { north_arrow: el.northArrow } : {}),
       };
     }
@@ -995,4 +998,12 @@ export function listLevels(model: ModelState): {
       return { id: l.id, name: l.name, elevation_ft: ft(l.elevationMm), ...(own.length > 0 ? { mounting_planes: own } : {}) };
     });
   return { revision: model.revision, levels };
+}
+
+/** Which section of a split schedule a viewport is, and how many of its rows it prints now. */
+function sectionFacts(model: ModelState, view: ViewElement, viewportId: string): { readonly schedule_section?: string } {
+  const plan = scheduleSectionPlan(model, view);
+  const section = plan?.sections.find((s) => s.viewport.id === viewportId);
+  if (!plan || !section) return {};
+  return { schedule_section: `${section.number} of ${plan.sections.length}, prints ${section.rows.to - section.rows.from} rows` };
 }
