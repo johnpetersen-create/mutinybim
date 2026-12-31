@@ -645,3 +645,46 @@ describe("writing it back", () => {
     }
   });
 });
+
+describe("such an elbow off the level", () => {
+  const RAD = Math.PI / 180;
+  const [c, s] = [Math.cos(20 * RAD), Math.sin(20 * RAD)];
+  const [cos30, sin30] = [Math.cos(30 * RAD), Math.sin(30 * RAD)];
+  const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const times = (a: P3, k: number): P3 => [a[0] * k, a[1] * k, a[2] * k];
+
+  /** The way the air runs in and the way it runs out, square to each other. */
+  it.each<[string, P3, P3]>([
+    ["from a level duct to one straight up", [1, 0, 0], [0, 0, 1]],
+    ["from a level duct to one straight down", [1, 0, 0], [0, 0, -1]],
+    ["from a duct climbing at 20° to a level one", [c, 0, s], [0, 1, 0]],
+    ["between two climbing ducts", [c, 0, s], [-s * sin30, cos30, c * sin30]],
+    ["between two sloping ducts in one upright plane", [c, 0, s], [-s, 0, c]],
+  ])("comes in %s, each at its own slope", (_, into, out) => {
+    const t = start();
+    const at: P3 = [1000, 0, 3000];
+    const a = duct(t, "A", plus(at, times(into, -1000)), plus(at, times(into, -150)));
+    const b = duct(t, "B", plus(at, times(out, 150)), plus(at, times(out, 1000)));
+    const f = elbow(t, at, {
+      body: (file) => [arc(file, { position: file.axis3([0, 0, 0], cross(into, out), into) })],
+      openings: [[times(into, -150), times(into, -1)], [times(out, 150), out]],
+    });
+    join(t, a.ports[1]!, f.ports[0]!);
+    join(t, f.ports[1]!, b.ports[0]!);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([]);
+    const { dropped, model } = all(() => landImport(hostModel(), p.records));
+    expect(dropped).toEqual([]);
+    expect(validateModel(model)).toEqual([]);
+    const elements = Object.values(model.elements);
+    const bends = elements.filter((e): e is RunFitting => e.kind === "run_fitting");
+    const runs = elements.filter((e): e is RunSegment => e.kind === "run_segment");
+    const near = (q: P3) => ({ x: expect.closeTo(q[0], 2), y: expect.closeTo(q[1], 2), z: expect.closeTo(q[2], 2) });
+    expect(bends.map((e) => [e.fittingType, e.position])).toEqual([["elbow", near(at)]]);
+    expect(bends[0]!.angleDeg).toBeCloseTo(90, 3);
+    expect(bends[0]!.ports.map((q) => q.link?.elementId).sort()).toEqual(runs.map((r) => r.id).sort());
+    const ends = runs.map((r) => [r.start, r.end]);
+    expect(ends).toHaveLength(2);
+    expect(ends).toEqual(expect.arrayContaining([[near(plus(at, times(into, -1000))), near(at)], [near(at), near(plus(at, times(out, 1000)))]]));
+  });
+});
