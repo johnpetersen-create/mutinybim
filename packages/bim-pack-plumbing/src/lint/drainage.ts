@@ -7,7 +7,10 @@ import { drainOverDrainageUnits } from "../drainage/walk";
 import { outfallWalkFindingsAt, type OutfallWalkFindingCode } from "../drainage/outfall";
 import { isLargePipe, largeDrainNote } from "../routing/pipe/drainage";
 import { PLUMBING_SETTINGS_NAME } from "../routing/pipe/plumbing-settings";
-import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+import { clip, feet, firstOf, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+
+/** The most drains a system's note lists, the flattest first; the rest stay in its `group`. */
+const LARGE_DRAINS_LISTED = 8;
 
 /**
  * Building sewer checks (ROADMAP P4 / P5). A part plays a drainage role when its
@@ -337,7 +340,7 @@ export const drainageRules: readonly RuleDef[] = [
       ctx.emit({
         rule: "large-drain-flat-slope",
         severity: "info",
-        elementIds: note.drains.map((d) => d.id),
+        ...firstOf(note.drains.map((d) => d.id), LARGE_DRAINS_LISTED),
         dependencyIds: [el.id],
         at: { level: ctx.levelNameOf(flattest), x_ft: feet(flattest.start.x), y_ft: feet(flattest.start.y), z_ft: feet(flattest.start.z) },
         message: clip(note.message, 280),

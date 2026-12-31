@@ -38,7 +38,7 @@ export interface NetworkRoutesSpec {
   readonly of: string | readonly string[];
   /** Clear space from the services' outside to a member they don't cut, a truss's members, and anything else. No default: it is the project's to set. */
   readonly clearance: Measure;
-  /** Drains: the least fall allowed. Default: each system's own slope rule for the pipe's size. */
+  /** Drains: the least fall allowed. Default: each system's own slope rule for the pipe's size, and for a drain of 8 in. or more 1/8 in. per ft, unless it is already flatter or its system's slopes are. */
   readonly minSlope?: Slope;
   /** How far anything may move, to either side or up or down. Default 4 ft. */
   readonly reach?: Measure;
@@ -192,11 +192,28 @@ function groupsOf(elements: Elements, ids: readonly string[]) {
 const signature = (elements: Elements, ids: readonly string[]) => groupsOf(elements, ids).map((g) => `${g.parts.join(",")}/${g.open}`).sort().join(" | ");
 
 const nominalOf = (s: Run) => (s.size.shape === "pipe" ? s.size.nominalMm : null);
+const FLATTEST = new WeakMap<Elements, ReadonlyMap<string, number>>();
+/**
+ * The flattest fall (in/ft) a drain's system had at its size, or Infinity: what a piece a step made is held to, as it
+ * has no fall of its own from before. `searchRun` holds the piece it replaces to its own. Read once per model.
+ */
+function flattestWas(was: Elements, s: Run): number {
+  const key = (r: Run) => `${r.systemId}|${nominalOf(r)}`;
+  let falls = FLATTEST.get(was);
+  if (!falls) {
+    const found = new Map<string, number>();
+    for (const r of elementsOfKind(was, "run_segment")) {
+      if (r.domain !== "pipe" || isPlumbRiserSegment(r) || planLength(r) < 25) continue;
+      found.set(key(r), Math.min(found.get(key(r)) ?? Infinity, pitch(r)));
+    }
+    FLATTEST.set(was, (falls = found));
+  }
+  return falls.get(key(s)) ?? Infinity;
+}
+
 /** Falls that are too flat or go the wrong way: each drain at or over its least slope, and every drain and vent rising, or level, all the way out from its lowest end. */
 function fallProblems(elements: Elements, ids: readonly string[], least: number | null, was: Elements): { readonly ids: readonly string[]; readonly key: string; readonly text: string }[] {
   const out: { ids: string[]; key: string; text: string }[] = [];
-  // A piece a step made has no fall of its own to go by: the flattest its system had at that size. `searchRun` holds the piece it replaces to its own.
-  const flattestWas = (s: Run) => Math.min(Infinity, ...elementsOfKind(was, "run_segment").flatMap((r) => (r.systemId === s.systemId && nominalOf(r) === nominalOf(s) && !isPlumbRiserSegment(r) && planLength(r) >= 25 ? [pitch(r)] : [])));
   for (const g of groupsOf(elements, ids)) {
     const runs = g.ids.flatMap((id) => { const e = elements[id]; return e?.kind === "run_segment" ? [e] : []; });
     const kind = runs[0] ? gravityOf(elements, runs[0]) : null;
@@ -204,7 +221,7 @@ function fallProblems(elements: Elements, ids: readonly string[], least: number 
     if (kind === "drainage") for (const s of runs) {
       if (isPumpedSegment(s) || s.flex || isPlumbRiserSegment(s) || planLength(s) < 25) continue;
       const old = was[s.id];
-      const need = least ?? searchLeastSlope(elements, s, old?.kind === "run_segment" ? pitch(old) : flattestWas(s)).floor;
+      const need = least ?? searchLeastSlope(elements, s, old?.kind === "run_segment" ? pitch(old) : flattestWas(was, s)).floor;
       // Heights are kept to the thousandth of an inch, so a short piece's slope is only that good.
       if (pitch(s) < need - 0.002 - 0.3 / planLength(s) * 12 && !(least === null && old?.kind === "run_segment" && pitch(s) >= pitch(old) - 0.002)) out.push({ ids: [s.id], key: `slope|${s.id}`, text: `a drain would fall ${pitch(s).toFixed(3)} in per ft: ${need.toFixed(3)} is the least` });
     }

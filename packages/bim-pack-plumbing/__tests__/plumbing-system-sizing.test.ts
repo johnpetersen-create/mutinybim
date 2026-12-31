@@ -239,26 +239,32 @@ describe("auto-sizing on edit", () => {
     expect(planAutoSize(registry, m, { state: "VA" }, { idPrefix: "auto" }).edits).toEqual([]);
   });
 
-  it("never changes a slope: 8\" drains keep their 1/8, or the 1/16 a person gave them", () => {
+  describe("8\" drains", () => {
     const mains = ["san-s1", "san-s2", "san-s3", "san-s4"];
     /** Fall in sixteenths of an inch per ft: 2 is 1/8. */
     const pitches = (m: ModelState) => mains.map((id) => Math.round(slopeInPerFt(m.elements[id] as RunSegment) * 16 * 10) / 10);
-    const start = sampleMarketModel("auto");
-    const sanitary = Object.values(start.elements).flatMap((e) => (e.kind === "run_segment" && e.systemId === "sys-san" ? [e.id] : []));
-    const eighth = commit(start, { type: "set_pipe_sizes", idPrefix: "big", systemId: "sys-san", sizes: sanitary.map((segmentId) => ({ segmentId, nominalIn: 8 })) });
-    expect(pitches(eighth)).toEqual([2, 2, 2, 2]);
-    // The sizes proposed at 1/8 are those of the same drains drawn smaller.
-    expect(mains.map((id) => proposed(size(eighth, "sys-san"), id))).toEqual(["3", "3", "4", "4"]);
-    const flat = [...mains].reverse().reduce((m, segmentId) => commit(m, { type: "set_slope", segmentId, inPerFt: 0.0625, keep: "downstream" }), eighth);
-    for (const m of [eighth, flat]) {
-      const plan = planAutoSize(registry, m, { state: "VA" }, { idPrefix: "auto", systemIds: ["sys-san"] });
-      expect(plan.edits.length).toBeGreaterThan(0);
-      expect(plan.edits.every((e) => e.command.type === "set_pipe_sizes")).toBe(true);
-    }
-    // At 1/16 the mains stay 8", as no smaller drain may lie that flat, and the edit leaves their fall alone.
-    const sized = planAutoSize(registry, flat, { state: "VA" }, { idPrefix: "auto", systemIds: ["sys-san"] }).edits.reduce((m, e) => commit(m, e.command), flat);
-    expect(pitches(sized)).toEqual([1, 1, 1, 1]);
-    expect(mains.map((id) => nominal(sized, id))).toEqual([8, 8, 8, 8]);
+    const sized = (m: ModelState) => planAutoSize(registry, m, { state: "VA" }, { idPrefix: "auto", systemIds: ["sys-san"] }).edits;
+    const large = () => {
+      const m = sampleMarketModel("auto");
+      const sizes = Object.values(m.elements).flatMap((e) => (e.kind === "run_segment" && e.systemId === "sys-san" ? [{ segmentId: e.id, nominalIn: 8 }] : []));
+      return commit(m, { type: "set_pipe_sizes", idPrefix: "big", systemId: "sys-san", sizes });
+    };
+
+    it("laid at 1/8 are sized as they always were, by an edit that changes only sizes", () => {
+      const m = large();
+      expect(pitches(m)).toEqual([2, 2, 2, 2]);
+      expect(mains.map((id) => proposed(size(m, "sys-san"), id))).toEqual(["3", "3", "4", "4"]);
+      expect(sized(m).map((e) => e.command.type)).toEqual(["set_pipe_sizes"]);
+    });
+
+    it("laid at 1/16 stay 8\", as no smaller drain may lie that flat, and keep their fall", () => {
+      const flat = [...mains].reverse().reduce((m, segmentId) => commit(m, { type: "set_slope", segmentId, inPerFt: 0.0625, keep: "downstream" }), large());
+      const edits = sized(flat);
+      expect(edits.map((e) => e.command.type)).toEqual(["set_pipe_sizes"]);
+      const after = edits.reduce((m, e) => commit(m, e.command), flat);
+      expect(pitches(after)).toEqual([1, 1, 1, 1]);
+      expect(mains.map((id) => nominal(after, id))).toEqual([8, 8, 8, 8]);
+    });
   });
 
   it("a system set to check keeps its sizes when the project is on auto", () => {

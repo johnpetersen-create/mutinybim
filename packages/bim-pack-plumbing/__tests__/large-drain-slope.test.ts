@@ -161,6 +161,20 @@ describe("one note per system", () => {
     expect(found[0]!.message).toMatch(/^2 drains of 8" or larger in Drain are flatter than 1\/8" per ft; the flattest falls 1\/16" per ft\. The IPC allows it/);
   });
 
+  it("lists the 8 flattest of a longer list, and is a new note when one it leaves out changes", () => {
+    const b = project();
+    const at = (i: number): Command => ({ ...run(inch(8), 0.12 - i * 0.005), idPrefix: `m${i}`, points: [{ x: 0, y: i * 5 * FT }, { x: 10 * FT, y: i * 5 * FT }] }) as Command;
+    for (let i = 0; i < 10; i++) b.ok(at(i));
+    const [first, ...more] = notes(b.head);
+    expect(more).toEqual([]);
+    expect(first!.message).toMatch(/^10 drains of 8" or larger/);
+    expect([...first!.elementIds].sort()).toEqual(["m2-s1", "m3-s1", "m4-s1", "m5-s1", "m6-s1", "m7-s1", "m8-s1", "m9-s1"]);
+    // m0 is the steepest, so it isn't listed, yet the finding still covers it.
+    const after = notes(b.ok({ type: "set_slope", segmentId: "m0-s1", inPerFt: EIGHTH }))[0]!;
+    expect([...after.elementIds].sort()).toEqual([...first!.elementIds].sort());
+    expect(after.id).not.toBe(first!.id);
+  });
+
   it("two systems get one each", () => {
     const b = project();
     b.ok(run(inch(8), SIXTEENTH));

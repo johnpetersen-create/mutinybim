@@ -37,7 +37,7 @@ export interface ServiceRoutesSpec {
   readonly clearance: Measure;
   /** How far to either side, and up or down, to look. Default 4 ft. */
   readonly reach?: Measure;
-  /** A drain: the least fall allowed. The system's own slope rule applies as well, and alone when this is left out. */
+  /** A drain: the least fall allowed. The system's own slope rule applies as well. Left out, a drain of 8 in. or more isn't laid flatter than 1/8 in. per ft either, unless it is already flatter or its system's slopes are. */
   readonly minSlope?: Slope;
   /** Bends to allow, 0 to 8. Default 6: down, across and back up takes four. A limit on the search, not a code limit. */
   readonly maxBends?: number;
