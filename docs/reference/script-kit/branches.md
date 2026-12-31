@@ -9,6 +9,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, revision, baseRevision, parentId, proposal }`: compare `revision` with `proposal.checks.revision` to spot stale source checks. `parentId` is the branch it was started from, `null` when started from Main; `proposal` is a pending merge, without approval decisions, `null` when none, absent when the host can't tell), or `null` when running on Main.
 - [`branches.list`](#brancheslist): Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `mine` (started by you or your assistant, absent on older hosts), `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell.
 - [`branches.compareToBase`](#branchescomparetobase): What each design option changed against the saved base it was branched from (#2353).
+- [`branches.compareToBaseMetrics`](#branchescomparetobasemetrics): Feeds saved design option branches from reads.compareToBase (with metrics: true) into the energy, quantities, first cost and EN 15978 A1–A3 embodied carbon comparison (#2353 / #2262).
+- [`branches.savedVersionGuard`](#branchessavedversionguard): Intervening-editor guard for saved option review sheets (#2353 / #3485).
 - [`branches.orderedVariants`](#branchesorderedvariants): Verify saved options in a tender order.
 - [`branches.questions`](#branchesquestions): Messages between agents on different branches: questions still open on the model's other branches and Main, and replies there to questions asked here.
 - [`branches.create`](#branchescreate): Requests creating a new hosted branch.
@@ -20,6 +22,18 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another.
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
 - [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
+- [`branches.setReviewRules`](#branchessetreviewrules): A model manager sets an independent rule on Main with human approval choosing which open development branches can submit and update merge reviews automatically by source branch name or glob pattern (`*` and `?`).
+- [`branches.reviewRules`](#branchesreviewrules): Read Main's independent branch review submission rule (`{ autoSubmitBranches }`).
+- [`branches.coordination`](#branchescoordination): Read the model-level cross-branch coordination record (stored outside branch revisions): active work assignments across readable branches, recorded dependencies and assumptions, structured change notices (with previous and new values, including deterministically inferred impacts), pending source-cited question resolution proposals, confirmed project decisions, and coordination permissions.
+- [`branches.coordinationPolicy`](#branchescoordinationpolicy): Read the project's cross-branch coordination permissions from Main: whether routine work claims (`assignments`), dependencies (`dependencies`), and source-cited question resolution proposals (`questionProposals`) proceed automatically (`"auto"`) or require approval (`"require_approval"`), and whether deterministic inferred change notices (`allowInferredNotices`) are enabled.
+- [`branches.setCoordinationPolicy`](#branchessetcoordinationpolicy): Main's owner (model manager) only: configure project-level cross-branch coordination permissions alongside `branches.setApprovals`.
+- [`branches.claimWork`](#branchesclaimwork): Declare scoped responsibility on the current branch before or while editing (disciplines, levelIds, spaceIds, elementIds, and/or zoneTags such as `"interior"` vs `"exterior"`), stored outside branch revisions so every readable branch sees it—including paused work you intend to return to later.
+- [`branches.releaseWork`](#branchesreleasework): Pause (`"paused"`), complete (`"completed"`), or release (`"released"`) one of your work assignments on the model's shared coordination record.
+- [`branches.dependOn`](#branchesdependon): Record an explicit assumption and model-element dependency (optional specific fields such as `["values.weight"]`, optional `dependentElementIds`, and plain-language `assumption`).
+- [`branches.removeDependency`](#branchesremovedependency): Mark a previously recorded cross-branch dependency as resolved so it no longer triggers change notices.
+- [`branches.acknowledgeNotices`](#branchesacknowledgenotices): Advance your durable catch-up cursor through `upToSeq` after reviewing unread cross-branch change notices and project decisions.
+- [`branches.proposeQuestionResolution`](#branchesproposequestionresolution): Propose resolving an existing open project question using evidence found in internal project documents, correspondence, or meeting transcripts (`sources`).
+- [`branches.confirmQuestionResolution`](#branchesconfirmquestionresolution): Confirm or reject a pending source-cited question resolution proposal so it becomes a shared project decision visible across branches.
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main).
 - [`branches.reopen`](#branchesreopen): Reopen a closed branch from Main by its exact id.
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
@@ -116,6 +130,68 @@ export default defineScript({
   run(ctx) {
     const review = branches.compareToBase(ctx, { options: [{ id: "west", title: "West service layout", openAssumptions: [{ id: "A-1", statement: "Door clearances need review" }], reviewRoles: [{ id: "arch", role: "Architecture reviewer", forInterfaceIds: ["route"] }] }] });
     ctx.report("Options against the saved base", review);
+  },
+});
+```
+
+</details>
+
+## branches.compareToBaseMetrics
+
+Feeds saved design option branches from reads.compareToBase (with metrics: true) into the energy, quantities, first cost and EN 15978 A1–A3 embodied carbon comparison (#2353 / #2262). The host reads each branch through its own authorized reader, verifies direct lineage and saved head, and strips all private notes before passing sanitized snapshots. Options that fail lineage, saved_head or access checks remain not_comparable and are never evaluated. Metrics that cannot run report notCompared with the exact reason, never zero. Supply your own in-memory cost book (cost: { source }) and A1–A3 factor dataset (carbon: { source }). Ranked per metric with no blended score. Read-only: reports only; creates, merges and publishes nothing.
+
+```ts
+compareToBaseMetrics(ctx: ScriptContext, spec?: CompareToBaseMetricsSpec): CompareToBaseMetricsResult
+```
+
+Topics: design options, compare to base, energy, cost, embodied carbon, quantities, metrics
+
+Search phrases: compare options energy cost carbon, compareToBase metrics, saved option energy cost carbon, compareToBase energy cost carbon, design option cost and carbon, embodied carbon on design options, energy comparison across options
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { compareToBase: { base: { lineageId: "main", versionId: "design-base", revision: 14 }, options: [{ id: "west", saved: { lineageId: "west-layout", versionId: "west-review", revision: 20 } }], elementIds: ["room-11", "wall-7", "door-3"], metrics: true } },
+  parameters: {},
+  run(ctx) {
+    const comparison = branches.compareToBaseMetrics(ctx, { metrics: ["energy", "quantities", "cost", "carbon"], options: [{ id: "west", title: "West layout" }] });
+    ctx.report("Option branches energy, cost and carbon", comparison);
+  },
+});
+```
+
+</details>
+
+## branches.savedVersionGuard
+
+Intervening-editor guard for saved option review sheets (#2353 / #3485). Declare reads.savedVersionGuard: { version, previousVersion? } with the target saved version on the option branch (and optional earlier saved version; defaults to the immediately preceding saved version on this branch, or the branch fork base). Returns status: "clean" only when on an option branch at that saved head and every revision between the two boundaries was authored by the same actor who saved the version(s), with complete contiguous history. Returns status: "refused" with reason (intervening_edits, boundary_actor_mismatch, history_incomplete, not_at_saved_head, not_a_branch, unknown_version) otherwise. Pass { requireClean: true } to fail immediately when not clean.
+
+```ts
+savedVersionGuard(ctx: ScriptContext, spec?: SavedVersionGuardSpec): SliceSavedVersionGuard
+```
+
+Topics: design options, option review sheet, saved versions, intervening edits, branch history, guard
+
+Search phrases: intervening editor guard, someone else edited branch between saves, refuse option review sheet, check branch edits between saved versions, saved version edit guard, option review sheet guard, did someone else edit this branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { savedVersionGuard: { version: "West layout for review" } },
+  parameters: {},
+  run(ctx) {
+    const guard = branches.savedVersionGuard(ctx);
+    if (guard.status === "refused" && (guard.reason === "intervening_edits" || guard.reason === "boundary_actor_mismatch" || guard.reason === "history_incomplete")) {
+      ctx.report("Option sheet refused", guard);
+      return;
+    }
+    ctx.report("Saved version edit guard", guard);
   },
 });
 ```
@@ -237,7 +313,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Request a merge proposal for the whole current hosted branch. Accepts optional `summary` and optional `target` (another open sibling working branch from the same parent, by id or exact name; defaults to the branch's parent or Main). Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch by default, a top-level branch targets Main, and naming an open sibling branch from the same parent pins that sibling as the destination while leaving Main untouched when landing on a working copy. Once a nested branch's parent has merged into Main, a parent-targeted branch targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The same goes for work that reached the target through another branch: deleting it here proposes deleting it there. Where the history can't prove the target got a record from this branch, nothing is deleted and `proposal.not_deleted` lists it (`check_cut_short`: too many branches to follow). Read those before saying the target has everything. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
+Request a merge proposal for the whole current hosted branch. Accepts optional `summary`, optional `target` (another open sibling working branch from the same parent, by id or exact name; defaults to the branch's parent or Main), and optional `confirm: true` to force an explicit human confirmation prompt even when the branch matches Main's automatic review submission rule. Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch by default, a top-level branch targets Main, and naming an open sibling branch from the same parent pins that sibling as the destination while leaving Main untouched when landing on a working copy. Once a nested branch's parent has merged into Main, a parent-targeted branch targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The same goes for work that reached the target through another branch: deleting it here proposes deleting it there. Where the history can't prove the target got a record from this branch, nothing is deleted and `proposal.not_deleted` lists it (`check_cut_short`: too many branches to follow). Read those before saying the target has everything. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. By default a person approves every apply; `branches.setApprovals` never covers it. When a manager configures Main's independent `branches.setReviewRules` and this verified open development branch matches `autoSubmitBranches` (with edit access to both branches and without `confirm: true` or `ask_first: true`), the submission or update lands without a separate confirmation while keeping the same discussion, expiring outdated decisions and refreshing checks — and never approving or landing the merge. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -449,6 +525,363 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.report("Branch approval rule", { approvals: branches.approvals(ctx) });
+  },
+});
+```
+
+</details>
+
+## branches.setReviewRules
+
+A model manager sets an independent rule on Main with human approval choosing which open development branches can submit and update merge reviews automatically by source branch name or glob pattern (`*` and `?`). Pass `{ autoSubmitBranches: ["agent/*", "Design Option A"] }` to allow matching branches, or `{ autoSubmitBranches: [] }` to restore asking every time (the default on unconfigured models). Completely independent of `branches.setApprovals` (unattended edits): neither implies the other. When a matching branch moves with later commits, its open review updates automatically — keeping the same discussion, expiring outdated approval decisions and refreshing checks — while preserving access checks on both branches, private-copy restrictions, explicit confirmation prompts (`confirm: true` or `ask_first: true`), and the separate human decision to approve or land a merge. Read Main's rule with `branches.reviewRules(ctx)`.
+
+```ts
+setReviewRules(ctx: ScriptContext, spec: BranchReviewRulesSpec): void
+```
+
+Topics: review rules, auto submit, auto update, pull request, merge proposal, pattern, owner, settings
+
+Search phrases: auto submit review, auto submit branch review, automatic review submission, update review automatically, branch review rules, branch review rule, set branch review rules, auto update pull request, auto update branch review, submit review without confirmation, branch pattern review submission, allow branches to submit reviews automatically
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // On Main, as the model's owner: allow matching branches to submit and update reviews automatically.
+    branches.setReviewRules(ctx, { autoSubmitBranches: ["agent/*", "option-*"] });
+    ctx.label("Allow automatic review submissions for matching branches");
+  },
+});
+```
+
+</details>
+
+## branches.reviewRules
+
+Read Main's independent branch review submission rule (`{ autoSubmitBranches }`). Empty on unconfigured models (every review submission asks). Lists the source branch names or glob patterns (`*`, `?`) allowed to submit and update merge reviews automatically without a separate confirmation. A branch may hold an older copy of the rule; inspect Main for the live setting.
+
+```ts
+reviewRules(ctx: ScriptContext): BranchReviewRules
+```
+
+Topics: review rules, auto submit, pull request, settings
+
+Search phrases: read branch review rules, which branches auto submit reviews, check branch review rule, auto submit branches
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("Branch review submission rules", branches.reviewRules(ctx));
+  },
+});
+```
+
+</details>
+
+## branches.coordination
+
+Read the model-level cross-branch coordination record (stored outside branch revisions): active work assignments across readable branches, recorded dependencies and assumptions, structured change notices (with previous and new values, including deterministically inferred impacts), pending source-cited question resolution proposals, confirmed project decisions, and coordination permissions. Declare `reads: { coordination: true }`. Reading creates no assignments or notifications, and restricted branches or restricted source documents are never disclosed to unauthorized callers.
+
+```ts
+coordination(ctx: ScriptContext, filter?: BranchCoordinationFilter): SliceCoordination | null
+```
+
+Topics: coordination, assignments, claims, dependencies, notices, decisions, multi-agent
+
+Search phrases: cross branch coordination, who is working on what, agent coordination, unread change notices, returning agent catch up, active assignments across branches, check other agents work, project decisions and proposals
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    const state = branches.coordination(ctx, { unreadOnly: true });
+    ctx.report("Coordination", state ? { assignments: state.assignments.length, unreadNotices: state.notices, pendingProposals: state.proposals, decisions: state.decisions } : "Unavailable");
+  },
+});
+```
+
+</details>
+
+## branches.coordinationPolicy
+
+Read the project's cross-branch coordination permissions from Main: whether routine work claims (`assignments`), dependencies (`dependencies`), and source-cited question resolution proposals (`questionProposals`) proceed automatically (`"auto"`) or require approval (`"require_approval"`), and whether deterministic inferred change notices (`allowInferredNotices`) are enabled.
+
+```ts
+coordinationPolicy(ctx: ScriptContext): CoordinationPolicy
+```
+
+Topics: coordination, policy, permissions, settings
+
+Search phrases: coordination permissions, coordination policy, inferred change notices setting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("Coordination permissions", branches.coordinationPolicy(ctx));
+  },
+});
+```
+
+</details>
+
+## branches.setCoordinationPolicy
+
+Main's owner (model manager) only: configure project-level cross-branch coordination permissions alongside `branches.setApprovals`. Routine claims, dependencies, and proposals can be set to `"auto"` or `"require_approval"`, and deterministic inferred notices can be toggled on or off. Confirming a proposed question resolution into a project decision always requires human confirmation. Run on Main; always asks a person to confirm.
+
+```ts
+setCoordinationPolicy(ctx: ScriptContext, spec: BranchCoordinationPolicySpec): void
+```
+
+Topics: coordination, policy, permissions, settings, owner, main
+
+Search phrases: set coordination permissions, configure agent coordination policy, require approval for work claims
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.setCoordinationPolicy(ctx, { assignments: "auto", dependencies: "require_approval", questionProposals: "auto", allowInferredNotices: true });
+    ctx.label("Configure cross-branch coordination permissions");
+  },
+});
+```
+
+</details>
+
+## branches.claimWork
+
+Declare scoped responsibility on the current branch before or while editing (disciplines, levelIds, spaceIds, elementIds, and/or zoneTags such as `"interior"` vs `"exterior"`), stored outside branch revisions so every readable branch sees it—including paused work you intend to return to later. The first agent to claim overlapping scope takes `"lead"`; later overlapping claimants see the overlap in preview and result and can adjust scope, contribute (`"contributor"`), or propose an `"alternative"`. Creates no model revision on its own.
+
+```ts
+claimWork(ctx: ScriptContext, spec: BranchClaimWorkSpec): void
+```
+
+Topics: coordination, claim, assignment, work, scope, overlap, lead
+
+Search phrases: claim work on branch, say what you are working on, declare assignment, avoid duplicate agent work, divide scope interior exterior, claim responsibility before drawing
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.claimWork(ctx, {
+      summary: "Laying out rooftop mechanical equipment (not roof framing)",
+      scope: { disciplines: ["mechanical"], levelIds: ["Roof"], zoneTags: ["equipment"] },
+    });
+  },
+});
+```
+
+</details>
+
+## branches.releaseWork
+
+Pause (`"paused"`), complete (`"completed"`), or release (`"released"`) one of your work assignments on the model's shared coordination record.
+
+```ts
+releaseWork(ctx: ScriptContext, spec: BranchReleaseWorkSpec): void
+```
+
+Topics: coordination, assignment, release, pause, handoff
+
+Search phrases: release work claim, pause assignment, complete work assignment, handoff branch work
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.releaseWork(ctx, { assignmentId: "asgn-1", status: "completed" });
+  },
+});
+```
+
+</details>
+
+## branches.dependOn
+
+Record an explicit assumption and model-element dependency (optional specific fields such as `["values.weight"]`, optional `dependentElementIds`, and plain-language `assumption`). When that element changes on another branch or Main, MutinyBIM deterministically emits a structured change notice with previous value, new value, and your recorded assumption—even if you disconnect and return later.
+
+```ts
+dependOn(ctx: ScriptContext, spec: BranchDependOnSpec): void
+```
+
+Topics: coordination, dependency, assumption, change notice, impact
+
+Search phrases: record dependency between branches, watch element weight change, track design assumption across branches, notify me when equipment changes, cross discipline dependency
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.dependOn(ctx, {
+      elementId: "rtu-3",
+      fields: ["values.weight", "position"],
+      assumption: "Roof support framing sized for 10,800 lb operating weight",
+    });
+  },
+});
+```
+
+</details>
+
+## branches.removeDependency
+
+Mark a previously recorded cross-branch dependency as resolved so it no longer triggers change notices.
+
+```ts
+removeDependency(ctx: ScriptContext, spec: BranchRemoveDependencySpec): void
+```
+
+Topics: coordination, dependency, resolve
+
+Search phrases: remove coordination dependency, resolve stale assumption, stop watching element
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.removeDependency(ctx, { dependencyId: "dep-2" });
+  },
+});
+```
+
+</details>
+
+## branches.acknowledgeNotices
+
+Advance your durable catch-up cursor through `upToSeq` after reviewing unread cross-branch change notices and project decisions.
+
+```ts
+acknowledgeNotices(ctx: ScriptContext, spec: BranchAcknowledgeNoticesSpec): void
+```
+
+Topics: coordination, notices, cursor, unread, catch up
+
+Search phrases: acknowledge coordination notices, mark change notices read, advance catch up cursor
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    const state = branches.coordination(ctx, { unreadOnly: true });
+    if (state && state.latestSeq > state.cursorSeq) {
+      branches.acknowledgeNotices(ctx, { upToSeq: state.latestSeq });
+    } else {
+      ctx.report("Coordination", "No unread notices.");
+    }
+  },
+});
+```
+
+</details>
+
+## branches.proposeQuestionResolution
+
+Propose resolving an existing open project question using evidence found in internal project documents, correspondence, or meeting transcripts (`sources`). Stays `pending_confirmation` until a person explicitly confirms it (via the editor or `branches.confirmQuestionResolution`). Restricted sources remain private to authorized viewers.
+
+```ts
+proposeQuestionResolution(ctx: ScriptContext, spec: BranchProposeQuestionResolutionSpec): void
+```
+
+Topics: coordination, question, rfi, decision, proposal, citation, transcript
+
+Search phrases: propose question resolution, answer question from meeting transcript, resolve rfi from project document, cite source for question answer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.proposeQuestionResolution(ctx, {
+      questionId: "q-1",
+      questionNumber: "Q-1",
+      proposedAnswer: "Use 460V 3-phase feeder per electrical narrative rev 2.",
+      sources: [{ kind: "transcript", title: "Weekly MEP Coordination Meeting", reference: "2026-12-10#00:18:40", excerpt: "Owner confirmed 460V 3-phase service for rooftop units." }],
+    });
+  },
+});
+```
+
+</details>
+
+## branches.confirmQuestionResolution
+
+Confirm or reject a pending source-cited question resolution proposal so it becomes a shared project decision visible across branches. ALWAYS requires explicit human confirmation before applying (never auto-approved by branch rules or coordination permissions).
+
+```ts
+confirmQuestionResolution(ctx: ScriptContext, spec: BranchConfirmQuestionResolutionSpec): void
+```
+
+Topics: coordination, question, decision, confirm, approval
+
+Search phrases: confirm question resolution, approve project decision, accept proposed question answer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.confirmQuestionResolution(ctx, { proposalId: "qprop-5", decision: "confirm", note: "Confirmed with electrical lead." });
   },
 });
 ```

@@ -10,8 +10,11 @@
  * can't give is named as missing with the reason and counts as no match:
  * only rooms made from their walls give exterior wall length and doors.
  * `assemblies` compares the layer sets of the walls around each room, the
- * slab under it and the slab or roof over it, by layer order, thickness and
- * materials; a part either room can't give is named with its reason.
+ * slab under it, the slab or roof over it and any drawn ceiling over it, by
+ * layer order, thickness and materials; a part either room can't give is named
+ * with its reason. Pass `includeLinked: true` (with `linked: true` set on
+ * `reads`) to compare rooms from linked IFC models alongside native rooms,
+ * each tagged with `source: "native" | "linked"`.
  * `weighted` is the order, the weighted mean of the closeness figures;
  * there is no hidden score. Each match also lists the wall types, part types
  * and open questions it has that the query hasn't. The read saves nothing.

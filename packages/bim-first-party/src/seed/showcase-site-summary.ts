@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ModelState } from "@permitzip/bim-kernel";
 import { evaluateSiteStatistics } from "@permitzip/bim-pack-civil";
-import { schematicProForma, siteSummary, siteSummaryNoteCommands, type ProFormaInput, type SiteSummary, type SiteSummaryInput } from "@permitzip/bim-pack-development";
+import { schematicProForma, siteSummary, siteSummaryNoteCommands, siteSummaryOptions, type ProFormaInput, type SiteSummary, type SiteSummaryInput } from "@permitzip/bim-pack-development";
+import { compareDesignOptions } from "@permitzip/bim-pack-thermal";
+import { DESIGN_OPTIONS } from "./showcase-design-options";
 
 /**
  * G-011: a one-page site summary of Parcel B-1, worked at seed time by the same
  * reads behind `documents.siteSummarySheet`: the civil site statistics for zoning
  * fit and yield, and a schematic pro forma for cost. The pro forma's amounts are
- * withheld, as on G-901. Carbon reads "not estimated". The FAR limit's source is
+ * withheld, as on G-901. Whole-site carbon remains unestimated. The comparison
+ * shows only the slab contribution, with an illustrative factor. FAR is
  * unverified. The model includes floors beyond the parcel. No verdict.
  */
 export const SITE_SUMMARY_SHEET = "sheet-g011";
@@ -52,6 +55,15 @@ export function showcaseSiteSummaryOf(model: ModelState): SiteSummary {
     sources: SHOWCASE_SITE_SUMMARY_SOURCES,
     proForma: schematicProForma(model, SHOWCASE_SITE_SUMMARY_PRO_FORMA),
     showAmounts: false,
+    // Glazing changes, slab area does not. The two columns should agree on this partial estimate.
+    options: siteSummaryOptions(compareDesignOptions(model, {
+      options: [DESIGN_OPTIONS[0]],
+      metrics: ["carbon"],
+      carbon: { source: {
+        id: "Illustrative slab area only",
+        factors: [{ materialId: "architecture.concrete_slab", kgCo2ePerUnit: 10, per: "m2", source: "Made up" }],
+      } },
+    })),
   });
 }
 

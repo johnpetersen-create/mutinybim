@@ -11,6 +11,8 @@ regexes = [
   '''^[a-z]+(_[a-z0-9]+)*_per_100ft$''',
   # Civil earthwork & detention calc output field names (volume/area units, not API keys).
   '''^[a-z]+(_[a-z0-9]+)*_(yd3|m3|ft3|ft2|m2)$''',
+  # Envelope Glaser condensation flux output field names (mass-flux units, not API keys).
+  '''^total_condensation_rate_(g_m2_day|kg_m2_s)$''',
   # Photometric egress calc output field names (90-minute end-of-discharge metrics, not API keys).
   '''^end_90min_(avg_fc|min_fc|max_min_ratio)$''',
   # M-720 IFC rejection fixture uses this sourceKey to group inconsistent flex imports.

@@ -15,6 +15,7 @@ import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, store
 import { fieldValueProblem, withPackParameters, yieldingValueRefusal } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
+import { LAYOUT_POINT_NAME_ALIAS_KEY, LAYOUT_POINT_NAME_KEY, layoutPointNameValueRefusal } from "../datums/layout-points";
 import { glazingMaterialProblem, isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
 import { runLabel } from "../routing/run-label";
 import type { RunFitting } from "../routing/types";
@@ -71,7 +72,7 @@ import { upgradeToElementCore } from "./upgrade";
 import { sectionParameterDetailedBy, sectionParameterFor } from "./section-parameter-point";
 import { ELEMENTS_LINKED_COPY_FEATURE, PARTS_LINKED_COPY_FEATURE } from "../reference-geometry/linked-copy-feature";
 import { storedField, storedFields } from "../stored-record";
-import { basisTable, KNOWN_BASIS_SOURCE_KINDS, VALUES_BASIS_FEATURE } from "../basis/types";
+import { basisTable, KNOWN_BASIS_SOURCE_KINDS, valueBasisSchema, VALUES_BASIS_FEATURE } from "../basis/types";
 
 /**
  * Typed-element commands: set an element's class, type, values or geometric
@@ -185,18 +186,7 @@ export const elementCommandSchemas = strictCommands([
     /** One value's key as the record stores it (`height`, `zz.risers`). Omit for the whole record. */
     key: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(BASIS_KEY_PATTERN, "a value key (height, zz.risers)").optional(),
     /** Null clears this entry only. */
-    basis: z.object({
-      /** A registered rung (`assumed`, `calculated`, `measured`, a pack's `zz.rung`). */
-      maturity: paramKey,
-      source: z.object({
-        /** person, agent, calc, vendor_doc, survey, lidar or old_drawings. */
-        kind: paramKey,
-        ref: z.string().trim().min(1).max(500).optional(),
-      }).strict().optional(),
-      confidence: z.enum(["high", "medium", "low"]).optional(),
-      /** ISO 8601. */
-      at: z.iso.datetime({ offset: true }).optional(),
-    }).strict().nullable(),
+    basis: valueBasisSchema.nullable(),
   }),
   z.object({
     type: z.literal("set_element_values"),
@@ -516,6 +506,9 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
     if (typeof value !== "string") return "Keynote must be text";
     return value.length <= 24 ? null : "Keynote must be at most 24 characters";
   }
+  if (key === LAYOUT_POINT_NAME_KEY || key === LAYOUT_POINT_NAME_ALIAS_KEY) {
+    return layoutPointNameValueRefusal(value);
+  }
   if (isKernelMaterialValueKey(key)) {
     return validateKernelMaterialValue(key, value);
   }
@@ -543,6 +536,14 @@ const SLAB_THICKNESS_KEYS = new Set(["thickness", "thicknessMm", "thickness_mm",
  * any pack-kind `validateValues` guard registered on `kernel.element_kind`.
  */
 function geometryValueRefusal(el: BimElement, incoming: Readonly<Record<string, ParamValue | null>>, elements: Readonly<Record<string, BimElement>>): string | null {
+  if (LAYOUT_POINT_NAME_KEY in incoming) {
+    const why = layoutPointNameValueRefusal(incoming[LAYOUT_POINT_NAME_KEY]);
+    if (why) return why;
+  }
+  if (LAYOUT_POINT_NAME_ALIAS_KEY in incoming) {
+    const why = layoutPointNameValueRefusal(incoming[LAYOUT_POINT_NAME_ALIAS_KEY]);
+    if (why) return why;
+  }
   const keys = Object.keys(incoming);
   if (el.kind === "opening") {
     for (const k of keys) {

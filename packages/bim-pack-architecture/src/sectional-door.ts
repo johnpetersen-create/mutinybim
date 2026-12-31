@@ -43,13 +43,14 @@ function sectionalBody(el: BimElement, ctx: KindSolidContext): readonly ClassSol
   // Same side as the fixed keep-out zones. Keep prism outlines counterclockwise on either face.
   const width = vertical?.width ?? SECTIONAL_TRACK_WIDTH_MM;
   for (const at of [h.a - width, h.b]) {
-    const track = (depth: number, bottom: number, top: number) => {
-      const near = inside * wallHalf;
-      const far = inside * (wallHalf + depth);
+    const track = (depth: number, bottom: number, top: number, from = 0) => {
+      const near = inside * (wallHalf + from);
+      const far = inside * (wallHalf + from + depth);
       return box(h, at, at + width, Math.min(near, far), Math.max(near, far), bottom, top);
     };
     if (vertical) panels.push(track(vertical.depth, h.lo, h.hi + SECTIONAL_TRACK.verticalRiseMm(el.height)));
-    else panels.push(track(SECTIONAL_TRACK.depthMm, h.lo, trackBase), track(sectionalBackroomMm(el, ctx.elements), trackBase, trackTop));
+    // The rollers run through the middle of the channel, so the whole channel moves out with them.
+    else panels.push(track(SECTIONAL_TRACK.depthMm, h.lo, trackBase, positive(elementTypeValue(ctx.elements, el, "architecture.sectional_track_standoff_mm"), SECTIONAL_TRACK.rollerInsetMm) - SECTIONAL_TRACK.rollerInsetMm), track(sectionalBackroomMm(el, ctx.elements), trackBase, trackTop));
   }
   return panels;
 }

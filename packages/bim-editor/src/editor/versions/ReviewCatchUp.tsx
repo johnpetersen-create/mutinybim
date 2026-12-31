@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { EditorPreferenceValue } from '@permitzip/bim-editor-host'
-import { parseBranchModelId, type SavedVersion } from '@permitzip/bim-kernel'
+import type { SavedVersion } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle, Button, Card, Spinner } from '@permitzip/bim-ui'
 import { ReviewMarker, reviewProgressNamespace, useEditorHost } from '../../host'
 import type { VersionEntry } from '../../contracts/building-model/branch-versions'
 import { ask, type BranchChannel } from '../branches/useBranches'
+import type { VersionRowReviewState } from './VersionRow'
 
 const DEFAULTS: { readonly marker: EditorPreferenceValue } = { marker: null }
 
@@ -29,29 +30,81 @@ export interface ReviewCatchUpProps {
   readonly jumpTo: (key: string) => void
 }
 
-/** Anonymous and shared local identities never enter the preference hook. */
-export function ReviewCatchUp(props: ReviewCatchUpProps) {
-  const host = useEditorHost()
-  const { reviewerProgress: capability, accountReviewModelId } = host.capabilities
-  const tabOnly = capability === 'browser' ? !!parseBranchModelId(props.modelId) : capability === 'account' && accountReviewModelId && accountReviewModelId !== props.modelId
-  const scope = tabOnly ? 'tab' : capability
-  if (!scope || !host.identity.userId.trim()) return null
-  const namespace = reviewProgressNamespace(host.identity.provider?.id ?? 'host', host.identity.userId, props.projectId, props.modelId, scope === 'tab')
-  return <PersonalReviewCatchUp key={namespace} {...props} namespace={namespace} scope={scope} />
+export interface ReviewProgressRenderValue {
+  readonly card: ReactNode
+  readonly rowReview?: (entry: VersionEntry) => VersionRowReviewState | undefined
 }
 
-function PersonalReviewCatchUp({ namespace, scope, modelId, entries, channel, savedListStale, isCurrent, refresh, jumpTo }: ReviewCatchUpProps & { readonly namespace: string; readonly scope: 'account' | 'browser' | 'tab' }) {
+export interface ReviewProgressProviderProps {
+  readonly projectId: string
+  readonly modelId: string | null
+  readonly entries: readonly VersionEntry[] | null
+  readonly channel: BranchChannel | null
+  readonly savedListStale: boolean
+  readonly isCurrent?: (channel: BranchChannel, modelId: string) => boolean
+  readonly refresh: () => void
+  readonly jumpTo: (key: string) => void
+  readonly children: (value: ReviewProgressRenderValue) => ReactNode
+}
+
+/** Anonymous and shared local identities never enter the preference hook. */
+export function ReviewProgressProvider({ projectId, modelId, entries, channel, savedListStale, isCurrent, refresh, jumpTo, children }: ReviewProgressProviderProps) {
+  const host = useEditorHost()
+  const { reviewerProgress: capability, accountReviewModelId } = host.capabilities
+  const tabOnly = capability === 'account' && Boolean(accountReviewModelId && accountReviewModelId !== modelId)
+  const scope = tabOnly ? 'tab' : capability
+  if (!scope || !host.identity.userId.trim() || !modelId || !isCurrent) {
+    return <>{children({ card: null })}</>
+  }
+  const namespace = reviewProgressNamespace(host.identity.provider?.id ?? 'host', host.identity.userId, projectId, modelId, scope === 'tab')
+  return (
+    <PersonalReviewProgress
+      key={namespace}
+      namespace={namespace}
+      scope={scope}
+      projectId={projectId}
+      modelId={modelId}
+      entries={entries}
+      channel={channel}
+      savedListStale={savedListStale}
+      isCurrent={isCurrent}
+      refresh={refresh}
+      jumpTo={jumpTo}
+    >
+      {children}
+    </PersonalReviewProgress>
+  )
+}
+
+/** Standalone catch-up card when rendered without per-row controls. */
+export function ReviewCatchUp(props: ReviewCatchUpProps) {
+  return <ReviewProgressProvider {...props}>{({ card }) => card}</ReviewProgressProvider>
+}
+
+interface PersonalReviewProgressProps extends Omit<ReviewCatchUpProps, 'entries'> {
+  readonly namespace: string
+  readonly scope: 'account' | 'browser' | 'tab'
+  readonly entries: readonly VersionEntry[] | null
+  readonly children: (value: ReviewProgressRenderValue) => ReactNode
+}
+
+function PersonalReviewProgress({ namespace, scope, modelId, entries, channel, savedListStale, isCurrent, refresh, jumpTo, children }: PersonalReviewProgressProps) {
   const preferences = useEditorHost().preferences.usePreferences(namespace, DEFAULTS)
   const current = Boolean(channel && isCurrent(channel, modelId))
   const readScope = useMemo(() => ({ channel, current, savedListStale }), [channel, current, savedListStale])
-  const [pending, setPending] = useState<typeof readScope | null>(null)
+  const [pending, setPending] = useState<{ readonly scope: typeof readScope; readonly versionId: string } | null>(null)
   const [problem, setProblem] = useState<{ readonly scope: typeof readScope; readonly message: string } | null>(null)
-  const busy = pending === readScope
+  const busy = pending?.scope === readScope
+  const pendingVersionId = busy ? pending.versionId : null
   const error = problem?.scope === readScope ? problem.message : null
   const request = useRef(0)
   useEffect(() => () => { request.current += 1 }, [readScope])
 
-  const versions = useMemo(() => orderedCheckpoints(entries.flatMap((entry) => entry.kind === 'saved' && entry.revision === entry.version.revision ? [entry.version] : []), modelId), [entries, modelId])
+  const versions = useMemo(() => {
+    if (!entries) return []
+    return orderedCheckpoints(entries.flatMap((entry) => entry.kind === 'saved' && entry.revision === entry.version.revision ? [entry.version] : []), modelId)
+  }, [entries, modelId])
+  const eligibleById = useMemo(() => new Map(versions.map((version) => [version.versionId, version])), [versions])
   const latest = versions[0]
   const marker = preferences.values.marker
   const saved = ReviewMarker.safeParse(marker).data
@@ -60,25 +113,27 @@ function PersonalReviewCatchUp({ namespace, scope, modelId, entries, channel, sa
   const firstLater = index > 0 ? versions[index - 1] : null
   const changes = Math.max(0, index)
   const tied = latest && latest.revision === versions[1]?.revision
+  const canMark = current && !savedListStale && preferences.loaded && !preferences.readUnavailable
 
-  async function markLatest() {
-    if (!latest || !channel || !current || savedListStale || !preferences.loaded || preferences.readUnavailable || busy) return
+  async function markVersion(target: SavedVersion) {
+    if (!channel || !current || savedListStale || !preferences.loaded || preferences.readUnavailable || busy) return
     const attempt = ++request.current
-    setPending(readScope)
+    setPending({ scope: readScope, versionId: target.versionId })
     setProblem(null)
     try {
       // Check the same authenticated model at the moment of marking. Nothing
-      // is written if the displayed checkpoint was removed or superseded.
+      // is written if the displayed checkpoints changed or the target was removed.
       const read = await ask(channel, { type: 'version_list' }, 'versions')
       if (request.current !== attempt || !isCurrent(channel, modelId)) return
       const checkpoints = orderedCheckpoints(read.versions, modelId)
       const changed = checkpoints.length !== versions.length || checkpoints.some((version, i) =>
         version.versionId !== versions[i]?.versionId || version.revision !== versions[i]?.revision)
-      if (changed || latest.revision > read.head) {
+      const stillExists = checkpoints.some((version) => version.versionId === target.versionId && version.revision === target.revision)
+      if (changed || !stillExists || target.revision > read.head) {
         setProblem({ scope: readScope, message: 'The saved versions changed. Refresh the list before marking one reviewed.' })
         return
       }
-      await preferences.set('marker', { versionId: latest.versionId, revision: latest.revision })
+      await preferences.set('marker', { versionId: target.versionId, revision: target.revision })
     } catch (failure) {
       if (request.current === attempt && isCurrent(channel, modelId)) {
         setProblem({ scope: readScope, message: failure instanceof Error ? failure.message : "Couldn't save your review marker." })
@@ -88,7 +143,25 @@ function PersonalReviewCatchUp({ namespace, scope, modelId, entries, channel, sa
     }
   }
 
-  return (
+  if (!entries) {
+    return <>{children({ card: null })}</>
+  }
+
+  const rowReview = (entry: VersionEntry): VersionRowReviewState | undefined => {
+    if (entry.kind !== 'saved') return undefined
+    const checkpoint = eligibleById.get(entry.version.versionId)
+    if (!checkpoint || checkpoint.revision !== entry.revision || checkpoint.revision !== entry.version.revision) return undefined
+    const isMarked = Boolean(marked && marked.versionId === checkpoint.versionId && marked.revision === checkpoint.revision)
+    return {
+      isMarked,
+      canMark: canMark && !isMarked,
+      pending: pendingVersionId === checkpoint.versionId,
+      busy,
+      onMark: () => { void markVersion(checkpoint) },
+    }
+  }
+
+  const card = (
     <Card aria-label="Your version catch-up" className="gap-2 p-3">
       <h3 className="text-sm font-medium">Your version catch-up</h3>
       <p className="text-xs text-(--mutiny-muted)">
@@ -110,12 +183,14 @@ function PersonalReviewCatchUp({ namespace, scope, modelId, entries, channel, sa
         {!current || savedListStale || error ? <Button type="button" size="sm" variant="outline" onClick={refresh}>Refresh versions</Button> : null}
         {current && !savedListStale && marked ? <Button type="button" size="sm" variant="outline" onClick={() => jumpTo(`saved:${marked.versionId}`)}>Go to your reviewed version</Button> : null}
         {current && !savedListStale && firstLater ? <Button type="button" size="sm" variant="outline" onClick={() => jumpTo(`saved:${firstLater.versionId}`)}>Jump to earliest newer version</Button> : null}
-        {current && !savedListStale && preferences.loaded && !preferences.readUnavailable && latest && latest !== marked ? (
-          <Button type="button" size="sm" disabled={busy} onClick={() => void markLatest()}>
-            {busy ? <Spinner aria-hidden /> : null} Mark revision {latest.revision}{tied ? ` · ${latest.name}` : ''} reviewed up to here
+        {canMark && latest && latest !== marked ? (
+          <Button type="button" size="sm" disabled={busy} onClick={() => void markVersion(latest)}>
+            {pendingVersionId === latest.versionId ? <Spinner aria-hidden /> : null} Mark revision {latest.revision}{tied ? ` · ${latest.name}` : ''} reviewed up to here
           </Button>
         ) : null}
       </div>
     </Card>
   )
+
+  return <>{children({ card, rowReview })}</>
 }

@@ -339,7 +339,9 @@ export function noteContentProblem(paragraphs: readonly NoteParagraph[]): string
   if (runs > NOTE_LIMITS.maxRuns) return `The note has ${runs} styled pieces of text; the most is ${NOTE_LIMITS.maxRuns}. Split it into two notes.`;
   if (chars > NOTE_LIMITS.maxChars) return `The note has ${chars} characters; the most is ${NOTE_LIMITS.maxChars}. Split it into two notes.`;
   if (noteText(paragraphs).trim().length === 0) return "A note needs some text.";
-  const bad = unsupportedCharacters(noteText(paragraphs));
+  // A tab is a layout delimiter, preserved for editing. The drawing engine
+  // places it as a space or measures its advance in a hanging indent.
+  const bad = unsupportedCharacters(noteText(paragraphs).replace(/\t/g, " "));
   if (bad.length > 0) {
     const hint = bad.some((ch) => "⁰⁴⁵⁶⁷⁸⁹".includes(ch))
       ? "Write powers with a caret, for example 10^6."

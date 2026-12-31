@@ -60,3 +60,11 @@ export const LEADER_ROUTING_FEATURE = "annotation:leader_routing";
  * any named element is deleted. A peer without it would drop the field, so writers refuse while one is connected.
  */
 export const NOTE_ABOUT_ELEMENTS_FEATURE = "annotation:note_about_elements";
+
+/**
+ * Explicit named alignment group for separately editable text notes scoped to one view or sheet
+ * (`DrawingItem.alignGroup`, `set_note_align_group`). Members align wrapped lines to the group's widest marker while
+ * keeping independent identity, owner, width, leaders and editability. A peer without it would drop the field, so
+ * writers refuse while one is connected.
+ */
+export const NOTE_ALIGN_GROUP_FEATURE = "annotation:note_align_group";

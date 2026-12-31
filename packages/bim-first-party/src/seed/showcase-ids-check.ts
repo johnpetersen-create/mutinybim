@@ -3,10 +3,10 @@ import type { Command } from "@permitzip/bim-kernel";
 import { RECORDED_IDS_CHECKS } from "./showcase-ids-check.recorded";
 
 /**
- * G-944 (#2146): the Showcase's IFC export checked against three buildingSMART IDS 1.0 documents, as a read-only
+ * G-944 (#2146): the Showcase's IFC export checked against buildingSMART IDS 1.0 documents, as a read-only
  * script checks them with `ifc.checkIds(ctx, idsXml)`. The read runs the IFC writer, reads the file back and checks
- * it: one IDS passes, one flags doors without the required status, and one asks for a classification facet the first step of the check
- * doesn't read, so it is not checked rather than passed.
+ * property, partOf, material, classification, and XSD pattern restriction facets, while refusing an unsupported XSD
+ * facet (`fractionDigits`) as NOT CHECKED rather than silently passing.
  *
  * The rows come from that read on the Showcase, recorded in `showcase-ids-check.recorded.ts` by
  * `ifc-check-ids.test.ts` (bim-script). That test runs the read again and fails when its answer differs from the
@@ -39,7 +39,7 @@ function doorIds(name: string, requirement: string): string {
 const property = (set: string, name: string, value: string) =>
   `<property dataType="IFCLABEL"><propertySet><simpleValue>${set}</simpleValue></propertySet><baseName><simpleValue>${name}</simpleValue></baseName><value><simpleValue>${value}</simpleValue></value></property>`;
 
-/** The three IDS documents the sheet checks, in its order, with the requirement as the table says it. */
+/** The IDS documents the sheet checks, in its order, with the requirement as the table says it. */
 export const SHOWCASE_IDS_CHECKS: readonly { readonly name: string; readonly requirement: string; readonly ids: string }[] = [
   {
     name: "Every door records which way it opens",
@@ -52,9 +52,29 @@ export const SHOWCASE_IDS_CHECKS: readonly { readonly name: string; readonly req
     ids: doorIds("Every door is existing work", property("MutinyBIM_Organization", "Status", "EXISTING")),
   },
   {
+    name: "Every door sits in a storey",
+    requirement: "In IFCBUILDINGSTOREY (partOf)",
+    ids: doorIds("Every door sits in a storey", '<partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE"><entity><name><simpleValue>IFCBUILDINGSTOREY</simpleValue></name></entity></partOf>'),
+  },
+  {
+    name: "Every door carries a material",
+    requirement: "Any assigned IFC material",
+    ids: doorIds("Every door carries a material", "<material/>"),
+  },
+  {
     name: "Every door is classified",
     requirement: "A classification in Uniclass 2015",
     ids: doorIds("Every door is classified", "<classification><system><simpleValue>Uniclass 2015</simpleValue></system></classification>"),
+  },
+  {
+    name: "Every door name matches a pattern",
+    requirement: 'Name matches xs:pattern "D-[0-9]+"',
+    ids: doorIds("Every door name matches a pattern", '<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value></attribute>'),
+  },
+  {
+    name: "Unsupported XSD fractionDigits facet",
+    requirement: 'Name matches xs:fractionDigits "2" (unsupported)',
+    ids: doorIds("Unsupported XSD fractionDigits facet", '<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:fractionDigits value="2"/></xs:restriction></value></attribute>'),
   },
 ];
 
@@ -72,7 +92,7 @@ export function showcaseIdsCheckRows(): IdsCheckRow[] {
   return RECORDED_IDS_CHECKS.rows.map((row) => ({ ...row }));
 }
 
-/** Sheet G-944: three IDS documents against the Showcase's IFC export, as ifc.checkIds read them on a recorded run. */
+/** Sheet G-944: IDS documents against the Showcase's IFC export, as ifc.checkIds read them on a recorded run. */
 export function showcaseIdsCheckSheet(): Command[] {
   const columns = [
     { key: "ids", label: "IDS SPECIFICATION" },
@@ -95,7 +115,7 @@ export function showcaseIdsCheckSheet(): Command[] {
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
           display: { textSizeMm: 1.9, emptyText: "—" },
-          footerNotes: [`${from} A check this step can't read is NOT CHECKED, never a pass.`],
+          footerNotes: [`${from} A check outside the supported profile is NOT CHECKED, never a pass.`],
         },
       },
     },
@@ -104,11 +124,11 @@ export function showcaseIdsCheckSheet(): Command[] {
       type: "create_text_note", itemId: "note-g944-ids-check", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "CHECK THE IFC EXPORT AGAINST A CLIENT'S IDS FILE, FROM A SCRIPT.", bold: true }] },
-        { runs: [{ text: "A read-only script calls ifc.checkIds(ctx, idsXml) with reads: { all: true }. It runs the same IFC writer as documents.exportModel(ctx, { format: \"ifc\" }), reads the file back and checks it against one buildingSMART IDS 1.0 document. Each failing door is named by its GlobalId and the model element it came from." }] },
-        { runs: [{ text: `This first step reads one door specification with a literal Name or one literal text property. Anything else, like the classification below, is not checked and says why. ${from}` }] },
+        { runs: [{ text: "A read-only script calls ifc.checkIds(ctx, idsXml) with reads: { all: true }. It runs the same IFC writer as documents.exportModel(ctx, { format: \"ifc\" }), reads the file back and checks it against one buildingSMART IDS 1.0 document. Each failing element is named by its GlobalId and the model element it came from." }] },
+        { runs: [{ text: `Checks rooted IFC4X3_ADD2 entities against Name, text property, classification, material, and partOf facets with literals or supported XSD restrictions (enumeration, pattern, bounds, length). Unsupported facets, such as xs:fractionDigits below, are not checked and say why. ${from}` }] },
         { runs: [{ text: "Example: ifc-check-ids. It leaves these doors unchanged. On a model without walls or openings it creates a sample level, wall and two doors." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g944-ids-check", sheetId: SHEET, viewId: TABLE, center: { x: 181, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g944-ids-check", sheetId: SHEET, viewId: TABLE, center: { x: 181, y: 136 }, title: "none" },
   ];
 }

@@ -55,6 +55,7 @@ export const BUILTIN_CLASSES: readonly BuiltinClass[] = [
   { id: "mep.duct", label: "Duct", discipline: "mechanical", ifc: { entity: "IfcDuctSegment", typeEntity: "IfcDuctSegmentType" }, recognize: { elementKinds: ["run_segment"], where: [{ path: "domain", op: "equals", value: "duct" }] } },
   { id: "mep.pipe", label: "Pipe", discipline: "plumbing", ifc: { entity: "IfcPipeSegment", typeEntity: "IfcPipeSegmentType" }, recognize: { elementKinds: ["run_segment"], where: [{ path: "domain", op: "equals", value: "pipe" }] } },
   { id: "mep.conduit", label: "Conduit", discipline: "electrical", ifc: { entity: "IfcCableCarrierSegment", typeEntity: "IfcCableCarrierSegmentType" }, recognize: { elementKinds: ["run_segment"], where: [{ path: "domain", op: "equals", value: "conduit" }] } },
+  { id: "mep.profile_run", label: "Profile runs", discipline: "general", recognize: { elementKinds: ["run_segment"], where: [{ path: "domain", op: "equals", value: "profile" }] } },
   { id: "mep.run_fitting", label: "Fittings", discipline: "general", ifc: { entity: "IfcFlowFitting" }, recognize: { elementKinds: ["run_fitting"] } },
   { id: "mep.riser", label: "Risers", discipline: "general", ifc: { entity: "IfcFlowSegment" }, recognize: { elementKinds: ["riser_segment"] } },
   { id: "mep.system", label: "Systems", discipline: "general", ifc: { entity: "IfcDistributionSystem" }, recognize: { elementKinds: ["mep_system"] } },

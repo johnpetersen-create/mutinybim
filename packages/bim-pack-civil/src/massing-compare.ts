@@ -33,6 +33,7 @@ const inputSchema = z.strictObject({
   parcelId: id,
   groupIds: z.array(id).min(1).max(MAX_MASSING_OPTIONS).refine((ids) => new Set(ids).size === ids.length, { message: "names the same group twice" }),
   buildableZoneId: id.optional(),
+  envelope: z.unknown().optional(),
   display: z.enum(["imperial", "metric"]),
   // Checked again, by name, by the fit each row runs.
   controls: z.unknown().optional(),
@@ -122,6 +123,7 @@ export function evaluateMassingComparison(model: ModelState, input: unknown, sco
     const fit = evaluateUncheckedMassingFit(model, {
       parcelId: request.parcelId, groupId, display: request.display,
       ...(request.buildableZoneId !== undefined ? { buildableZoneId: request.buildableZoneId } : {}),
+      ...(request.envelope !== undefined ? { envelope: request.envelope } : {}),
       ...(request.controls !== undefined ? { controls: request.controls } : {}),
       ...(request.targetGrossMm2 !== undefined ? { targetGrossMm2: request.targetGrossMm2 } : {}),
     }, scope);

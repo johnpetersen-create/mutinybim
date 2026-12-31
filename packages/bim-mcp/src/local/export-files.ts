@@ -2,7 +2,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { parseContentDigest, type ModelState } from "@permitzip/bim-kernel";
 import type { LocalMeshFiles } from "./mesh-files";
 import type { ScriptFileExporter } from "../host";
 import type { PresentationRenderer } from "../render/job";
@@ -49,7 +49,8 @@ export function localScriptFileExporter(outDir: string = path.join(/*turbopackIg
       async persist(artifact) {
         const stamp = now().toISOString().replace(/[:.]/g, "-");
         // A batch saves back to back within one millisecond: the content hash keeps two files apart.
-        const filePath = path.join(/*turbopackIgnore: true*/ dir, `${stamp}-${artifact.sha256.slice(0, 8)}-${artifact.fileName}`);
+        const digestPrefix = parseContentDigest(artifact.digest)?.hex.slice(0, 8) ?? artifact.sha256.slice(0, 8);
+        const filePath = path.join(/*turbopackIgnore: true*/ dir, `${stamp}-${digestPrefix}-${artifact.fileName}`);
         await writeFile(/*turbopackIgnore: true*/ filePath, artifact.bytes);
         return { filePath };
       },

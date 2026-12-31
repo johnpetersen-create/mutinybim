@@ -88,6 +88,8 @@ export interface DisciplineDef {
    * Absent: a sheet number does not suggest this discipline.
    */
   readonly sheetPrefixes?: readonly string[];
+  /** Additional subject headings used on the discipline's drawings. */
+  readonly drawingSubjects?: readonly string[];
   /**
    * The building every discipline draws on (the kernel's shared rows): a plan
    * drawn for another discipline shows it halftone behind its own work. A
@@ -167,7 +169,7 @@ const CIVIL_CLASSES: readonly ImportedClass[] = [
 const SHARED_DISCIPLINES: readonly DisciplineDef[] = Object.freeze([
   { id: "architecture", underlay: true, label: "Architecture", display: { colour: "#6b7280" }, defaultResponsibleRole: "Architect of record", sheetPrefixes: ["A", "AD"], importedClasses: ARCHITECTURE_CLASSES },
   { id: "structure", underlay: true, label: "Structure", display: { colour: "#b45309" }, defaultResponsibleRole: "Structural engineer of record", sheetPrefixes: ["S"], importedClasses: STRUCTURE_CLASSES },
-  { id: "civil", underlay: true, label: "Civil", display: { colour: "#4d7c0f" }, defaultResponsibleRole: "Civil engineer of record", sheetPrefixes: ["C"], importedClasses: CIVIL_CLASSES },
+  { id: "civil", underlay: true, label: "Civil", display: { colour: "#4d7c0f" }, defaultResponsibleRole: "Civil engineer of record", sheetPrefixes: ["C"], drawingSubjects: ["Site"], importedClasses: CIVIL_CLASSES },
   { id: "general_contracting", underlay: true, label: "General contracting", display: { colour: "#334155" }, defaultResponsibleRole: "General contractor" },
   { id: "documentation", underlay: true, label: "Documentation", display: { colour: "#475569" } },
   { id: "general", underlay: true, label: "General", display: { colour: "#64748b" }, sheetPrefixes: ["G"] },

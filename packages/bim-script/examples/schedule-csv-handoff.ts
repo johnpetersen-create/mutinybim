@@ -12,7 +12,11 @@
  *   is refused, never assumed.
  * - `apply`: the lines to write, by line number in the file (the heading is
  *   line 1). Every other line is only reported.
+ * - `expectedCsvHash`: optional `sha384:<hex>` (or `sha512:<hex>`) digest from
+ *   `documents.previewScheduleCsv` (`csvHash`) that refuses the CSV if even
+ *   one byte changed since review.
  *
+ * `result.csv.csvHash` records the exact UTF-8 SHA-384 digest, and
  * `result.csv.lines` says what each line did: applied, not_selected,
  * blank_key, duplicate_key, no_row, several_rows, invalid or
  * nothing_to_apply. The text is read strictly and never run as a formula.
@@ -34,12 +38,15 @@ const csv = [
   "CSV-1,9,m,Not chosen",
 ].join("\n");
 
+const match = { csv: "Mark", column: "mark" };
+const columns = [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }];
+
 export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Fill run lengths and notes from the supplier's CSV, matched by mark. Values are supplied, not measured." });
+    ctx.note({ publicNote: "Fill run lengths and notes from the supplier's CSV, matched by mark and pinned to the reviewed copy's hash. Values are supplied, not measured." });
     let schedule = SHOWCASE_SCHEDULE;
     if (!ctx.model.find(SHOWCASE_SCHEDULE)) {
       // A new model: four proof markers with a run length and a note, listed by mark.
@@ -60,12 +67,16 @@ export default defineScript({
         filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
       });
     }
+    // Pin the fill to the reviewed copy's exact SHA-384 digest so an altered CSV is refused.
+    const reviewed = documents.previewScheduleCsv(ctx, schedule, { csv, match, columns });
     const result = documents.editScheduleCells(ctx, schedule, {
       csv,
-      match: { csv: "Mark", column: "mark" },
-      columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }],
+      expectedCsvHash: reviewed.csvHash,
+      match,
+      columns,
       apply: [2, 3],
     });
+    ctx.report("CSV hash", result.csv?.csvHash);
     ctx.report("Lines", result.csv?.lines.map((l) => `${l.line} ${l.key}: ${l.status}`));
     ctx.report("Counts", result.csv?.counts);
     ctx.label(`${result.edited} CSV lines filled from the supplier's list`);

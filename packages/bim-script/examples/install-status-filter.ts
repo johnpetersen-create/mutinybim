@@ -54,8 +54,17 @@ export default defineScript({
     ctx.report("Whole model", { on: filter.on, classed: filter.classed, unreadable: filter.problems.length });
 
     const key = schedule.installStatusKeyBlock({ on });
+    const plan = documents.planView(ctx, { level, name: `Installed status plan (${on})`, scale: 100 });
+    documents.setView(ctx, plan, {
+      installStatusFilter: { on, display: { not_started: "halftone" }, other: "halftone", hatch: true },
+    });
+    documents.setCrop(ctx, plan, { from: at(-1000, -1000), to: at(10_500, 5000) });
+    const settings = documents.viewSettings(ctx, plan);
+    ctx.report("Saved view filter", settings.installStatusFilter);
+
     const sheet = documents.sheet(ctx, { number: "G-999", name: "EXAMPLE INSTALLED STATUS KEY (LIVE)" });
-    documents.placeCalcBlock(ctx, sheet, key.template, { x: units.mm(19), y: units.mm(40) }, { title: `INSTALLED STATUS ON ${on}`, options: key.options, textSize: units.mm(1.8) });
-    ctx.label(`Colour-by-status classes on ${on} for 4 example walls; key placed live on G-999`);
+    documents.placeCalcBlock(ctx, sheet, key.template, { x: units.mm(19), y: units.mm(30) }, { title: `INSTALLED STATUS ON ${on}`, options: key.options, textSize: units.mm(1.8) });
+    documents.place(ctx, sheet, plan, { x: units.mm(190), y: units.mm(185) }, 100);
+    ctx.label(`Colour-by-status classes on ${on} for 4 example walls; hatched plan & key placed live on G-999`);
   },
 });

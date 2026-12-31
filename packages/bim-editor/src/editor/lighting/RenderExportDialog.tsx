@@ -2,16 +2,32 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Switch } from '@permitzip/bim-ui'
-import { Camera, CircleAlert, Clapperboard, Download, Music, Play, Plus, Square, X } from 'lucide-react'
+import { Camera, CircleAlert, Clapperboard, Download, Music, Palette, Play, Plus, Sparkles, Square, X } from 'lucide-react'
 import {
+  FLYTHROUGH_CAPTION_PLACEMENTS,
+  FLYTHROUGH_FONT_FAMILIES,
+  FLYTHROUGH_REDUCED_MOTION_MODES,
+  FLYTHROUGH_THEME_PRESETS,
+  FLYTHROUGH_TITLE_PLACEMENTS,
+  PRESENTATION_TEMPLATE_IDS,
   STILL_RESOLUTION_PRESETS,
   cameraPathDurationSec,
+  resolveFlythroughPresentationTheme,
   type CameraPath,
+  type FlythroughCaptionPlacement,
+  type FlythroughFontFamily,
+  type FlythroughFrameSample,
+  type FlythroughPresentationTheme,
+  type FlythroughReducedMotionMode,
+  type FlythroughThemePreset,
+  type FlythroughTitlePlacement,
+  type PresentationTemplateId,
   type StillRenderBackendId,
   type StillRenderFormat,
   type StillRenderSpec,
   type StillResolutionPreset,
 } from '@permitzip/bim-kernel'
+import { StoryboardOverlayCanvas, type FlythroughAspectPreset } from './FlythroughPreviewOverlay'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -63,6 +79,24 @@ export interface RenderFlythroughRequest {
   readonly path: CameraPath
   readonly saveToModel?: boolean
   readonly mode: 'auto' | 'video' | 'frames'
+  readonly aspect?: FlythroughAspectPreset
+}
+
+/** Room/space choice offered for the Plan to Room presentation template. */
+export interface RenderExportAvailableRoom {
+  readonly id: string
+  readonly name: string
+  readonly levelName?: string
+}
+
+/** Theme preset choice in the UI: a presentation theme preset or classic legacy styling. */
+export type PresentationThemeChoice = 'classic' | FlythroughThemePreset
+
+/** Request emitted when the designer generates a saved storyboard from a native presentation template. */
+export interface ApplyPresentationTemplateRequest {
+  readonly template: PresentationTemplateId
+  readonly themePreset: PresentationThemeChoice
+  readonly roomId?: string
 }
 
 /** A saved presentation flythrough (a 3D view's `flythrough`) offered in the Flythrough tab, keyed by its camera path id. */
@@ -73,6 +107,7 @@ export interface RenderExportStoryboardInfo {
   readonly shots: readonly { readonly label?: string; readonly caption?: string; readonly holdSec?: number }[]
   readonly titleCards: readonly { readonly title: string; readonly subtitle?: string; readonly atShot: number; readonly durationSec: number }[]
   readonly soundtrack?: { readonly uri: string; readonly title?: string; readonly credit?: string }
+  readonly presentationTheme?: FlythroughPresentationTheme
 }
 
 /** What a storyboard preview shows right now (captions and title cards are drawn on the export, listed here while previewing). */
@@ -120,8 +155,20 @@ export interface RenderExportDialogProps {
   readonly stillStatus?: string | null
   /** Optional error notice displayed in the Still Image tab. */
   readonly stillError?: string | null
+  /** True when the current user has edit access to save/update storyboards (false in read-only sharing). */
+  readonly canEditStoryboards?: boolean
+  /** Rooms/spaces available in the model for the Plan to Room template. */
+  readonly availableRooms?: readonly RenderExportAvailableRoom[]
   /** Build a new CameraPath from saved 3D views (shown when >= 2 camera views exist). */
   readonly onBuildPathFromViews?: () => CameraPath | void | Promise<CameraPath | void>
+  /** Generate and save a presentation template storyboard from the native model. */
+  readonly onApplyPresentationTemplate?: (request: ApplyPresentationTemplateRequest) => CameraPath | void | Promise<CameraPath | void>
+  /** Update (or clear with `null`) the presentationTheme on an existing saved storyboard view. */
+  readonly onUpdateStoryboardTheme?: (viewId: string, theme: FlythroughPresentationTheme | null) => void | Promise<void>
+  /** Selected aspect ratio preset for preview overlay and export dimensions. */
+  readonly aspectPreset?: FlythroughAspectPreset
+  /** Callback when the user changes the aspect ratio preset. */
+  readonly onAspectPresetChange?: (aspect: FlythroughAspectPreset) => void
   /** Start live viewport preview playback of the selected camera path. */
   readonly onPreviewFlythrough?: (path: CameraPath) => void | Promise<void>
   /** Stop an active flythrough preview. */
@@ -221,10 +268,81 @@ const FLYTHROUGH_MODE_OPTIONS: readonly FlythroughModeOption[] = [
   { id: 'frames', label: 'PNG Frames' },
 ]
 
+const FLYTHROUGH_ASPECT_OPTIONS: readonly { readonly id: FlythroughAspectPreset; readonly label: string }[] = [
+  { id: 'viewport', label: 'Viewport (Default)' },
+  { id: 'landscape_16_9', label: 'Landscape 16:9 (1280×720)' },
+  { id: 'portrait_9_16', label: 'Portrait 9:16 (720×1280)' },
+]
+
+const PRESENTATION_TEMPLATE_LABELS: Readonly<Record<PresentationTemplateId, string>> = {
+  arrival: 'Arrival (Exterior -> Approach -> Interior)',
+  plan_to_room: 'Plan to Room (Overview -> Interior)',
+}
+
+const PRESENTATION_THEME_LABELS: Readonly<Record<PresentationThemeChoice, string>> = {
+  classic: 'Default (Classic Paper)',
+  editorial_light: 'Editorial Light',
+  editorial_dark: 'Editorial Dark',
+  blueprint_minimal: 'Blueprint Minimal',
+}
+
+const TITLE_PLACEMENT_LABELS: Readonly<Record<FlythroughTitlePlacement, string>> = {
+  center: 'Centered',
+  bottom_left: 'Bottom Left',
+  top_left: 'Top Left',
+}
+
+const CAPTION_PLACEMENT_LABELS: Readonly<Record<FlythroughCaptionPlacement, string>> = {
+  bottom_center: 'Bottom Center',
+  bottom_left: 'Bottom Left',
+  top_left: 'Top Left',
+}
+
+const FONT_FAMILY_LABELS: Readonly<Record<FlythroughFontFamily, string>> = {
+  sans: 'Sans',
+  serif: 'Serif',
+  mono: 'Mono',
+}
+
+const REDUCED_MOTION_LABELS: Readonly<Record<FlythroughReducedMotionMode, string>> = {
+  auto: 'Auto (OS)',
+  prefer_cuts: 'Prefer Cuts',
+  full: 'Full Motion',
+}
+
 const DEFAULT_STILL_QUALITY = 0.92
 const EMPTY_PATHS: readonly CameraPath[] = []
+const EMPTY_ROOMS: readonly RenderExportAvailableRoom[] = []
 const EMPTY_STORYBOARDS: Readonly<Record<string, RenderExportStoryboardInfo>> = {}
 const EMPTY_VIEWS: readonly RenderExportSavedViewItem[] = []
+
+function isPresentationTemplateId(value: string): value is PresentationTemplateId {
+  return (PRESENTATION_TEMPLATE_IDS as readonly string[]).includes(value)
+}
+
+function isPresentationThemeChoice(value: string): value is PresentationThemeChoice {
+  return value === 'classic' || (FLYTHROUGH_THEME_PRESETS as readonly string[]).includes(value)
+}
+
+function isFlythroughAspectPreset(value: string): value is FlythroughAspectPreset {
+  return value === 'viewport' || value === 'landscape_16_9' || value === 'portrait_9_16'
+}
+
+function isTitlePlacement(value: string): value is FlythroughTitlePlacement {
+  return (FLYTHROUGH_TITLE_PLACEMENTS as readonly string[]).includes(value)
+}
+
+function isCaptionPlacement(value: string): value is FlythroughCaptionPlacement {
+  return (FLYTHROUGH_CAPTION_PLACEMENTS as readonly string[]).includes(value)
+}
+
+function isFontFamily(value: string): value is FlythroughFontFamily {
+  return (FLYTHROUGH_FONT_FAMILIES as readonly string[]).includes(value)
+}
+
+function isReducedMotionMode(value: string): value is FlythroughReducedMotionMode {
+  return (FLYTHROUGH_REDUCED_MOTION_MODES as readonly string[]).includes(value)
+}
 
 function isStillResolutionPreset(value: string): value is StillResolutionPreset {
   return value in STILL_RESOLUTION_PRESETS
@@ -287,6 +405,8 @@ export function RenderExportDialog({
   cameraPaths = EMPTY_PATHS,
   defaultFilename,
   canSaveRender,
+  canEditStoryboards = true,
+  availableRooms = EMPTY_ROOMS,
   onRenderStill,
   onCancelStill,
   renderingStill = false,
@@ -294,6 +414,10 @@ export function RenderExportDialog({
   stillStatus = null,
   stillError = null,
   onBuildPathFromViews,
+  onApplyPresentationTemplate,
+  onUpdateStoryboardTheme,
+  aspectPreset: controlledAspect,
+  onAspectPresetChange,
   onPreviewFlythrough,
   onStopPreviewFlythrough,
   previewingFlythrough = false,
@@ -318,8 +442,20 @@ export function RenderExportDialog({
   // Flythrough settings
   const [selectedPathId, setSelectedPathId] = useState<string>(() => cameraPaths[0]?.id ?? '')
   const [flythroughMode, setFlythroughMode] = useState<FlythroughExportMode>('auto')
+  const [uncontrolledAspect, setUncontrolledAspect] = useState<FlythroughAspectPreset>('viewport')
   const [buildingPath, setBuildingPath] = useState(false)
+  const [applyingTemplate, setApplyingTemplate] = useState(false)
+  const [templateId, setTemplateId] = useState<PresentationTemplateId>('arrival')
+  const [templateThemePreset, setTemplateThemePreset] = useState<PresentationThemeChoice>('editorial_light')
+  const [templateRoomId, setTemplateRoomId] = useState<string>('')
+  const [overlaySampleKind, setOverlaySampleKind] = useState<'title' | 'caption'>('title')
   const [localFlythroughError, setLocalFlythroughError] = useState<string | null>(null)
+
+  const activeAspect = controlledAspect ?? uncontrolledAspect
+  const handleAspectChange = (next: FlythroughAspectPreset) => {
+    if (controlledAspect === undefined) setUncontrolledAspect(next)
+    onAspectPresetChange?.(next)
+  }
 
   const isOpen = controlledOpen ?? uncontrolledOpen
   const handleOpenChange = (next: boolean) => {
@@ -384,18 +520,23 @@ export function RenderExportDialog({
     if (!onBuildPathFromViews || buildingPath || exportingFlythrough) return
     setLocalFlythroughError(null)
     setBuildingPath(true)
-    void Promise.resolve(onBuildPathFromViews())
-      .then((created) => {
-        if (created && typeof created.id === 'string') {
-          setSelectedPathId(created.id)
-        }
-      })
-      .catch((err: unknown) => {
-        setLocalFlythroughError(errorMessageOf(err, 'Could not build camera path from 3D views.'))
-      })
-      .finally(() => {
-        setBuildingPath(false)
-      })
+    try {
+      void Promise.resolve(onBuildPathFromViews())
+        .then((created) => {
+          if (created && typeof created.id === 'string') {
+            setSelectedPathId(created.id)
+          }
+        })
+        .catch((err: unknown) => {
+          setLocalFlythroughError(errorMessageOf(err, 'Could not build camera path from 3D views.'))
+        })
+        .finally(() => {
+          setBuildingPath(false)
+        })
+    } catch (err: unknown) {
+      setLocalFlythroughError(errorMessageOf(err, 'Could not build camera path from 3D views.'))
+      setBuildingPath(false)
+    }
   }
 
   const handlePreviewToggle = () => {
@@ -410,18 +551,129 @@ export function RenderExportDialog({
     })
   }
 
+  const handleApplyTemplateClick = () => {
+    if (!onApplyPresentationTemplate || !canEditStoryboards || applyingTemplate || exportingFlythrough) return
+    setLocalFlythroughError(null)
+    setApplyingTemplate(true)
+    try {
+      void Promise.resolve(
+        onApplyPresentationTemplate({
+          template: templateId,
+          themePreset: templateThemePreset,
+          ...(templateId === 'plan_to_room' && templateRoomId ? { roomId: templateRoomId } : {}),
+        }),
+      )
+        .then((created) => {
+          if (created && typeof created.id === 'string') {
+            setSelectedPathId(created.id)
+          }
+        })
+        .catch((err: unknown) => {
+          setLocalFlythroughError(errorMessageOf(err, 'Could not apply presentation template.'))
+        })
+        .finally(() => {
+          setApplyingTemplate(false)
+        })
+    } catch (err: unknown) {
+      setLocalFlythroughError(errorMessageOf(err, 'Could not apply presentation template.'))
+      setApplyingTemplate(false)
+    }
+  }
+
+  const handleStoryboardThemePatch = (nextTheme: FlythroughPresentationTheme | null) => {
+    if (!selectedStoryboard || !onUpdateStoryboardTheme || !canEditStoryboards || exportingFlythrough) return
+    setLocalFlythroughError(null)
+    try {
+      void Promise.resolve(onUpdateStoryboardTheme(selectedStoryboard.viewId, nextTheme)).catch((err: unknown) => {
+        setLocalFlythroughError(errorMessageOf(err, 'Could not update presentation theme.'))
+      })
+    } catch (err: unknown) {
+      setLocalFlythroughError(errorMessageOf(err, 'Could not update presentation theme.'))
+    }
+  }
+
   const handleExportFlythroughClick = () => {
     if (!selectedPath || !onExportFlythrough || exportingFlythrough) return
     setLocalFlythroughError(null)
     const request: RenderFlythroughRequest = {
       path: selectedPath,
       mode: flythroughMode,
+      ...(activeAspect !== 'viewport' ? { aspect: activeAspect } : {}),
       ...(canSaveRender && saveVideo && flythroughMode !== 'frames' && { saveToModel: true }),
     }
     void Promise.resolve(onExportFlythrough(request)).catch((err: unknown) => {
       setLocalFlythroughError(errorMessageOf(err, 'Flythrough export failed.'))
     })
   }
+
+  const sampleOverlayFrame = useMemo<FlythroughFrameSample | null>(() => {
+    if (!selectedStoryboard) return null
+    const dummyPose = { timeSec: 0, eyeMm: { x: 0, y: 0, z: 0 }, targetMm: { x: 1, y: 0, z: 0 }, fovDeg: 50 }
+    if (previewingFlythrough && previewFrame) {
+      if (previewFrame.title) {
+        return {
+          timeSec: 0,
+          shotIndex: 0,
+          pose: dummyPose,
+          titleCard: {
+            title: previewFrame.title,
+            ...(previewFrame.subtitle ? { subtitle: previewFrame.subtitle } : {}),
+            opacity: 1,
+          },
+        }
+      }
+      if (previewFrame.caption) {
+        return {
+          timeSec: 0,
+          shotIndex: 0,
+          pose: dummyPose,
+          caption: { text: previewFrame.caption, opacity: 1 },
+        }
+      }
+    }
+    const firstCard = selectedStoryboard.titleCards[0]
+    const firstCaption = selectedStoryboard.shots.find((s) => s.caption)?.caption
+    if (overlaySampleKind === 'title' && firstCard) {
+      return {
+        timeSec: 0,
+        shotIndex: 0,
+        pose: dummyPose,
+        titleCard: {
+          title: firstCard.title,
+          ...(firstCard.subtitle ? { subtitle: firstCard.subtitle } : {}),
+          opacity: 1,
+        },
+      }
+    }
+    if (firstCaption) {
+      return {
+        timeSec: 0,
+        shotIndex: 0,
+        pose: dummyPose,
+        caption: { text: firstCaption, opacity: 1 },
+      }
+    }
+    if (firstCard) {
+      return {
+        timeSec: 0,
+        shotIndex: 0,
+        pose: dummyPose,
+        titleCard: {
+          title: firstCard.title,
+          ...(firstCard.subtitle ? { subtitle: firstCard.subtitle } : {}),
+          opacity: 1,
+        },
+      }
+    }
+    return null
+  }, [overlaySampleKind, previewFrame, previewingFlythrough, selectedStoryboard])
+
+  const activeStoryboardThemePreset: PresentationThemeChoice = selectedStoryboard?.presentationTheme
+    ? (selectedStoryboard.presentationTheme.preset ?? 'editorial_light')
+    : 'classic'
+  const resolvedStoryboardTheme = selectedStoryboard?.presentationTheme
+    ? resolveFlythroughPresentationTheme(selectedStoryboard.presentationTheme)
+    : null
 
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
@@ -443,7 +695,7 @@ export function RenderExportDialog({
       )}
 
       <DialogContent
-        className="border-border bg-popover text-foreground sm:max-w-lg"
+        className="max-h-[85vh] overflow-y-auto border-border bg-popover text-foreground sm:max-w-lg"
         data-testid="render-export-dialog"
       >
         <DialogHeader>
@@ -664,6 +916,125 @@ export function RenderExportDialog({
 
           {/* Tab 2: Flythrough */}
           <TabsContent value="flythrough" className="mt-3 flex flex-col gap-3">
+            {onApplyPresentationTemplate ? (
+              <div
+                className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 px-3 py-2.5"
+                data-testid="render-presentation-templates"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <Sparkles className="size-3.5 text-muted-foreground" aria-hidden />
+                    Presentation Templates
+                  </span>
+                  {!canEditStoryboards ? (
+                    <Badge variant="secondary" className="px-1.5 py-0 text-[10px]" data-testid="render-templates-readonly">
+                      Read-only
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Select
+                    value={templateId}
+                    disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                    onValueChange={(next) => {
+                      if (isPresentationTemplateId(next)) setTemplateId(next)
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Presentation template"
+                      data-testid="render-template-select"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {PRESENTATION_TEMPLATE_IDS.map((id) => (
+                          <SelectItem key={id} value={id} className="text-xs">
+                            {PRESENTATION_TEMPLATE_LABELS[id]}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+
+                  <Select
+                    value={templateThemePreset}
+                    disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                    onValueChange={(next) => {
+                      if (isPresentationThemeChoice(next)) setTemplateThemePreset(next)
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Template theme preset"
+                      data-testid="render-template-theme-select"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {(['editorial_light', 'editorial_dark', 'blueprint_minimal', 'classic'] as const).map((preset) => (
+                          <SelectItem key={preset} value={preset} className="text-xs">
+                            {PRESENTATION_THEME_LABELS[preset]}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {templateId === 'plan_to_room' && availableRooms.length > 0 ? (
+                  <Select
+                    value={templateRoomId || '__auto__'}
+                    disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                    onValueChange={(next) => setTemplateRoomId(next === '__auto__' ? '' : next)}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Target room for Plan to Room"
+                      data-testid="render-template-room-select"
+                    >
+                      <SelectValue placeholder="Primary ground-floor room (auto)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="__auto__" className="text-xs">
+                          Primary ground-floor room (auto)
+                        </SelectItem>
+                        {availableRooms.map((room) => (
+                          <SelectItem key={room.id} value={room.id} className="text-xs">
+                            {room.name}{room.levelName ? ` · ${room.levelName}` : ''}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                ) : null}
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    Frames the saved native model without editing any building elements.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                    onClick={handleApplyTemplateClick}
+                    data-testid="render-apply-template"
+                  >
+                    {applyingTemplate ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <Plus data-icon="inline-start" />
+                    )}
+                    {applyingTemplate ? 'Applying…' : 'Apply Template'}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
             <Field className="gap-1.5">
               <div className="flex items-center justify-between gap-2">
                 <FieldLabel
@@ -760,7 +1131,195 @@ export function RenderExportDialog({
                 className="flex flex-col gap-2 rounded-md border border-border px-3 py-2.5 text-xs"
                 data-testid="render-storyboard"
               >
-                <ol className="flex max-h-40 flex-col gap-1 overflow-y-auto" data-testid="render-storyboard-shots">
+                <div className="flex flex-col gap-2 border-b border-border pb-2" data-testid="render-storyboard-theme">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 font-medium text-foreground">
+                      <Palette className="size-3.5 text-muted-foreground" aria-hidden />
+                      Presentation Theme
+                    </span>
+                    {onUpdateStoryboardTheme && canEditStoryboards ? (
+                      <Select
+                        value={activeStoryboardThemePreset}
+                        disabled={exportingFlythrough}
+                        onValueChange={(next) => {
+                          if (!isPresentationThemeChoice(next)) return
+                          if (next === 'classic') {
+                            handleStoryboardThemePatch(null)
+                          } else {
+                            handleStoryboardThemePatch({ preset: next })
+                          }
+                        }}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-44 text-xs"
+                          aria-label="Presentation theme preset"
+                          data-testid="render-theme-preset-select"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {(['classic', 'editorial_light', 'editorial_dark', 'blueprint_minimal'] as const).map((preset) => (
+                              <SelectItem key={preset} value={preset} className="text-xs">
+                                {PRESENTATION_THEME_LABELS[preset]}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Badge variant="secondary" className="px-1.5 py-0 text-[10px]" data-testid="render-theme-readonly">
+                        {PRESENTATION_THEME_LABELS[activeStoryboardThemePreset]}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {resolvedStoryboardTheme && onUpdateStoryboardTheme && canEditStoryboards ? (
+                    <div className="grid grid-cols-2 gap-2" data-testid="render-theme-controls">
+                      <Select
+                        value={resolvedStoryboardTheme.titlePlacement}
+                        disabled={exportingFlythrough}
+                        onValueChange={(next) => {
+                          if (!isTitlePlacement(next)) return
+                          handleStoryboardThemePatch({
+                            ...(selectedStoryboard.presentationTheme ?? { preset: resolvedStoryboardTheme.preset }),
+                            titlePlacement: next,
+                          })
+                        }}
+                      >
+                        <SelectTrigger size="sm" className="h-7 text-[11px]" aria-label="Title placement" data-testid="render-theme-title-placement">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {FLYTHROUGH_TITLE_PLACEMENTS.map((p) => (
+                              <SelectItem key={p} value={p} className="text-xs">
+                                Title: {TITLE_PLACEMENT_LABELS[p]}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+
+                      <Select
+                        value={resolvedStoryboardTheme.captionPlacement}
+                        disabled={exportingFlythrough}
+                        onValueChange={(next) => {
+                          if (!isCaptionPlacement(next)) return
+                          handleStoryboardThemePatch({
+                            ...(selectedStoryboard.presentationTheme ?? { preset: resolvedStoryboardTheme.preset }),
+                            captionPlacement: next,
+                          })
+                        }}
+                      >
+                        <SelectTrigger size="sm" className="h-7 text-[11px]" aria-label="Caption placement" data-testid="render-theme-caption-placement">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {FLYTHROUGH_CAPTION_PLACEMENTS.map((p) => (
+                              <SelectItem key={p} value={p} className="text-xs">
+                                Caption: {CAPTION_PLACEMENT_LABELS[p]}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+
+                      <Select
+                        value={resolvedStoryboardTheme.fontFamily}
+                        disabled={exportingFlythrough}
+                        onValueChange={(next) => {
+                          if (!isFontFamily(next)) return
+                          handleStoryboardThemePatch({
+                            ...(selectedStoryboard.presentationTheme ?? { preset: resolvedStoryboardTheme.preset }),
+                            fontFamily: next,
+                          })
+                        }}
+                      >
+                        <SelectTrigger size="sm" className="h-7 text-[11px]" aria-label="Overlay font family" data-testid="render-theme-font-family">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {FLYTHROUGH_FONT_FAMILIES.map((f) => (
+                              <SelectItem key={f} value={f} className="text-xs">
+                                Font: {FONT_FAMILY_LABELS[f]}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+
+                      <Select
+                        value={resolvedStoryboardTheme.reducedMotion}
+                        disabled={exportingFlythrough}
+                        onValueChange={(next) => {
+                          if (!isReducedMotionMode(next)) return
+                          handleStoryboardThemePatch({
+                            ...(selectedStoryboard.presentationTheme ?? { preset: resolvedStoryboardTheme.preset }),
+                            reducedMotion: next,
+                          })
+                        }}
+                      >
+                        <SelectTrigger size="sm" className="h-7 text-[11px]" aria-label="Motion preference" data-testid="render-theme-reduced-motion">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {FLYTHROUGH_REDUCED_MOTION_MODES.map((m) => (
+                              <SelectItem key={m} value={m} className="text-xs">
+                                {REDUCED_MOTION_LABELS[m]}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : null}
+
+                  {sampleOverlayFrame ? (
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span>
+                          Overlay preview ({activeAspect === 'portrait_9_16' ? '9:16 portrait' : '16:9 landscape'} · identical to export)
+                        </span>
+                        {!previewingFlythrough && selectedStoryboard.titleCards.length > 0 && selectedStoryboard.shots.some((s) => s.caption) ? (
+                          <div className="flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant={overlaySampleKind === 'title' ? 'secondary' : 'ghost'}
+                              size="xs"
+                              className="h-5 px-1.5 text-[10px]"
+                              onClick={() => setOverlaySampleKind('title')}
+                              data-testid="render-overlay-sample-title"
+                            >
+                              Title
+                            </Button>
+                            <Button
+                              type="button"
+                              variant={overlaySampleKind === 'caption' ? 'secondary' : 'ghost'}
+                              size="xs"
+                              className="h-5 px-1.5 text-[10px]"
+                              onClick={() => setOverlaySampleKind('caption')}
+                              data-testid="render-overlay-sample-caption"
+                            >
+                              Caption
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                      <StoryboardOverlayCanvas
+                        frame={sampleOverlayFrame}
+                        theme={selectedStoryboard.presentationTheme}
+                        aspect={activeAspect}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+
+                <ol className="flex max-h-36 flex-col gap-1 overflow-y-auto" data-testid="render-storyboard-shots">
                   {selectedStoryboard.titleCards
                     .filter((card) => card.atShot === 0)
                     .map((card, i) => (
@@ -809,43 +1368,79 @@ export function RenderExportDialog({
               </div>
             ) : null}
 
-            <Field className="gap-1.5">
-              <FieldLabel
-                htmlFor="render-flythrough-mode-select"
-                className="text-xs font-medium text-foreground"
-              >
-                Export Mode
-              </FieldLabel>
-              <Select
-                value={flythroughMode}
-                disabled={exportingFlythrough}
-                onValueChange={(next) => {
-                  if (isFlythroughMode(next)) setFlythroughMode(next)
-                }}
-              >
-                <SelectTrigger
-                  id="render-flythrough-mode-select"
-                  size="sm"
-                  aria-label="Flythrough export mode"
-                  data-testid="render-flythrough-mode-select"
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field className="gap-1.5">
+                <FieldLabel
+                  htmlFor="render-flythrough-mode-select"
+                  className="text-xs font-medium text-foreground"
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {FLYTHROUGH_MODE_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.id} value={opt.id} className="text-xs">
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <FieldDescription className="text-[11px] text-muted-foreground">
-                WebM records directly in the browser when supported; PNG Frames exports individual
-                lossless frames.
-              </FieldDescription>
-            </Field>
+                  Export Mode
+                </FieldLabel>
+                <Select
+                  value={flythroughMode}
+                  disabled={exportingFlythrough}
+                  onValueChange={(next) => {
+                    if (isFlythroughMode(next)) setFlythroughMode(next)
+                  }}
+                >
+                  <SelectTrigger
+                    id="render-flythrough-mode-select"
+                    size="sm"
+                    aria-label="Flythrough export mode"
+                    data-testid="render-flythrough-mode-select"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {FLYTHROUGH_MODE_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field className="gap-1.5">
+                <FieldLabel
+                  htmlFor="render-flythrough-aspect-select"
+                  className="text-xs font-medium text-foreground"
+                >
+                  Framing / Aspect
+                </FieldLabel>
+                <Select
+                  value={activeAspect}
+                  disabled={exportingFlythrough}
+                  onValueChange={(next) => {
+                    if (isFlythroughAspectPreset(next)) handleAspectChange(next)
+                  }}
+                >
+                  <SelectTrigger
+                    id="render-flythrough-aspect-select"
+                    size="sm"
+                    aria-label="Flythrough aspect ratio"
+                    data-testid="render-flythrough-aspect-select"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {FLYTHROUGH_ASPECT_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <FieldDescription className="text-[11px] text-muted-foreground">
+              WebM records directly in the browser when supported; PNG Frames exports individual
+              lossless frames with identical overlays and safe margins.
+            </FieldDescription>
 
             {exportingFlythrough ? (
               <div

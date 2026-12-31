@@ -1,11 +1,12 @@
 /**
  * @jest-environment node
  *
- * Showcase C-116 shows the work schedule an IFC export of the Showcase wrote (#2306). Its rows are recorded from a
+ * Showcase C-116 shows the work schedules an IFC export of the Showcase wrote (#2306). Its rows are recorded from a
  * real export in `showcase-ifc-work-schedule.recorded.ts`, so the seed never runs the writer. This test exports the
  * Showcase again the way the local MCP host does (the outside-reader copy, through the IFC format point, in the local
- * project, with include4d), reads the file back and holds the recording to it: each IfcTask with its task time, the
- * links that end on it, the products assigned to it, and the counts the export reported.
+ * project, with include4d), reads the file back and holds the recording to it: planned IfcWorkSchedule tasks with
+ * dates and Completion, paired `.BASELINE.` IfcWorkSchedule tasks, nested split-segment IfcTasks via IfcRelNests,
+ * the links that end on each task, the products assigned to it, and the counts the export reported.
  *
  * After a change to the writer or to the Showcase stages, record again:
  * RECORD_IFC_WORK_SCHEDULE=1 npx jest packages/bim-ifc/__tests__/ifc-work-schedule-showcase.test.ts
@@ -27,16 +28,50 @@ const PROJECT = { id: "local", name: MODEL_ID };
 const SEQUENCE: Readonly<Record<string, string>> = { FINISH_START: "FS", START_START: "SS", FINISH_FINISH: "FF", START_FINISH: "SF" };
 
 const text = (t: StepToken | undefined): string | undefined => (t?.kind === "string" ? t.value : undefined);
+const num = (t: StepToken | undefined): number | undefined => (t?.kind === "number" ? t.value : undefined);
 const ref = (t: StepToken | undefined): number => (t?.kind === "ref" ? t.id : NaN);
 const refs = (t: StepToken | undefined): number[] => (t?.kind === "list" ? t.items.map(ref) : []);
 const day = (t: StepToken | undefined): string | undefined => text(t)?.slice(0, 10);
 
-/** The work schedule in the file, read back with nothing but the STEP reader. */
-function readBack(ifc: string): Pick<RecordedIfcWorkSchedule, "rows" | "undated"> & { schedules: number; sequences: number; assignments: number } {
+/** The work schedules in the file, read back with nothing but the STEP reader. */
+function readBack(ifc: string): Pick<RecordedIfcWorkSchedule, "rows" | "undated"> & {
+  schedules: number;
+  totalTasks: number;
+  nestedTasks: number;
+  baselineTasks: number;
+  sequences: number;
+  assignments: number;
+} {
   const entities = readStep(ifc).entities;
   const all = [...entities.values()];
   const of = (type: string) => all.filter((e) => e.type === type);
   const stageOf = (id: number) => text(entities.get(id)?.args[5]) ?? "?";
+  const controlledBy = new Map<number, number[]>();
+  for (const rel of of("IFCRELASSIGNSTOCONTROL")) {
+    const ctrl = ref(rel.args[6]);
+    controlledBy.set(ctrl, [...(controlledBy.get(ctrl) ?? []), ...refs(rel.args[4])]);
+  }
+  const nestedByParent = new Map<number, number[]>();
+  for (const rel of of("IFCRELNESTS")) {
+    const parent = ref(rel.args[4]);
+    if (entities.get(parent)?.type !== "IFCTASK") continue;
+    const kids = refs(rel.args[5]).filter((id) => entities.get(id)?.type === "IFCTASK");
+    if (kids.length > 0) nestedByParent.set(parent, [...(nestedByParent.get(parent) ?? []), ...kids]);
+  }
+  const schedules = of("IFCWORKSCHEDULE");
+  const plannedSchedule = schedules.find((s) => s.args[13]?.kind === "enum" && s.args[13].value === "PLANNED");
+  const baselineSchedule = schedules.find((s) => s.args[13]?.kind === "enum" && s.args[13].value === "BASELINE");
+
+  const baselineByStage = new Map<string, { start?: string; finish?: string }>();
+  const baselineIds = baselineSchedule ? (controlledBy.get(baselineSchedule.id) ?? []) : [];
+  for (const id of baselineIds) {
+    const t = entities.get(id);
+    if (!t || t.type !== "IFCTASK") continue;
+    const time = entities.get(ref(t.args[11]));
+    const stageId = text(t.args[5]) ?? "?";
+    if (time) baselineByStage.set(stageId, { start: day(time.args[5]), finish: day(time.args[6]) });
+  }
+
   const linksTo = new Map<number, string[]>();
   for (const s of of("IFCRELSEQUENCE")) {
     const lag = entities.get(ref(s.args[6]))?.args[3];
@@ -48,22 +83,50 @@ function readBack(ifc: string): Pick<RecordedIfcWorkSchedule, "rows" | "undated"
     linksTo.set(to, [...(linksTo.get(to) ?? []), words]);
   }
   const assigned = new Map<number, number>();
-  for (const a of of("IFCRELASSIGNSTOPROCESS")) assigned.set(ref(a.args[6]), (assigned.get(ref(a.args[6])) ?? 0) + refs(a.args[4]).length);
+  for (const a of of("IFCRELASSIGNSTOPROCESS")) {
+    const target = ref(a.args[6]);
+    const task = entities.get(target);
+    // Exclude standalone safety-zone tasks (not controlled by the work schedule).
+    if (!task || task.type !== "IFCTASK" || (task.args[12]?.kind === "enum" && task.args[12].value === "SAFETY")) continue;
+    assigned.set(target, (assigned.get(target) ?? 0) + refs(a.args[4]).length);
+  }
+  const plannedIds = plannedSchedule ? (controlledBy.get(plannedSchedule.id) ?? []) : [];
   const undated: string[] = [];
-  const rows = of("IFCTASK").map((t) => {
+  let nestedTasks = 0;
+  const rows = plannedIds.flatMap((id) => {
+    const t = entities.get(id);
+    if (!t || t.type !== "IFCTASK") return [];
     const time = entities.get(ref(t.args[11]));
     const stageId = text(t.args[5]) ?? "?";
-    if (!time) undated.push(stageId);
-    return {
+    const start = time ? day(time.args[5]) : undefined;
+    const finish = time ? day(time.args[6]) : undefined;
+    const completion = time ? num(time.args[19]) : undefined;
+    if (!start || !finish) undated.push(stageId);
+    const base = baselineByStage.get(stageId);
+    const kids = nestedByParent.get(t.id) ?? [];
+    nestedTasks += kids.length;
+    return [{
       stageId,
       name: text(t.args[2]) ?? "",
       milestone: t.args[9]?.kind === "enum" && t.args[9].value === "T",
-      ...(time ? { start: day(time.args[5]), finish: day(time.args[6]), duration: text(time.args[4]) } : {}),
+      ...(start && finish ? { start, finish, duration: text(time?.args[4]) } : {}),
+      ...(base?.start && base.finish ? { baselineStart: base.start, baselineFinish: base.finish } : {}),
+      ...(completion !== undefined ? { completion } : {}),
+      ...(kids.length > 0 ? { segments: kids.length } : {}),
       links: (linksTo.get(t.id) ?? []).sort(),
       products: assigned.get(t.id) ?? 0,
-    };
+    }];
   });
-  return { rows, undated, schedules: of("IFCWORKSCHEDULE").length, sequences: of("IFCRELSEQUENCE").length, assignments: [...assigned.values()].reduce((n, c) => n + c, 0) };
+  return {
+    rows,
+    undated,
+    schedules: schedules.length,
+    totalTasks: rows.length + nestedTasks + baselineIds.length,
+    nestedTasks,
+    baselineTasks: baselineIds.length,
+    sequences: of("IFCRELSEQUENCE").length,
+    assignments: [...assigned.values()].reduce((n, c) => n + c, 0),
+  };
 }
 
 function record(recording: RecordedIfcWorkSchedule): void {
@@ -80,20 +143,36 @@ test("C-116 shows the work schedule an IFC export of the Showcase writes", () =>
     options: { include4d: true },
   });
   const c = out.row.counts;
-  const totals = { workSchedules: c.workSchedules ?? -1, tasks: c.tasks ?? -1, milestones: c.milestones ?? -1, sequences: c.taskSequences ?? -1, assignments: c.taskAssignments ?? -1 };
+  const totals = {
+    workSchedules: c.workSchedules ?? -1,
+    tasks: c.tasks ?? -1,
+    milestones: c.milestones ?? -1,
+    nestedTasks: c.nestedTasks ?? 0,
+    baselineTasks: c.baselineTasks ?? 0,
+    sequences: c.taskSequences ?? -1,
+    assignments: c.taskAssignments ?? -1,
+  };
   const back = readBack(new TextDecoder().decode(out.bytes));
 
   // The counts the export reports (metadata.counts over MCP) are the file's.
   expect(back.schedules).toBe(totals.workSchedules);
-  expect(back.rows).toHaveLength(totals.tasks);
+  expect(back.totalTasks).toBe(totals.tasks);
+  expect(back.nestedTasks).toBe(totals.nestedTasks);
+  expect(back.baselineTasks).toBe(totals.baselineTasks);
   expect(back.rows.filter((r) => r.milestone)).toHaveLength(totals.milestones);
   expect(back.sequences).toBe(totals.sequences);
   expect(back.assignments).toBe(totals.assignments);
-  expect(out.row.byEntity).toMatchObject({ IfcWorkSchedule: totals.workSchedules, IfcTask: totals.tasks, IfcRelSequence: totals.sequences });
-  // Each task with no task time is named in the warnings.
+  expect(out.row.byEntity).toMatchObject({ IfcWorkSchedule: totals.workSchedules, IfcRelSequence: totals.sequences });
+  expect(out.row.byEntity?.IfcTask ?? 0).toBeGreaterThanOrEqual(totals.tasks);
+  // Showcase has baseline dates, recorded completions, and a split stage with nested segments.
+  expect(totals.workSchedules).toBe(2);
+  expect(totals.baselineTasks).toBeGreaterThan(0);
+  expect(totals.nestedTasks).toBeGreaterThan(0);
+  expect(back.rows.some((r) => r.completion !== undefined)).toBe(true);
+  // Each task with no planned dates is named in the warnings.
   for (const id of back.undated) expect(out.row.warnings).toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`^${id}: construction stage .* written as a task with no task time`))]));
 
-  // One task per Showcase stage, and each stage's products are the members 4D playback shows.
+  // One top-level planned task per Showcase stage, and each stage's products are the members 4D playback shows.
   const stages = constructionStages(model.elements);
   expect(back.rows.map((r) => r.stageId).sort()).toEqual(stages.map((s) => s.id).sort());
   const members = stageMembersOf(model.elements);

@@ -54,7 +54,7 @@ export default defineScript({
     ctx.label("Path of travel from every seat of a full dining room");
     ctx.note({ publicNote: "Lay out a 32-seat dining room and route every seat to the nearest exit, empty and full." });
 
-    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const level = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
     // Walls in order from the south-west corner: the south wall first, then the east.
     const walls = building.walls(ctx, { level, points: rect(0, 0, 12000, 8000), closed: true, thickness: mm(150), height: mm(3000) });
     building.door(ctx, { wall: walls.element(1), along: mm(6400), width: units.in(36), height: units.in(84), mark: "X-1" });
@@ -84,16 +84,18 @@ export default defineScript({
       }
     }
 
-    const check = (keepOut: readonly PathOfTravelKeepOut[]) => building.pathOfTravel(ctx, {
+    const check = (keepOut: readonly PathOfTravelKeepOut[], doorLeaves: "closed" | "open" = "closed") => building.pathOfTravel(ctx, {
       level,
       from: seats.map((s) => ({ at: at(s.stand.x, s.stand.y), label: s.label })),
       to: ["X-1", "X-2"],
       width: units.in(36),
       doorWidth: units.in(32),
+      doorLeaves,
       keepOut,
       limit: units.ft(75),
     });
     const empty = check([]);
+    const emptyOpenDoors = check([], "open");
     const full = check(seats.map((s) => ({ label: `Seated ${s.label}`, outline: rect(...s.zone) })));
     // Empty, every seat gets out. Full, the side seats facing an aisle between tables are shut in, and so are the
     // back row's north seats: the aisles and the strips along the side walls are all narrower than 36 in. then.
@@ -120,7 +122,7 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: mm(220), y: mm(150) });
 
     const text = (m: { value: number } | null | undefined) => (m ? `${m.value.toFixed(2)} m` : "-");
-    ctx.report("Empty and full", { empty: empty.summary, full: full.summary, unread: full.unread, approximate: full.approximate, grid: full.grid });
+    ctx.report("Empty and full", { empty: empty.summary, emptyOpenDoors: emptyOpenDoors.summary, full: full.summary, unread: full.unread, approximate: full.approximate, grid: full.grid });
     ctx.report("Seats with no route when full", full.routes.filter((r) => r.status !== "reached").map((r) => ({ seat: r.from, status: r.status, why: r.message })));
     ctx.report("Routes when full", full.routes.filter((r) => r.status === "reached").map((r) => ({
       seat: r.from, exit: r.to, length: text(r.length), within75ft: r.withinLimit,

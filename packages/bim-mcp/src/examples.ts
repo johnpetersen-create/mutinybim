@@ -4,7 +4,7 @@ import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, elementValues, isReadonlyArray, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
+import { CONTENT_DIGEST_RE, DEFAULT_SETTINGS, elementValues, isReadonlyArray, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import type { ScriptReport } from "@permitzip/bim-script";
 import { APPROVAL_ANSWER_MS, hostDecidedApproval } from "./approvals";
@@ -45,6 +45,8 @@ export interface ExampleExportedFile {
   readonly fileName: string;
   readonly mime: string;
   readonly sizeBytes: number;
+  readonly digest?: string;
+  readonly sha256?: string;
   readonly filePath?: string;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
@@ -55,10 +57,14 @@ const exportedFiles = z.array(z.object({
   file_name: z.string(),
   mime: z.string(),
   size_bytes: z.number(),
+  digest: z.string().regex(CONTENT_DIGEST_RE).optional(),
+  sha256: z.string().optional(),
   file_path: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
 })).transform((files) => files.map((f): ExampleExportedFile => ({
   label: f.label, target: f.target, fileName: f.file_name, mime: f.mime, sizeBytes: f.size_bytes,
+  ...(f.digest ? { digest: f.digest } : {}),
+  ...(f.sha256 ? { sha256: f.sha256 } : {}),
   ...(f.file_path ? { filePath: f.file_path } : {}),
   ...(f.metadata ? { metadata: f.metadata } : {}),
 })));

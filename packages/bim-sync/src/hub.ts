@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   addedInterest,
   branchAcceptsEdits,
+  branchClosedMessage,
   changesetInInterest,
   elementCount,
   elementKindTable,
@@ -13,6 +14,7 @@ import {
   KINDS_ADDON_OWNED_FEATURE,
   lowerForOlderPeer,
   lowerPipeJointForOlderPeer,
+  lowerFlythroughThemeForOlderPeer,
   lowerWalkBehindForOlderPeer,
   lowerWalkWearForOlderPeer,
   partTypeProtocolFeatures,
@@ -59,7 +61,7 @@ import { actorColor, type ActorRef, type ScheduleServerMessage } from "./schedul
 import { ScheduleSubscriptions, type ScheduleMetrics } from "./schedules/subscriptions";
 import type { Sequencer } from "./sequencer";
 import { StaleLeaseError, type CommitOutcome } from "./store";
-import { BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_MERGE_REVERSAL_FEATURE, MERGE_SELECTION_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
+import { BRANCHES_COORDINATION_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_MERGE_REVERSAL_FEATURE, MERGE_SELECTION_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
 import { BranchRefusal } from "./branches/registry";
 import { answerUndoHistory } from "./branches/undo-history";
 import type { PrincipalLineage } from "./authorization";
@@ -420,6 +422,8 @@ export class SyncHub {
   private readonly scheduleHeld = new Map<string, Array<{ readonly revision: number; readonly message: ScheduleServerMessage }>>();
   /** What each connection said it reads in its hello (version 1, no features, when it said nothing). */
   private readonly peers = new Map<string, Protocol>();
+  /** Connections whose write access was suspended solely because this branch stopped accepting edits. */
+  private readonly branchSuspendedWriteIds = new Set<string>();
   /** The model this hub serves, once its head has been read (its add-on set lowers records for older peers). */
   private modelId: string | null = null;
   /** Resolved from a trusted head. Undefined means the model's setup changed and must be reread. */
@@ -443,6 +447,7 @@ export class SyncHub {
       ...(options.branches?.servesCoverage() ? [HISTORY_COVERAGE_READ_FEATURE] : []),
       ...(options.branches?.servesReopen() ? [BRANCHES_REOPEN_FEATURE] : []),
       ...(options.branches?.servesMergeInto() ? [BRANCHES_MERGE_INTO_FEATURE, MERGE_SELECTION_FEATURE] : []),
+      ...(options.branches?.servesCoordination() ? [BRANCHES_COORDINATION_FEATURE] : []),
       ...(options.branches?.servesMergeReversal() ? [BRANCHES_MERGE_REVERSAL_FEATURE] : []),
       ...(options.merge ? [MERGE_FEATURE] : []),
       ...(options.quantityDelta ? [QUANTITY_DELTA_FEATURE] : []),
@@ -466,7 +471,26 @@ export class SyncHub {
     // A branch closed or merged (here or, through the host, on another machine): every page that reads it hears once, in place.
     options.branches?.onStateChange((branch) => {
       this.announceBranchState(branch);
-      if (!branchAcceptsEdits(branch.state)) this.link?.closed();
+      if (!branchAcceptsEdits(branch.state)) {
+        this.link?.closed();
+        // Drop write rights in place for every live connection on this ended branch
+        // so no observer retains stale write capability while keeping their socket open.
+        for (const [id, principal] of this.principals) {
+          if (principal.canWrite) {
+            this.setPrincipal(id, { ...principal, canWrite: false });
+            this.branchSuspendedWriteIds.add(id);
+          }
+        }
+      } else {
+        // Restore write rights for connections whose access was only suspended by closing the branch.
+        for (const id of [...this.branchSuspendedWriteIds]) {
+          this.branchSuspendedWriteIds.delete(id);
+          const principal = this.principals.get(id);
+          if (principal && !principal.canWrite) {
+            this.setPrincipal(id, { ...principal, canWrite: true });
+          }
+        }
+      }
     });
     this.schedules = options.schedules
       ? new ScheduleSubscriptions(options.schedules, (subscriber, revision, message) => this.deliverSchedule(subscriber, revision, message), {
@@ -622,6 +646,7 @@ export class SyncHub {
 
   /** The person's access changed mid-session (for example edit removed, view kept). */
   setPrincipal(connectionId: string, principal: ConnectionPrincipal): void {
+    this.branchSuspendedWriteIds.delete(connectionId);
     const conn = this.connections.get(connectionId);
     if (!conn) return;
     const before = this.principals.get(connectionId);
@@ -640,6 +665,7 @@ export class SyncHub {
     this.releaseHolds(connectionId);
     this.meeting.gone(connectionId, "access");
     this.principals.delete(connectionId);
+    this.branchSuspendedWriteIds.delete(connectionId);
     this.clearPendingCamera(connectionId);
     this.sendTo(conn, { type: "denied", reason });
   }
@@ -665,6 +691,7 @@ export class SyncHub {
     }
     this.connections.delete(conn.id);
     this.principals.delete(conn.id);
+    this.branchSuspendedWriteIds.delete(conn.id);
     this.stopWalking(conn.id);
     this.pointing.delete(conn.id);
     this.presence.delete(conn.id);
@@ -814,6 +841,11 @@ export class SyncHub {
     this.schedules?.flush();
   }
 
+  /** Re-evaluate open policy-dependent schedules after a firm/project policy update. */
+  refreshSchedulePolicy(): void {
+    this.schedules?.refreshPolicy();
+  }
+
   connectionCount(): number {
     return this.connections.size + this.guests.size;
   }
@@ -937,12 +969,17 @@ export class SyncHub {
     }
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
-      // A local demo admits everyone as "*". Attribute new branches to the
+      const bound = this.boundActor(conn.id, principal);
+      // A local demo admits everyone as "*". Attribute new branches, saved versions, and coordination records to the
       // hello actor there, without changing the principal used for access checks.
-      const actorId = (msg.type === "branch_create" || msg.type === "branch_reverse_merge") && principal.actorId === "*"
-        ? this.boundActor(conn.id, principal)?.id ?? principal.actorId
+      const isCoordinationMsg = msg.type.startsWith("coordination_");
+      const actorId = (msg.type === "branch_create" || msg.type === "branch_reverse_merge" || msg.type === "version_save" || isCoordinationMsg) && principal.actorId === "*"
+        ? bound?.id ?? principal.actorId
         : principal.actorId;
-      const reply = branches ? await branches.handle(msg, { ...principal, actorId, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
+      const actorName = principal.displayName ?? bound?.name;
+      const canReadRestrictedSources = principal.privateNotesHidden !== true;
+      const wildcardLocal = principal.actorId === "*";
+      const reply = branches ? await branches.handle(msg, { ...principal, actorId, ...(actorName ? { actorName } : {}), canReadRestrictedSources, wildcardLocal, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
       if (reply.type === "branch_rebase_result" && reply.status === "rebased") {
         await this.broadcastWelcome();
       }
@@ -1059,9 +1096,14 @@ export class SyncHub {
         const wrongActor = principal.canonicalActor
           ? msg.request.actor.kind !== principal.canonicalActor.kind
           : principal.actorId !== "*" && (principal.actorId !== msg.request.actor.id || (expectedKind !== null && msg.request.actor.kind !== expectedKind));
-        const readOnlyReason = principal.canWrite ? undefined : principal.lineage
-          ? readOnlyWords(principal.lineage.rights, principal.lineage.lineageId)
-          : "You can view this model but not edit it. Ask a project admin for model editing access.";
+        const currentBranch = this.options.branches?.current();
+        const readOnlyReason = principal.canWrite
+          ? undefined
+          : currentBranch && !branchAcceptsEdits(currentBranch.state)
+            ? branchClosedMessage(currentBranch.state)
+            : principal.lineage
+              ? readOnlyWords(principal.lineage.rights, principal.lineage.lineageId)
+              : "You can view this model but not edit it. Ask a project admin for model editing access.";
         const refusal = wrongActor ? "You can only edit as yourself" : this.options.readSaveReceipt ? undefined : readOnlyReason;
         if (refusal) {
           this.sendTo(conn, {
@@ -1753,12 +1795,14 @@ export class SyncHub {
     const peer = this.peers.get(connectionId);
     const behind = !peerHas(peer, PROTOCOL_FEATURES.viewsWalkBehind);
     const wear = !peerHas(peer, PROTOCOL_FEATURES.viewsWalkWear);
+    const flyTheme = !peerHas(peer, PROTOCOL_FEATURES.viewsFlythroughTheme);
     const status = !peerHas(peer, PROTOCOL_FEATURES.constructionInstallStatus);
-    if (!behind && !wear && !status) return null;
+    if (!behind && !wear && !flyTheme && !status) return null;
     return (el) => {
       const own = behind ? lowerWalkBehindForOlderPeer(el) : el;
       const view = wear ? lowerWalkWearForOlderPeer(own) : own;
-      return status ? withInstallRecord(view, null) : view;
+      const themed = flyTheme ? lowerFlythroughThemeForOlderPeer(view) : view;
+      return status ? withInstallRecord(themed, null) : themed;
     };
   }
 

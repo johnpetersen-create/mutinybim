@@ -12,6 +12,8 @@ import { STARTER_TRACE_KEY, STARTER_TRACE_FORM } from "@permitzip/bim-pack-archi
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, resolveValues, runScript, sliceModel, starters, units, type ScriptContext, type ScriptDefinition } from "../src";
 import warehouse from "../examples/warehouse-bay-starter";
+import housingUnit from "../examples/housing-unit-starter";
+import classroom from "../examples/classroom-starter";
 
 beforeAll(() => { installFirstPartyAddOns(); });
 
@@ -229,5 +231,111 @@ describe("the Showcase's A-1120 warehouse", () => {
       return [id, JSON.parse(JSON.stringify({ ...rest, ...(values ? { values: { ...values, ...(typeof stamp === "string" ? { [STARTER_TRACE_KEY]: JSON.parse(stamp) } : {}) } } : {}) }, round))];
     }));
     expect(shape(seeded)).toEqual(shape(ran));
+  });
+});
+
+describe("the housing unit starter", () => {
+  it("builds 4 rooms, walls, doors, windows, floor and ceiling with a complete rule trace", async () => {
+    const { model, report } = await run(housingUnit, EMPTY);
+    const spaces = Object.values(model.elements).filter((e) => e.kind === "space");
+    expect(spaces.map((s) => s.name).sort()).toEqual(["Bath", "Bedroom", "Entry", "Living / Kitchen"]);
+    expect(Object.values(model.elements).filter((e) => e.kind === "wall")).toHaveLength(12);
+    expect(Object.values(model.elements).filter((e) => e.kind === "opening" && e.openingType === "door")).toHaveLength(4);
+    expect(Object.values(model.elements).filter((e) => e.kind === "opening" && e.openingType === "window")).toHaveLength(3);
+    expect(Object.values(model.elements).filter((e) => e.kind === "slab")).toHaveLength(1);
+    expect(Object.values(model.elements).filter((e) => e.kind === "ceiling")).toHaveLength(1);
+
+    const trace = report("Rule trace") as (Line & { source: string })[];
+    expect(trace.length).toBeGreaterThan(30);
+    expect(trace.find((t) => t.field === "use")).toMatchObject({ element: "hu-entry", value: "corridor", from: "entry.use", source: "code" });
+    expect(trace.find((t) => t.element === "hu-floor" && t.field === "thickness")).toMatchObject({ from: "slab.thickness", source: "rule_of_thumb", basis: "assumed" });
+    expect(trace.find((t) => t.element === "hu-ceiling" && t.field === "height")).toMatchObject({ from: "unit.ceiling_height", source: "firm" });
+  });
+
+  it("honors person-given overrides, auto-clears populated models, and is deterministic", async () => {
+    const a = (await run(housingUnit, EMPTY)).model;
+    const b = (await run(housingUnit, EMPTY)).model;
+    expect(JSON.stringify(built(b))).toBe(JSON.stringify(built(a)));
+
+    const overridden = await run(housingUnit, EMPTY, { livingWidth: units.ft(18), ceilingHeight: units.ft(9.5) });
+    const rules = overridden.report("Rules") as Rule[];
+    expect(rules.find((r) => r.rule === "living.width")).toMatchObject({ from: "given", overridden: true });
+    expect(rules.find((r) => r.rule === "unit.ceiling_height")).toMatchObject({ from: "given", overridden: true });
+
+    // Running on a model with existing geometry auto-offsets clear of (0, 0).
+    const populated = (await run(housingUnit, a, { prefix: "hu2" })).model;
+    const w2 = populated.elements["hu2-corridor-wall-west-1"] as Wall;
+    expect(w2.start.x).toBeLessThan(-100_000);
+    await expect(run(housingUnit, EMPTY, { bedroomWidth: units.ft(5) })).rejects.toThrow(/Increase bedroomWidth/);
+  });
+});
+
+describe("the classroom starter", () => {
+  it("builds a classroom bay with coat/storage alcove and building.spaceUses citations", async () => {
+    const { model, report } = await run(classroom, EMPTY);
+    const spaces = Object.values(model.elements).filter((e) => e.kind === "space");
+    expect(spaces.map((s) => s.name).sort()).toEqual(["Classroom (Age 9+)", "Coat / Storage Alcove"]);
+    expect(Object.values(model.elements).filter((e) => e.kind === "wall")).toHaveLength(7);
+    expect(Object.values(model.elements).filter((e) => e.kind === "opening" && e.openingType === "door")).toHaveLength(2);
+    expect(Object.values(model.elements).filter((e) => e.kind === "opening" && e.openingType === "window")).toHaveLength(3);
+    expect(Object.values(model.elements).filter((e) => e.kind === "slab")).toHaveLength(1);
+    expect(Object.values(model.elements).filter((e) => e.kind === "ceiling")).toHaveLength(2);
+
+    const trace = report("Rule trace") as (Line & { source: string })[];
+    expect(trace.find((t) => t.element === "cr-classroom" && t.field === "use")).toMatchObject({ value: "classroom_9_plus", source: "code" });
+    expect(trace.find((t) => t.element === "cr-alcove" && t.field === "use")).toMatchObject({ value: "storage", source: "code" });
+    const spaceUses = report("Space uses") as { classroom: { id: string; occupantsPer1000Ft2: number; cite: string }; alcove: { id: string; cite: string } };
+    expect(spaceUses.classroom).toMatchObject({ id: "classroom_9_plus", occupantsPer1000Ft2: 35, cite: expect.stringMatching(/IMC 2021/) });
+    expect(spaceUses.alcove).toMatchObject({ id: "storage", cite: expect.stringMatching(/IMC 2021/) });
+  });
+
+  it("supports ages_5_8, optional alcove omission, overrides, and populated-model placement", async () => {
+    const noAlcove = await run(classroom, EMPTY, { ageGroup: "ages_5_8", includeAlcove: false, classroomWidth: units.ft(32) });
+    expect(Object.values(noAlcove.model.elements).filter((e) => e.kind === "space").map((s) => s.name)).toEqual(["Classroom (Ages 5-8)"]);
+    expect(Object.values(noAlcove.model.elements).filter((e) => e.kind === "wall")).toHaveLength(4);
+    const rules = noAlcove.report("Rules") as Rule[];
+    expect(rules.find((r) => r.rule === "classroom.width")).toMatchObject({ from: "given", overridden: true });
+    expect(rules.find((r) => r.rule === "classroom.use")).toMatchObject({ from: "code", value: "classroom_5_8" });
+
+    const populated = (await run(classroom, noAlcove.model, { prefix: "cr2" })).model;
+    const w2 = populated.elements["cr2-corridor-wall-1"] as Wall;
+    expect(w2.start.x).toBeLessThan(-100_000);
+    await expect(run(classroom, EMPTY, { classroomWidth: units.ft(12) })).rejects.toThrow(/Increase classroomWidth/);
+  });
+});
+
+describe("starters.unconfirmedValues", () => {
+  const checkScript = (spec: Record<string, unknown> = {}) => layout((ctx) => {
+    ctx.report("unconfirmed", starters.unconfirmedValues(ctx, spec as never));
+  }, { all: true });
+
+  it("lists rule_of_thumb/assumed values while excluding given/firm/code and human edits", async () => {
+    const builtModel = (await run(housingUnit, EMPTY)).model;
+    const before = (await run(checkScript({ starter: "housing_unit" }), builtModel)).report("unconfirmed") as {
+      items: { elementId: string; starter: string; field: string; key: string; source: string; basis: { maturity: string } }[];
+      totals: { total: number; byStarter: Record<string, number>; bySource: Record<string, number> };
+    };
+    expect(before.totals.total).toBeGreaterThan(0);
+    expect(before.totals.byStarter).toEqual({ housing_unit: before.totals.total });
+    expect(before.totals.bySource).toEqual({ rule_of_thumb: before.totals.total });
+    expect(before.items.every((i) => i.source === "rule_of_thumb" && i.basis.maturity === "assumed")).toBe(true);
+    expect(before.items.some((i) => i.key === "slab.thickness")).toBe(true);
+    expect(before.items.some((i) => i.key === "unit.ceiling_height" || i.key === "entry.use")).toBe(false);
+
+    // Edit one partition wall's thickness away from the 5 in. (127 mm) rule of thumb -> no longer flagged.
+    const partWall = builtModel.elements["hu-partition-bath-north-1"] as Wall;
+    const edited = apply(builtModel, [{ type: "set_element_thickness", elementIds: [partWall.id], thicknessMm: 152 }]);
+    const after = (await run(checkScript({ starter: "housing_unit" }), edited)).report("unconfirmed") as typeof before;
+    expect(after.totals.total).toBe(before.totals.total - 1);
+    expect(after.items.some((i) => i.elementId === partWall.id && i.field === "thickness")).toBe(false);
+  });
+
+  it("refuses partial reads, unknown options, and invalid filters", async () => {
+    const builtModel = (await run(classroom, EMPTY)).model;
+    const partial = layout((ctx) => { starters.unconfirmedValues(ctx); }, { ids: ["cr-corridor-wall-1"] });
+    await expect(run(partial, builtModel)).rejects.toThrow(/reads only part of the model/);
+    await expect(run(checkScript({ starter: "" }), builtModel)).rejects.toThrow(/isn't a starter name/);
+    await expect(run(checkScript({ sources: ["guess"] }), builtModel)).rejects.toThrow(/unknown source/);
+    await expect(run(checkScript({ nope: true }), builtModel)).rejects.toThrow(/nope/);
   });
 });

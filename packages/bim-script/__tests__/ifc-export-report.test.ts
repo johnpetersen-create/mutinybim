@@ -17,7 +17,7 @@ import { DEFAULT_SETTINGS, executeCommand, projectModelForAudience, type ModelSt
 import { exportTo } from "@permitzip/bim-kernel/formats";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, ifc, runScript, sliceModel, units, type IfcExportReportRead, type ScriptContext } from "../src";
-import { IFC_APPROXIMATION_KINDS, IFC_EXPORT_APPROXIMATED_SHOWCASE_TABLE, IFC_EXPORT_COVERAGE_CLASSES, IFC_EXPORT_COVERAGE_SHOWCASE_SHEET, IFC_EXPORT_COVERAGE_SHOWCASE_TABLE, coverageShare, showcaseIfcExportApproximatedRows, showcaseIfcExportCoverageRows } from "../../bim-first-party/src/seed/showcase-ifc-export-coverage";
+import { IFC_APPROXIMATION_KINDS, IFC_EXPORT_APPROXIMATED_SHOWCASE_TABLE, IFC_EXPORT_COVERAGE_CLASSES, IFC_EXPORT_COVERAGE_SHOWCASE_SHEET, IFC_EXPORT_COVERAGE_SHOWCASE_TABLE, IFC_QTO_CHECK_CLASSES, coverageShare, showcaseIfcExportApproximatedRows, showcaseIfcExportCoverageRows } from "../../bim-first-party/src/seed/showcase-ifc-export-coverage";
 import { RECORDED_IFC_EXPORT_COVERAGE } from "../../bim-first-party/src/seed/showcase-ifc-export-coverage.recorded";
 
 installFirstPartyAddOns();
@@ -151,7 +151,14 @@ test("G-932 shows the coverage ifc.exportReport reads on the Showcase, and the r
   // The revision is where the recording was made; any Showcase edit moves it, so it isn't compared.
   expect(RECORDED_IFC_EXPORT_COVERAGE.revision).toBeGreaterThan(0);
   const view = model.elements[IFC_EXPORT_COVERAGE_SHOWCASE_TABLE] as { props?: { scheduleV2?: { source?: { rows?: unknown } } } } | undefined;
-  expect(view?.props?.scheduleV2?.source?.rows).toEqual(showcaseIfcExportCoverageRows());
+  const sheetRows = showcaseIfcExportCoverageRows();
+  expect(view?.props?.scheduleV2?.source?.rows).toEqual(sheetRows);
+  for (const ifcClass of IFC_QTO_CHECK_CLASSES) {
+    const cov = report.coverage[ifcClass];
+    const sheetRow = sheetRows.find((r) => r.ifcClass === ifcClass);
+    expect(cov).toBeDefined();
+    expect(sheetRow?.qtoCheck).toBe(cov && cov.withQuantitySet >= cov.elements ? "PASS" : "FAIL — missing Qto");
+  }
   const second = model.elements[IFC_EXPORT_APPROXIMATED_SHOWCASE_TABLE] as { props?: { scheduleV2?: { source?: { rows?: unknown } } } } | undefined;
   expect(second?.props?.scheduleV2?.source?.rows).toEqual(showcaseIfcExportApproximatedRows());
 }, 300_000);

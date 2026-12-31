@@ -4,7 +4,7 @@ import {
   planHostHoles, pointInPolygon, readableSlab, signedPolygonArea, serviceLinkName, sizeLabel, sizeHeight, sizeWidth, runOuterSize, slabTopElevationMm, systemKindLabel, uncoveredPolygonPieces, unitSystemOf,
   type BimElement, type Ceiling, type ModelState, type ServiceLink, type Slab, type Vec2,
 } from "@permitzip/bim-kernel";
-import { aabbOfPoints, aabbOverlap, boxConvex, distance, growAabb, loftConvex, visitClippedEdges, type Aabb, type Convex, type P3 } from "./geometry/convex";
+import { aabbOfPoints, aabbOverlap, boxConvex, distance, growAabb, loftConvex, sharedCentre, visitClippedEdges, type Aabb, type Convex, type P3 } from "./geometry/convex";
 import { elementName, elementShape, isTangentJoint, wallHeightsAt } from "./shapes";
 
 type Elements = ModelState["elements"];
@@ -93,6 +93,10 @@ export interface ServiceInZoneItem {
   readonly depthFromFaceMm: number | null;
   /** 0 when the body passes through the zone; else how far outside it is (mm, 0.1 mm precision, within the margin). */
   readonly gapMm: number;
+  /** Crossing or closest center point of this service inside the zone (or search margin), model coordinates in mm (0.001 mm precision). */
+  readonly atMm: P3;
+  /** For a straight non-flex run segment spanning at least 1 mm across the zone, its clipped entry and exit points along the run (mm, 0.001 mm precision). */
+  readonly endpointsMm?: readonly [P3, P3];
   readonly circuits: readonly ServiceCircuitInfo[];
 }
 
@@ -549,6 +553,55 @@ function depthInZone(depthOf: (p: P3) => number, zone: Convex, piece: Convex, gr
 }
 
 const roundTenthMm = (v: number): number => Math.round(v * 10) / 10;
+const roundMicronMm = (v: number): number => Math.round(v * 1000) / 1000;
+const roundP3 = (p: P3): P3 => ({ x: roundMicronMm(p.x), y: roundMicronMm(p.y), z: roundMicronMm(p.z) });
+
+function runAxis(el: BimElement): P3 | null {
+  if (el.kind !== "run_segment" || el.flex) return null;
+  const dx = el.end.x - el.start.x;
+  const dy = el.end.y - el.start.y;
+  const dz = el.end.z - el.start.z;
+  const len = Math.hypot(dx, dy, dz);
+  if (!(len > 1e-6)) return null;
+  return { x: dx / len, y: dy / len, z: dz / len };
+}
+
+/** Crossing center and (for straight runs spanning >= 1 mm) clipped entry/exit points inside the zone or margin. */
+function crossingGeometry(
+  el: BimElement,
+  inZonePts: readonly P3[],
+  marginPts: readonly P3[],
+  shapeBox: Aabb,
+  zoneBox: Aabb,
+): { readonly atMm: P3; readonly endpointsMm?: readonly [P3, P3] } {
+  const pts = inZonePts.length > 0 ? inZonePts : marginPts;
+  const centerRaw =
+    pts.length > 0
+      ? (() => {
+          const b = aabbOfPoints(pts);
+          return { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 };
+        })()
+      : sharedCentre(shapeBox, zoneBox);
+  const atMm = roundP3(centerRaw);
+  const axis = runAxis(el);
+  if (!axis || pts.length === 0) return { atMm };
+  let minProj = Infinity;
+  let maxProj = -Infinity;
+  for (const p of pts) {
+    const proj = p.x * axis.x + p.y * axis.y + p.z * axis.z;
+    if (proj < minProj) minProj = proj;
+    if (proj > maxProj) maxProj = proj;
+  }
+  if (!(maxProj - minProj >= 1)) return { atMm };
+  const centerProj = centerRaw.x * axis.x + centerRaw.y * axis.y + centerRaw.z * axis.z;
+  const shift = (delta: number): P3 =>
+    roundP3({
+      x: centerRaw.x + axis.x * delta,
+      y: centerRaw.y + axis.y * delta,
+      z: centerRaw.z + axis.z * delta,
+    });
+  return { atMm, endpointsMm: [shift(minProj - centerProj), shift(maxProj - centerProj)] };
+}
 
 /**
  * How far past its stored points an unreadable service may still reach, mm: a run's section or a fitting's
@@ -701,15 +754,35 @@ export function servicesInZone(model: ModelState, spec: ServicesInZoneSpec, opti
     }
     let gap = Infinity;
     let depth = Infinity;
+    const inZonePts: P3[] = [];
+    const marginPts: P3[] = [];
+    const collectInZone = (p: P3) => {
+      inZonePts.push(p);
+    };
+    const collectMargin = (p: P3) => {
+      marginPts.push(p);
+    };
     for (const piece of pieces) {
       for (const zp of zone.pieces) {
         const d = distance(zp, piece);
         if (d > marginMm) continue;
         gap = Math.min(gap, d);
         if (zone.depth) depth = Math.min(depth, depthInZone(zone.depth, zp, piece, marginMm));
+        if (d <= 1e-6) {
+          const before = inZonePts.length;
+          visitClippedEdges(piece, zp, 0, collectInZone);
+          visitClippedEdges(zp, piece, 0, collectInZone);
+          if (inZonePts.length === before) {
+            visitClippedEdges(piece, zp, 1e-3, collectInZone);
+            visitClippedEdges(zp, piece, 1e-3, collectInZone);
+          }
+        } else {
+          visitClippedEdges(piece, zp, marginMm, collectMargin);
+        }
       }
     }
     if (!Number.isFinite(gap)) continue;
+    const crossing = crossingGeometry(el, inZonePts, marginPts, shape.box, zone.box);
     items.push({
       id,
       element: el.kind,
@@ -717,6 +790,8 @@ export function servicesInZone(model: ModelState, spec: ServicesInZoneSpec, opti
       ...describe(model, el),
       depthFromFaceMm: zone.depth && Number.isFinite(depth) ? roundTenthMm(depth) : null,
       gapMm: roundTenthMm(gap),
+      atMm: crossing.atMm,
+      ...(crossing.endpointsMm ? { endpointsMm: crossing.endpointsMm } : {}),
       circuits: circuits.get(id) ?? [],
     });
   }

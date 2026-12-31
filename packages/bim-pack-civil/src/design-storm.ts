@@ -2,7 +2,7 @@ import { defineCalc, lookupTable1D, type CalcOutput, type LookupPoint, type Tabl
 import { fromCanonical, qty, to, type Quantity } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { CivilCitation } from "./citations";
-import { DEFAULT_IDF_CURVES, IDF_CURVES_CITATION, lookupIdfIntensity } from "./hydrology";
+import { DEFAULT_IDF_CURVES, IDF_CURVES_CITATION, lookupIdfIntensity, returnPeriodIssue } from "./hydrology";
 
 /**
  * Design storms built from rainfall depth by duration.
@@ -74,10 +74,8 @@ function fail(message: string): never {
  */
 export function rainfallDepthsFromIdf(curves: readonly Table2DColumn[], returnPeriodYr: number): readonly RainfallDepth[] {
   const first = curves[0] ?? fail("the rainfall table has no curves");
-  const keys = curves.map((c) => c.key);
-  if (!(returnPeriodYr >= Math.min(...keys) && returnPeriodYr <= Math.max(...keys))) {
-    fail(`the rainfall table covers ${Math.min(...keys)} to ${Math.max(...keys)} years, not ${returnPeriodYr}. Give rainfall depths for that return period`);
-  }
+  const uncovered = returnPeriodIssue(curves, returnPeriodYr);
+  if (uncovered) fail(`${uncovered}. Give rainfall depths for that return period`);
   // Only durations every curve tabulates are published for an in-between return period.
   const own = curves.find((c) => c.key === returnPeriodYr);
   const durations = (own ?? first).points

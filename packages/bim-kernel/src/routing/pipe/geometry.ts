@@ -115,6 +115,12 @@ export function bendTakeout(family: FittingFamily, params: Readonly<Record<strin
   return { takeout: own ?? radius * Math.tan(((turnDeg / 2) * Math.PI) / 180), radius };
 }
 
+/** A combination or long-turn pattern: its branch sweeps further into the run, so its body and take-out are longer. */
+function isLongTurnBranch(family: FittingFamily): boolean {
+  const branch = family.pipe?.branch;
+  return family.id === "dwv.combo_wye_eighth" || branch?.style === "combo_wye" || branch?.longTurn === true;
+}
+
 /** Tee / wye proportions: how far the body reaches along the run each way, and into the branch. */
 export function teeProportions(
   family: FittingFamily,
@@ -125,8 +131,7 @@ export function teeProportions(
 ): { runHalf: number; branchTakeout: number } {
   const style = pipeBranchStyle(family);
   const sweep = family.pipe?.branch?.sweep ?? false;
-  // A long-turn pattern takes the combination's longer body and take-out.
-  const combination = family.id === "dwv.combo_wye_eighth" || family.pipe?.branch?.style === "combo_wye" || family.pipe?.branch?.longTurn === true;
+  const combination = isLongTurnBranch(family);
   const isTrueLateralWye = lateral45 && style === "wye";
   const runHalf =
     combination || isTrueLateralWye
@@ -371,7 +376,7 @@ function teeBranch(elements: Elements, f: RunFitting, rf: ResolvedFitting, host:
   const P = f.position;
   const n = unit3(port.direction);
   const sweep = rf.family.pipe?.branch?.sweep ?? false;
-  const combination = rf.family.id === "dwv.combo_wye_eighth" || rf.family.pipe?.branch?.style === "combo_wye";
+  const combination = isLongTurnBranch(rf.family);
   // Downstream flow vector along the host run (slope -> flowForestOf -> neighbour slope -> axis).
   const flow = resolveSegmentFlowDirection(elements, host);
   const has45LateralPort = hasLateralPort(f, rf.family, port.direction, u);

@@ -16,6 +16,7 @@ export const CONSTRUCTABILITY_CATEGORIES = [
   "blocked door",
   "unsupported",
   "open end",
+  "fall hazard",
 ] as const;
 export type ConstructabilityCategory = (typeof CONSTRUCTABILITY_CATEGORIES)[number];
 
@@ -23,9 +24,10 @@ export type ConstructabilityCategory = (typeof CONSTRUCTABILITY_CATEGORIES)[numb
 export const CONSTRUCTABILITY_CATEGORY_WORDS: Readonly<Record<ConstructabilityCategory, string>> = {
   "gap at structure": "A wall that stops short of, or runs past, the slab, roof or bound height it should meet.",
   "through the shell": "A ceiling that comes out through, or lies above, the roof over it.",
-  "opening conflict": "A slab opening outside its slab, duplicated, overlapping another or crossing itself.",
+  "opening conflict": "A slab opening outside its slab, duplicated, overlapping another, crossing itself, or lacking structural edge framing.",
   "no service clearance": "Something inside a part's clearance zone or an electrical room's dedicated space.",
   "blocked door": "A beam, pipe, duct, part or component in a door's swing or landing.",
-  "unsupported": "Equipment with nothing under it, or a ceiling device with no ceiling, slab or roof to hang from.",
+  "unsupported": "Equipment with nothing under it, a ceiling or suspended device with no host or structure above within reach, or a long horizontal run with no declared support.",
   "open end": "A duct or pipe end left open with no terminal.",
+  "fall hazard": "An unguarded slab or roof edge, low parapet or open floor or roof opening above the supplied drop.",
 };

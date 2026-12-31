@@ -4,6 +4,7 @@ import {
   buildLinkedReferenceIndex,
   drawPartSymbol,
   linkedSnapCandidates,
+  PARTS_WALL_END_HOST_FEATURE,
   PARTS_WALL_FACE_HOST_FEATURE,
   VIEW_SYMBOL_SCALE_FEATURE,
   buildViewScene,
@@ -40,9 +41,11 @@ function runCmds(cmds: readonly Command[]): ModelState {
 }
 
 describe("editor wall-face placement snapping and protocol feature advertisement", () => {
-  it("advertises parts:wall_face_host and graphics:symbol_scale on both client and server", () => {
+  it("advertises parts:wall_face_host, parts:wall_end_host, and graphics:symbol_scale on both client and server", () => {
     expect(CLIENT_FEATURES).toContain(PARTS_WALL_FACE_HOST_FEATURE);
     expect(SERVER_FEATURES).toContain(PARTS_WALL_FACE_HOST_FEATURE);
+    expect(CLIENT_FEATURES).toContain(PARTS_WALL_END_HOST_FEATURE);
+    expect(SERVER_FEATURES).toContain(PARTS_WALL_END_HOST_FEATURE);
     expect(CLIENT_FEATURES).toContain(VIEW_SYMBOL_SCALE_FEATURE);
     expect(SERVER_FEATURES).toContain(VIEW_SYMBOL_SCALE_FEATURE);
   });
@@ -322,5 +325,71 @@ describe("native wall opening snaps", () => {
     expect(drag(box.id, old)).toEqual(drag(box.id, box.definition));
     // A firm's own blank type is still left where it is dropped.
     expect(drag("firm:box", old)).toBeNull();
+  });
+
+  it("snaps plan placement and drag onto a free wall end and onto a joined outer corner (#4527)", () => {
+    const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+    const model = runCmds([
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      {
+        type: "add_architecture",
+        levelId: "L1",
+        walls: [
+          { wallId: "w-east", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, thicknessMm: 150, heightMm: 3000 },
+          { wallId: "w-north", start: { x: 0, y: 0 }, end: { x: 0, y: 3000 }, thicknessMm: 200, heightMm: 3000 },
+        ],
+        openings: [],
+        casework: [],
+        rooms: [],
+      },
+      {
+        type: "create_view",
+        viewId: "v-plan",
+        name: "Plan",
+        viewType: "floor_plan",
+        crop: { min: { x: -1000, y: -1000 }, max: { x: 5000, y: 4000 } },
+        props: { level: "Level 1", scale: 96 },
+      },
+      {
+        type: "place_part",
+        partId: "p-drag",
+        typeId: duplex.id,
+        partType: duplex.definition,
+        levelId: "L1",
+        position: { x: 3800, y: 75 },
+        offsetMm: 450,
+        host: { kind: "wall_face", elementId: "w-east", stationMm: 3800, side: 1 },
+      },
+    ]);
+    const view = model.elements["v-plan"];
+    if (view?.kind !== "view") throw new Error("missing view");
+    const vop = viewOnPaper(model, view, buildViewScene(model, "v-plan").frame);
+
+    // Placement near free east end snaps to wall end face (side: "end").
+    const endSnap = drawingPlacementTarget(model, vop, modelToPaperPoint(vop, { x: 4030, y: 5, z: 450 }), 450, undefined, { wallSnap: true });
+    expect(endSnap.ok).toBe(true);
+    if (endSnap.ok) {
+      expect(endSnap.target.host).toEqual({ kind: "wall_face", elementId: "w-east", stationMm: 0, side: "end" });
+      expect(endSnap.target.position).toEqual({ x: 4000, y: 0 });
+      expect(endSnap.target.rotationDeg).toBe(270);
+    }
+
+    // Placement on the joined outer corner stretch snaps to negative station on side -1.
+    const cornerSnap = drawingPlacementTarget(model, vop, modelToPaperPoint(vop, { x: -60, y: -95, z: 450 }), 450, undefined, { wallSnap: true });
+    expect(cornerSnap.ok).toBe(true);
+    if (cornerSnap.ok) {
+      expect(cornerSnap.target.host).toEqual({ kind: "wall_face", elementId: "w-east", stationMm: -60, side: -1 });
+      expect(cornerSnap.target.position).toEqual({ x: -60, y: -75 });
+      expect(cornerSnap.target.rotationDeg).toBe(180);
+    }
+
+    // Dragging an existing wall-mounted part around the free end previews the wall-end host.
+    const dragged = dragWallFace(model, ["p-drag"], { x: 230, y: -75 }, vop);
+    expect(dragged).toMatchObject({
+      label: "wall end",
+      host: { kind: "wall_face", elementId: "w-east", stationMm: 0, side: "end" },
+      position: { x: 4000, y: 0 },
+      rotationDeg: 270,
+    });
   });
 });

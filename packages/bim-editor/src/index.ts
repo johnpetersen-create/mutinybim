@@ -46,3 +46,32 @@ export {
   type ScenarioPresetId,
   type ScenarioPresetMeta,
 } from './editor/ventilation/ScenarioComparePanel'
+export {
+  EDITOR_BUSY_REASONS,
+  editorIdle,
+  editorIdleAttributes,
+  type EditorBusyReason,
+  type EditorIdleSignals,
+  type EditorIdleState,
+} from './editor/idle'
+export {
+  ACTIONABLE_AX_ROLES,
+  INTRINSIC_TOGGLE_AX_ROLES,
+  axNodeSchema,
+  axPropertySchema,
+  axTreeSnapshotSchema,
+  axValueSchema,
+  checkAccessibilityTree,
+  formatAxTreeCheckReport,
+  parseAccessibilityTree,
+  type AxFinding,
+  type AxFindingCode,
+  type AxFindingSeverity,
+  type AxNode,
+  type AxProperty,
+  type AxTreeCheckReport,
+  type AxTreeSnapshot,
+  type AxValue,
+  type CheckAccessibilityTreeOptions,
+  type ParseAxTreeResult,
+} from './editor/accessibility/ax-tree-checker'

@@ -139,6 +139,11 @@ const DEFAULT_LEVEL_TOLERANCE_MM = 150;
 const DEFAULT_OPENING_SILL_MAX_MM = 2100;
 const DEFAULT_SNAP_MAX_DISTANCE_MM = 600;
 
+/** A source ID selects every placement of that source. A wall's link ID selects its placement. */
+export function matchesLinkedSource(source: LinkedSurfaceSource, modelId?: string): boolean {
+  return modelId === undefined || source.modelId === modelId || source.linkId === modelId;
+}
+
 /** What the linked file states about an occurrence, passed through as written. Absent stays absent. */
 function statedOf(el: LinkedSurfaceElement): Pick<LinkedWallSegment, "typeName" | "isExternal" | "uValueWPerM2K"> {
   return {
@@ -276,7 +281,7 @@ export function extractLinkedWalls(
 ): readonly LinkedWallSegment[] {
   const out: LinkedWallSegment[] = [];
   for (const source of sources) {
-    if (opts.modelId !== undefined && source.modelId !== opts.modelId && source.linkId !== opts.modelId) continue;
+    if (!matchesLinkedSource(source, opts.modelId)) continue;
     for (const el of source.elements) {
       if (!isLinkedWall(el) || !hasFiniteBox(el.box)) continue;
       const [x0, y0, z0, x1, y1, z1] = el.box;
@@ -395,7 +400,7 @@ export function extractLinkedOpenings(
 ): readonly LinkedOpening[] {
   const out: LinkedOpening[] = [];
   for (const source of sources) {
-    if (opts.modelId !== undefined && source.modelId !== opts.modelId) continue;
+    if (!matchesLinkedSource(source, opts.modelId)) continue;
     let hostAt: ReturnType<typeof wallHostIndex> | undefined;
     for (const el of source.elements) {
       const openingKind = classifyLinkedOpening(el);
@@ -548,7 +553,7 @@ export function extractLinkedSpaces(
 ): readonly LinkedSpace[] {
   const out: LinkedSpace[] = [];
   for (const source of sources) {
-    if (opts.modelId !== undefined && source.modelId !== opts.modelId) continue;
+    if (!matchesLinkedSource(source, opts.modelId)) continue;
     for (const el of source.elements) {
       if (!isLinkedSpace(el) || !hasFiniteBox(el.box)) continue;
       const [x0, y0, z0, x1, y1, z1] = el.box;

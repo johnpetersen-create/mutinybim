@@ -1,5 +1,5 @@
 import { pipeRootElevationMm, pipeStationMm } from "./pressure-path";
-import { fittingFamily, slopeMeets, connectionTypeOf, connectorRoleOf, paramValue, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
+import { fittingFamily, slopeMeets, connectionTypeOf, connectorRoleOf, paramValue, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isHydronicReturnKind, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
 import type { BimElement, ElementId, ModelState, PartInstance, MepSystem, RunFitting, RunSegment, RunSize } from "@permitzip/bim-kernel";
 import { ipcTables } from "@permitzip/bim-calc";
 import { fixtureLoad } from "../../load-points/fixture-load";
@@ -763,7 +763,7 @@ export function isNonConsumingPlumbingAccessory(elements: Elements, part: PartIn
   return false;
 }
 
-/** Pick the root source node of a domestic water or DHWR walk without mistaking a coupler's cold inlet or inline accessory for the source. */
+/** Pick the root source node of a water walk without mistaking a coupler's cold inlet or inline accessory for the source. */
 function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], system: MepSystem): RunGraphNode | undefined {
   const partNodes = nodes.filter((n) => {
     const hash = n.indexOf("#");
@@ -798,6 +798,10 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
     });
     return out ?? matches[0];
   };
+
+  // Every coil's return port points out, into the pipe, so the outlet rules below would start the count at a coil. The
+  // plant is the port the water comes back into. With no plant there is no source: a coil never stands in for one.
+  if (isHydronicReturnKind(system.systemKind)) return partNodes.find((n) => isSourceNode(elements, n));
 
   if (system.systemKind === "domestic_hot_water_return") {
     const pumpOut = partNodes.find((n) => {

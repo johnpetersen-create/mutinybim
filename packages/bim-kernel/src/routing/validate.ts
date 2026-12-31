@@ -7,7 +7,7 @@ import { angleBetween, connectorRunFit, dist3, isPlumbLeg, len3, linkAt, partCon
 import { hostedBranchFitTarget, straightPiece, transitionSeat } from "./fittings/geometry";
 import { shortestStraightMm, trappedTurnIssue } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
-import { sizeWidth, sizeHeight, branchFitMessage, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { sizeWidth, sizeHeight, branchFitMessage, partConnectorAcceptsSystem, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { isFaceConnection, isBranchTakeoff, orphanedFittingReason } from "./topology";
 import { onItsSide } from "./orientation";
 import { anyAngleTurnLimit, arbitraryPipeHeadings, joinedFramesDeg, planHeadingDeg, planHeadingOk } from "./route-angles";
@@ -17,7 +17,7 @@ import { isPitchedOrLevel } from "./pipe/gravity";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { pipeRoutingIssues } from "./pipe/run-checks";
 import { isDoubleBranch, OPPOSITE_BRANCH_PORT, oppositeHostedOn } from "./hosted-double";
-import type { MepSystem, PortRef, RunFitting, RunSegment } from "./types";
+import { AIR_RUN_DOMAIN, type MepSystem, type PortRef, type RunFitting, type RunSegment } from "./types";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import { runLabel } from "./run-label";
 import { endJoinsAcrossSystems, serviceBranchesFrom } from "./service-branch";
@@ -112,7 +112,7 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
     const partName = partLabelOf(elements, other);
     if (conn.domain !== connectorDomainOf(el.domain)) {
       issues.push({ code: "profile_incompatible", message: `${partName}'s ${conn.label.toLowerCase()} takes ${conn.domain}, not ${domainWord(el.domain)}`, elementIds: [el.id, other.id] });
-    } else if (conn.systemKind !== system.systemKind) {
+    } else if (!partConnectorAcceptsSystem(elements, other, conn, system)) {
       issues.push({ code: "profile_incompatible", message: `${partName}'s ${conn.label.toLowerCase()} is ${systemRules(conn.systemKind).label.toLowerCase()}; this run is ${system.name}`, elementIds: [el.id, other.id] });
     } else {
       const fit = connectorRunFit(conn, mine);
@@ -244,7 +244,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
   // A pipe turns, slopes and heads at the angles its elbows are made for (45° / 90° unless a family in force makes others).
   const pipeAngles = el.domain === "pipe" && el.size.shape === "pipe" ? pipeTurnAngles(system.systemKind, el.size) : undefined;
   const slopeAngles = anyAngleTurnLimit(el.domain) !== null ? OFFSET_SLOPES : runSlopeAngles(el.domain, system.systemKind, el.size);
-  const sloped = !flat && !plumb && (Math.abs(Math.abs(d.z) - Math.hypot(d.x, d.y)) < 0.01 * Math.max(1, Math.hypot(d.x, d.y) / 1000) || isSlopeAt(d, slopeAngles));
+  const sloped = !flat && !plumb && (el.domain === AIR_RUN_DOMAIN || Math.abs(Math.abs(d.z) - Math.hypot(d.x, d.y)) < 0.01 * Math.max(1, Math.hypot(d.x, d.y) / 1000) || isSlopeAt(d, slopeAngles));
   // Pipe may also be pitched a little off level (a drain at 1/4" per ft), up to the pitch limit.
   const pitched = el.domain === "pipe" && !flat && !plumb && isPitchedOrLevel(el);
   const workDeg = workingAngleOf({ elements });

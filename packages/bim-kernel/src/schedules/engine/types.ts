@@ -1,4 +1,5 @@
 import type { Kind, Measure, Precision, UnitCode } from "@permitzip/bim-units";
+import type { PolicyContext } from "../../policy/context";
 import type { ModelState } from "../../types";
 import type { ScheduleColumnKind } from "../definition";
 
@@ -156,6 +157,8 @@ export interface ScheduleChange {
   readonly removedIds?: readonly string[];
   /** Elements at either end of a connection the change made or cut. */
   readonly connectionEndpoints?: readonly string[];
+  /** Updated project/model policy snapshot, when policy changed or is supplied explicitly. */
+  readonly policy?: PolicyContext;
 }
 
 /** Plain-words problems with a definition; building refuses the whole definition when there are any. */

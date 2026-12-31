@@ -43,7 +43,7 @@ describe("Showcase E-106: tags and reference labels on discipline plans", () => 
   it("uses the same campus girders in both plans and only prints sizes for framing", () => {
     // E-106 is a comparison of views, so it must not add any unsupported steel.
     expect(Object.values(model.elements).filter((e) => e.kind === "beam" && e.id.startsWith("e106-"))).toEqual([]);
-    for (const id of [DISCIPLINE_LABELS_VIEWS.mechanical, DISCIPLINE_LABELS_VIEWS.framing]) {
+    for (const id of [DISCIPLINE_LABELS_VIEWS.mechanical, DISCIPLINE_LABELS_VIEWS.framing, DISCIPLINE_LABELS_VIEWS.every, DISCIPLINE_LABELS_VIEWS.everyLabeled]) {
       const visible = visibleViewLevelElements(model, view(id)).map((el) => el.id);
       expect(visible).toEqual(expect.arrayContaining(["bm-l2-b2", "bm-l2-b3"]));
     }
@@ -51,6 +51,9 @@ describe("Showcase E-106: tags and reference labels on discipline plans", () => 
     expect(sizes(DISCIPLINE_LABELS_VIEWS.power)).toBe(0);
     expect(sizes(DISCIPLINE_LABELS_VIEWS.mechanical)).toBe(0);
     expect(sizes(DISCIPLINE_LABELS_VIEWS.framing)).toBe(2);
+    // Every trade for reference brings no sizes with it; asking for the structure's does (#408).
+    expect(sizes(DISCIPLINE_LABELS_VIEWS.every)).toBe(0);
+    expect(sizes(DISCIPLINE_LABELS_VIEWS.everyLabeled)).toBe(2);
   });
 
   it("the sheet prints black on white", () => {
@@ -62,6 +65,6 @@ describe("Showcase E-106: tags and reference labels on discipline plans", () => 
     expect(scene.primitives.filter((p) => "color" in p && p.color !== undefined)).toEqual([]);
     const svg = sceneToSvg(scene);
     expect(svg).toContain("E-106");
-    expect([...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).filter((t) => t?.startsWith("W16X26"))).toHaveLength(2);
+    expect([...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).filter((t) => t?.startsWith("W16X26"))).toHaveLength(4);
   });
 });

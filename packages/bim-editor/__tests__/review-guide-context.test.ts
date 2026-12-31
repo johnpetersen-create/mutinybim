@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { matchesGuide } from '../src/editor/proposals/review-guide-context'
 import { ReviewGuideTab, type ReviewGuide } from '../src/editor/proposals/ReviewGuide'
@@ -113,6 +113,32 @@ test('tabs and summary jumps keep the notes with their drawing', () => {
   expect(screen.getByRole('img').getAttribute('alt')).toBe('Section')
   expect(screen.getByText('Check the slope')).toBeTruthy()
   expect(screen.queryByText('Check the landing')).toBeNull()
+})
+
+test('a summary jump keeps the last visible stop visited and skips an immediate redirect', async () => {
+  HTMLElement.prototype.scrollTo ??= jest.fn()
+  HTMLElement.prototype.scrollIntoView ??= jest.fn()
+  const entry = guide.stops[0]!
+  const review: ReviewGuide = {
+    ...guide, stops: ['Entry', 'Landing', 'Exit'].map(name => ({
+      ...entry, name, drawings: [{ ...entry.drawings[0]!, image: name + '.svg', alt: name }],
+    })),
+    summary: goTo => createElement('button', { onClick: () => goTo(1) }, 'See landing'),
+  }
+  const { container } = render(createElement(ReviewGuideTab, { guide: review, initiallyOpen: true }))
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  const visited = () => screen.queryAllByLabelText('Visited').map(icon => icon.closest('button')?.textContent)
+  // The host can restore a specific drawing via the summary before first paint.
+  click('Scope')
+  click('See landing')
+  expect(visited()).toEqual([])
+  fireEvent.click(container.querySelector('.rg-next')!)
+  expect(screen.getByRole('img').getAttribute('alt')).toBe('Exit')
+  await act(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+  fireEvent.click(container.querySelector('.rg-next')!)
+  expect(visited()).toContain('Exit')
+  click('See landing')
+  expect(visited()).toEqual(['Exit'])
 })
 
 test('Next and Previous follow individually scoped drawings across stops and return from the summary', () => {

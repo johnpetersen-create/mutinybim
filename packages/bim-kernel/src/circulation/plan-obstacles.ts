@@ -31,8 +31,9 @@ import { levelOf } from "../fields/providers/level-room";
 import { componentPlanOutline, convexHullCcw } from "../geometry";
 import { elementValues } from "../store";
 import type { PhaseStanding } from "../organization/standing";
-import type { BimElement, ModelState, Vec2 } from "../types";
+import type { BimElement, ModelState, Opening, Vec2 } from "../types";
 import { bodyFootprintInBand, type FootprintPiece } from "./body-footprint";
+import { openingObstaclesOf } from "./opening-obstacle-point";
 
 /** One convex piece of what a body stands on. A body of any other shape has several, under one id. */
 export interface PlanObstacle extends FootprintPiece {
@@ -40,6 +41,20 @@ export interface PlanObstacle extends FootprintPiece {
   readonly id: string;
   /** World millimetres it reaches from and to. Absent: as far as whoever reads it looks (a declared zone, a body with no height of its own). */
   readonly zMm?: { readonly bottom: number; readonly top: number };
+  /** When this obstacle is an open closure of a hosted opening, that opening's element id. */
+  readonly openingId?: string;
+  /** Optional human-readable label supplied for a derived obstacle. */
+  readonly label?: string;
+}
+
+export interface PlanObstacleOptions {
+  /**
+   * Which hosted openings to include in their open position via `kernel.opening_obstacle` rows:
+   * - `"closed"` (default): no open-position obstacles;
+   * - `"open"`: every opening on the level;
+   * - `readonly string[]`: openings matching any id or mark in the list.
+   */
+  readonly openOpenings?: "closed" | "open" | readonly string[];
 }
 
 /** A door on the level: where its gap is in its host wall. */
@@ -92,7 +107,13 @@ export function expectsBody(el: BimElement): boolean {
  * The plan outlines of every body on `levelId` that reaches into `band` above the
  * level's floor. Reads the whole level once; call it once per check, not per route.
  */
-export function planObstaclesInBand(model: ModelState, levelId: string, band: HeightBand, standing?: PhaseStanding): PlanObstacleRead {
+export function planObstaclesInBand(
+  model: ModelState,
+  levelId: string,
+  band: HeightBand,
+  standing?: PhaseStanding,
+  options?: PlanObstacleOptions,
+): PlanObstacleRead {
   const level = model.elements[levelId];
   if (!level || level.kind !== "level") throw new Error(`No level ${levelId} in the model.`);
   if (!(Number.isFinite(band.bottomMm) && Number.isFinite(band.topMm) && band.topMm > band.bottomMm)) {
@@ -101,6 +122,13 @@ export function planObstaclesInBand(model: ModelState, levelId: string, band: He
   const floor = level.elevationMm;
   const bottom = floor + band.bottomMm, top = floor + band.topMm;
   const inBand = (lo: number, hi: number) => hi > bottom + EPS && lo < top - EPS;
+  const openMode = options?.openOpenings ?? "closed";
+  const openRefs = Array.isArray(openMode) ? new Set(openMode) : null;
+  const wantsOpen = (el: Opening): boolean => {
+    if (openMode === "closed") return false;
+    if (openMode === "open") return true;
+    return openRefs !== null && (openRefs.has(el.id) || (el.mark.trim() !== "" && openRefs.has(el.mark)));
+  };
   const obstacles: PlanObstacle[] = [];
   const unread: string[] = [];
   const openings: PlanOpening[] = [];
@@ -121,6 +149,25 @@ export function planObstaclesInBand(model: ModelState, levelId: string, band: He
       const along = { x: (host.end.x - host.start.x) / L, y: (host.end.y - host.start.y) / L };
       const center = { x: host.start.x + along.x * el.offset, y: host.start.y + along.y * el.offset };
       openings.push({ id: el.id, mark: el.mark, center, along, widthMm: el.width, depthMm: host.thickness });
+      if (wantsOpen(el)) {
+        const outcome = openingObstaclesOf(model, el, { bottom, top });
+        if (!outcome || outcome.kind === "unread") {
+          unread.push(el.id);
+        } else {
+          for (const piece of outcome.pieces) {
+            if (piece.outline.length < 3) continue;
+            if (piece.zMm && !inBand(piece.zMm.bottom, piece.zMm.top)) continue;
+            obstacles.push({
+              id: `open:${el.id}`,
+              openingId: el.id,
+              ...(piece.label ? { label: piece.label } : {}),
+              outline: piece.outline,
+              grade: piece.grade,
+              ...(piece.zMm ? { zMm: piece.zMm } : {}),
+            });
+          }
+        }
+      }
       continue;
     }
     // A planned part has no physical body, even when it suggests a level.
@@ -206,7 +253,7 @@ export function doorwayObstructions(read: PlanObstacleRead, reachMm = 0): { read
     // Drawn in by the 1 mm, so a body in many thin pieces is found whichever of them stands in the way.
     const rect = openingOutline({ ...o, widthMm: o.widthMm - 2, depthMm: o.depthMm - 2 }, reachMm);
     const rx0 = Math.min(...rect.map((p) => p.x)), rx1 = Math.max(...rect.map((p) => p.x)), ry0 = Math.min(...rect.map((p) => p.y)), ry1 = Math.max(...rect.map((p) => p.y));
-    const near = boxes.filter((b) => b.ob.outline.length >= 3 && b.x0 < rx1 && b.x1 > rx0 && b.y0 < ry1 && b.y1 > ry0);
+    const near = boxes.filter((b) => b.ob.outline.length >= 3 && b.ob.openingId !== o.id && b.x0 < rx1 && b.x1 > rx0 && b.y0 < ry1 && b.y1 > ry0);
     const by = [...new Set(near.filter((b) => convexPlanOverlapExceeds(rect, b.ob.outline, 1e-6)).map((b) => b.ob.id))].sort();
     if (by.length) out.push({ opening: o.id, by });
   }

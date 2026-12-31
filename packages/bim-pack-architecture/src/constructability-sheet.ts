@@ -26,6 +26,7 @@ const SHORT: Readonly<Record<ConstructabilityCategory, string>> = {
   "blocked door": "Door",
   "unsupported": "Unsupported",
   "open end": "Open end",
+  "fall hazard": "Fall",
 };
 
 /** Plain characters a printed sheet's font has. */
@@ -62,7 +63,7 @@ export function constructabilitySheetSpec(model: ModelState, request: CalcSheetB
   const shown = parsed.options.categories ?? CONSTRUCTABILITY_CATEGORIES;
   const scope = parsed.options.levels ? parsed.options.levels.join(", ") : "every level";
   const unjudged = [
-    ...review.rules.filter((r) => r.state !== "ran").map((r) => [r.rule, r.state === "turned off" ? "Turned off by a firm or project setting" : `Not run: ${r.why ?? "nothing in the model it can check"}`]),
+    ...review.rules.filter((r) => r.state !== "ran").map((r) => [r.rule, r.state === "turned off" ? (r.why ?? "Turned off by a firm or project setting") : `Not run: ${r.why ?? "nothing in the model it can check"}`]),
     ...review.notChecked.map((n) => [n.rule, n.message]),
     ...(review.unread ? [["Unread solids", `${review.unread.message} ${review.unread.elementIds.slice(0, 6).join(", ")}${review.unread.count > 6 ? " ..." : ""}`]] : []),
   ].map((row) => row.map(printable));

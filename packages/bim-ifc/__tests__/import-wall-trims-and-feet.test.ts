@@ -5,8 +5,9 @@
  * right across (an end shortened, its foot raised, a layer taken off one face along its whole length and height)
  * leaves a smaller box, and the wall converts as that box. A plane cutting its foot (a wall standing on a stair or a
  * ramp) is kept as the foot of its body profile, as a wall bound to a sloped slab keeps it. A cut that leaves a step
- * or a notch, or a foot that isn't the same across the wall's thickness, still stays linked and says why. Synthetic
- * STEP only, shaped as the Medical-Dental Clinic sample writes these walls.
+ * at one face is a recess there (`import-side-cuts.test.ts`). One that goes right through, or a foot that isn't the
+ * same across the wall's thickness, still keeps it linked and says why. Synthetic STEP only, shaped as the
+ * Medical-Dental Clinic sample writes these walls.
  *
  * Fails on main: every such wall stayed linked as "its shape is cut by another shape".
  */
@@ -111,11 +112,11 @@ describe("a wall clipped so a smaller box is left", () => {
     expect(wall?.end.y).toBeCloseTo(-25, 6);
   });
 
-  it("the same cut bounded to part of the face leaves a step, and the wall stays linked", () => {
+  it("the same cut bounded to part of the face leaves a step, kept as a recess in it", () => {
     const part = { at: [0, 50, 0] as P3, z: [0, 1, 0] as P3, x: [1, 0, 0] as P3, poly: [[0, 0], [1500, 0], [1500, -3500], [0, -3500]] as const };
     const { plan, wall } = one([{ at: [0, 50, 0], n: [0, 1, 0], bound: part }]);
-    expect(wall).toBeUndefined();
-    expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: "its shape is cut by another shape" })]);
+    expect(wallClass(plan)).toMatchObject({ converted: 1, linked: [] });
+    expect(wall).toMatchObject({ thickness: 200, height: 3500, cuts: [{ kind: "recess", depthMm: 50, bottomMm: 0, topMm: 3500 }] });
   });
 
   it("keeps a tapered face linked even when its cutting plane is nearly parallel", () => {
@@ -131,7 +132,7 @@ describe("a wall clipped so a smaller box is left", () => {
     const notch = { at: [3850, 0, 0] as P3, z: [1, 0, 0] as P3, x: [0, 1, 0] as P3, poly: [[-100, 1000], [100, 1000], [100, 1600], [-100, 1600]] as const };
     const { plan, wall } = one([{ at: [3850, 0, 0], n: [1, 0, 0], bound: notch }]);
     expect(wall).toBeUndefined();
-    expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: "its shape is cut by another shape" })]);
+    expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: expect.stringContaining("it goes right through the wall") })]);
   });
 });
 
@@ -180,11 +181,14 @@ describe("a wall whose foot is cut", () => {
         bound: inPlan([[0, y0], [4000, y0], [4000, y1], [0, y1]]),
       });
       const { plan, wall } = one([strip(-120, -10), strip(10, 120)]);
-      expect(wall).toBeUndefined();
-      const reason = side < 0
-        ? "its foot isn't the same across its thickness (sloped across it, or cut under part of it)"
-        : "its top isn't one straight line across its thickness (stepped, or cut over part of it)";
-      expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason })]);
+      if (side < 0) {
+        // At the foot, a recess in each face with the 20 mm rib between them.
+        expect(wall?.bodyProfile).toBeUndefined();
+        expect(wall?.cuts).toEqual(["left", "right"].map((face) => expect.objectContaining({ face, bottomMm: 0, topMm: 500, depthMm: 90 })));
+      } else {
+        expect(wall).toBeUndefined();
+        expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: "its top isn't one straight line across its thickness (stepped, or cut over part of it)" })]);
+      }
       expect(one([strip(-120, 0), strip(0, 120)]).wall).toBeDefined();
     }
   });

@@ -1,9 +1,11 @@
 import { commandWriterReads } from "../schema-version/registry";
-import type { TrackedReader } from "../model";
+import { KernelError, type TrackedReader } from "../model";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { isGravity } from "./pipe/design";
 import { pipeSlopeRule } from "./pipe/run-checks";
 import { isPitchedOrLevel, isPumpedSegment, nominalInOf } from "./pipe/gravity";
+import { wouldTilt } from "./own-line";
+import { runLabel } from "./validate";
 import { RUN_POINT_UNITS_PER_MM, dot3, round3, segmentAxis, sub3 } from "./geometry";
 import type { RunPoint, RunSegment } from "./types";
 
@@ -22,6 +24,7 @@ export function exactDrag() {
  * Moving a straight run's start changes the origin of every hosted station,
  * not the physical takeoff. Always measure from the original run and hosts:
  * trial placements (for example, allowing space for a cap) must not add up.
+ * Every trim ends a run here, so this is where an air run that would tilt is refused.
  */
 export function moveTrimEnd(
   reader: TrackedReader,
@@ -31,6 +34,9 @@ export function moveTrimEnd(
   end: "start" | "end",
   at: RunPoint,
 ): RunSegment {
+  if (wouldTilt(seg, end === "end" ? seg.start : seg.end, at)) {
+    throw new KernelError("unsupported_geometry", `Ending the ${runLabel(working, seg)} there would tilt it: that point is off the line it runs on. Line the two runs up first`, [seg.id]);
+  }
   if (end === "end") return { ...seg, end: at };
   const along = dot3(sub3(at, seg.start), segmentAxis(seg));
   for (const id of seg.branches) {

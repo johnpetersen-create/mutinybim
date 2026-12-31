@@ -60,3 +60,34 @@ it("PG cached decision keeps the generation through an ordinary commit", async (
   expect((await store.headSnapshot()).copyGeneration).toBe(generation);
   expect((await store.headSnapshot()).model.revision).toBe(3);
 });
+
+it("PG rebaseBranch retires replaced branch saved_versions and their version history_pins inside the transaction without touching other models (#3219 / #2353)", async () => {
+  const statements: { query: string; values: unknown[] }[] = [];
+  const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+    const query = strings.join("?").replace(/\s+/g, " ").trim();
+    statements.push({ query, values });
+    if (query.startsWith("select id, branch_state from bim.models")) return Promise.resolve([{ id: model.modelId, branch_state: "open" }]);
+    return Promise.resolve([]);
+  }) as unknown as Sql;
+  Object.assign(sql, {
+    begin: async (run: (tx: Sql) => Promise<void>) => { await run(sql); },
+    json: (value: unknown) => value,
+  });
+  const opts = {
+    modelId: model.modelId,
+    owner: "authority",
+    ownerMachine: null,
+    leaseTtlMs: 10000,
+    branch: { baseRevision: 5, base: { head: async () => model, changesSince: async () => [] } },
+  };
+  const store = new PostgresCommitStore(sql, opts);
+  Object.assign(store, { cache: { model, epoch }, term: { owner: opts.owner, generation: 1, expiresAt: new Date(Date.now() + 60000) }, durable: 2, loaded: 2 });
+  await store.rebaseBranch({ parentModelId: "main", newBaseRevision: 7, model: { ...model, revision: asRevision(8) }, ownChangeset: null });
+
+  const retire = statements.find((s) => s.query.includes("delete from bim.saved_versions"));
+  expect(retire).toBeDefined();
+  expect(retire!.query).toContain("delete from bim.history_pins where model_id = ?");
+  expect(retire!.query).toContain("pinned_by in (select 'version:' || version_id::text from replaced)");
+  // Scoped strictly to this branch's modelId and old baseRevision (5), never Main or sibling branches.
+  expect(retire!.values).toEqual([model.modelId, 5, model.modelId, "main", model.modelId]);
+});

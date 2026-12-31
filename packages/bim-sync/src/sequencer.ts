@@ -1,4 +1,4 @@
-import { branchApprovalsOf, canonicalJson, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, isModelSetupRecordId, modelSetupOf, resolveModelSetup, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, canonicalJson, COORDINATION_POLICY_MANAGER_ONLY, coordinationPolicyEquals, coordinationPolicyOf, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, isModelSetupRecordId, modelSetupOf, resolveModelSetup, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy, branchReviewRulesOf, sameBranchReviewRules } from "@permitzip/bim-kernel";
 import { missingAddOnsMessage, type Pack } from "@permitzip/bim-kernel/packs";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
@@ -137,6 +137,9 @@ function changesHiddenNotes(head: ModelState, change: Changeset): boolean {
 
 /** Why a person who is not a model manager can't change the branch approval rule. */
 export const BRANCH_APPROVALS_MANAGER_ONLY = "Only the model's owner (a model manager) can change whether branches ask for approval at each step. Ask them to change it on Main.";
+
+/** Why a person who is not a model manager can't change automatic branch review submission rules (#4417). */
+export const BRANCH_REVIEW_RULES_MANAGER_ONLY = "Only the model's owner (a model manager) can change automatic branch review submission rules. Ask them to change it on Main.";
 
 /** Why an edit that touches manager-only records is refused, naming the role it needs. */
 export function managerOnlyRefusal(records: readonly ManagedRecordChange[]): string {
@@ -492,10 +495,17 @@ export class Sequencer {
       if (decision.ok && server.managerRequired) {
         const managed = managedRecordsChanged(decision.changeset);
         if (managed.length > 0) return { ok: false, error: { code: "forbidden", message: managerOnlyRefusal(managed), elementIds: managed.map((r) => r.id) } };
-        // Only whoever manages the model (its owner) turns per-step approval on branches on or off (#1402).
+        // Only whoever manages the model (its owner) turns per-step approval on branches on or off (#1402)
+        // or configures automatic branch review submission rules (#4417).
         const settings = decision.changeset.settings;
         if (settings && branchApprovalsOf(settings) !== branchApprovalsOf(head.settings)) {
           return { ok: false, error: { code: "forbidden", message: BRANCH_APPROVALS_MANAGER_ONLY, elementIds: [] } };
+        }
+        if (settings && !sameBranchReviewRules(branchReviewRulesOf(settings), branchReviewRulesOf(head.settings))) {
+          return { ok: false, error: { code: "forbidden", message: BRANCH_REVIEW_RULES_MANAGER_ONLY, elementIds: [] } };
+        }
+        if (settings && !coordinationPolicyEquals(coordinationPolicyOf(settings), coordinationPolicyOf(head.settings))) {
+          return { ok: false, error: { code: "forbidden", message: COORDINATION_POLICY_MANAGER_ONLY, elementIds: [] } };
         }
       }
       if (decision.ok && this.setupGate && touchesModelSetup(decision.changeset)) {

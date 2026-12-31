@@ -158,6 +158,8 @@ function layerSetLabel(set: MaterialLayerSet): string {
 
 function formatFeet(mm: number): string {
   const ft = mm / MM_PER_FOOT
+  // A thin strap or sheet isn't 0.0 ft thick.
+  if (ft < 0.01) return String(Number(ft.toPrecision(1)))
   return ft >= 10 ? ft.toFixed(1) : ft.toFixed(2).replace(/0$/, '')
 }
 

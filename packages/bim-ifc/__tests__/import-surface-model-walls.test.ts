@@ -7,8 +7,9 @@
  * that isn't closed says nothing honest about a solid, so it stays linked as a mesh. Synthetic STEP only.
  *
  * A wall whose foot steps up over part of its length (over a lower roof: the Clinic's panels and partitions) converts
- * with its foot kept in the body profile too, from a surface model or a brep alike; a foot stepped under part of its
- * thickness, or stepped up over a door in it (the door's opening cut out of the body), stays linked and says why.
+ * with its foot kept in the body profile too, from a surface model or a brep alike; a flat step
+ * at one face is a recess in it; a groove inside its thickness, or a foot stepped up over a door in it (the door's
+ * opening cut out of the body), stays linked and says why.
  *
  * Fails on main: a surface-model wall was only read when it was a plain prism, and a brep wall only when its bottom
  * was flat; such walls stayed linked as "its shape is a mesh".
@@ -179,7 +180,7 @@ describe("a wall whose foot steps up over part of its length", () => {
     expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its foot isn't the same across its thickness (sloped across it, or cut under part of it)", count: 1 }] });
   });
 
-  it("a foot stepped under only part of its thickness stays linked and says why", () => {
+  it("a flat step under only part of its thickness, along one face, is a recess in that face", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     // A furring wall 54 thick with a 42 x 57 rebate along its foot on one side (the Clinic's furring 396777).
@@ -197,8 +198,8 @@ describe("a wall whose foot steps up over part of its length", () => {
     ];
     surfaceWall(f, "Furring", faces);
     const plan = importIfc(f.text(), opts);
-    expect(wallsOf(plan)).toEqual([]);
-    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its foot isn't the same across its thickness (sloped across it, or cut under part of it)", count: 1 }] });
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    expect(wallsOf(plan)).toEqual([expect.objectContaining({ thickness: 54, height: 1816, cuts: [expect.objectContaining({ face: "right", bottomMm: 0, topMm: 57, depthMm: 42 })] })]);
   });
 
   it("a door beside the raised stretch, not under it, leaves the wall converting", () => {
@@ -245,27 +246,44 @@ describe("a brep wall of six faces whose two long faces have very many corners",
       [[0, y0, top(0)], [l, y0, top(l)], [l, y1, top(l)], [0, y1, top(0)]],
     ];
   }
-  const timed = (faces: P3[][]) => {
+  const planned = (faces: P3[][]) => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     f.product("Level 1", "IFCWALL", "Many", [0, 0, 0], f.body([brep(f, faces)], "Body", "Brep"), ".STANDARD.", { axis: [1, 0, 0] });
     const text = f.text();
-    const t0 = Date.now();
-    const plan = importIfc(text, opts);
-    return { plan, ms: Date.now() - t0 };
+    return () => importIfc(text, opts);
+  };
+  /**
+   * The plan for 12,000 corners, and how many times longer it takes than for 3,000: about 4 when time grows with the
+   * corners, about 16 when every corner is checked against every edge. The least processor time of three tries each, in
+   * turn, so neither the machine's speed nor what else it runs decides.
+   */
+  const grown = (top: (x: number) => number) => {
+    const few = planned(manyCorners(3000, top)), many = planned(manyCorners(12_000, top));
+    const spent = (run: () => unknown): number => {
+      const start = process.cpuUsage();
+      run();
+      const { user, system } = process.cpuUsage(start);
+      return user + system;
+    };
+    let [least, most] = [Infinity, Infinity];
+    for (let i = 0; i < 3; i++) {
+      least = Math.min(least, spent(few));
+      most = Math.min(most, spent(many));
+    }
+    return { plan: many(), times: most / least };
   };
 
   it("a straight sloping top split into 12,000 corners on each long face converts, in time that grows with the corners", () => {
-    const { plan, ms } = timed(manyCorners(12_000, (x) => 3000 - x / 20));
+    const { plan, times } = grown((x) => 3000 - x / 20);
     expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
     expect(profile(wallsOf(plan)[0])).toEqual([[0, 0, 3000], [6000, 0, 2700]]);
-    // Checking every corner against every edge took most of a minute here; looked up along the wall it is a moment.
-    expect(ms).toBeLessThan(5000);
+    expect(times).toBeLessThan(9);
   });
 
   it("a curved top over 12,000 corners under a flat top face doesn't close, and stays linked as quickly", () => {
-    const { plan, ms } = timed(manyCorners(12_000, (x) => 3000 - 300 * Math.sin((Math.PI * x) / 6000)));
+    const { plan, times } = grown((x) => 3000 - 300 * Math.sin((Math.PI * x) / 6000));
     expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its shape is a mesh", count: 1 }] });
-    expect(ms).toBeLessThan(5000);
+    expect(times).toBeLessThan(9);
   });
 });

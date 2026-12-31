@@ -13,6 +13,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, playCopy, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
 import { STRUCTURAL_MATERIAL, ROOF_FRAMING_BODY, ROOF_FRAMING_CLASH_RULE_ID, roofFramingOf, roofFramingSheetSpec, roofMemberId, readRoofSettings, roofCutList, ROOF_KEYS, savedRoofPartIds, WOOD_DESIGN_REVIEW_RULE_ID } from "../src";
+import { roofSupportOf } from "../src/wood-roof/roof-framing-from-model";
 import { roofCutRows } from "../src/wood-roof/roof-framing-sheet";
 
 import { skylightCommand, withSkylights } from "./fixtures/roof-skylight-pack";
@@ -359,6 +360,7 @@ describe("roof framing from the model", () => {
     })).model;
     const r = read(m);
     expect(r.system).toBe("trusses");
+    expect(errors(m)).toEqual([]);
     expect(r.members).toEqual([]);
     expect(r.trusses).toHaveLength(3);
     expect(r.trusses.every((t) => t.bearings.every((b) => b.on !== null))).toBe(true);
@@ -519,5 +521,185 @@ describe("roof framing in a guest's copy", () => {
     const guest = playCopy(own).model;
     expect(roofFramingOf(guest.elements, guest.elements.RFG!)?.duplicateOf).toBe("RFF");
     expect(read(guest).members.length).toBe(read(own).members.length);
+  });
+});
+
+describe("roof framing bearing on beams", () => {
+  type BeamExtra = Partial<Omit<Parameters<typeof building.beam>[1], "level" | "from" | "to" | "id">>;
+  const SHED_RISE = 0.25;
+  const SHED_DV = 7.25 * Math.sqrt(1 + SHED_RISE ** 2);
+  const SHED_BASE = 96 + SHED_DV - 1.5 - SHED_RISE * 12;
+
+  const shedPorch = async (beamOver: BeamExtra = {}, supports: readonly string[] = ["PB1", "wHi-1"]) => (await run(empty(), (ctx) => {
+    building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    const height = beamOver.startOffset !== undefined ? {} : { baseOffset: inch(96) };
+    building.beam(ctx, { id: "PB1", level: "L1", from: { x: ft(0), y: inch(2.75) }, to: { x: ft(16), y: inch(2.75) }, width: inch(5.5), depth: inch(9.25), material: "architecture.wood", ...height, ...beamOver });
+    building.wall(ctx, { id: "wHi", level: "L1", from: { x: ft(0), y: inch(117.25) }, to: { x: ft(16), y: inch(117.25) }, thickness: inch(5.5), height: inch(SHED_BASE + SHED_RISE * (114.5 + 12) - SHED_DV + 1.5) });
+    building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: ft(-1) }, { x: ft(16), y: ft(-1) }, { x: ft(16), y: ft(10) }, { x: ft(0), y: ft(10) }], form: "shed", slopeRise: SHED_RISE, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(SHED_BASE) });
+    structural.frameRoof(ctx, { roof: "RF", rafterSize: "2x8", spacing: inch(16), supports, id: "RFF" });
+  })).model;
+
+  const trussPorch = async ({ top = 108, width = 5.5, north = "PB_N", wallFirst }: { top?: number; width?: number; north?: string; wallFirst?: boolean } = {}) => (await run(empty(), (ctx) => {
+    building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    building.beam(ctx, { id: "PB_S", level: "L1", from: { x: ft(0), y: inch(2.75) }, to: { x: ft(8), y: inch(2.75) }, width: inch(5.5), depth: inch(9.25), material: "architecture.wood", baseOffset: ft(9) });
+    building.beam(ctx, { id: north, level: "L1", from: { x: ft(0), y: inch(288 - 2.75) }, to: { x: ft(8), y: inch(288 - 2.75) }, width: inch(width), depth: inch(9.25), material: "architecture.wood", baseOffset: inch(top) });
+    const supports = ["PB_S", north];
+    if (wallFirst !== undefined) {
+      const below = building.wall(ctx, { id: "below", level: "L1", from: { x: ft(0), y: inch(288 - 2.75) }, to: { x: ft(8), y: inch(288 - 2.75) }, thickness: inch(5.5), height: inch(top - 9.25) });
+      if (wallFirst) supports.unshift(below);
+      else supports.push(below);
+    }
+    const t = building.woodTruss(ctx, {
+      mark: "PT1", configuration: "fink", span: ft(24), pitch: 6, heel: inch(9), overhang: inch(12), spacing: inch(24),
+      lumber: { topChord: "2x6", bottomChord: "2x4", webs: "2x4" },
+      bearings: [{ from: inch(0), width: inch(5.5) }, { from: inch(288 - 5.5), width: inch(5.5) }],
+      supplier: { name: "Synthetic Truss Co.", job: "EX-P", drawing: "PT1" },
+    });
+    const placed = building.placeWoodTrusses(ctx, { truss: t.type, level: "L1", at: { x: ft(1), y: ft(0) }, rotationDeg: 90, side: "right", height: ft(9), count: 3, spacing: inch(24) });
+    building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: inch(-12) }, { x: ft(8), y: inch(-12) }, { x: ft(8), y: inch(288 + 12) }, { x: ft(0), y: inch(288 + 12) }], form: "gable", slopeRise: 0.5, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(111) });
+    structural.frameRoof(ctx, { roof: "RF", system: "trusses", trusses: [...placed], supports, id: "RFF" });
+  })).model;
+
+  it("frames shed porch rafters bearing on a house wall and a porch beam, without clashing the beam, and keeps the beam in a guest's copy", async () => {
+    const m = await shedPorch();
+    expect(errors(m)).toEqual([]);
+    const r = read(m);
+    expect(r.complete).toBe(true);
+    expect(r.dependsOn).toEqual(expect.arrayContaining(["PB1", "wHi-1"]));
+    const r1 = member(m, "R1-f0");
+    expect(r1?.bearsOn).toEqual(["PB1", "wHi-1"]);
+    expect(r1?.heelMm).toBeCloseTo(1.5 * IN, 1);
+    expect(r1?.bearingMm?.[0]).toBeCloseTo(5.5 * IN, 1);
+    expect(r1?.overhangMm).toBeCloseTo(12 * IN, 1);
+    expect(r1?.spanMm).toBeCloseTo(114.5 * IN, 0);
+    // Its listed beam support is not reported as a clash.
+    const clashes = await run(m, (ctx) => ctx.report("clashes", checks.clashes(ctx, { onlyRules: [ROOF_FRAMING_CLASH_RULE_ID] })));
+    const found = clashes.output.report?.find((x) => x.label === "clashes")?.value as readonly { elementIds: string[] }[];
+    expect(found.some((f) => f.elementIds.includes("PB1"))).toBe(false);
+    // A guest's copy keeps the porch beam id and produces the same members.
+    const guest = playCopy(m).model;
+    expect(read(guest).complete).toBe(true);
+    expect(read(guest).members.map((x) => [x.key, x.outline, x.zMin, x.zMax])).toEqual(r.members.map((x) => [x.key, x.outline, x.zMin, x.zMax]));
+  });
+
+  it("checks gable porch trusses bearing on two porch beams and rejects a beam at the wrong elevation", async () => {
+    const ok = await trussPorch();
+    const r = read(ok);
+    expect(errors(ok)).toEqual([]);
+    expect(r.complete).toBe(true);
+    expect(r.trusses).toHaveLength(3);
+    expect(r.trusses.every((t) => t.bearings.map((b) => b.on).join(",") === "PB_S,PB_N")).toBe(true);
+    expect(r.dependsOn).toEqual(expect.arrayContaining(["PB_S", "PB_N"]));
+
+    const low = await trussPorch({ top: 106 });
+    expect(read(low).complete).toBe(false);
+    expect(read(low).findings.filter((f) => f.code === "truss-bearing").map((f) => f.message).join(" ")).toMatch(/PB_N/);
+  });
+
+  it("requires support under the outer faces of a truss, even when its axis still meets the beam", async () => {
+    const m = await trussPorch();
+    const beam = m.elements.PB_N!;
+    if (beam.kind !== "beam") throw new Error("Missing north beam");
+    const cut = { ...beam, start: { ...beam.start, x: 12 * IN - 1 } };
+    const r = roofFramingOf({ ...m.elements, PB_N: cut }, m.elements.RFF!, "imperial")!;
+    expect(r.complete).toBe(false);
+    expect(r.trusses.map((t) => t.bearings[1]?.on)).toEqual([null, "PB_N", "PB_N"]);
+    const empty = { ...beam, start: beam.end };
+    const invalid = roofFramingOf({ ...m.elements, PB_N: empty }, m.elements.RFF!, "imperial")!;
+    expect(invalid.complete).toBe(false);
+    expect(invalid.findings.some((f) => f.message.includes("no usable length"))).toBe(true);
+  });
+
+  it.each([1.5, 3.5])("rejects a %s in. beam under a 5.5 in. truss bearing", async (width) => {
+    const m = await trussPorch({ width });
+    const r = roofFramingOf(m.elements, m.elements.RFF!, "imperial")!;
+    expect(r.complete).toBe(false);
+    const short = r.findings.filter((f) => f.code === "truss-bearing");
+    expect(short).toHaveLength(3);
+    expect(r.trusses.map((t) => t.bearings[1]?.on)).toEqual([null, null, null]);
+    expect(short[0]?.message).toContain(`sits on 0'-${Math.floor(width)} 1/2" of PB_N. Its drawing needs 0'-5 1/2"`);
+  });
+
+  it.each([true, false])("seats trusses on the beam above a wall (wall listed first: %s)", async (wallFirst) => {
+    const m = await trussPorch({ wallFirst });
+    expect(errors(m)).toEqual([]);
+    expect(read(m).trusses.map((t) => t.bearings[1]?.on)).toEqual(["PB_N", "PB_N", "PB_N"]);
+  });
+
+  it.each([
+    { group: "member names", ids: ["RG1", "H1", "V1", "VP1", "RB1", "PU1", "BK1", "R1", "J1", "T1"] },
+    { group: "individual pieces", ids: ["R1-f0", "T3-f0-hi", "RT2-RG1", "CT1-RB1", "RB1-1p2", "Bf0-PB_S-1", "hole1-header-lo", "hole1-trimmer-a1"] },
+  ])("refuses beam and wall ids that collide with $group", async ({ ids }) => {
+    const m = await gable({ supports: [...ids, "RB1-post-1"] }, (ctx) => {
+      const line = { level: "L1", from: { x: ft(0), y: inch(2.75) }, to: { x: ft(30), y: inch(2.75) } };
+      for (const id of ids) building.beam(ctx, { ...line, id, width: inch(5.5), depth: inch(9.25), baseOffset: inch(WALL_H) });
+      building.wall(ctx, { ...line, id: "RB1-post", thickness: inch(5.5), height: inch(WALL_H) });
+    });
+    const r = read(m);
+    expect(r.complete).toBe(false);
+    expect(r.members).toEqual([]);
+    const bad = r.findings.filter((f) => f.code === "bad-support").map((f) => f.message);
+    for (const id of ids) expect(bad).toContainEqual(expect.stringContaining(`Beam ${id} has the name of a member`));
+    expect(bad).toContainEqual(expect.stringContaining("Wall RB1-post-1 has the name of a member"));
+  });
+
+  it("also refuses a colliding support on a truss roof", async () => {
+    const r = read(await trussPorch({ north: "T1" }));
+    expect(r.trusses).toEqual([]);
+    expect(r.findings).toContainEqual(expect.objectContaining({ code: "bad-support", message: expect.stringContaining("Beam T1") }));
+    expect(errors(await trussPorch({ north: "W1" }))).toEqual([]);
+  });
+
+  it("interpolates topAt along a sloped beam", async () => {
+    const m = await shedPorch({ startOffset: inch(90), endOffset: inch(102) });
+    const sup = roofSupportOf(m.elements, "PB1");
+    if ("error" in sup) throw new Error(sup.error);
+    expect(sup.topAt({ x: 0, y: 2.75 * IN })).toBeCloseTo(90 * IN, 1);
+    expect(sup.topAt({ x: 8 * 12 * IN, y: 2.75 * IN })).toBeCloseTo(96 * IN, 1);
+    expect(sup.topAt({ x: 16 * 12 * IN, y: 2.75 * IN })).toBeCloseTo(102 * IN, 1);
+    expect(sup.met).toEqual([]);
+    // A slight slope across the full span (all stations within bearing tolerance) still frames cleanly.
+    const slight = await shedPorch({ startOffset: inch(95.6), endOffset: inch(96.4) });
+    expect(errors(slight)).toEqual([]);
+    expect(read(slight).complete).toBe(true);
+  });
+
+  it("refuses beams with no section size, rolled beams, catalogue-only steel sections for wood, wrong heights, and unsupported kinds", async () => {
+    const base = await shedPorch();
+    const pb1 = base.elements.PB1!;
+    if (pb1.kind !== "beam" || pb1.placement?.kind !== "line") throw new Error("PB1 is not a line beam");
+
+    const noSize = { ...base, elements: { ...base.elements, PB1: { ...pb1, widthMm: undefined, depthMm: undefined } } } as ModelState;
+    expect(read(noSize).complete).toBe(false);
+    expect(errors(noSize).join(" ")).toMatch(/beam PB1 has no section size to bear on/);
+
+    const rolled = { ...base, elements: { ...base.elements, PB1: { ...pb1, placement: { ...pb1.placement, rollDeg: 15 } } } } as ModelState;
+    expect(read(rolled).complete).toBe(false);
+    expect(errors(rolled).join(" ")).toMatch(/beam PB1 is rolled, so its top is not level across/);
+
+    const low = await shedPorch({ baseOffset: inch(90) });
+    expect(read(low).complete).toBe(false);
+    expect(read(low).findings.some((f) => f.code === "support-not-bearing" && f.message.includes("PB1"))).toBe(true);
+    expect(read(low).findings.some((f) => f.code === "missing-support")).toBe(true);
+
+    const steelOnly = (await run(empty(), (ctx) => {
+      building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      building.beam(ctx, { id: "SB1", level: "L1", from: { x: ft(0), y: inch(2.75) }, to: { x: ft(16), y: inch(2.75) }, section: "W8X31", baseOffset: inch(96) });
+      building.wall(ctx, { id: "wHi", level: "L1", from: { x: ft(0), y: inch(117.25) }, to: { x: ft(16), y: inch(117.25) }, thickness: inch(5.5), height: inch(SHED_BASE + SHED_RISE * (114.5 + 12) - SHED_DV + 1.5) });
+      building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: ft(-1) }, { x: ft(16), y: ft(-1) }, { x: ft(16), y: ft(10) }, { x: ft(0), y: ft(10) }], form: "shed", slopeRise: SHED_RISE, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(SHED_BASE) });
+      structural.frameRoof(ctx, { roof: "RF", rafterSize: "2x8", spacing: inch(16), supports: ["SB1", "wHi-1"], id: "RFF" });
+    })).model;
+    expect(read(steelOnly).complete).toBe(false);
+    expect(errors(steelOnly).join(" ")).toMatch(/beam SB1 has no section size to bear on/);
+    const steelOk = roofSupportOf(steelOnly.elements, "SB1", true);
+    expect("error" in steelOk).toBe(false);
+
+    const withCol = (await run(base, (ctx) => {
+      building.column(ctx, { id: "C1", level: "L1", at: { x: ft(0), y: inch(2.75) }, width: inch(5.5), depth: inch(5.5), height: inch(96) });
+    })).model;
+    const onCol = roofSupportOf(withCol.elements, "C1");
+    expect("error" in onCol && onCol.error).toBe("support C1 is a column: only walls and beams carry roof framing here");
+    const onSlab = roofSupportOf(withCol.elements, "RF");
+    expect("error" in onSlab && onSlab.error).toMatch(/only walls and beams carry roof framing here/);
   });
 });

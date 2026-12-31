@@ -14,13 +14,13 @@ import { isRoofFraming } from "./roof-framing-settings";
  *
  * - inputs (error): what could not be framed: a rafter over no support, a
  *   valley or angled edge, an opening it could not frame, a ridge beam with an
- *   end on nothing, a truss bearing on no listed wall, a setting not stated.
+ *   end on nothing, a truss without adequate bearing on a listed wall or beam, a setting not stated.
  * - review (warning): a ridge board's thrust, a support that does not bear, a
  *   shallow ridge or hip, a long sawn piece, a truss off the slope or spacing,
  *   saved framing that no longer matches.
  * - clash (error): a derived member overlapping a structural or architectural
  *   solid (a beam, column, wall, floor, another set's members). Its own roof,
- *   the walls it bears on and its own saved parts are not clashes. Services
+ *   its listed supports and its own saved parts are not clashes. Services
  *   crossing the rafters are reported by the service clash rules, from the
  *   service's side. Nothing is cut or moved.
  */
@@ -49,7 +49,7 @@ function runFor(severity: "error" | "warning", rule: string) {
         subject: `${f.code}:${f.message}`,
         at: atOf(el, mid),
         message: f.message.slice(0, 160),
-        fix: { tool: "bim_run_script", hint: "Change the framing with structural.frameRoof, or fix the roof or wall it names" },
+        fix: { tool: "bim_run_script", hint: "Change the framing with structural.frameRoof, or fix the roof, wall or beam it names" },
       });
     }
   };
@@ -59,7 +59,7 @@ const dependencyIds = (model: ModelState, el: BimElement): readonly string[] => 
 
 export const roofFramingInputsRule = (pack: string): RuleDef => ({
   id: ROOF_FRAMING_INPUTS_RULE_ID, version: 1, pack, severity: "error",
-  title: "Wood roof framing that cannot be framed: a rafter over no support, a valley, an opening or ridge beam it cannot frame, a truss bearing on no listed wall, or a setting not stated",
+  title: "Wood roof framing that cannot be framed: a rafter over no support, a valley, an opening or ridge beam it cannot frame, a truss without adequate bearing on a listed wall or beam, or a setting not stated",
   scope: "element", kinds: ["component"], dependencyIds,
   limits: "Geometry and stated inputs only. It does not size a rafter, ridge or header, checks no truss design, and checks no code requirement.",
   run: runFor("error", ROOF_FRAMING_INPUTS_RULE_ID),
@@ -98,7 +98,7 @@ function runClash(ctx: RuleContext, el: BimElement): void {
   const read = roofFramingOf(ctx.model.elements, el, units);
   if (!read || read.saved || read.duplicateOf || read.members.length === 0) return;
   const tol = ctx.config.tolerance_in * 25.4;
-  // Its own roof, the walls it bears on and its own saved parts are where it is meant to be.
+  // Its own roof, its listed supports and its own saved parts are where it is meant to be.
   const own = new Set<string>([el.id, ...(read.roofId ? [read.roofId] : []), ...read.settings.settings.joined, ...read.settings.settings.supports, ...savedRoofPartIds(ctx.model.elements, el.id)]);
   const contact = wallContactOf(ctx.model.elements, read.settings.settings.supports);
   const reported = new Set<string>();
@@ -138,7 +138,7 @@ export const roofFramingClashRule = (pack: string): RuleDef => ({
   coordinationGroup: "structure", hardClash: true, pairsOnly: true,
   pairObstacles: { kinds: ["beam", "column", "wall", "slab", "part", "component"], paddingMm: 0 },
   severity: "error",
-  title: "Wood roof framing overlapping a beam, column, wall, floor or other framing (its own roof and listed walls excepted)",
+  title: "Wood roof framing overlapping a beam, column, wall, floor or other framing (its own roof and listed supports excepted)",
   scope: "element", kinds: ["component"], dependencyIds,
   limits: "Derived (unsaved) roof framing only; saved parts are checked as parts. One finding per element met. Services are reported by the service clash rules. Nothing is cut or moved.",
   run: runClash,

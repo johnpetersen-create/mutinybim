@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { GitMerge, Hand, RefreshCw } from 'lucide-react'
-import { MODEL_SETTINGS_DISCIPLINE, carryingCutShortWords, disciplineLabel, notDeletedWords, type ModelState } from '@permitzip/bim-kernel'
+import { MODEL_SETTINGS_DISCIPLINE, carryingCutShortWords, disciplineLabel, notDeletedWords, type BranchState, type ModelState } from '@permitzip/bim-kernel'
 import type { LandedPart, MergePreview, WaitingPart } from '@permitzip/bim-sync'
 import type { BranchChannel } from '../branches/useBranches'
 import { useProposalComparison } from './useProposalComparison'
@@ -50,6 +50,8 @@ export interface ProposeMergeDialogProps {
   readonly model?: ModelState | null
   readonly projectId: string
   readonly branchId: string
+  /** Current live state of the open branch; transitions to `merged` or `closed` show a calm observer summary with a path back to the target. */
+  readonly branchState?: BranchState
   readonly targetName?: string
   readonly targetId?: string | null
   readonly branchChannel?: BranchChannel | null
@@ -67,7 +69,7 @@ type Load =
   | { readonly state: 'error'; readonly message: string }
   | { readonly state: 'ready'; readonly preview: MergePreview; readonly proposal: ProposalView | null; readonly viewerId: string }
 
-export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branchId, targetName = 'Main', targetId, branchChannel = null, blockedReason, requestPreview, requestApply, onReview, onMain, labelOf = disciplineLabel }: ProposeMergeDialogProps) {
+export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branchId, branchState, targetName = 'Main', targetId, branchChannel = null, blockedReason, requestPreview, requestApply, onReview, onMain, labelOf = disciplineLabel }: ProposeMergeDialogProps) {
   const host = useEditorHost()
   const responsibilities = host.data.responsibilities
   const [attempt, setAttempt] = useState(0)
@@ -82,8 +84,13 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
   const [sentTo, setSentTo] = useState<Readonly<Record<string, string>>>({})
   const reload = useCallback(() => setAttempt((n) => n + 1), [])
 
+  const effectiveBranchState = branchState ?? branchChannel?.branch()?.state
+  const branchMergedElsewhere = !result?.allLanded && effectiveBranchState === 'merged'
+  const branchClosedElsewhere = !result?.allLanded && effectiveBranchState === 'closed'
+  const branchEndedElsewhere = branchMergedElsewhere || branchClosedElsewhere
+
   useEffect(() => {
-    if (!open) return
+    if (!open || branchEndedElsewhere) return
     let live = true
     Promise.all([requestPreview(), fetchMergesFrom(responsibilities, projectId)])
       .then(([preview, merges]) => {
@@ -100,7 +107,7 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
     return () => {
       live = false
     }
-  }, [responsibilities, open, key, projectId, branchId, requestPreview])
+  }, [responsibilities, open, branchEndedElsewhere, key, projectId, branchId, requestPreview])
 
   const changeOpen = (next: boolean) => {
     if (!next) {
@@ -192,12 +199,12 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
   const source = branchChannel?.branch()
   const matched = source && source.branchId === branchId && source.modelId === model?.modelId && !liveMoved
   const comparison = useMemo(() => {
-    if (!matched || !ready || targetId === undefined || result?.allLanded) return undefined
+    if (!matched || !ready || targetId === undefined || result?.allLanded || branchEndedElsewhere) return undefined
     return {
       targetId, mainHead: ready.preview.mainHead,
       parts: ready.preview.parts.map(part => ({ discipline: part.discipline, sampleElementIds: part.elementIds })),
     }
-  }, [matched, ready, targetId, result?.allLanded])
+  }, [matched, ready, targetId, result?.allLanded, branchEndedElsewhere])
   const parent = useProposalComparison(branchChannel, comparison)
   const comparing = targetId !== undefined && !parent
   const notDeleted = ready?.preview.notDeleted ?? []
@@ -247,15 +254,15 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
           <DialogTitle>Propose merge to {targetName}</DialogTitle>
           <DialogDescription>{ready ? `${ready.preview.branchName} · Rev ${ready.preview.branchHead} → ${targetName} · Rev ${landedRevision ?? ready.preview.mainHead}` : 'Only approved changes can merge.'}</DialogDescription>
         </DialogHeader>
-        {ready && !result?.allLanded && !nothing && (
+        {ready && !result?.allLanded && !branchEndedElsewhere && !nothing && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <span className="font-semibold">{total} {total === 1 ? 'change' : 'changes'} to review</span>
             {ready.preview.alreadyOnMain > 0 && <span className="text-muted-foreground">{ready.preview.alreadyOnMain} already on {targetName}</span>}
             {proposal && <span className="text-muted-foreground">{current.filter(p => p.waiting === null).length} of {ready.preview.parts.length} parts approved</span>}
           </div>
         )}
-        {blocked && !result?.allLanded && <p role="status" className="text-sm text-muted-foreground">{blocked}</p>}
-        {ready && !result?.allLanded && notDeleted.length > 0 ? (
+        {blocked && !result?.allLanded && !branchEndedElsewhere && <p role="status" className="text-sm text-muted-foreground">{blocked}</p>}
+        {ready && !result?.allLanded && !branchEndedElsewhere && notDeleted.length > 0 ? (
           <Alert data-testid="propose-merge-not-deleted">
             <AlertTitle>Not removed from {targetName}</AlertTitle>
             <AlertDescription className="flex flex-col gap-2">
@@ -264,7 +271,17 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
             </AlertDescription>
           </Alert>
         ) : null}
-        {ready?.preview.checkCutShort && !result?.allLanded ? <p className="text-sm text-muted-foreground" data-testid="propose-merge-check-cut-short">{carryingCutShortWords(targetName)}</p> : null}
+        {ready?.preview.checkCutShort && !result?.allLanded && !branchEndedElsewhere ? <p className="text-sm text-muted-foreground" data-testid="propose-merge-check-cut-short">{carryingCutShortWords(targetName)}</p> : null}
+        {branchEndedElsewhere ? (
+          <Alert data-testid="propose-merge-ended">
+            <AlertTitle>{branchMergedElsewhere ? `Merged into ${targetName}` : 'Branch closed'}</AlertTitle>
+            <AlertDescription>
+              {branchMergedElsewhere
+                ? `This branch was merged into ${targetName}. Return to ${targetName} to view the updated model, or start a new branch to keep working.`
+                : `This branch was closed. Return to ${targetName} or start a new branch to keep working.`}
+            </AlertDescription>
+          </Alert>
+        ) : null}
         {result ? (
           <Alert data-testid="propose-merge-result">
             <AlertTitle>{result.allLanded ? `Merged into ${targetName}` : result.landed.length > 0 ? `Some parts merged into ${targetName}` : 'Nothing landed yet'}</AlertTitle>
@@ -282,7 +299,7 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
             </AlertDescription>
           </Alert>
         ) : null}
-        {result?.allLanded ? null : load.state === 'loading' ? (
+        {result?.allLanded || branchEndedElsewhere ? null : load.state === 'loading' ? (
           <div aria-busy="true" className="flex flex-col gap-2">
             <span className="sr-only">Comparing this branch with {targetName}</span>
             <Skeleton className="h-8" />
@@ -417,8 +434,8 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
           <DialogClose asChild>
             <Button variant="ghost">Close</Button>
           </DialogClose>
-          {result?.allLanded && onMain && <Button onClick={() => { changeOpen(false); onMain() }} className="h-auto max-w-full whitespace-normal">Back to {targetName}</Button>}
-          {ready && !result?.allLanded && !nothing ? (
+          {(result?.allLanded || branchEndedElsewhere) && onMain && <Button onClick={() => { changeOpen(false); onMain() }} className="h-auto max-w-full whitespace-normal" data-testid="propose-merge-back-to-main">Back to {targetName}</Button>}
+          {ready && !result?.allLanded && !branchEndedElsewhere && !nothing ? (
             <>
               <Button size="sm" variant="ghost" disabled={busy !== null} aria-label="Refresh merge status" onClick={reload}><RefreshCw /></Button>
               {!stale && !host.capabilities.devProposalQueue && onReview && current.some(p => p.mine && p.waiting) &&

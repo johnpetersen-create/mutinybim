@@ -1,4 +1,5 @@
 import type { PartCategory } from "../parts";
+import type { PolicyContext, PolicyDependency } from "../policy/context";
 import type { BimElement, ElementId, ElementKind, ParamValue } from "../types";
 import type { AggregationRule, Kind, UnitCode } from "./units";
 
@@ -195,6 +196,13 @@ export interface FieldReadContext {
    * default when it is absent.
    */
   readonly connectorToleranceMm?: number;
+  /**
+   * Optional read-only firm/project policy snapshot (lookup tables, design
+   * limits, lifecycle stage, and revision digests). Absent when a host did not
+   * attach a library; policy consumers must treat absence as unavailable
+   * rather than silently passing.
+   */
+  readonly policy?: PolicyContext;
 }
 
 export type FieldReader = (element: BimElement, ctx: FieldReadContext) => FieldValue;
@@ -211,6 +219,14 @@ export interface DependencySignature {
   readonly connections?: boolean;
   /** Other fields of the same element this one reads. */
   readonly fields?: readonly string[];
+  /**
+   * Policy data this field reads (`FieldReadContext.policy`).
+   * - `true`: any policy change invalidates cached values.
+   * - `readonly string[]`: specific policy topic keys (e.g. `lookup_table:<slot>`,
+   *   `design_limit:<quantity>`, `lifecycle_stage`) so unrelated policy edits
+   *   never spuriously invalidate this field.
+   */
+  readonly policy?: PolicyDependency;
 }
 
 export interface FieldDef {

@@ -4,8 +4,9 @@ import { defineScript } from "@permitzip/bim-script";
 // A script on an open proposal reads the same models with reads: { linked: true }
 // and its preview names them as linked_revisions (see branch-linked-register).
 // To pin a run on the proposal to exactly this registration, use the complete
-// reported array as reads.linkedRevisions: an edit, a report with reads.all,
-// documents.renderSheet(ctx, "M-101") or
+// reported array as reads.linkedRevisions: an edit (when you can edit the copy),
+// a report with reads.all (including view-only readers on an open proposal without
+// branch write access), linkedPoints, documents.renderSheet(ctx, "M-101") or
 // documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }).
 // Without the pin, sheet pictures and PDFs draw the plans Main registers now.
 // Never use model_reference IDs.

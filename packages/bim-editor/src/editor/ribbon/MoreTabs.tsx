@@ -11,6 +11,7 @@ import Settings2 from 'lucide-react/icons/settings-2'
 import type { LucideIcon } from 'lucide-react'
 import { Alert, AlertDescription, Button } from '@permitzip/bim-ui'
 import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '../../ui/dropdown-menu'
+import { FOCUSED_ROLE_PRESETS } from '../layout/focused-layout'
 import type { MoreTabsHintFor } from '../layout/use-focused-ribbon'
 import type { RibbonTab } from './types'
 
@@ -60,6 +61,10 @@ export function MoreTabsHint({ hint, menu, placement, onDismiss, onShowEveryTab 
   readonly onShowEveryTab: () => void
 }) {
   const card = placement === 'card'
+  const presetLabel = hint.preset && hint.preset !== 'auto' ? FOCUSED_ROLE_PRESETS.find((p) => p.id === hint.preset)?.label : null
+  const reason = presetLabel
+    ? `the Focused (${presetLabel}) preset keeps other tabs there.`
+    : "the Focused layout hides tabs this model doesn't use yet."
   return (
     <Alert
       role="status"
@@ -73,7 +78,7 @@ export function MoreTabsHint({ hint, menu, placement, onDismiss, onShowEveryTab 
       <div className="flex min-w-0 flex-1 items-start gap-2">
         <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-(--mutiny-muted)" />
         <AlertDescription className="min-w-0 flex-1 text-[13px] text-(--mutiny-text)">
-          {hint.label} is under <strong>More tabs</strong> in the {menu} menu: the Focused layout hides tabs this model doesn&apos;t use yet. It stays open for this visit.
+          {hint.label} is under <strong>More tabs</strong> in the {menu} menu: {reason} It stays open for this visit.
         </AlertDescription>
       </div>
       <div className={card ? 'flex gap-2 self-end' : 'flex shrink-0 gap-2'}>

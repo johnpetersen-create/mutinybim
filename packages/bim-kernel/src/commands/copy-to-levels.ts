@@ -28,6 +28,7 @@ import { hostedIds } from "../qto/hosted";
 import type { Opening, Wall } from "../types";
 import { documentIndex } from "./views";
 import { lineJoinsOf, lineMeetingsOf } from "../joins/solve";
+import type { WallFaceSide } from "../spatial";
 import type { EndCleanup } from "../joins/contract";
 
 /**
@@ -177,8 +178,8 @@ export interface CopiedMountedPart {
   /** `wall_face`: flush on one finish face. `element`: standing on the wall's line. */
   readonly mount: "wall_face" | "element";
   readonly stationMm: number;
-  /** The face it is on, for a `wall_face` mount: 1 the left face, -1 the right. */
-  readonly side?: 1 | -1;
+  /** The face it is on, for a `wall_face` mount: 1 the left face, -1 the right, or `"start"` / `"end"`. */
+  readonly side?: WallFaceSide;
   /** Its height above its own level, mm. */
   readonly offsetMm: number;
 }

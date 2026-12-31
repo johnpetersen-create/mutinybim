@@ -1,4 +1,4 @@
-import { headlineKindValue, lengthText, type BimElement, type UnitSystem } from '@permitzip/bim-kernel'
+import { areaText, headlineKindValue, lengthText, type BimElement, type UnitSystem } from '@permitzip/bim-kernel'
 import { feetText } from './placement'
 
 const MM_PER_INCH = 25.4
@@ -34,6 +34,16 @@ export function selectionRows(el: BimElement, units: UnitSystem = 'imperial'): {
       return { title: `Diffuser ${el.mark}`, rows: [['Type', el.typeName], headlineRow(el), ['Element', el.id]] }
     case 'equipment':
       return { title: `${el.mark} — ${el.typeName}`, rows: [headlineRow(el, 'Total '), ['Element', el.id]] }
+    case 'room': {
+      const title = [el.number, el.name].filter((s) => s.trim() !== '').join(' ') || 'Room'
+      return {
+        title,
+        rows: [
+          ...(el.areaSqM > 0 ? [['Area', areaText(el.areaSqM * 1_000_000, units)] as [string, string]] : []),
+          ['Element', el.id],
+        ],
+      }
+    }
     default:
       return { title: el.kind, rows: [['Element', el.id]] }
   }

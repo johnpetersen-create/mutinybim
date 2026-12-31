@@ -287,6 +287,34 @@ describe("drains, heaters, interceptors, meters", () => {
     expect(registry.run({ calc: "plumbing.water_heater", inputs: { demand_gph: 198, heater: { kind: "tank", recovery_gph: 323, model: "GHE100SU" } } }).ok).toBe(false);
   });
 
+  it.each([{}, { fixtures: [] }])("asks for the load instead of answering for zero, given %j", (load) => {
+    const tank = run("plumbing.water_heater", { ...load, heater: { kind: "tank", recovery_gph: 40 } }, {});
+    expect(errors(tank).map((i) => i.message)).toEqual([expect.stringMatching(/give demand_gph .* or fixtures/)]);
+    expect([value(tank, "demand_gph"), value(tank, "recovery_gph"), value(tank, "pass")]).toEqual([undefined, 40, undefined]);
+    for (const role of ["building_drain", "horizontal_branch", "stack"]) {
+      const drain = run("plumbing.size_drain", { ...load, role, max_interval_dfu: 50, actual_in: 4 });
+      expect(errors(drain).map((i) => i.message)).toEqual([expect.stringMatching(/give dfu .* or fixtures/)]);
+      expect(drain.values).toEqual([]);
+    }
+  });
+
+  it("still answers for a stated load of zero, and for a tankless heater's peak flow alone", () => {
+    const tank = { kind: "tank", recovery_gph: 40 };
+    for (const inputs of [{ demand_gph: 0, heater: tank }, { fixtures: [{ label: "Sink", gph_each: 0 }], heater: tank }, { peak_hot_gpm: 1, heater: { kind: "tankless_electric", input_kw: 28 } }]) {
+      const r = run("plumbing.water_heater", inputs, {});
+      expect([value(r, "pass"), errors(r)]).toEqual([true, []]);
+    }
+    const drain = run("plumbing.size_drain", { role: "building_drain", dfu: 0, fixtures: [], actual_in: 4 });
+    expect([value(drain, "dfu"), value(drain, "pass"), errors(drain)]).toEqual([0, true, []]);
+  });
+
+  it("does not size a drain on part of its fixtures, unless the total is given", () => {
+    const fixtures = [{ fixture: "Lavatory" }, { fixture: "Floor sink", quantity: 40 }];
+    const part = run("plumbing.size_drain", { role: "horizontal_branch", fixtures, actual_in: 2 });
+    expect([errors(part).length, part.values]).toEqual([1, []]);
+    expect(value(run("plumbing.size_drain", { role: "horizontal_branch", dfu: 10, fixtures }), "size_in")).toBe("2-1/2");
+  });
+
   it("grease interceptor: PDI flow and the Table 1003.3.5.1 retention", () => {
     const r = run("plumbing.grease_interceptor", { fixtures: [{ label: "3-comp sink", length_in: 18, width_in: 18, depth_in: 12, compartments: 3 }], rated_gpm: 100 });
     expect([value(r, "required_gpm"), value(r, "required_lb"), value(r, "pass")]).toEqual([37.9, 100, true]);

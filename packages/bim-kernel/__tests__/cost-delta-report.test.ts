@@ -34,9 +34,9 @@ describe("pricedDeltaToCostReport", () => {
     const pinned = pricedDeltaToCostReport(priced, { id: "pco-001-owner", revision: "1", kind: "approved_budget", scope });
     expect(pinned.digest).toBe(costReportDigest(pinned.report));
     expect(pinned.report.lines).toEqual([
-      { category: `code:${SYSTEM}:26 25 00`, line: "+184 ft of busway", sourceLine: "owner-estimate:line 1", quantity: expect.closeTo(184, 9), unit: "ft", unitRate: usd(42_000), amount: usd(7_728_000) },
-      { category: `code:${SYSTEM}:23 64 26`, line: "-1 ea CRAH unit", sourceLine: "owner-estimate:line 2", quantity: -1, unit: "ea", unitRate: usd(6_800_000), amount: usd(-6_800_000), deduction: true },
-      { category: `code:${SYSTEM}:26 24 00`, line: "+1 ea switchboard to demolish", sourceLine: "owner-estimate:line 3", quantity: 1, unit: "ea", unitRate: usd(450_000), amount: usd(450_000) },
+      { category: `code:${SYSTEM}:26 25 00`, line: "+184 ft of busway", sourceLine: "owner-estimate:line 1", quantity: expect.closeTo(184, 9), unit: "ft", unitRate: usd(42_000), amount: usd(7_728_000), classification: { system: SYSTEM, code: "26 25 00" } },
+      { category: `code:${SYSTEM}:23 64 26`, line: "-1 ea CRAH unit", sourceLine: "owner-estimate:line 2", quantity: -1, unit: "ea", unitRate: usd(6_800_000), amount: usd(-6_800_000), deduction: true, classification: { system: SYSTEM, code: "23 64 26" } },
+      { category: `code:${SYSTEM}:26 24 00`, line: "+1 ea switchboard to demolish", sourceLine: "owner-estimate:line 3", quantity: 1, unit: "ea", unitRate: usd(450_000), amount: usd(450_000), classification: { system: SYSTEM, code: "26 24 00" } },
     ]);
     expect(pinned.notPriced).toEqual([
       { reason: "no_rate", group: `code:${SYSTEM}:23 21 13`, label: "+140 ft CHW piping" },
@@ -140,5 +140,61 @@ describe("pricedDeltaToCostReport", () => {
     expect(skipped.notPriced.map(row => [row.label, row.reason])).toEqual([
       ["pipe", "no_rate"], ["busway", "unchanged"], ["door", "existing"],
     ]);
+  });
+
+  it("carries classification from priceQuantityDeltas through pricedDeltaToCostReport into checkCostReport and reconcileCheckedCostReports", () => {
+    const lineMap = {
+      "+184 ft of busway": { category: "26 Electrical", line: "busway" },
+      "-1 ea CRAH unit": { category: "23 HVAC", line: "crah-credit" },
+      "+1 ea switchboard to demolish": { category: "02 Demolition", line: "switchboard" },
+    };
+    const owner = pricedDeltaToCostReport(priced, { id: "pco-001-owner", revision: "1", kind: "approved_budget", scope, lineMap });
+    expect(owner.report.lines.map((l) => [l.line, l.classification])).toEqual([
+      ["busway", { system: SYSTEM, code: "26 25 00" }],
+      ["crah-credit", { system: SYSTEM, code: "23 64 26" }],
+      ["switchboard", { system: SYSTEM, code: "26 24 00" }],
+    ]);
+    expect(checkCostReport(owner.report, {
+      roundingTolerance: usd(0),
+      classification: { expectedSystem: SYSTEM, tables: [{ system: SYSTEM, codes: ["26 25 00", "23 64 26", "26 24 00"] }] },
+    })).toMatchObject({ status: "clean", checked: { lines: 3, withClassification: 3 } });
+
+    // Reconcile against a contractor quote where one line has a mismatched code and another has an unknown code.
+    const quote: CostReport = {
+      id: "pco-001-gc", revision: "A", kind: "detail_estimate", scope, lines: [
+        { category: "26 Electrical", line: "busway", sourceLine: "Quote!A4", quantity: 184, unit: "ft", unitRate: usd(42_000), amount: usd(7_728_000), classification: { system: SYSTEM, code: "26 25 00" } },
+        { category: "23 HVAC", line: "crah-credit", sourceLine: "Quote!A5", quantity: -1, unit: "ea", unitRate: usd(6_800_000), amount: usd(-6_800_000), deduction: true, classification: { system: SYSTEM, code: "23 99 99" } },
+        { category: "02 Demolition", line: "switchboard", sourceLine: "Quote!A6", quantity: 1, unit: "ea", unitRate: usd(450_000), amount: usd(450_000), classification: { system: SYSTEM, code: "26 24 00" } },
+      ],
+    };
+    const reconciled = reconcileCheckedCostReports(owner, { report: quote, digest: costReportDigest(quote) }, {
+      roundingTolerance: usd(0),
+      checkReport: { classification: { expectedSystem: SYSTEM, tables: [{ system: SYSTEM, codes: ["26 25 00", "23 64 26", "26 24 00"] }] } },
+    });
+    expect(reconciled.overall.netStatus).toBe("match");
+    expect(reconciled.reportChecks.budget.status).toBe("clean");
+    expect(reconciled.reportChecks.estimate.findings).toEqual([expect.objectContaining({
+      kind: "unknown_classification_code",
+      sourceLine: "Quote!A5",
+      system: SYSTEM,
+      code: "23 99 99",
+    })]);
+    expect(reconciled.reportChecks.classificationMismatches).toEqual([expect.objectContaining({
+      kind: "classification_mismatch",
+      line: "crah-credit",
+      sourceLine: "Quote!A5",
+      budgetSourceLine: "owner-estimate:line 2",
+      budgetClassification: { system: SYSTEM, code: "23 64 26" },
+      estimateClassification: { system: SYSTEM, code: "23 99 99" },
+    })]);
+
+    // Unclassified native-selector delta lines omit classification.
+    const nativeBook: CostSourceDef = {
+      ...book, id: "native-book",
+      rates: () => [{ classId: "test.wall", measure: "qto.length", per: "ft", unitRate: usd(1_000), provenance: { ownedBy: { party: "owner-1" }, source: "native", date: "2026-12-01" } }],
+    };
+    const nativePriced = priceQuantityDeltas([{ group: "class:test.wall", classId: "test.wall", measure: "qto.length", unit: "ft", delta: 10, label: "+10 ft wall" }], PackSet.create([]), nativeBook.id, "owner-1", [nativeBook]);
+    const nativeReport = pricedDeltaToCostReport(nativePriced, { id: "native-pco", revision: "1", kind: "approved_budget", scope });
+    expect(nativeReport.report.lines[0]?.classification).toBeUndefined();
   });
 });

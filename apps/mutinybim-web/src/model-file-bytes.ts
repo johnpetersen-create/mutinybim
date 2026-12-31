@@ -111,6 +111,7 @@ export class ModelFileBytes {
     };
     const text = (words: string) => parts.push(Buffer.from(words));
     const registry = JSON.stringify(host.registry);
+    const coordination = host.coordination === undefined ? "" : `,"coordination":${JSON.stringify(host.coordination)}`;
     const after = Object.entries(rest).flatMap(([name, value]) => value === undefined ? [] : [`,${JSON.stringify(name)}:${JSON.stringify(value)}`]);
     let since = performance.now();
     const list = async (history: readonly Changeset[]) => {
@@ -133,7 +134,7 @@ export class ModelFileBytes {
       text(`${i > 0 ? "," : ""}${JSON.stringify(modelId)}:`);
       await list(own);
     }
-    text(`}}${after.join("")}}`);
+    text(`}${coordination}}${after.join("")}}`);
     this.keep(written);
     return parts;
   }

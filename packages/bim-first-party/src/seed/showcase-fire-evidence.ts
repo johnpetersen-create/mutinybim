@@ -57,13 +57,13 @@ const TEXTS = [
 ];
 
 const COLUMNS = [
-  { key: "id", label: "ASSEMBLY" },
-  { key: "members", label: "MODELED MEMBERS" },
-  { key: "model", label: "RATING IN THE MODEL" },
-  { key: "requirement", label: "STATED REQUIREMENT AND ITS PIN" },
-  { key: "declared", label: "DECLARED ASSEMBLY AND EVIDENCE PINS" },
-  { key: "state", label: "STATE" },
-  { key: "missing", label: "STILL MISSING" },
+  { key: "id", label: "ASSEMBLY", widthMm: 32 },
+  { key: "members", label: "MODELED MEMBERS", widthMm: 38 },
+  { key: "model", label: "RATING IN MODEL", widthMm: 34 },
+  { key: "requirement", label: "STATED REQUIREMENT & PIN", widthMm: 74 },
+  { key: "declared", label: "DECLARED ASSEMBLY & EVIDENCE", widthMm: 82 },
+  { key: "state", label: "STATE", widthMm: 24 },
+  { key: "missing", label: "STILL MISSING", widthMm: 92 },
 ] as const;
 
 type TableRow = Record<(typeof COLUMNS)[number]["key"], string>;
@@ -120,10 +120,10 @@ export function showcaseFireEvidencePlate(model: ModelState, run: (m: ModelState
         scheduleV2: {
           name: "FIRE EVIDENCE BY ASSEMBLY (checks.assemblyFireEvidence)",
           source: { kind: "static", columns: COLUMNS.map((c) => ({ ...c })), rows: fireEvidenceTableRows(report.rows) },
-          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
+          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label, widthMm: c.widthMm })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 2.0, emptyText: "—" },
+          display: { textSizeMm: 1.9, emptyText: "—" },
           footerNotes: [
             "Read-only on the saved model. What the model says, what a source says and what nobody has supplied yet stay in separate columns.",
             "A pin is checked against the digest saved on the linked page, never the file's contents. A row is at most ready for review; it never passes.",
@@ -133,14 +133,14 @@ export function showcaseFireEvidencePlate(model: ModelState, run: (m: ModelState
     },
     { type: "create_sheet", sheetId: FIRE_EVIDENCE_SHEET, number: "G-942", name: "ENGINEERING HANDOFFS", discipline: "general", group: "Coordination", sortOrder: 942 },
     {
-      type: "create_text_note", itemId: "note-g942-engineering-handoffs", ownerId: FIRE_EVIDENCE_SHEET, at: { x: 45, y: 55 }, width: 600,
+      type: "create_text_note", itemId: "note-g942-engineering-handoffs", ownerId: FIRE_EVIDENCE_SHEET, at: { x: 22, y: 22 }, width: 376,
       paragraphs: [
         { runs: [{ text: "FIRE-RATED ASSEMBLIES: WHAT A FIRE ENGINEER WOULD STILL ASK FOR", bold: true }] },
         { runs: [{ text: "The east parapet wall, its join to the east flat roof and the Level 2 floor, read on the saved model. The linked fire basis page (plan, below the table) is synthetic. Its requirement pins match its saved digest. The wall's listing pin names an earlier issue, so it is stale, and the floor's basis points at a revision that is not linked." }] },
         { runs: [{ text: "Run the fire-evidence script example to get the same report. Nothing is edited, so there is nothing to approve. This is not a fire rating or code verdict." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g942-fire-basis", sheetId: FIRE_EVIDENCE_SHEET, viewId: FIRE_EVIDENCE_PLAN, center: { x: 140, y: 255 }, scale: 48 },
-    { type: "place_viewport", viewportId: "vp-g942-fire-evidence", sheetId: FIRE_EVIDENCE_SHEET, viewId: FIRE_EVIDENCE_TABLE, center: { x: 290, y: 165 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g942-fire-basis", sheetId: FIRE_EVIDENCE_SHEET, viewId: FIRE_EVIDENCE_PLAN, center: { x: 118, y: 174 }, scale: 48 },
+    { type: "place_viewport", viewportId: "vp-g942-fire-evidence", sheetId: FIRE_EVIDENCE_SHEET, viewId: FIRE_EVIDENCE_TABLE, center: { x: 210, y: 84 }, title: "none" },
   ] as Command[]);
 }

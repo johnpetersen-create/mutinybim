@@ -7,7 +7,7 @@ import { elementValues } from "../store";
 import type { BimElement } from "../types";
 import { readInstallRecord, installStatusOn } from "./install-status";
 import { constructionStages, stageMembersOf } from "./members";
-import { datesOf, isPlannedDate, stateAt, type PlannedStageState } from "./stage-dates";
+import { datesOf, isPlannedDate, plannedTimeShareAt, stateAt, type PlannedStageState } from "./stage-dates";
 
 /**
  * Progress against the 4D plan on a day (#2291): per construction stage, what
@@ -98,17 +98,6 @@ export interface InstallProgress {
 
 const pct = (part: number, whole: number): number | null => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : null);
 
-function dayNumber(date: string): number {
-  return Date.parse(`${date}T00:00:00Z`) / 86_400_000;
-}
-
-function plannedPercentOf(start: string, finish: string, on: string): number {
-  if (on < start) return 0;
-  if (on >= finish) return 100;
-  const span = dayNumber(finish) - dayNumber(start);
-  return Math.round(((dayNumber(on) - dayNumber(start)) / span) * 1000) / 10;
-}
-
 /** A problem with the options in words, or null. */
 export function installProgressOptionsProblem(elements: Elements, on: unknown, options: InstallProgressOptions = {}): string | null {
   if (typeof on !== "string" || !isPlannedDate(on)) return `"${String(on)}" is not a date. Write it as YYYY-MM-DD, for example 2026-12-20`;
@@ -195,7 +184,7 @@ export function installProgress(elements: Elements, on: string, options: Install
       plannedStart: dates?.start ?? null,
       plannedFinish: dates?.finish ?? null,
       plannedState,
-      plannedPercent: dates ? plannedPercentOf(dates.start, dates.finish, on) : null,
+      plannedPercent: dates ? plannedTimeShareAt(dates.start, dates.finish, on).percent : null,
       elementCount: ids.length,
       installed,
       inspected,

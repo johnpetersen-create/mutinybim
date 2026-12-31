@@ -29,10 +29,10 @@ export {
   type VentLayoutFinding,
   type VentLayoutRule,
 } from "../checks/vent-layout";
+export { checkAllPlumbingVenting } from "../checks/trap-venting";
 export {
   PUMPED_DISCHARGE_PARAM,
   PUMPED_DISCHARGE_PARAMETERS,
-  checkAllPlumbingVenting,
   checkCircuitVenting,
   checkIslandVenting,
   checkStackVenting,

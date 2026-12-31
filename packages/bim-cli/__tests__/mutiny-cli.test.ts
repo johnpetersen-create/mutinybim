@@ -288,10 +288,10 @@ describe("mutiny check: an exit code for CI", () => {
   });
 
   it("fails a model with an open issue, and names it", async () => {
-    // A routed duct with one segment tilted 5 mm, as an older model or an import leaves it (the dev server's open-issue model).
+    // A routed conduit with one segment tilted 5 mm, as an older model or an import leaves it (the dev server's open-issue model).
     installFirstPartyAddOns();
     let m = starterModel("tilted");
-    const route: Command = { type: "route_run", idPrefix: "bad", levelId: "level-1", domain: "duct", size: { shape: "rect", width: 304.8, height: 203.2 }, elevationMm: 2743.2, system: { id: "sys-sa", kind: "supply_air", name: "Supply Air 1" }, points: [{ x: 0, y: 0 }, { x: 6096, y: 0 }] };
+    const route: Command = { type: "route_run", idPrefix: "bad", levelId: "level-1", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 19.05, conduitType: "emt" }, elevationMm: 2743.2, system: { id: "sys-pwr", kind: "power", name: "Power 1" }, points: [{ x: 0, y: 0 }, { x: 6096, y: 0 }] };
     const routed = executeCommand(m, route);
     if (!routed.ok) throw new Error(routed.error.message);
     m = { ...routed.model, revision: asRevision(1) };
@@ -453,7 +453,7 @@ describe("mutiny export ifc and render sheet", () => {
     expect(sink.err.join(" ")).toContain("input model");
   });
 
-  it("refuses to write a wall with a recess as a plain one", async () => {
+  it("exports a wall with a fitted recess in IFC4 and still refuses unreadable cuts", async () => {
     const file = at("recess.model.json");
     const dest = at("recess.ifc");
     copyExchangeModel(file);
@@ -465,9 +465,12 @@ describe("mutiny export ifc and render sheet", () => {
       writeFileSync(file, JSON.stringify({ ...model, elements: { ...model.elements, [wall.id]: { ...wall, ...more } } }));
       return mutiny("export", "ifc", file, "--schema", "IFC4", "--out", dest);
     };
-    const refused = await write({ cuts: [recess] });
-    expect(refused.code).toBe(1);
-    expect(refused.err).toContain(`${wall.id} has a recess, and an IFC file would show the wall without it. No IFC4 file was written. Use IFC4X3_ADD2, which writes the wall without its recess and names it in the report, or remove the recess first.`);
+    const exported = await write({ cuts: [recess] });
+    expect(exported.code).toBe(0);
+    const step = readStep(readFileSync(dest, "utf8"));
+    expect(danglingReferences(step)).toEqual([]);
+    const recessOpenings = [...step.entities.values()].filter((e) => e.type === "IFCOPENINGELEMENT" && e.args[8]?.kind === "enum" && e.args[8].value === "RECESS");
+    expect(recessOpenings).toHaveLength(1);
     expect((await write({ cuts: [{ id: "g", kind: "groove" }] })).err).toContain(`${wall.id} has a cut that can't be read`);
     const { depthMm: _depth, ...missing } = recess;
     const unread = await write({ cuts: [missing] });

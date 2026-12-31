@@ -85,4 +85,84 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     expect(lengths.get("CSV-1")).toBeUndefined();
     expect(lengths.get("CSV-3")).toBeUndefined();
   }, 120_000);
+
+  it("pins the reviewed csvHash through MCP, refuses an altered CSV with 0 edits, and applies the verified copy", async () => {
+    const model_id = "schedule-csv-digest-pin";
+    const empty: ModelState = { modelId: model_id, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    await models.seed(empty);
+    const call = await connect("schedule-csv-pin");
+
+    // Seed markers and schedule first.
+    const setupSource = kitExample("schedule-csv-handoff")?.source;
+    if (!setupSource) throw new Error("No schedule-csv-handoff example.");
+    const setupPreview = await call("bim_run_script", { model_id, script: { source: setupSource } });
+    expect(setupPreview.status).toBe("previewed");
+    expect(await call("bim_apply_output", (setupPreview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+
+    const reviewedCsv = "Mark,Length,Unit,Note\\nCSV-1,4.5,m,Verified copy\\n";
+    const previewScript = `import { defineScript, documents } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+  const check = documents.previewScheduleCsv(ctx, "sched-csv-fill-markers", {
+    csv: "${reviewedCsv}",
+    match: { csv: "Mark", column: "mark" },
+    columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }],
+  });
+  ctx.report("check", { csvHash: check.csvHash, ready: check.ready });
+} });`;
+    const dryRun = await call("bim_run_script", { model_id, script: { source: previewScript } });
+    expect(dryRun.status).toBe("reported");
+    const check = (dryRun.report as { value: { csvHash: string; ready: number[] } }[])[0]?.value;
+    expect(check?.csvHash).toMatch(/^sha384:[a-f0-9]{96}$/);
+    expect(check?.ready).toEqual([2]);
+
+    // Altered CSV with the pinned expectedCsvHash must fail closed with 0 edits.
+    const alteredCsv = "Mark,Length,Unit,Note\\nCSV-1,9.9,m,Tampered copy\\n";
+    const tamperedScript = `import { defineScript, documents } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+  documents.editScheduleCells(ctx, "sched-csv-fill-markers", {
+    csv: "${alteredCsv}",
+    expectedCsvHash: "${check!.csvHash}",
+    match: { csv: "Mark", column: "mark" },
+    columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }],
+    apply: [2],
+  });
+} });`;
+    const refused = await call("bim_run_script", { model_id, script: { source: tamperedScript } });
+    expect(refused.status).not.toBe("previewed");
+    expect(JSON.stringify(refused)).toContain(check!.csvHash);
+    expect((await models.head(model_id))?.elements["csv-1"]).toMatchObject({ values: {} });
+
+    // Unmodified CSV with the pinned expectedCsvHash succeeds and persists on readback.
+    const pinnedScript = `import { defineScript, documents } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+  ctx.note({ publicNote: "Apply pinned CSV update for CSV-1." });
+  const res = documents.editScheduleCells(ctx, "sched-csv-fill-markers", {
+    csv: "${reviewedCsv}",
+    expectedCsvHash: "${check!.csvHash}",
+    match: { csv: "Mark", column: "mark" },
+    columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }],
+    apply: [2],
+  });
+  ctx.report("csvHash", res.csv?.csvHash);
+  ctx.label("Pinned CSV fill applied");
+} });`;
+    const checked = await call("bim_check_output", { model_id, script: { source: pinnedScript } });
+    expect(JSON.stringify(checked)).not.toMatch(/"ok":false/);
+    const appliedPreview = await call("bim_run_script", { model_id, script: { source: pinnedScript } });
+    expect(appliedPreview.status).toBe("previewed");
+    expect(await call("bim_apply_output", (appliedPreview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+
+    const fresh = await connect("schedule-csv-pin-readback");
+    const readback = await fresh("bim_run_script", {
+      model_id,
+      script: { source: `import { defineScript, documents } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+  ctx.report("rows", documents.scheduleRows(ctx, "sched-csv-fill-markers").rows.map((r) => r.display));
+} });` },
+    });
+    const rows = (readback.report as { value: Record<string, string>[] }[])[0]?.value ?? [];
+    expect(rows.find((r) => r.mark === "CSV-1")?.supplier_note).toBe("Verified copy");
+    const head = await models.head(model_id);
+    expect((head?.elements["csv-1"] as { values?: Record<string, unknown> })?.values?.run_length).toBeCloseTo(4500, 6);
+  }, 120_000);
 });

@@ -34,7 +34,7 @@ export interface PathLink {
 }
 export interface UpliftLoadPath { readonly links: readonly PathLink[]; readonly unresolved: readonly string[]; /** Every link is checked and holds, and nothing is left open. */ readonly complete: boolean; /** What the checks take for granted. */ readonly notes: readonly string[]; readonly dependsOn: readonly string[]; readonly checks: UpliftChecksRead }
 
-const JOINT: Readonly<Record<UpliftJoint["kind"], string>> = { member_end: "member to its support", truss: "truss to its wall", wall_top: "plate to studs", wall_base: "studs to what is below", post_top: "beam to post", post_base: "post to what is below" };
+const JOINT: Readonly<Record<UpliftJoint["kind"], string>> = { member_end: "member to its support", truss: "truss to its support", wall_top: "plate to studs", wall_base: "studs to what is below", post_top: "beam to post", post_base: "post to what is below" };
 const ORDER: readonly UpliftJoint["kind"][] = ["member_end", "truss", "wall_top", "wall_base", "post_top", "post_base"];
 
 const RANK: Readonly<Record<CheckStatus, number>> = { ok: 0, unresolved: 1, over: 2 };

@@ -6,6 +6,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 
 | Example | What it builds |
 | --- | --- |
+| [`stage-rule-settings.ts`](stage-rule-settings.ts) | Sets firm per-stage severity floors (`review: "warning"`, `issue: "error"`) and `requireAvailable: true` with `checks.configureRules`, verifies project attempts to lower a firm floor or clear `requireAvailable` are refused in plain words, adds a project `author` floor, and runs checks across stages. |
 | [`keep-branch-port.ts`](keep-branch-port.ts) | Remove a branch, keep its tee on the main, and route a new branch from the open port. |
 | [`delete-open-ends.ts`](delete-open-ends.ts) | Remove a pipe extension and cap, leave or refuse to open the end it leaves on the main. |
 | [`passage-widths.ts`](passage-widths.ts) | Compare a modeled corridor section and a door opening, or read the print room on Showcase A-103. |
@@ -102,6 +103,8 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 | [`wall-recess.ts`](wall-recess.ts) | Place a flush outlet with a one-sided wall pocket and check the back box against the declared dimensions. |
 | [`window-trim-on-wall-face.ts`](window-trim-on-wall-face.ts) | A stone surround on a facade's outside face and an install kit in the window's rough opening, both mounted with `onWall`: neither is outside the building or a clash. A kit 100 mm too wide for its window is still a hard clash, and a bench in mid-air outside is still outside the building. See Showcase sheet A-1101. |
 | [`design-risk-report.ts`](design-risk-report.ts) | Puts duct crossings and open questions once in the room they are in with `checks.riskReport`, counts them by source with density per 1,000 sf, and hatches a plan by density. A crossing in no room counts on its level, with no density. |
+| [`design-risk-trend.ts`](design-risk-trend.ts) | Tracks how clashes and open questions move across saved versions (`Issue 1`, `Issue 2`) or explicit milestone snapshots with `checks.riskTrend`: counts by source, density per 1,000 sf, signed deltas, and direction (`down`, `up`, `unchanged`, `new`, `resolved`), with no composite risk score. |
+| [`constructability-tuning.ts`](constructability-tuning.ts) | Builds a high-bay sample with an 18 ft horizontal supply duct (no declared support) and a suspended luminaire 15 ft below the roof slab, runs `checks.constructability`, tunes `unsupported-run` and `ceiling-no-structure-above` with `checks.configureRules`, and declares a hanger with `routes.setSupport`. |
 | [`finding-trace.ts`](finding-trace.ts) | Reads a duct-through-beam clash with `checks.findingLedger`: where it stands, who decided, and the RFI and determination it links to. Then lists everything the RFI reached with `documents.decisionReach`. A person records the decision on the clash. |
 | [`clashes-near-ids.ts`](clashes-near-ids.ts) | Checks two new pipes by id with `checks.clashes({ ids })` at the default scope. Finds the crossing at one of them and leaves out an unrelated crossing that lies between them. |
 | [`stair-arrival.ts`](stair-arrival.ts) | Binds a stair to its upper slab, opens a 500 mm gap and restores the original opening. Compares `checks.stairArrival` with the junction findings at each step. See Showcase sheet A-102 for the U-stair arrival. |

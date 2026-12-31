@@ -3,14 +3,17 @@ import "@testing-library/jest-dom";
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MutinyThemeProvider } from "@permitzip/bim-ui";
-import { AskAiButton } from "../client/AskAi";
+import { AskAiOverlay } from "../client/AskAi";
 import { STORAGE_KEY } from "../client/ai";
 
 const model = { modelId: "hall", modelName: "Hall" };
 
 function Bar() {
   const [open, setOpen] = useState(false);
-  return <AskAiButton model={model} open={open} onOpenChange={setOpen} />;
+  return <>
+    <button onClick={() => setOpen(true)}>Ask AI</button>
+    {open && <AskAiOverlay model={model} onClose={() => setOpen(false)} />}
+  </>;
 }
 
 function show() {

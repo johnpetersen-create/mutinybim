@@ -1,6 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "@jest/globals";
-import { reviewSurveyControlList, surveyControlBenchmark, SurveyControlListError, type SiteCrs, type SurveyControlListSpec } from "../src";
+import {
+  asElementId,
+  contentDigestOfSync,
+  formatSurveyControlReview,
+  layoutBasisOf,
+  layoutPointToSite,
+  reviewSurveyControlList,
+  surveyControlBenchmark,
+  SurveyControlListError,
+  utf8Bytes,
+  type Level,
+  type ModelState,
+  type PartInstance,
+  type SiteCrs,
+  type SiteFrame,
+  type SurveyControlListSpec,
+} from "../src";
 
 const USFT = 1_200_000 / 3937;
 const site: SiteCrs = {
@@ -145,6 +161,171 @@ describe("surveyControlBenchmark keeps the frame the row was reviewed in", () =>
 
   it("adds it while the site is in the same frame, ignoring case and spaces", () => {
     expect(surveyControlBenchmark({ ...site, verticalDatum: " navd88 " }, point).id).toBe("CP-7");
+  });
+});
+
+describe("owner-received metadata (purpose & recipient), CSV digest pin, and placed part insertion points", () => {
+  const csv = "id,easting,northing,elevation\nBM-1,987654.32,212345.67,102.15\nCP-8,987800,212500,101";
+  const sha256Pin = contentDigestOfSync(utf8Bytes(csv), "sha256");
+  const sha384Pin = contentDigestOfSync(utf8Bytes(csv), "sha384");
+  const sha512Pin = contentDigestOfSync(utf8Bytes(csv), "sha512");
+
+  it("records purpose and recipient on the review, new benchmark description, and formatted summary", () => {
+    const review = reviewSurveyControlList(site, {
+      ...spec(""),
+      csv,
+      purpose: "  Owner-issued control for pile layout  ",
+      recipient: "  Structural & Civil Team  ",
+    });
+    expect(review.purpose).toBe("Owner-issued control for pile layout");
+    expect(review.recipient).toBe("Structural & Civil Team");
+    expect(review.csvDigest).toEqual({ sha256: sha256Pin, sha512: sha512Pin, expected: null, status: "not_pinned" });
+
+    const added = surveyControlBenchmark(site, review.points[1]!);
+    expect(added.description).toBe("From owner-control rev 02, line 3 (purpose: Owner-issued control for pile layout; recipient: Structural & Civil Team).");
+
+    const text = formatSurveyControlReview(review);
+    expect(text).toContain("Purpose: Owner-issued control for pile layout");
+    expect(text).toContain("Recipient: Structural & Civil Team");
+    expect(text).toContain(`CSV digest (not_pinned): ${sha256Pin}`);
+  });
+
+  it("rejects empty or overlong purpose and recipient", () => {
+    expect(() => reviewSurveyControlList(site, spec("BM-1,987654.32,212345.67,102.15", { purpose: "   " }))).toThrow(/purpose/);
+    expect(() => reviewSurveyControlList(site, spec("BM-1,987654.32,212345.67,102.15", { recipient: "x".repeat(201) }))).toThrow(/recipient/);
+  });
+
+  it("verifies optional SHA-256, SHA-384, and SHA-512 pins on raw CSV bytes and fails closed on tampering", () => {
+    for (const expectedDigest of [sha256Pin, sha384Pin, sha512Pin]) {
+      const review = reviewSurveyControlList(site, { ...spec(""), csv, expectedDigest });
+      expect(review.csvDigest).toEqual({ sha256: sha256Pin, sha512: sha512Pin, expected: expectedDigest, status: "verified" });
+    }
+    // Single-byte edits (trailing space, CRLF, BOM) all fail closed BEFORE parsing.
+    for (const tampered of [csv + " ", csv.replace("\n", "\r\n"), "\uFEFF" + csv, "not even a valid header"]) {
+      expect(() => reviewSurveyControlList(site, { ...spec(""), csv: tampered, expectedDigest: sha256Pin })).toThrow(/CSV content digest mismatch \(sha256\)/);
+      expect(() => reviewSurveyControlList(site, { ...spec(""), csv: tampered, expectedDigest: sha512Pin })).toThrow(/CSV content digest mismatch \(sha512\)/);
+    }
+    // Malformed pins are refused.
+    for (const badPin of ["sha256:ABCDEF", "md5:0000", "sha256:short", ""]) {
+      expect(() => reviewSurveyControlList(site, { ...spec(""), csv, expectedDigest: badPin })).toThrow(/Give expectedDigest as/);
+    }
+  });
+
+  it("checks placed part insertion points with gridScaleFactor parity to layoutPointToSite and refuses unplaced/missing/ambiguous parts", () => {
+    const level: Level = {
+      id: asElementId("L1"), kind: "level", version: 1, authoredRev: {}, name: "Site Datum", elevationMm: 1000,
+    };
+    const siteFrame: SiteFrame = {
+      basePoint: { x: 0, y: 0, z: 0 },
+      basePointShared: { eastWest: 100_000, northSouth: 200_000, elevation: 50_000 },
+      trueNorthDeg: 0,
+      surveyPoint: { x: 0, y: 0, z: 0 },
+      crs: {
+        crsCode: "EPSG:2263",
+        horizontalDatum: "NAD83",
+        verticalDatum: "NAVD88",
+        linearUnit: "m",
+        gridScaleFactor: 0.99995,
+        benchmarks: [],
+      },
+    };
+    const makePart = (id: string, mark: string, x: number, y: number, offsetMm: number, extra: Partial<PartInstance> = {}): PartInstance => ({
+      id: asElementId(id), kind: "part", version: 1, authoredRev: {},
+      typeId: asElementId("pt-mon"), levelId: asElementId("L1"),
+      position: { x, y }, offsetMm, rotationDeg: 0, mark, values: {}, ...extra,
+    });
+    const partMatch = makePart("p-mon-1", "MON-1", 10_000, 20_000, 500);
+    const partShift = makePart("p-mon-2", "MON-2", 30_025, 20_000, 500);
+    const partPlanned = makePart("p-plan", "PLAN-1", 0, 0, 0, { planned: { note: "TBD" } });
+    const partAmbigA = makePart("p-dup-a", "DUP", 0, 0, 0);
+    const partAmbigB = makePart("p-dup-b", "DUP", 5000, 0, 0);
+    const partBadLevel = makePart("p-no-lvl", "MON-NO-LVL", 10_000, 20_000, 500, { levelId: asElementId("L-MISSING") });
+
+    const elements: ModelState["elements"] = {
+      site: { id: asElementId("site"), kind: "site", version: 1, authoredRev: {}, ...siteFrame },
+      L1: level,
+      [partMatch.id]: partMatch,
+      [partShift.id]: partShift,
+      [partPlanned.id]: partPlanned,
+      [partAmbigA.id]: partAmbigA,
+      [partAmbigB.id]: partAmbigB,
+      [partBadLevel.id]: partBadLevel,
+    };
+
+    // Derive exact expected site coordinates for partMatch via layoutPointToSite to prove zero divergence.
+    const basisFound = layoutBasisOf({ elements });
+    if (!("basis" in basisFound)) throw new Error("expected layout basis");
+    const c1 = layoutPointToSite(basisFound.basis, { x: 10_000, y: 20_000, z: 1500 });
+    const c2 = layoutPointToSite(basisFound.basis, { x: 30_000, y: 20_000, z: 1500 });
+
+    const partCsv = [
+      "id,easting,northing,elevation,unit",
+      `MON-1,${c1.easting.toFixed(6)},${c1.northing.toFixed(6)},${c1.elevation.toFixed(6)},`,
+      `MON-2,${c2.easting.toFixed(6)},${c2.northing.toFixed(6)},${c2.elevation.toFixed(6)},`,
+      "WRONG-UNIT,100,200,50,ft",
+    ].join("\n");
+
+    const review = reviewSurveyControlList(siteFrame.crs, {
+      source: { id: "owner-parts", revision: "A" },
+      purpose: "Monument check",
+      recipient: "Survey crew",
+      crsCode: "EPSG:2263",
+      horizontalDatum: "NAD83",
+      verticalDatum: "NAVD88",
+      unit: "m",
+      csv: partCsv,
+      toleranceMm: { horizontal: 10, vertical: 5 },
+      unitSystem: "metric",
+      parts: [
+        "MON-1", // matched by unique mark
+        { partId: "p-mon-2", pointId: "MON-2" }, // explicit id + pointId, 25 mm off
+        "p-plan", // planned, not placed
+        "p-missing", // does not exist
+        "DUP", // ambiguous mark
+        "p-no-lvl", // host level missing
+        { partId: "p-mon-1", pointId: "NO-SUCH-POINT" }, // missing CSV point
+        { partId: "p-mon-1", pointId: "WRONG-UNIT" }, // unit mismatch
+      ],
+    }, { site: siteFrame, elements });
+
+    expect(review.partChecks.map((c) => [c.ref, c.status])).toEqual([
+      ["MON-1", "matches"],
+      ["p-mon-2", "differs"],
+      ["p-plan", "not_placed"],
+      ["p-missing", "missing_part"],
+      ["DUP", "not_comparable"],
+      ["p-no-lvl", "not_comparable"],
+      ["p-mon-1", "missing_point"],
+      ["p-mon-1", "not_comparable"],
+    ]);
+    expect(review.partChecks[0]!.deltaMm).toEqual({ easting: 0, northing: 0, horizontal: 0, elevation: 0 });
+    expect(review.partChecks[1]!.deltaMm).toMatchObject({ easting: -25, northing: 0, horizontal: 25, elevation: 0 });
+    expect(review.partChecks[1]!.reason).toBe("25 mm apart on plan (tolerance 10 mm).");
+    expect(review.partChecks[2]!.partModelMm).toBeNull();
+    expect(review.partCounts).toEqual({
+      matches: 1,
+      differs: 1,
+      missing_part: 1,
+      missing_point: 1,
+      not_placed: 1,
+      not_comparable: 3,
+    });
+
+    // Requires partContext when parts are supplied.
+    expect(() => reviewSurveyControlList(siteFrame.crs, {
+      source: { id: "owner-parts" }, crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", unit: "m",
+      csv: partCsv, toleranceMm: { horizontal: 10, vertical: 5 }, parts: ["MON-1"],
+    })).toThrow(/requires the site frame and model elements/);
+
+    // Frame mismatch marks part checks not_comparable.
+    const badDatum = reviewSurveyControlList(siteFrame.crs, {
+      source: { id: "owner-parts" }, crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NGVD29", unit: "m",
+      csv: partCsv, toleranceMm: { horizontal: 10, vertical: 5 }, parts: ["MON-1"],
+    }, { site: siteFrame, elements });
+    expect(badDatum.partChecks[0]).toMatchObject({ status: "not_comparable", deltaMm: null, reason: expect.stringContaining("Vertical datum NGVD29") });
+
+    // Formatted summary includes part rows.
+    expect(formatSurveyControlReview(review)).toContain("Part p-mon-2 (MON-2): differs");
   });
 });
 

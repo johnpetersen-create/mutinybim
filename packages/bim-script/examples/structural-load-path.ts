@@ -12,9 +12,11 @@
  * unfactored): check it before relying on it.
  *
  * Set `showcase` to true to read the Showcase frame instead (sheet S-301's
- * Beam Schedule shows the same deflections). The overview identifies each
- * footing by ID. Turn on `footingDetails` to see its mark beside its load
- * in a separate report. Both views leave the Showcase unchanged.
+ * Beam Schedule shows the same deflections). To fit the 16 KB report limit,
+ * the overview omits `end` when a beam's two rounded end reactions match (or
+ * neither is counted) and identifies each footing by ID. Turn on
+ * `footingDetails` to see each footing mark beside its load in a separate
+ * report. Both views leave the Showcase unchanged.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- structural-load-path`.
@@ -53,13 +55,18 @@ export default defineScript({
     // The gravity load path of the working model: the Showcase as saved, or the bay the script just built.
     const lp = ctx.read<LoadPath>("struct.load_path");
     if (!showcase || !footingDetails) {
-      ctx.report("Beam reactions (kips)", lp.beams.map((b) => ({
-        beam: b.label,
-        id: b.id,
-        start: b.loadCounted ? kips(b.startReaction.total) : null,
-        end: b.loadCounted ? kips(b.endReaction.total) : null,
-        ...(b.maxDeflection === undefined ? {} : { maxDeflectionIn: Math.round((b.maxDeflection / 0.0254) * 1000) / 1000 }),
-      })));
+      // On the Showcase overview, omit `end` when it matches `start` (including uncounted `null`) to stay within 16 KB.
+      ctx.report("Beam reactions (kips)", lp.beams.map((b) => {
+        const start = b.loadCounted ? kips(b.startReaction.total) : null;
+        const end = b.loadCounted ? kips(b.endReaction.total) : null;
+        return {
+          beam: b.label,
+          id: b.id,
+          start,
+          ...(!showcase || end !== start ? { end } : {}),
+          ...(b.maxDeflection === undefined ? {} : { maxDeflectionIn: Math.round((b.maxDeflection / 0.0254) * 1000) / 1000 }),
+        };
+      }));
       // "Live incomplete": the deflection covers only the loads that are known.
       ctx.report("Beams with incomplete live load", lp.beams.filter((b) => b.deflectionInputStatus === "Live incomplete").map((b) => ({ beam: b.label, id: b.id })));
     }
@@ -75,7 +82,7 @@ export default defineScript({
       "No bearing column": unloaded.filter((f) => f.columnIds.length === 0).map((f) => f.id),
       "Its column carries no counted load": unloaded.filter((f) => f.columnIds.length > 0).map((f) => f.id),
     });
-    ctx.report("Load path notes", { unsupportedBeamEnds: lp.unsupportedBeamEnds.length, problemCount: lp.problems.length, firstProblems: lp.problems.slice(0, 10), basis: lp.basis });
+    ctx.report("Load path notes", { unsupportedBeamEnds: lp.unsupportedBeamEnds.length, problemCount: lp.problems.length, firstProblems: lp.problems.slice(0, showcase ? 5 : 10), basis: lp.basis });
     if (showcase) return;
 
     const reactions = lp.beams.map((b) => kips(b.startReaction.total + b.endReaction.total));

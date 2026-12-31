@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { decideMergePartFrom, fetchMergesFrom, proposeMergeFrom, recordLandedFrom } from "@permitzip/bim-editor/contracts/bim/responsibilities/client";
 import { proposalReview } from "@permitzip/bim-editor/contracts/bim/merge/model";
-import { AgentSession } from "@permitzip/bim-sync";
+import { branchClosedMessage, type BranchRef } from "@permitzip/bim-kernel";
+import { AgentSession, SyncClient, type CommitOutcome } from "@permitzip/bim-sync";
 import WebSocket from "ws";
 import { confirmAddress } from "../__fixtures__/invitation";
 import { hostedPullRequests, hostedResponsibilities } from "../client/merges";
@@ -299,3 +300,109 @@ test("a picture larger than the form budget survives the hosted review route and
   const reloaded = (await pulls.request({ action: "pullGet", id })).pull!;
   expect(reloaded.threads[0]?.comments[0]?.image).toEqual(image);
 });
+
+test("#1492 reviewer staying on a branch sees the merged state and lists branches without reconnecting, while losing write rights and keeping access revocations intact", async () => {
+  const { owner, author, projectId, modelId, branch, review, proposalId, input, apply } = await fixture(true);
+  // Owner approves the proposal while keeping a separate live connection open on the reviewed branch.
+  await decideMergePartFrom(review, projectId, proposalId, input);
+
+  const branchStates: BranchRef[] = [];
+  const writeAccess: Array<{ readonly canWrite: boolean | undefined; readonly canManage?: boolean }> = [];
+  const statuses: string[] = [];
+  const outcomes: CommitOutcome[] = [];
+  const closedCodes: number[] = [];
+
+  const wsUrl = origin.replace(/^http/, "ws") + "/sync";
+  const observerSocket = new WebSocket(wsUrl, { headers: { cookie: owner.cookie, origin } });
+  let resolveLive!: () => void;
+  const liveReady = new Promise<void>((resolve) => { resolveLive = resolve; });
+  let resolveMerged!: () => void;
+  const mergedSeen = new Promise<void>((resolve) => { resolveMerged = resolve; });
+
+  const observer = new SyncClient(
+    {
+      send: (data) => observerSocket.send(data),
+      close: () => observerSocket.close(),
+    },
+    { id: owner.id, kind: "human", name: "Robin" },
+    {
+      onStatus: (status) => {
+        statuses.push(status);
+        if (status === "live") resolveLive();
+      },
+      onBranchState: (b) => {
+        branchStates.push(b);
+        if (b.state === "merged") resolveMerged();
+      },
+      onWriteAccess: (canWrite, canManage) => writeAccess.push({ canWrite, canManage }),
+      onOutcome: (_req, outcome) => outcomes.push(outcome),
+    },
+    10_000,
+    { clientSessionId: "observer-1492", meter: null, modelId },
+  );
+  observerSocket.on("open", () => observer.opened());
+  observerSocket.on("message", (data) => observer.receive(data.toString()));
+  observerSocket.on("close", (code) => {
+    closedCodes.push(code);
+    observer.closed();
+  });
+
+  try {
+    await liveReady;
+    expect(observer.branch()?.state).toBe("open");
+    // Initial list succeeds before the merge.
+    const beforeList = await observer.request({ type: "branch_list" });
+    expect(beforeList.type).toBe("branches");
+
+    // The proposing editor completes Merge approved parts on their own connection.
+    const mergeReply = await branch.mergeRequest(apply);
+    expect(mergeReply).toMatchObject({ type: "merge_apply_result", allLanded: true });
+
+    // Owner's observer tab hears `branch_state: merged` and read-only `model_access` in place.
+    await mergedSeen;
+    expect(branchStates.map((b) => b.state)).toEqual(["merged"]);
+    expect(observer.branch()?.state).toBe("merged");
+    expect(writeAccess).toContainEqual({ canWrite: false, canManage: true });
+    expect(closedCodes).toEqual([]);
+    expect(statuses).not.toContain("offline");
+
+    // Immediately requesting `branch_list` (as BranchHeader does on `branch_state`) succeeds
+    // without closing with 4403 or failing with "Lost the connection to the model server".
+    const afterList = await observer.request({ type: "branch_list" });
+    expect(afterList.type).toBe("branches");
+    if (afterList.type === "branches") {
+      expect(afterList.branches).toEqual(expect.arrayContaining([expect.objectContaining({ modelId, state: "merged" })]));
+    }
+    expect(closedCodes).toEqual([]);
+    expect(statuses).not.toContain("offline");
+
+    // The downgraded observer connection must never retain stale write rights on the merged branch.
+    observer.submit({ type: "create_level", levelId: "late-level", name: "Late", elevationMm: 7200 });
+    await new Promise<void>((resolve) => {
+      const check = () => { if (outcomes.length > 0) resolve(); else setTimeout(check, 10); };
+      check();
+    });
+    expect(outcomes[0]).toMatchObject({
+      status: "rejected",
+      error: { code: "forbidden", message: branchClosedMessage("merged") },
+    });
+    expect(closedCodes).toEqual([]);
+
+    // Returning to Main on a fresh connection reads the merged revision cleanly.
+    const mainAfter = await owner.connect(projectId);
+    expect(mainAfter.revision()).toBe(1);
+    expect(mainAfter.model().elements["upper"]).toBeDefined();
+
+    // Negative security control: removing author's project access while they remain on the
+    // merged branch disconnects their socket with 4403 so revoked members cannot keep reading.
+    expect((await post(`/models/${projectId}/share/${author.id}/delete`, {}, owner.cookie)).status).toBe(200);
+    await expect(branch.request({ type: "branch_list" })).rejects.toThrow();
+
+    // Negative security control: signing out the observer's session still disconnects with 4401.
+    const closePromise = new Promise<number>((resolve) => observerSocket.once("close", (code) => resolve(code)));
+    expect((await post("/logout", {}, owner.cookie)).status).toBe(303);
+    await expect(closePromise).resolves.toBe(4401);
+  } finally {
+    observerSocket.close();
+  }
+}, 40_000);

@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { shownOnSheets } from "./sheets-showing";
+import type { sheetsShowingElements, shownOnSheets } from "./sheets-showing";
 
-// Field providers load while command handlers are still initializing. Importing
-// the renderer here would register view commands before their registry exists.
+// Field providers and calc-sheet templates load while drawing views are still initializing.
+// Routing sheet lookup through this registration avoids a calc-sheets <-> drawing/views cycle.
 let lookup: typeof shownOnSheets | undefined;
 export function registerSheetLookup(read: typeof shownOnSheets): void {
   lookup = read;
 }
 
 export const locatingSheets: typeof shownOnSheets = (...args) => lookup?.(...args) ?? [];
+
+let showingLookup: typeof sheetsShowingElements | undefined;
+export function registerSheetsShowingLookup(read: typeof sheetsShowingElements): void {
+  showingLookup = read;
+}
+
+export const readSheetsShowingElements: typeof sheetsShowingElements = (...args) => showingLookup?.(...args) ?? [];

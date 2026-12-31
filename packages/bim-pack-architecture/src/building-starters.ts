@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { formScheduleSupport, lengthText, unitSystemOf, type BimElement, type FormScheduleDef, type FormTemplate, type ModelState } from "@permitzip/bim-kernel";
-import type { ValueBasis } from "@permitzip/bim-kernel/basis";
+import { elementLevel, formScheduleSupport, lengthText, unitSystemOf, type BimElement, type FormScheduleDef, type FormTemplate, type ModelState } from "@permitzip/bim-kernel";
+import { readStoredBasis, type ValueBasis } from "@permitzip/bim-kernel/basis";
+import { clip, emitNotChecked, feet, type RuleDef } from "@permitzip/bim-lint";
 import { z } from "zod";
 
 /**
@@ -59,9 +60,9 @@ export interface StarterRule {
 export const STARTER_FIELDS = {
   /** A wall's length along its line. */
   length: { kind: "length", read: (el: BimElement) => (el.kind === "wall" ? Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) : null) },
-  /** A wall’s nominal maximum, or the column or opening height. This does not measure clear space below the roof. */
-  height: { kind: "length", read: (el: BimElement) => (el.kind === "wall" || el.kind === "opening" ? el.height : el.kind === "column" ? (el.height ?? null) : null) },
-  thickness: { kind: "length", read: (el: BimElement) => (el.kind === "wall" ? el.thickness : null) },
+  /** A wall’s nominal maximum, or the column, opening or ceiling height. This does not measure clear space below the roof. */
+  height: { kind: "length", read: (el: BimElement) => (el.kind === "wall" || el.kind === "opening" ? el.height : el.kind === "column" ? (el.height ?? null) : el.kind === "ceiling" ? el.heightMm : null) },
+  thickness: { kind: "length", read: (el: BimElement) => (el.kind === "wall" || el.kind === "slab" ? el.thickness : null) },
   /** An opening's width, or a column's size across. */
   width: { kind: "length", read: (el: BimElement) => (el.kind === "opening" ? el.width : el.kind === "column" ? el.size.x : null) },
   /** A column's size along its depth. */
@@ -153,6 +154,7 @@ export function readStarterStamp(el: BimElement): StarterStamp | null | { readon
   try {
     json = JSON.parse(raw);
   } catch {
+    // not skipped: returns an explicit problem record so callers report the corrupt stamp instead of dropping it
     return { problem: "its starter trace isn't valid JSON" };
   }
   const parsed = stampSchema.safeParse(json);
@@ -352,5 +354,243 @@ export const STARTER_TRACE_FORM: FormScheduleDef = {
       "Basis is what each value would carry; it isn't stored until every peer reads value bases.",
     ].join(" ");
     return { ...form, title: `${form.title} — ${starters.join(", ") || "unreadable stamps"}`, footer };
+  },
+};
+
+/** Opt-in pre-issue lint rule flagging unconfirmed starter rule-of-thumb / assumed values. */
+export const STARTER_ASSUMED_VALUES_RULE = "starter-assumed-values";
+
+/** One unconfirmed value still at `rule_of_thumb` or `assumed` before issue. */
+export interface UnconfirmedStarterValue {
+  readonly elementId: string;
+  readonly elementKind: string;
+  /** The starter that stamped the element, or null for a direct `valueBasis` entry on an unstamped element. */
+  readonly starter: string | null;
+  readonly field: string;
+  readonly key: string;
+  readonly text: string;
+  readonly source: StarterRuleSource | "value_basis";
+  readonly cite?: string;
+  readonly basis: ValueBasis;
+  readonly reason: string;
+}
+
+export interface UnconfirmedStarterValuesOptions {
+  /** Keep only one starter's stamped elements. An empty string is refused rather than read as all. */
+  readonly starter?: string;
+  /** Which starter rule sources to flag. Defaults to `["rule_of_thumb"]` (leaves `given`, `firm`, and `code` unflagged). */
+  readonly sources?: readonly StarterRuleSource[];
+  /** Include direct `element.valueBasis` entries whose maturity is `assumed` or `rule_of_thumb`. Defaults to `true`. */
+  readonly includeValueBasis?: boolean;
+}
+
+export interface UnconfirmedStarterValuesReport {
+  readonly items: readonly UnconfirmedStarterValue[];
+  /** Elements whose starter stamp can't be read, by id, in words. Counted, never dropped. */
+  readonly problems: readonly { readonly elementId: string; readonly problem: string }[];
+  readonly totals: {
+    readonly total: number;
+    readonly elements: number;
+    readonly byStarter: Readonly<Record<string, number>>;
+    readonly bySource: Readonly<Record<string, number>>;
+    readonly byMaturity: Readonly<Record<string, number>>;
+  };
+}
+
+const DEFAULT_FLAGGED_SOURCES: readonly StarterRuleSource[] = ["rule_of_thumb"];
+
+function formatRawValue(raw: unknown): string {
+  if (raw === undefined || raw === null) return "(value not stored)";
+  if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") return String(raw);
+  return JSON.stringify(raw);
+}
+
+function unconfirmedReason(
+  starter: string | null,
+  key: string,
+  source: StarterRuleSource | "value_basis",
+  basis: ValueBasis,
+  cite?: string,
+): string {
+  if (source === "value_basis") {
+    const label = basis.maturity === "assumed" ? "assumed" : "rule_of_thumb";
+    return `Recorded value basis for "${key}" is still ${label}; confirm before issue.`;
+  }
+  const where = starter ? `starter ${starter}` : "a starter";
+  if (source === "rule_of_thumb") {
+    return `Set by rule of thumb (${key}) in ${where}; still at its default value (${basis.maturity}) and needs confirmation before issue.`;
+  }
+  if (source === "code") {
+    return `Set by code rule (${key}${cite ? `, ${cite}` : ""}) in ${where}; still at its default value (${basis.maturity}).`;
+  }
+  return `Set by firm rule (${key}) in ${where}; still at its default value (${basis.maturity}).`;
+}
+
+function sortedCounts(map: ReadonlyMap<string, number>): Readonly<Record<string, number>> {
+  const out: Record<string, number> = {};
+  for (const key of [...map.keys()].sort()) out[key] = map.get(key) ?? 0;
+  return out;
+}
+
+/**
+ * Pre-issue check listing every value still at `assumed` or `rule_of_thumb`:
+ * scans stamped starter trace fields (excluding `given`, `firm`, and `code` by
+ * default, and excluding any field a person has since changed beyond
+ * `STARTER_SAME_WITHIN_MM`) and any recorded `element.valueBasis` entries still
+ * at `assumed` or `rule_of_thumb`. Unreadable starter stamps are reported in
+ * `problems`, never dropped.
+ */
+export function checkUnconfirmedStarterValues(
+  model: Pick<ModelState, "elements"> & Partial<ModelState>,
+  opts: UnconfirmedStarterValuesOptions = {},
+): UnconfirmedStarterValuesReport {
+  if (opts.starter !== undefined && !STARTER_ID_PATTERN.test(opts.starter)) {
+    throw new Error(`"${opts.starter}" isn't a starter name. Leave starter out to check every starter, or give one such as warehouse_bay.`);
+  }
+  const rawSources = opts.sources ?? DEFAULT_FLAGGED_SOURCES;
+  for (const src of rawSources) {
+    if (!(STARTER_RULE_SOURCES as readonly unknown[]).includes(src)) {
+      throw new Error(`Unknown starter source ${JSON.stringify(src)}. Use one of ${STARTER_RULE_SOURCES.join(", ")}.`);
+    }
+  }
+  const flaggedSources = new Set<StarterRuleSource>(rawSources);
+  const includeValueBasis = opts.includeValueBasis ?? true;
+  const units = unitSystemOf(model);
+  const trace = readStarterTrace(model.elements, opts.starter !== undefined ? { starter: opts.starter } : {});
+  const items: UnconfirmedStarterValue[] = [];
+  const seen = new Set<string>();
+
+  for (const e of trace.entries) {
+    // Only still-default values are unconfirmed; values overridden by a person (`given`) or edited since (`changed`) are excluded.
+    if (e.status !== "as_written") continue;
+    if (e.source === "given" || !flaggedSources.has(e.source)) continue;
+    const text = starterValueText(e.written, STARTER_FIELDS[e.field].kind, units);
+    seen.add(`${e.elementId}\0${e.field}`);
+    items.push({
+      elementId: e.elementId,
+      elementKind: e.elementKind,
+      starter: e.starter,
+      field: e.field,
+      key: e.key,
+      text,
+      source: e.source,
+      ...(e.cite ? { cite: e.cite } : {}),
+      basis: e.basis,
+      reason: unconfirmedReason(e.starter, e.key, e.source, e.basis, e.cite),
+    });
+  }
+
+  if (includeValueBasis) {
+    const ids = Object.keys(model.elements).sort();
+    for (const elementId of ids) {
+      const el = model.elements[elementId];
+      if (!el) continue;
+      const rawBasisMap = (el as { valueBasis?: Readonly<Record<string, unknown>> }).valueBasis;
+      if (!rawBasisMap || typeof rawBasisMap !== "object") continue;
+      const stamp = readStarterStamp(el);
+      const starterName = stamp && !("problem" in stamp) ? stamp.starter : null;
+      if (opts.starter !== undefined && starterName !== opts.starter) continue;
+      const values = (el as { values?: Readonly<Record<string, unknown>> }).values;
+      for (const paramKey of Object.keys(rawBasisMap).sort()) {
+        if (seen.has(`${elementId}\0${paramKey}`)) continue;
+        const basis = readStoredBasis(rawBasisMap[paramKey]);
+        if (!basis || (basis.maturity !== "assumed" && basis.maturity !== "rule_of_thumb")) continue;
+        const key = basis.source?.ref ?? paramKey;
+        const text = formatRawValue(values?.[paramKey]);
+        items.push({
+          elementId,
+          elementKind: el.kind,
+          starter: starterName,
+          field: paramKey,
+          key,
+          text,
+          source: "value_basis",
+          basis,
+          reason: unconfirmedReason(starterName, key, "value_basis", basis),
+        });
+      }
+    }
+  }
+
+  items.sort((a, b) =>
+    (a.starter ?? "").localeCompare(b.starter ?? "")
+    || a.elementId.localeCompare(b.elementId)
+    || a.field.localeCompare(b.field)
+    || a.key.localeCompare(b.key),
+  );
+
+  const byStarter = new Map<string, number>();
+  const bySource = new Map<string, number>();
+  const byMaturity = new Map<string, number>();
+  const elementIds = new Set<string>();
+  for (const item of items) {
+    elementIds.add(item.elementId);
+    const sKey = item.starter ?? "(none)";
+    byStarter.set(sKey, (byStarter.get(sKey) ?? 0) + 1);
+    bySource.set(item.source, (bySource.get(item.source) ?? 0) + 1);
+    byMaturity.set(item.basis.maturity, (byMaturity.get(item.basis.maturity) ?? 0) + 1);
+  }
+
+  return {
+    items,
+    problems: trace.problems,
+    totals: {
+      total: items.length,
+      elements: elementIds.size,
+      byStarter: sortedCounts(byStarter),
+      bySource: sortedCounts(bySource),
+      byMaturity: sortedCounts(byMaturity),
+    },
+  };
+}
+
+function elementPointMm(el: BimElement): { readonly x: number; readonly y: number } {
+  if (el.kind === "wall") return { x: (el.start.x + el.end.x) / 2, y: (el.start.y + el.end.y) / 2 };
+  if (el.kind === "opening" || el.kind === "column" || el.kind === "part") return { x: el.position.x, y: el.position.y };
+  if (el.kind === "slab" || el.kind === "ceiling") {
+    const p = el.outline[0];
+    if (p) return p;
+  }
+  if (el.kind === "space" && el.bounds.kind === "outline") {
+    const p = el.bounds.outline[0];
+    if (p) return p;
+  }
+  return { x: 0, y: 0 };
+}
+
+/**
+ * Opt-in pre-issue lint rule (`offByDefault: true`): reports every starter
+ * `rule_of_thumb` default and recorded `assumed` / `rule_of_thumb` value basis
+ * that has not been overridden or edited away from its default.
+ */
+export const starterAssumedValuesRule: RuleDef = {
+  id: STARTER_ASSUMED_VALUES_RULE,
+  version: 1,
+  title: "Starter rule-of-thumb or assumed value not confirmed before issue",
+  pack: "architecture",
+  offByDefault: true,
+  rank: 1298,
+  severity: "warning",
+  scope: "element",
+  kinds: ["wall", "opening", "column", "space", "slab", "ceiling", "part"],
+  run(ctx, el) {
+    const check = checkUnconfirmedStarterValues({ ...ctx.model, elements: { [el.id]: el } });
+    for (const p of check.problems) {
+      emitNotChecked(ctx, STARTER_ASSUMED_VALUES_RULE, el.id, `${ctx.name(el.id)} starter trace could not be checked`, p.problem);
+    }
+    if (check.items.length === 0) return;
+    const pt = elementPointMm(el);
+    const level = ctx.levelNameOf(el);
+    const zMm = elementLevel(ctx.model.elements, el)?.elevationMm ?? ctx.elevationOfLevel(level) ?? 0;
+    for (const item of check.items) {
+      ctx.emit({
+        rule: STARTER_ASSUMED_VALUES_RULE,
+        severity: "warning",
+        elementIds: [el.id],
+        subject: `${item.field}:${item.key}`,
+        message: clip(`${ctx.name(el.id)} (${item.field} = ${item.text}): ${item.reason}`, 240),
+        at: { level, x_ft: feet(pt.x, 5), y_ft: feet(pt.y, 5), z_ft: feet(zMm, 5) },
+      });
+    }
   },
 };

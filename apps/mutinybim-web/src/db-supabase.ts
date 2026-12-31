@@ -6,7 +6,7 @@
  * app self-contained while letting hosted deployments store accounts, sessions,
  * shares and assistant state in managed Postgres instead of a single SQLite file.
  */
-import { isReadonlyArray } from "@permitzip/bim-kernel";
+import { isBranchId, isReadonlyArray } from "@permitzip/bim-kernel";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -37,7 +37,7 @@ import { withinLimit } from "./answer-limit";
 import { hostedLibrary } from "./organization-library-store";
 import { hostedOrganizations } from "./organizations";
 import { ANSWERED_COLUMNS, invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
-import { answeredInvitationSchema, readRows, teamGrantSchema } from "./model-audience";
+import { answeredInvitationSchema, readRows, shareEventSchema, teamGrantSchema } from "./model-audience";
 import { modelFileId, modelFileRow, recordedFile } from "./model-files";
 import { createIssuedSheetShareResult, issuedSheetShareRow, normalizeShareEmail, revokeIssuedSheetShareResult } from "./issued-sheet-shares";
 import { transferResult, transferRow } from "./model-transfers";
@@ -309,6 +309,18 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         body: { user_id: userId, model_id: modelId, version_id: marker.versionId, revision: marker.revision },
       });
     },
+    async branchReviewMarker(userId, modelId, branchId) {
+      if (!isBranchId(branchId)) return null;
+      const row = await selectOne("branch_review_markers", { select: "versionId:version_id,revision", user_id: eq(userId), model_id: eq(modelId), branch_id: eq(branchId) });
+      return isMainReviewMarker(row) ? { versionId: row.versionId, revision: row.revision } : null;
+    },
+    async setBranchReviewMarker(userId, modelId, branchId, marker) {
+      if (!isBranchId(branchId)) throw new Error("Invalid branch id.");
+      await request("/rest/v1/branch_review_markers?on_conflict=user_id,model_id,branch_id", {
+        method: "POST", prefer: "resolution=merge-duplicates",
+        body: { user_id: userId, model_id: modelId, branch_id: branchId, version_id: marker.versionId, revision: marker.revision },
+      });
+    },
 
     async userByIdentity(provider, subject) {
       const row = await selectOne("identities", { select: "user_id", provider: eq(provider), subject: eq(subject) });
@@ -567,6 +579,15 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         });
       }
       return out;
+    },
+    async shareHistoryOf(modelId, ownerId, limit) {
+      const bounded = Math.max(0, Math.min(200, Math.trunc(limit)));
+      if (bounded === 0) return [];
+      return readRows(
+        shareEventSchema,
+        await rpc("web_model_share_events", { p_model: modelId, p_owner: ownerId, p_limit: bounded }),
+        "share history",
+      );
     },
     async changeShareRole(modelId, userId, ownerId, grantId, role) {
       return (await rpc("web_update_model_share_role", {

@@ -3,12 +3,13 @@ import type { BatchCommand } from "../commands/batch";
 import type { ViewCommand } from "../commands/views";
 import type { Vec2 } from "../types";
 import { transformDetailDimension } from "./detail-dimensions";
-import type { NoteLeader } from "./rich-text";
+import type { NoteLeader, NoteLeaderRef } from "./rich-text";
 import { crossingsWith, curveLength, curveOf, dist, endsOf, intersect, paramOf, piecePoints, withEndMoved, type Curve } from "./detail-curves";
 import { EndIndex, type EndName } from "./detail-lines";
 import { upgradeForEdit, type MigrationStep } from "./drafting-migrations";
 import { leadersOf, noteHasRefs } from "./anchor-resolution";
 import type { AnchorRef } from "./annotations";
+import { drawingItemAnchor } from "./drawing-item-anchor";
 import { derivedId } from "../derived-id";
 import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
 
@@ -578,7 +579,7 @@ function planChamfer(items: readonly DrawingItem[], op: Extract<ModifyOp, { op: 
 }
 
 /** The items that follow `target` (a dimension's references, a note's leader references), with each reference remapped, or why that can't be done. */
-function remapFollowers(all: readonly DrawingItem[], target: string, remap: (ref: { readonly elementId: string; readonly anchor: string; readonly index?: number }) => { readonly elementId: string; readonly anchor: string; readonly index?: number } | string): ModifyStep[] | string {
+function remapFollowers(all: readonly DrawingItem[], target: string, remap: (ref: NoteLeaderRef) => NoteLeaderRef | string): ModifyStep[] | string {
   const steps: ModifyStep[] = [];
   for (const f of all) {
     if (f.deleted || f.id === target) continue;
@@ -639,10 +640,9 @@ function planSplit(it: DrawingItem, c: Curve, op: Extract<ModifyOp, { op: "split
   const secondId = derivedId(`${idPrefix}-${it.id}`);
   const last = it.points.length - 1;
   const followers = remapFollowers(all, it.id, (ref) => {
-    if (ref.index !== undefined) return ref.index === last && last > 0 ? { ...ref, elementId: secondId } : ref;
-    if (ref.anchor === "end") return { ...ref, elementId: secondId };
-    if (ref.anchor === "mid" || (ref.anchor === "center" && it.shape !== "arc")) return `Something follows the middle of this ${it.shape}, and a split leaves no middle to follow. Detach it first (detach_drawing_item_references), or have it follow an end.`;
-    return ref;
+    const target = drawingItemAnchor(it, ref);
+    if (target === "midpoint") return `Something follows the middle of this ${it.shape}, and a split leaves no middle to follow. Detach it first (detach_drawing_item_references), or have it follow an end.`;
+    return target === last && last > 0 ? { ...ref, elementId: secondId } : ref;
   });
   if (typeof followers === "string") return { ok: false, reason: followers };
   const summary = op.op === "split_gap" ? `Split the ${it.shape} with a ${Math.round(op.gap)} gap` : op.to ? `Split the ${it.shape} and delete the piece between` : `Split the ${it.shape}`;

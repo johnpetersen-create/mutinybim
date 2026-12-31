@@ -2,7 +2,7 @@
 
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Box, ChevronsDownUp, ChevronsUpDown, Eye, FileText, Pencil, Scan, Undo2 } from 'lucide-react'
+import { ArrowLeftRight, Box, ChevronsDownUp, ChevronsUpDown, Contrast, Eye, FileText, Pencil, Plus, Scan, Undo2, X } from 'lucide-react'
 import {
   isReadonlyArray,
   elementsOfKind,
@@ -28,6 +28,7 @@ import {
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
+import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Separator } from '../../ui/separator'
 import { Spinner } from '../../ui/spinner'
@@ -43,6 +44,7 @@ import { ComponentFootprintFields } from './ComponentFootprintFields'
 import { StructuralAnnotationFields } from './StructuralAnnotationFields'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { PhotometricsFields } from './PhotometricsFields'
+import { InstallStatusFilterSection } from './InstallStatusFilterSection'
 import {
   AnnotationsFields,
   DraftingCategoriesFields,
@@ -101,8 +103,10 @@ interface Props {
   readonly diagram?: ReactNode
   /** Open the model's Text Types dialog (font, paper height, opaque/transparent background). */
   readonly onOpenTextStyles?: () => void
-  /** Model elements (used to label individually hidden elements and linked detail elements). */
+  /** Model elements (used to label individually hidden/greyed elements and linked detail elements). */
   readonly elements?: ModelState['elements']
+  /** Currently selected model element ids, used to add elements to the view's greyed (halftone) list. */
+  readonly selectedElementIds?: readonly string[]
   /** Jump to / select a linked model element from a detail view's Linked model elements list. */
   readonly onSelectElement?: (elementId: string) => void
 }
@@ -192,8 +196,46 @@ function hiddenElementLabel(elements: ModelState['elements'] | undefined, id: st
   return id
 }
 
-export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_SYSTEM, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, onSelectElement }: Props) {
+/** Resolve a user-typed element ID or mark into a live model element id for the view's greyed (halftone) list. */
+export function resolveHalftoneElementInput(
+  elements: ModelState['elements'] | undefined,
+  rawQuery: string,
+  existingIds: readonly string[],
+): { readonly ok: true; readonly elementId: string; readonly label: string } | { readonly ok: false; readonly reason: string } {
+  const query = rawQuery.trim()
+  if (!query) return { ok: false, reason: 'Enter an element mark or ID.' }
+  if (!elements) return { ok: false, reason: 'Model elements are not loaded yet.' }
+  const isLiveModelEl = (el: BimElement | undefined): el is BimElement =>
+    Boolean(el && !('deleted' in el && el.deleted) && el.kind !== 'view' && el.kind !== 'sheet' && el.kind !== 'viewport' && el.kind !== 'view_template' && el.kind !== 'sheet_set' && el.kind !== 'part_type' && el.kind !== 'element_type')
+
+  const exact = elements[query]
+  if (isLiveModelEl(exact)) {
+    if (existingIds.includes(exact.id)) return { ok: false, reason: `${hiddenElementLabel(elements, exact.id)} is already greyed in this view.` }
+    return { ok: true, elementId: exact.id, label: hiddenElementLabel(elements, exact.id) }
+  }
+  const needle = query.toLowerCase()
+  const byMark = Object.values(elements).filter((el) => {
+    if (!isLiveModelEl(el)) return false
+    const mark = 'mark' in el && typeof el.mark === 'string' ? el.mark.trim() : ''
+    return mark !== '' && mark.toLowerCase() === needle
+  })
+  if (byMark.length === 1 && byMark[0]) {
+    const el = byMark[0]
+    if (existingIds.includes(el.id)) return { ok: false, reason: `${hiddenElementLabel(elements, el.id)} is already greyed in this view.` }
+    return { ok: true, elementId: el.id, label: hiddenElementLabel(elements, el.id) }
+  }
+  if (byMark.length > 1) {
+    const notGreyed = byMark.filter((el) => !existingIds.includes(el.id))
+    if (notGreyed.length === 0) return { ok: false, reason: `Every element marked "${query}" is already greyed in this view.` }
+    return { ok: false, reason: `${byMark.length} elements share mark "${query}" (${byMark.slice(0, 3).map((e) => e.id).join(', ')}). Enter the element ID.` }
+  }
+  return { ok: false, reason: `No live model element matches "${query}".` }
+}
+
+export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_SYSTEM, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, selectedElementIds, onSelectElement }: Props) {
   const [error, setError] = useState<string | null>(null)
+  const [halftoneQuery, setHalftoneQuery] = useState('')
+  const [halftoneError, setHalftoneError] = useState<string | null>(null)
   const [manageTemplateReq, setManageTemplateReq] = useState<ManageTemplateRequest | null>(null)
   const quick = useQuickViewProps(saved, setError)
   const rawView = quick.view
@@ -246,10 +288,23 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
 
   const showWiringSection = Boolean(props.discipline?.toLowerCase().startsWith('elec'))
   const showPhases = Boolean(phaseFields) && view.viewType !== 'detail'
+  const showInstallStatusSection = view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan' || view.viewType === 'section' || view.viewType === 'elevation' || view.viewType === 'three_d'
   const showStructuralSection = Boolean(props.discipline?.toLowerCase().startsWith('struct') || (props as Record<string, unknown>).structuralAnnotation)
   const showPhotometricsSection = Boolean(props.photometrics?.photometricsMode && props.photometrics.photometricsMode !== 'off')
   const layoutPrefs = useLayoutPrefs()
   const hiddenElementCount = props.hiddenElementIds?.length ?? 0
+  const halftoneElementIds = useMemo(() => props.halftoneElementIds ?? [], [props.halftoneElementIds])
+  const halftoneElementCount = halftoneElementIds.length
+  const addableSelectedIds = useMemo(() => {
+    if (!selectedElementIds?.length) return []
+    const existing = new Set(halftoneElementIds)
+    return selectedElementIds.filter((id) => {
+      if (existing.has(id)) return false
+      if (!elements) return true
+      const el = elements[id]
+      return Boolean(el && !('deleted' in el && el.deleted))
+    })
+  }, [selectedElementIds, halftoneElementIds, elements])
   const hiddenLinked = hiddenLinkedElementsOf(props.references, references)
   const hiddenLinkedCount = hiddenLinked.reduce((n, l) => n + l.globalIds.length, 0)
   const linkedDisplay = makeLinkedDisplay({
@@ -265,6 +320,7 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
       { id: 'vp-general', defaultCollapsed: false },
     ]
     if (showPhases) sections.push({ id: 'vp-phases', defaultCollapsed: true })
+    if (showInstallStatusSection) sections.push({ id: 'vp-install-status', defaultCollapsed: !props.installStatusFilter })
     if (isPlan) {
       sections.push(
         { id: 'vp-view-range', defaultCollapsed: false },
@@ -291,12 +347,15 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
     if (view.viewType !== 'detail' && hiddenElementCount > 0) {
       sections.push({ id: 'vp-hidden-elements', defaultCollapsed: false })
     }
+    if (view.viewType !== 'detail') {
+      sections.push({ id: 'vp-halftone-elements', defaultCollapsed: halftoneElementCount === 0 })
+    }
     if (view.viewType !== 'detail' && hiddenLinkedCount > 0) {
       sections.push({ id: 'vp-hidden-linked-elements', defaultCollapsed: false })
     }
     sections.push({ id: 'vp-crop', defaultCollapsed: false })
     return sections
-  }, [view.viewType, isPlan, showPhases, showWiringSection, showPhotometricsSection, showStructuralSection, references.length, hiddenElementCount, hiddenLinkedCount])
+  }, [view.viewType, isPlan, showPhases, showInstallStatusSection, props.installStatusFilter, showWiringSection, showPhotometricsSection, showStructuralSection, references.length, hiddenElementCount, halftoneElementCount, hiddenLinkedCount])
   const allCollapsed =
     visibleSections.length > 0 &&
     visibleSections.every((s) => layoutPrefs.isCollapsed(PROPERTIES_SURFACE, s.id, s.defaultCollapsed))
@@ -584,6 +643,27 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
         </>
       )}
 
+      {showInstallStatusSection && (
+        <>
+          <Separator />
+          <LayoutSection
+            surface={PROPERTIES_SURFACE}
+            id="vp-install-status"
+            title="Installed status filter"
+            defaultCollapsed={!props.installStatusFilter}
+            meta={props.installStatusFilter ? props.installStatusFilter.on : undefined}
+          >
+            <InstallStatusFilterSection
+              value={props.installStatusFilter}
+              defaultDate={props.installStatusFilter?.on ?? '2026-12-20'}
+              canEdit={canEdit}
+              disabledHint={disabledHint}
+              onChange={(next, label) => set({ installStatusFilter: next }, label)}
+            />
+          </LayoutSection>
+        </>
+      )}
+
       {isPlan && (
         <>
           <Separator />
@@ -778,6 +858,185 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
                   </div>
                 )
               })}
+            </div>
+          </LayoutSection>
+        </>
+      )}
+
+      {view.viewType !== 'detail' && (
+        <>
+          <Separator />
+          <LayoutSection
+            surface={PROPERTIES_SURFACE}
+            id="vp-halftone-elements"
+            title="Greyed elements"
+            defaultCollapsed={halftoneElementCount === 0}
+            meta={halftoneElementCount > 0 ? halftoneElementCount : undefined}
+            action={
+              halftoneElementCount > 0 ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-xs"
+                  disabled={!canEdit}
+                  title={disabledHint ?? 'Restore all greyed elements to ink'}
+                  data-testid="view-halftone-clear-all"
+                  onClick={() => {
+                    setHalftoneError(null)
+                    setQuick({ halftoneElementIds: [] }, 'clear all greyed elements in this view')
+                  }}
+                >
+                  <X data-icon="inline-start" className="size-3" />
+                  Clear all
+                </Button>
+              ) : undefined
+            }
+            testId="view-halftone-elements"
+          >
+            <FieldDescription className="text-xs">
+              Elements drawn halftone (greyed) in this view only, such as earlier install steps. Scripts and the editor share the same list.
+            </FieldDescription>
+            <div className="flex flex-col gap-1.5 pt-1">
+              <div className="flex items-center gap-1.5">
+                <TooltipHint
+                  text={
+                    !canEdit
+                      ? blockedReason
+                      : addableSelectedIds.length > 0
+                        ? `Add ${addableSelectedIds.length} selected element${addableSelectedIds.length === 1 ? '' : 's'} to this view's greyed list`
+                        : 'Select model elements in the view to grey them here'
+                  }
+                >
+                  <span className="inline-flex flex-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 w-full justify-center text-xs"
+                      disabled={!canEdit || addableSelectedIds.length === 0}
+                      data-testid="view-halftone-add-selected"
+                      onClick={() => {
+                        setHalftoneError(null)
+                        const next = [...halftoneElementIds, ...addableSelectedIds]
+                        const firstAdd = addableSelectedIds[0]
+                        setQuick(
+                          { halftoneElementIds: next },
+                          `grey ${addableSelectedIds.length === 1 && firstAdd ? hiddenElementLabel(elements, firstAdd) : `${addableSelectedIds.length} selected elements`} in this view`,
+                        )
+                      }}
+                    >
+                      <Contrast data-icon="inline-start" className="size-3.5" />
+                      {addableSelectedIds.length > 0 ? `Grey selected (${addableSelectedIds.length})` : 'Grey selected'}
+                    </Button>
+                  </span>
+                </TooltipHint>
+              </div>
+              {elements && (
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (!canEdit) return
+                    const res = resolveHalftoneElementInput(elements, halftoneQuery, halftoneElementIds)
+                    if (!res.ok) {
+                      setHalftoneError(res.reason)
+                      return
+                    }
+                    setHalftoneError(null)
+                    setHalftoneQuery('')
+                    setQuick(
+                      { halftoneElementIds: [...halftoneElementIds, res.elementId] },
+                      `grey ${res.label} in this view`,
+                    )
+                  }}
+                >
+                  <Input
+                    value={halftoneQuery}
+                    onChange={(e) => {
+                      setHalftoneQuery(e.target.value)
+                      if (halftoneError) setHalftoneError(null)
+                    }}
+                    placeholder="Add by mark or ID…"
+                    aria-label="Add greyed element by mark or ID"
+                    disabled={!canEdit}
+                    className="h-7 text-xs"
+                    data-testid="view-halftone-add-input"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="secondary"
+                    className="h-7 shrink-0 px-2 text-xs"
+                    disabled={!canEdit || halftoneQuery.trim() === ''}
+                    data-testid="view-halftone-add-submit"
+                  >
+                    <Plus data-icon="inline-start" className="size-3" />
+                    Add
+                  </Button>
+                </form>
+              )}
+              {halftoneError && (
+                <p className="text-xs text-danger-600" role="alert" data-testid="view-halftone-add-error">
+                  {halftoneError}
+                </p>
+              )}
+              {!canEdit && (
+                <FieldDescription className="text-xs" data-testid="view-halftone-readonly">
+                  {blockedReason}
+                </FieldDescription>
+              )}
+              {halftoneElementCount > 0 ? (
+                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto pt-0.5" data-testid="view-halftone-list">
+                  {halftoneElementIds.map((id) => {
+                    const label = hiddenElementLabel(elements, id)
+                    const tooltip = label === id ? id : `${label} (${id})`
+                    return (
+                      <div
+                        key={id}
+                        className="flex items-center justify-between gap-2 rounded border border-border bg-background/60 px-2 py-1 text-xs text-foreground"
+                        data-testid={`view-halftone-item-${id}`}
+                      >
+                        {onSelectElement ? (
+                          <button
+                            type="button"
+                            className="min-w-0 flex-1 truncate text-left font-medium hover:underline"
+                            title={tooltip}
+                            onClick={() => onSelectElement(id)}
+                          >
+                            {label}
+                          </button>
+                        ) : (
+                          <span className="min-w-0 flex-1 truncate font-medium" title={tooltip}>
+                            {label}
+                          </span>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-5 shrink-0 px-1.5 text-xs"
+                          disabled={!canEdit}
+                          title={disabledHint ?? `Restore ${label} to ink`}
+                          data-testid={`view-halftone-remove-${id}`}
+                          onClick={() => {
+                            setHalftoneError(null)
+                            setQuick(
+                              { halftoneElementIds: halftoneElementIds.filter((x) => x !== id) },
+                              `restore ${label} to ink in this view`,
+                            )
+                          }}
+                        >
+                          Restore
+                        </Button>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground" data-testid="view-halftone-empty">
+                  No elements are greyed in this view.
+                </p>
+              )}
             </div>
           </LayoutSection>
         </>

@@ -35,7 +35,13 @@ export default defineScript({
       level: "Level 1",
       include: withSupports ? ["anchors", { parts: supports }] : ["anchors"],
     });
-    ctx.report("Drill points", pts.points.map((p) => ({ name: p.name, code: p.code, ...(p.site ?? {}) })));
+    ctx.report("Drill points", pts.points.map((p) => ({
+      name: p.name,
+      code: p.code,
+      ...(p.site ?? {}),
+      ...(p.anchorType !== undefined ? { anchorType: p.anchorType } : {}),
+      ...(p.embedmentMm !== undefined ? { embedment_mm: p.embedmentMm } : {}),
+    })));
     ctx.report("Left out", pts.skipped.length ? pts.skipped : "none");
     if (pts.basisProblem) {
       ctx.report("Point file", pts.basisProblem);

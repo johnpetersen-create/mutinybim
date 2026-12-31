@@ -14,6 +14,7 @@ asks = presence:asks
 beamsDepthSquare = beams:depth_square
 beamsEndCuts = beams:end_cuts
 blocksCalc = blocks:calc
+branchesCoordination = branches:coordination
 branchesDiscardChanges = branches:discard_changes
 branchesImport = branches:import
 branchesMerge = branches:merge
@@ -36,6 +37,7 @@ documentsAlignmentGuides = documents:alignment_guides
 documentsPrintBlackOnly = documents:print_black_only
 documentsPrintCapitals = documents:print_capitals
 documentsPrintCapitalsOptOut = documents:print_capitals_opt_out
+documentsReviewAssignments = documents:review_assignments
 documentsSheetInlineImages = documents:sheet_inline_images
 documentsSheetMarkups = documents:sheet_markups
 documentsSheetNumberingScope = documents:sheet_numbering_scope
@@ -93,6 +95,7 @@ meetings = presence:meetings
 modelPerformanceData = organization:performance_data_1
 modelWriteAccess = model:write_access
 noteAboutElements = annotation:note_about_elements
+noteAlignGroup = annotation:note_align_group
 noteLeaderRefs = annotation:leader_refs
 organizationElementLocks = organization:element_locks
 organizationSetup = organization:setup
@@ -133,6 +136,7 @@ partsSchematic = parts:schematic_1
 partsSections = parts:sections_1
 partsSupportSolids = parts:support_solids_1
 partsUnitCodes = parts:unit_codes
+partsWallEndHost = parts:wall_end_host
 partsWallFaceHost = parts:wall_face_host
 pipesAddonProducts = pipes:addon_products
 pipesOpenSpecs = pipes:open_specs
@@ -146,6 +150,7 @@ questionsDocumentRefs = questions:document_refs
 questionsForwardPerson = questions:forward_person
 questionsThreads = questions:threads
 recordSchemaVersion = schema:record_version
+routingAnySlope = routing:any_slope
 routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
 routingDragGrade = routing:drag_grade
@@ -180,8 +185,10 @@ spacesNested = spaces:nested
 spacesOccupantsBasis = spaces:occupants_basis
 spacesParameterRates = spaces:parameter_rates
 spacesReferenceAreaDeductions = spaces:reference-area-deductions
+spacesReferenceDuplicates = spaces:reference-duplicates
 spacesReferenceMeasurements = spaces:reference-measurements
 spacesReferenceRegions = spaces:reference-regions
+spacesReferenceStretchedScale = spaces:reference-stretched-scale
 spacesSeparators = spaces:separators
 submittalsDivergence = submittals:divergence
 submittalsRecords = submittals:records
@@ -192,6 +199,7 @@ tagsSlopeArrow = annotation:tag_slope_arrow
 tagsStructuralStyles = annotation:tag_structural_styles
 typicalsMirror = typicals:mirror
 underlaysCad3d = underlays:cad_3d_placement
+underlaysRevisionMetadata = underlays:revision_metadata
 underlaysVectorRecords = underlays:vector_records
 unknownMessageAck = ack:unknown_message
 validityReliance = validity:reliance
@@ -212,18 +220,22 @@ viewsAnnotated3d = views:annotated_3d
 viewsComponentFootprints = views:component_footprints
 viewsCutFill = views:cut_fill
 viewsEmbeddedBeyond = views:embedded_beyond
+viewsEquipmentBelowBottom = views:equipment_below_bottom
 viewsFloorUnderlay = views:floor_underlay
 viewsFlythrough = views:flythrough
+viewsFlythroughTheme = views:flythrough-theme
 viewsGridHeads = views:grid_heads
 viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
 viewsHatchedElements = views:hatched_elements
 viewsHiddenElements = views:hidden_elements
 viewsHideUnplacedMarks = views:hide_unplaced_marks
+viewsInstallStatusFilter = views:install_status_filter
 viewsLinkedHiddenElements = views:linked_hidden_elements
 viewsMarkerLevel = views:marker_level
 viewsPartMarkFilter = views:part_mark_filter
 viewsRangeAndBrowser = views:range_and_browser
+viewsReferenceLabels = views:reference_labels
 viewsRunLabelMoves = views:run_label_moves
 viewsSiteImagery = views:site_imagery
 viewsSurfaceColors = views:surface_colors
@@ -233,6 +245,7 @@ viewsTypeMarkFallback = views:type_mark_fallback
 viewsWalkBehind = views:walk-behind
 viewsWalkCourse = views:walk-course
 viewsWalkGame = views:walk-game_2
+viewsWalkPhoto = views:walk-photo
 viewsWalkWear = views:walk-wear
 viewsWalker = views:walker
 walkDrive = presence:walk_drive
@@ -255,6 +268,7 @@ annotation:leader_refs
 annotation:leader_routing
 annotation:linked_anchors
 annotation:note_about_elements
+annotation:note_align_group
 annotation:tag_mask_leader
 annotation:tag_slab_styles
 annotation:tag_slope_arrow
@@ -280,6 +294,7 @@ documents:alignment_guides
 documents:print_black_only
 documents:print_capitals
 documents:print_capitals_opt_out
+documents:review_assignments
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_numbering_scope
@@ -371,6 +386,7 @@ parts:schematic_1
 parts:sections_1
 parts:support_solids_1
 parts:unit_codes
+parts:wall_end_host
 parts:wall_face_host
 pipes:addon_products
 pipes:open_specs
@@ -386,6 +402,7 @@ questions:custody
 questions:document_refs
 questions:forward_person
 questions:threads
+routing:any_slope
 routing:connect_into
 routing:connect_into_points
 routing:drag_grade
@@ -420,13 +437,16 @@ spaces:nested
 spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-area-deductions
+spaces:reference-duplicates
 spaces:reference-measurements
 spaces:reference-regions
+spaces:reference-stretched-scale
 spaces:separators
 submittals:divergence
 submittals:records
 typicals:mirror
 underlays:cad_3d_placement
+underlays:revision_metadata
 underlays:vector_records
 validity:reliance
 values:basis
@@ -436,14 +456,17 @@ views:chart
 views:component_footprints
 views:cut_fill
 views:embedded_beyond
+views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
+views:flythrough-theme
 views:grid_heads
 views:halftone_elements
 views:hash_marks
 views:hatched_elements
 views:hidden_elements
 views:hide_unplaced_marks
+views:install_status_filter
 views:linked_hidden_elements
 views:marker_level
 views:part_mark_filter
@@ -451,6 +474,7 @@ views:placements
 views:profile
 views:profile-band-elevation
 views:range_and_browser
+views:reference_labels
 views:run_label_moves
 views:site_imagery
 views:surface_colors
@@ -460,6 +484,7 @@ views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
+views:walk-photo
 views:walk-wear
 views:walker
 walls:cuts
@@ -477,6 +502,7 @@ annotation:leader_refs
 annotation:leader_routing
 annotation:linked_anchors
 annotation:note_about_elements
+annotation:note_align_group
 annotation:tag_mask_leader
 annotation:tag_slab_styles
 annotation:tag_slope_arrow
@@ -503,6 +529,7 @@ documents:alignment_guides
 documents:print_black_only
 documents:print_capitals
 documents:print_capitals_opt_out
+documents:review_assignments
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_numbering_scope
@@ -597,6 +624,7 @@ parts:schematic_1
 parts:sections_1
 parts:support_solids_1
 parts:unit_codes
+parts:wall_end_host
 parts:wall_face_host
 pipes:addon_products
 pipes:open_specs
@@ -613,6 +641,7 @@ questions:custody
 questions:document_refs
 questions:forward_person
 questions:threads
+routing:any_slope
 routing:connect_into
 routing:connect_into_points
 routing:drag_grade
@@ -646,13 +675,16 @@ spaces:nested
 spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-area-deductions
+spaces:reference-duplicates
 spaces:reference-measurements
 spaces:reference-regions
+spaces:reference-stretched-scale
 spaces:separators
 submittals:divergence
 submittals:records
 typicals:mirror
 underlays:cad_3d_placement
+underlays:revision_metadata
 underlays:vector_records
 validity:reliance
 values:basis
@@ -662,14 +694,17 @@ views:chart
 views:component_footprints
 views:cut_fill
 views:embedded_beyond
+views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
+views:flythrough-theme
 views:grid_heads
 views:halftone_elements
 views:hash_marks
 views:hatched_elements
 views:hidden_elements
 views:hide_unplaced_marks
+views:install_status_filter
 views:linked_hidden_elements
 views:marker_level
 views:part_mark_filter
@@ -677,6 +712,7 @@ views:placements
 views:profile
 views:profile-band-elevation
 views:range_and_browser
+views:reference_labels
 views:run_label_moves
 views:site_imagery
 views:surface_colors
@@ -686,6 +722,7 @@ views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
+views:walk-photo
 views:walk-wear
 views:walker
 walls:cuts

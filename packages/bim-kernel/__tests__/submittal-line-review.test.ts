@@ -200,6 +200,37 @@ describe("submittal line review (#2346)", () => {
     expect(review(m, { lines: [line, { ...other, quantity: 2 }] }).totals.notInSelection).toBe(2);
   });
 
+  it("pins optional page digests and groups byte-identical pages within a single package", () => {
+    const plain = review(m, { lines: [{ id: "1", partIds: ["W-12"], variantId: "std", need }] });
+    expect(plain.pageDigests).toBeUndefined();
+
+    const dCover = "sha384:" + "1".repeat(96);
+    const dCurve = "sha512:" + "2".repeat(128);
+    const withPages = review(m, {
+      lines: [{ id: "1", partIds: ["W-12"], variantId: "std", need }],
+      pages: [
+        { documentId: "cover", page: 1, role: "cover", label: "Cover", digest: dCover },
+        { documentId: "datasheet", page: 1, role: "datasheet", label: "Curve", digest: dCurve },
+        { documentId: "appendix", page: 1, role: "datasheet", label: "Duplicate curve", digest: dCurve },
+      ],
+    });
+    expect(withPages.pageDigests?.totals).toEqual({ pages: 3, uniqueDigests: 2, duplicatePages: 1, identicalGroups: 1 });
+    expect(withPages.pageDigests?.identicalGroups).toEqual([
+      {
+        digest: dCurve,
+        count: 2,
+        pages: [
+          { documentId: "datasheet", page: 1, label: "Curve", role: "datasheet" },
+          { documentId: "appendix", page: 1, label: "Duplicate curve", role: "datasheet" },
+        ],
+      },
+    ]);
+    expect(() => review(m, {
+      lines: [{ id: "1", partIds: ["W-12"], variantId: "std", need }],
+      pages: [{ page: 1, digest: "sha1:" + "0".repeat(40) }],
+    })).toThrow(/sha384, sha512 or sha256/);
+  });
+
   it("never changes the model", () => {
     const before = JSON.stringify(m.elements);
     review(m, { lines: [{ id: "1", partIds: ["W-12"], variantId: "std", need }] });

@@ -1,7 +1,7 @@
 import { activePackSet, defineExtensionPoint } from "@permitzip/bim-kernel/packs";
 import { loadPointLabel, loadPointTotals, placementOf, loadAnchorOf, elementsOfKind, recordsOfKinds, drainSystemKinds, serviceById, systemKindsWithAdapter, zoneBoundsOf, zoneSpaceIds } from "@permitzip/bim-kernel";
 import type { LoadPointElement, BimElement, ElementId, ParamValue, PartInstance } from "@permitzip/bim-kernel";
-import { DRAINAGE_PARAMS, DRAINAGE_ROLES, ELEVATION_CONFIDENCES, type DrainageFloor, type DrainageProtection, type DrainageRole, type ElevationConfidence, type SewagePump, type SewerConnection } from "./types";
+import { DRAINAGE_PARAMS, DRAINAGE_ROLES, ELEVATION_CONFIDENCES, OUTFALL_DESTINATIONS, OUTFALL_DESTINATION_TEXT, type DrainOutfall, type DrainageFloor, type DrainageProtection, type DrainageRole, type ElevationConfidence, type OutfallDestination, type SewagePump, type SewerConnection } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -32,6 +32,17 @@ function isRole(v: ParamValue | undefined): v is DrainageRole {
 
 function isConfidence(v: ParamValue | undefined): v is ElevationConfidence {
   return typeof v === "string" && (ELEVATION_CONFIDENCES as readonly string[]).includes(v);
+}
+
+function isOutfallDestination(v: ParamValue | undefined): v is OutfallDestination {
+  return typeof v === "string" && (OUTFALL_DESTINATIONS as readonly string[]).includes(v);
+}
+
+/** Drawing label for a drain outfall destination (e.g. "TO STORM", "TO APPROVED RECEPTOR"). */
+export function outfallDestinationText(destination: OutfallDestination, note?: string | null): string {
+  const base = OUTFALL_DESTINATION_TEXT[destination];
+  const trimmed = note?.trim();
+  return trimmed ? `${base} — ${trimmed.toUpperCase()}` : base;
 }
 
 export function drainageRoleOf(elements: Elements, el: BimElement | undefined): DrainageRole | null {
@@ -113,6 +124,25 @@ function partSewerConnectionOf(elements: Elements, id: string): SewerConnection 
     confidenceTyped: isConfidence(confidence),
     drain: { nominalIn: num(p(DRAINAGE_PARAMS.drainSize)), slopeInPerFt: num(p(DRAINAGE_PARAMS.drainSlope)), lengthMm: num(p(DRAINAGE_PARAMS.drainLength)) },
     depthBelowFloorMm: Math.max(0, num(p(DRAINAGE_PARAMS.depthBelowFloor)) ?? 0),
+  };
+}
+
+export function drainOutfallOf(elements: Elements, id: string): DrainOutfall | null {
+  const part = elements[id];
+  if (part?.kind !== "part" || drainageRoleOf(elements, part) !== "drain_outfall") return null;
+  const p = (name: string) => drainageParam(elements, part, name);
+  const dest = p(DRAINAGE_PARAMS.outfallDestination);
+  const note = p(DRAINAGE_PARAMS.outfallLabel);
+  const confidence = p(DRAINAGE_PARAMS.confidence);
+  return {
+    id: part.id,
+    label: partLabel(part),
+    destination: isOutfallDestination(dest) ? dest : "to_existing",
+    note: typeof note === "string" && note.trim() !== "" ? note.trim() : null,
+    invertMm: num(p(DRAINAGE_PARAMS.sewerInvert)),
+    rimMm: num(p(DRAINAGE_PARAMS.sewerRim)),
+    confidence: isConfidence(confidence) ? confidence : "assumed",
+    confidenceTyped: isConfidence(confidence),
   };
 }
 

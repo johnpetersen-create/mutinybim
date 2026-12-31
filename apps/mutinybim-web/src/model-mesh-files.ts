@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { decodeMeshFile, isSkinFile, isVisualFile, matchesContentDigest, MESH_FILE_MAX_BYTES, meshFileNamed, readSkinFile, readVisualFile, skinPictureDigests, storedFileInfoOf, type ModelState, type StoredFileInfo } from "@permitzip/bim-kernel";
-import type { ContentKept, ModelContent } from "./model-content";
+import { decodeMeshFile, isSkinFile, isVisualFile, matchesContentDigest, MESH_FILE_MAX_BYTES, meshFileNamed, parseBranchModelId, readSkinFile, readVisualFile, skinPictureDigests, storedFileInfoOf, type ModelState, type StoredFileInfo } from "@permitzip/bim-kernel";
+import { ImportRefusal, type ImportLandDeps } from "@permitzip/bim-sync/import-land";
+import type { Db } from "./db";
+import type { ContentFile, ContentKept, ModelContent } from "./model-content";
 
 /**
  * The mesh files a hosted model names (`part-model/mesh-file.ts` in the kernel): an imported object's exact shape, or a
@@ -42,12 +44,83 @@ export async function namedMeshFile(modelId: string, head: ModelState | null, di
   return readTogether(kept, modelId, digest);
 }
 
+class MeshValidationError extends Error {}
+
+async function validateMeshFile(digest: string, bytes: Uint8Array): Promise<void> {
+  if (bytes.byteLength > MESH_FILE_MAX_BYTES) throw new MeshValidationError(`a mesh file is at most ${MESH_FILE_MAX_BYTES} bytes`);
+  const read = isSkinFile(bytes) ? readSkinFile(digest, bytes, await skinPictureDigests(bytes)) : isVisualFile(bytes) ? readVisualFile(digest, bytes) : decodeMeshFile(bytes);
+  if (typeof read === "string") throw new MeshValidationError(`the mesh file can't be stored: ${read}`);
+  if (!await matchesContentDigest(bytes, digest)) throw new MeshValidationError("A stored file must be the one its digest names.");
+}
+
 /** Stores a mesh file for a model, for whoever is about to add the record naming it. Never adds the record itself. */
 export async function keepMeshFile(content: ModelContent, actor: string, modelId: string, digest: string, bytes: Uint8Array): Promise<ContentKept> {
-  if (bytes.byteLength > MESH_FILE_MAX_BYTES) throw new Error(`a mesh file is at most ${MESH_FILE_MAX_BYTES} bytes`);
-  const read = isSkinFile(bytes) ? readSkinFile(digest, bytes, await skinPictureDigests(bytes)) : isVisualFile(bytes) ? readVisualFile(digest, bytes) : decodeMeshFile(bytes);
-  if (typeof read === "string") throw new Error(`the mesh file can't be stored: ${read}`);
+  await validateMeshFile(digest, bytes);
   return content.keep(actor, modelId, [{ digest, size: bytes.byteLength, read: async () => bytes }]);
+}
+
+/** Stores a batch of validated mesh files for a model together (all or none). Never adds any model record. */
+export async function keepMeshFiles(
+  content: ModelContent,
+  actor: string,
+  modelId: string,
+  files: ReadonlyMap<string, Uint8Array>,
+): Promise<ContentKept> {
+  if (files.size === 0) return "kept";
+  const batch: ContentFile[] = [];
+  for (const [digest, bytes] of files) {
+    await validateMeshFile(digest, bytes);
+    batch.push({ digest, size: bytes.byteLength, read: async () => bytes });
+  }
+  return content.keep(actor, modelId, batch);
+}
+
+const IMPORT_MESH_NOT_KEPT = (accountQuota: boolean): Record<Exclude<ContentKept, "kept">, string> => ({
+  busy: "An imported 3D shape is being stored for this project right now. Try again in a moment. Nothing was imported.",
+  full: accountQuota
+    ? "There isn't enough storage left for the imported 3D shapes. The project's owner can free some, then try again. Nothing was imported."
+    : "This server doesn't have enough space left for the imported 3D shapes, so nothing was imported.",
+  denied: "Your edit access to this model ended, so nothing was imported.",
+  off: "This server can't store imported 3D shapes yet, so nothing was imported.",
+});
+
+/**
+ * Hosted mesh-file storage hook for `landImportOnBranch`: validates every planned mesh file, reserves storage quota
+ * for the whole batch before writing, and fails closed with a plain `ImportRefusal` if validation, quota, access, or
+ * storage fails.
+ */
+export function importMeshFiles({ content, db, accountQuota }: {
+  readonly content: ModelContent;
+  readonly db: Pick<Db, "modelById">;
+  readonly accountQuota: boolean;
+}): NonNullable<ImportLandDeps["meshFiles"]> {
+  const messages = IMPORT_MESH_NOT_KEPT(accountQuota);
+  async function storeBatch(actorId: string, modelId: string, files: ReadonlyMap<string, Uint8Array>): Promise<void> {
+    if (files.size === 0) return;
+    const baseId = parseBranchModelId(modelId)?.baseModelId ?? modelId;
+    let kept: ContentKept;
+    try {
+      kept = await keepMeshFiles(content, actorId, baseId, files);
+    } catch (err) {
+      if (err instanceof MeshValidationError) {
+        throw new ImportRefusal(`An imported 3D shape couldn't be stored (${err.message}), so nothing was imported.`);
+      }
+      console.error("[mutinybim-web] storing imported mesh files failed", { modelId: baseId, count: files.size, err });
+      throw new ImportRefusal("An imported 3D shape couldn't be stored right now, so nothing was imported. Try again; the server's log says why.");
+    }
+    if (kept !== "kept") throw new ImportRefusal(messages[kept]);
+  }
+  return {
+    async put(digest, bytes, modelId) {
+      const baseId = parseBranchModelId(modelId)?.baseModelId ?? modelId;
+      const model = await db.modelById(baseId);
+      if (!model) throw new ImportRefusal(messages.denied);
+      await storeBatch(model.owner_id, baseId, new Map([[digest, bytes]]));
+    },
+    async putAll(files, modelId, actor) {
+      await storeBatch(actor.id, modelId, files);
+    },
+  };
 }
 
 /** The files a copy of this model has to be given: those its records name, but the sample's, which every host has. */

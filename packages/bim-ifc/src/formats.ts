@@ -1,4 +1,4 @@
-import { displayContextOf, elementInCrop, elementValues, hostIdOf, hostVoidsOf, isLiveElement, isOpenToStructure, phaseStandingOf, resolveViewProps, roomFloorPlacement, typicalOfGroup, view3dShownElements, visibleViewLevelElements, type BimElement, type ModelState, type PhaseStanding, type ViewElement, type ViewType } from "@permitzip/bim-kernel";
+import { displayContextOf, elementInCrop, elementValues, hostIdOf, hostVoidsOf, isLiveElement, isOpenToStructure, loadAnchorOf, phaseStandingOf, resolveViewProps, roomFloorPlacement, typicalOfGroup, view3dShownElements, visibleViewLevelElements, zoneBoundsOf, type BimElement, type ModelState, type PhaseStanding, type ViewElement, type ViewType } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportApproximation, type ExportScope, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
 import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, reportIfc, exportIfcSelection, ifcSelectionIdentityClash, partitionLevels, skippedKinds, type IfcExportReport } from "./export";
@@ -220,13 +220,109 @@ function scopeLabel(model: ModelState, scope: ExportScope): string {
   return "";
 }
 
+/**
+ * Build a fail-closed single-storey model for bounded IFC4 export (`scope: { level }`):
+ * keeps the target level, site/organization context, EVERY live product/spatial element on
+ * that level (including unsupported kinds so the IFC4 gate refuses them rather than dropping
+ * them), and the systems, part types and connections referenced by those elements.
+ */
+function ifc4LevelModel(model: ModelState, levelId: string): ModelState {
+  const level = model.elements[levelId];
+  if (!isLiveElement(level) || level.kind !== "level" || !Number.isFinite(level.elevationMm)) {
+    throw new ExportTargetError(`Level "${levelId}" was not found in the model. Nothing was written.`);
+  }
+  const getPartitionLevel = partitionLevels(model);
+  const kept: Record<string, BimElement> = { [level.id]: level };
+  const site = model.elements.site;
+  if (isLiveElement(site) && site.kind === "site") kept[site.id] = site;
+  const onThisLevel = (el: BimElement): boolean => {
+    if (el.kind === "zone") {
+      const b = zoneBoundsOf(el);
+      if (b.kind === "outline") return b.levelId === level.id;
+      if (b.kind === "spaces") return b.spaceIds.some((sid) => {
+        const sp = model.elements[sid];
+        return isLiveElement(sp) && elementLevelId(sp, () => getPartitionLevel) === level.id;
+      });
+      if (b.kind === "derived") {
+        const h = model.elements[b.hostId];
+        return isLiveElement(h) && elementLevelId(h, () => getPartitionLevel) === level.id;
+      }
+      return false;
+    }
+    if (el.kind === "load_point") {
+      const a = loadAnchorOf(el);
+      if (a.kind === "point") return a.levelId === level.id;
+      if (a.kind === "space") {
+        const sp = model.elements[a.id];
+        return isLiveElement(sp) && elementLevelId(sp, () => getPartitionLevel) === level.id;
+      }
+      if (a.kind === "zone") {
+        const z = model.elements[a.id];
+        return isLiveElement(z) && z.kind === "zone" && onThisLevel(z);
+      }
+      if (a.kind === "part" || a.kind === "run_end") {
+        const host = model.elements[a.kind === "part" ? a.partId : a.hostId];
+        return isLiveElement(host) && elementLevelId(host, () => getPartitionLevel) === level.id;
+      }
+      return false;
+    }
+    return elementLevelId(el, () => getPartitionLevel) === level.id;
+  };
+  const systemIds = new Set<string>();
+  const partTypeIds = new Set<string>();
+  const wallIds = new Set<string>();
+  for (const el of elementValues(model.elements)) {
+    if (!isLiveElement(el)) continue;
+    if (el.kind === "organization") {
+      kept[el.id] = el;
+      continue;
+    }
+    if (el.kind === "site" || el.kind === "level" || el.kind === "mep_system" || el.kind === "part_type") continue;
+    if (!onThisLevel(el)) continue;
+    kept[el.id] = el;
+    if (el.kind === "wall") wallIds.add(el.id);
+    if (el.kind === "run_segment" || el.kind === "run_fitting") systemIds.add(el.systemId);
+    if (el.kind === "part") partTypeIds.add(el.typeId);
+  }
+  // Keep any opening hosted on a wall of this level even if its partition disagrees, so the IFC4 gate catches the mismatch.
+  for (const el of elementValues(model.elements)) {
+    if (!isLiveElement(el) || el.kind !== "opening" || kept[el.id]) continue;
+    if (wallIds.has(el.hostId)) kept[el.id] = el;
+  }
+  for (const sid of systemIds) {
+    const sys = model.elements[sid];
+    if (isLiveElement(sys)) kept[sys.id] = sys;
+  }
+  for (const tid of partTypeIds) {
+    const pt = model.elements[tid];
+    if (isLiveElement(pt)) kept[pt.id] = pt;
+  }
+  const connections = model.connections.filter((c) => Object.hasOwn(kept, c.a.elementId) || Object.hasOwn(kept, c.b.elementId));
+  return { ...model, elements: kept, connections };
+}
+
 type IfcWriteResult = ReturnType<typeof exportIfc> | ReturnType<typeof exportIfc4Architecture>;
 
 /** Runs the writer for one target input, refusing in the target's words; `write` and `report` share it, so they can't disagree. */
 function writeForTarget(input: ExportTargetInput, reportOnly = false) {
-  const records = selectedRecords(input);
+  const schema = input.options?.schema;
+  if (schema !== undefined && schema !== IFC4_ARCHITECTURE_SCHEMA && schema !== IFC_SCHEMA) {
+    throw new ExportTargetError("IFC schema must be IFC4 or IFC4X3_ADD2.");
+  }
+  if (schema === IFC4_ARCHITECTURE_SCHEMA) {
+    if (input.options?.include4d === true) {
+      throw new ExportTargetError("The construction stages (include4d) are written in a whole-model IFC4X3_ADD2 export only. Nothing was written.");
+    }
+    if (input.scope.kind !== "model" && input.scope.kind !== "level") {
+      throw new ExportTargetError("IFC4 requires the whole model or one level. Nothing was written.");
+    }
+  }
+  const records = schema === IFC4_ARCHITECTURE_SCHEMA ? undefined : selectedRecords(input);
+  const targetModel = schema === IFC4_ARCHITECTURE_SCHEMA && input.scope.kind === "level"
+    ? ifc4LevelModel(input.model, input.scope.levelId)
+    : input.model;
   const opts = {
-    model: input.model,
+    model: targetModel,
     project: input.project,
     timeStamp: input.timeStamp,
     ...(input.fileName !== undefined ? { fileName: input.fileName } : {}),
@@ -235,14 +331,9 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
     ...(input.options?.recordEvidenceIds !== undefined ? { recordEvidenceIds: exportRecordEvidenceIds(input.options.recordEvidenceIds) } : {}),
     ...(input.options?.include4d === true ? { include4d: true } : {}),
   };
-  const schema = input.options?.schema;
-  if (input.options?.include4d === true && (schema === IFC4_ARCHITECTURE_SCHEMA || records)) {
+  if (input.options?.include4d === true && records) {
     throw new ExportTargetError("The construction stages (include4d) are written in a whole-model IFC4X3_ADD2 export only. Nothing was written.");
   }
-  if (schema !== undefined && schema !== IFC4_ARCHITECTURE_SCHEMA && schema !== IFC_SCHEMA) {
-    throw new ExportTargetError("IFC schema must be IFC4 or IFC4X3_ADD2.");
-  }
-  if (schema === IFC4_ARCHITECTURE_SCHEMA && records) throw new ExportTargetError("IFC4 requires the whole model.");
   const strictSelection = input.scope.kind === "elements";
   let result: IfcWriteResult | ReturnType<typeof reportIfc>;
   try {
@@ -273,7 +364,7 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const summary = records
     ? `${plural(chosen, "chosen product")}${coverings > 0 ? ` and ${plural(coverings, "covering")} they carry` : ""}${pieces > 0 ? `${coverings > 0 ? "," : ""} and ${plural(pieces, "piece")} they are made of` : ""}${scopeLabel(input.model, input.scope)} on ${plural(c.storeys, "storey")}, with the site`
-    : `${c.elements} elements on ${c.storeys} storeys, ${c.spaces} spaces, ${c.zones} zones and ${c.systems} systems`;
+    : `${c.elements} elements${scopeLabel(input.model, input.scope)} on ${c.storeys} storeys, ${c.spaces} spaces, ${c.zones} zones and ${c.systems} systems`;
   const ws = "workSchedule" in result.report ? result.report.workSchedule : undefined;
   const fourD = ws ? workScheduleWords(ws) : null;
   const warnings = fourD ? [...result.report.warnings, ...fourD.warnings] : result.report.warnings;
@@ -282,7 +373,20 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
     skipped: skippedKinds(result.report.skipped),
     summary: `${summary}${fourD ? `; ${fourD.summary}` : ""}${warnings.length > 0 ? `; ${warnings.length} things to look at` : ""}`,
     warnings,
-    counts: { ...c, ...(ws ? { workSchedules: ws.workSchedules, tasks: ws.tasks, milestones: ws.milestones, taskSequences: ws.sequences, taskAssignments: ws.assignments } : {}) },
+    counts: {
+      ...c,
+      ...(ws
+        ? {
+            workSchedules: ws.workSchedules,
+            tasks: ws.tasks,
+            milestones: ws.milestones,
+            ...(ws.nestedTasks > 0 ? { nestedTasks: ws.nestedTasks } : {}),
+            ...(ws.baselineTasks > 0 ? { baselineTasks: ws.baselineTasks } : {}),
+            taskSequences: ws.sequences,
+            taskAssignments: ws.assignments,
+          }
+        : {}),
+    },
   };
 }
 
@@ -347,12 +451,18 @@ function exportApproximations(report: IfcExportReport<string>): ExportApproximat
   return report.approximated.map((a) => ({ elementId: a.elementId, entity: a.ifcClass, kind: a.kind, why: a.why }));
 }
 
-/** The work schedule in a sentence, and each stage or link it could not write in full as a thing to look at. */
+/** The work schedule(s) in a sentence, and each stage or link they could not write in full as a thing to look at. */
 function workScheduleWords(ws: IfcWorkScheduleReport): { readonly summary: string; readonly warnings: readonly string[] } {
   const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  const detail = [
+    n(ws.milestones, "milestone"),
+    ...(ws.nestedTasks > 0 ? [n(ws.nestedTasks, "nested segment task")] : []),
+    ...(ws.baselineTasks > 0 ? [n(ws.baselineTasks, "baseline task")] : []),
+  ].join(", ");
+  const head = ws.workSchedules > 1 ? `${ws.workSchedules} work schedules (planned and baseline)` : "a work schedule";
   const summary = ws.workSchedules === 0
     ? "no construction stages to write as a work schedule"
-    : `a work schedule of ${n(ws.tasks, "task")} (${n(ws.milestones, "milestone")}), ${n(ws.sequences, "link")} and ${n(ws.assignments, "assigned product")}`;
+    : `${head} of ${n(ws.tasks, "task")} (${detail}), ${n(ws.sequences, "link")} and ${n(ws.assignments, "assigned product")}`;
   const warnings = [
     ...ws.undated.map((t) => `${t.stageId}: construction stage "${t.name}" is written as a task with no task time because ${t.why}. Give it planned dates, then export again.`),
     ...ws.linksLeftOut.map((l) => `${l.stageId}: its link to "${l.predecessorId}" is left out of the work schedule because ${l.why}.`),

@@ -1,4 +1,5 @@
 import { GLOBAL_LEVEL, partitionMembers } from "../partition";
+import type { ViewInstallStatusFilter } from "../construction/install-status-filter";
 import { readingKinds } from "../elements/reads";
 import { elementReader, slotReaderOf } from "../store";
 import type { BimElement, ElementId, ModelElementBase, ModelState, Partition, Vec2, ViewElement } from "../types";
@@ -928,6 +929,8 @@ export interface DisplayContext {
   readonly plannedDate?: string;
   /** Opt in to following linked phases during live playback. Otherwise keep the view phase. */
   readonly followPlannedPhase?: boolean;
+  /** Saved installed-status view filter (#2291): filters elements by recorded status on `on`. */
+  readonly installStatusFilter?: ViewInstallStatusFilter;
 }
 
 export function displayContextOf(view: Pick<ViewElement, "props"> | null | undefined): DisplayContext {
@@ -936,6 +939,7 @@ export function displayContextOf(view: Pick<ViewElement, "props"> | null | undef
     ...(props?.phaseId ? { phaseId: props.phaseId } : {}),
     ...(props?.phaseFilterId ? { phaseFilterId: props.phaseFilterId } : {}),
     ...(props?.groupDisplay ? { groupDisplay: props.groupDisplay } : {}),
+    ...(props?.installStatusFilter ? { installStatusFilter: props.installStatusFilter } : {}),
   };
 }
 

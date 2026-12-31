@@ -118,6 +118,16 @@ const COMPONENT_CATEGORY: Readonly<Record<string, { readonly entity: string; rea
   pedestal: { entity: "IfcFooting", predefinedType: "USERDEFINED" },
 };
 
+/**
+ * Inverse of `COMPONENT_CATEGORY` for MutinyBIM-exported `IfcMember` mullions: when an IFC file states an
+ * `IfcFurnishingElement` class (such as `arch.component`) on an `IfcMember` marked `MULLION`, round-trip it back
+ * through that class rather than dropping it to a generic part.
+ */
+export function refinedComponentCategory(entity: string, predefinedType: string | null): string | null {
+  if (entity.toUpperCase() === "IFCMEMBER" && predefinedType?.toUpperCase() === "MULLION") return "mullion";
+  return null;
+}
+
 function field(el: BimElement, key: string): string | null {
   const v: unknown = Reflect.get(el, key);
   return typeof v === "string" ? v : null;

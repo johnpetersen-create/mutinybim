@@ -13,12 +13,20 @@ import { toast } from 'sonner'
 import { readAnswer } from '../../contracts/read-answer'
 import { actionReply, keepPlanReply, type ProposalAction } from './schemas'
 import { ProposalChangeReview, type KeepPlanAnswer } from './ProposalChangeReview'
-import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
-import { Badge } from '../../ui/badge'
-import { Button } from '../../ui/button'
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
-import { Spinner } from '../../ui/spinner'
-import { Textarea } from '../../ui/textarea'
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+  Spinner,
+  Textarea,
+  cn,
+} from '@permitzip/bim-ui'
 import { applyElementOverrides, buildDiffSolids } from '../branches/diff-solids'
 import { SheetDiffViewer, type SheetDiffMode } from '../branches/SheetDiffViewer'
 import type { VisualCompareViewer } from '../branches/VisualBranchDiff'
@@ -292,13 +300,13 @@ export function AgentProposalQueueDrawer({
         data-testid="agent-proposal-queue-drawer"
         className={
           docked
-            ? 'flex min-h-0 flex-1 flex-col text-foreground'
-            : 'pointer-events-auto absolute right-3 top-3 z-30 flex max-h-[82vh] w-[26rem] flex-col rounded-md border border-border bg-background text-foreground shadow-md'
+            ? 'flex min-h-0 flex-1 flex-col text-(--mutiny-text)'
+            : 'pointer-events-auto absolute right-3 top-3 z-30 flex max-h-[82vh] w-[26rem] flex-col rounded-md border border-(--mutiny-border) bg-(--mutiny-panel) text-(--mutiny-text) shadow-md'
         }
       >
-        <div className={docked ? 'flex items-center justify-between gap-2 border-b border-border pb-2' : 'flex items-center justify-between gap-2 border-b border-border px-3 py-2'}>
+        <div className={docked ? 'flex items-center justify-between gap-2 border-b border-(--mutiny-border) pb-2' : 'flex items-center justify-between gap-2 border-b border-(--mutiny-border) px-3 py-2'}>
           <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-            <Inbox className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <Inbox className="size-4 shrink-0 text-(--mutiny-muted)" aria-hidden />
             <span className="truncate">{readOnly ? publicationPreview ? 'Publication preview' : 'Published comparison' : docked ? 'Review queue' : 'Agent review queue'}</span>
             <Badge className="shrink-0 whitespace-nowrap" variant={queue.pendingCount > 0 ? 'default' : 'secondary'}>
               {readOnly ? 'Proposed' : <>{queue.pendingCount} pending</>}
@@ -312,7 +320,7 @@ export function AgentProposalQueueDrawer({
         <div className={docked ? 'flex w-full min-w-0 flex-col gap-3 pt-2.5 text-xs' : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden'}>
           <div className={docked ? 'flex w-full min-w-0 flex-col gap-3 text-xs' : 'flex w-full min-w-0 flex-col gap-3 p-3 text-xs'}>
             {queue.loading && queue.proposals.length === 0 ? (
-              <div className="flex items-center gap-2 py-4 text-muted-foreground">
+              <div className="flex items-center gap-2 py-4 text-(--mutiny-muted)">
                 <Spinner />
                 <span>Loading proposals…</span>
               </div>
@@ -337,8 +345,12 @@ export function AgentProposalQueueDrawer({
                       <Button
                         key={item.id}
                         type="button"
-                        variant={isSelected ? 'secondary' : 'outline'}
-                        className="h-auto flex-col items-start gap-1 whitespace-normal px-2.5 py-2 text-left"
+                        variant="outline"
+                        aria-pressed={isSelected}
+                        className={cn(
+                          'h-auto w-full flex-col items-start gap-1 whitespace-normal px-2.5 py-2 text-left',
+                          isSelected && 'border-(--mutiny-accent) bg-(--mutiny-subtle)',
+                        )}
                         onClick={() => {
                           setActiveId(item.id)
                           setActiveSheetId(null)
@@ -347,12 +359,12 @@ export function AgentProposalQueueDrawer({
                         data-testid={`proposal-item-${item.id}`}
                       >
                         <div className="flex w-full items-center justify-between gap-2">
-                          <span className="font-medium text-foreground">{item.title}</span>
+                          <span className="font-medium text-(--mutiny-text)">{item.title}</span>
                           <Badge variant={item.status === 'pending' ? 'default' : item.status === 'approved' ? 'secondary' : 'outline'}>
                             {item.status}
                           </Badge>
                         </div>
-                        <div className="flex w-full items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <div className="flex w-full items-center justify-between gap-2 text-[11px] text-(--mutiny-muted)">
                           <span>{readOnly ? 'Proposed changes · not applied' : <>{item.agent} · {item.stepCount} step{item.stepCount === 1 ? '' : 's'}</>}</span>
                           {item.status === 'pending' ? (
                             <span>+{item.diff.counts.added} / ~{item.diff.counts.modified} / -{item.diff.counts.removed}</span>
@@ -366,10 +378,10 @@ export function AgentProposalQueueDrawer({
                 </div>}
 
                 {active ? (
-                  <div className="flex flex-col gap-2 rounded-md border border-border p-2.5" data-testid="proposal-detail">
+                  <div className="flex flex-col gap-2 rounded-md border border-(--mutiny-border) p-2.5" data-testid="proposal-detail">
                     <div className="space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <strong className="text-xs font-semibold text-foreground">{active.title}</strong>
+                        <strong className="text-xs font-semibold text-(--mutiny-text)">{active.title}</strong>
                         {active.rebaseStatus === 'conflict' ? (
                           <Badge variant="destructive" data-testid="proposal-rebase-conflict-badge">Update conflict · Rev {active.baseRevision} → {active.currentRevision}</Badge>
                         ) : active.rebaseStatus === 'rebased' ? (
@@ -378,27 +390,27 @@ export function AgentProposalQueueDrawer({
                           <Badge variant="destructive">Model moved</Badge>
                         ) : null}
                       </div>
-                      <p className="text-muted-foreground">{active.summary}</p>
+                      <p className="text-(--mutiny-muted)">{active.summary}</p>
                       {readOnly && <ul aria-label={publicationPreview ? "Selected changes" : "Published changes"} className="space-y-1.5 py-2">
                         {diffRows.map(row => <li key={row.id} className="text-xs">
-                          <strong>{row.label}</strong>{rationales?.[row.id] && <p className="text-muted-foreground">{rationales[row.id]}</p>}
+                          <strong>{row.label}</strong>{rationales?.[row.id] && <p className="text-(--mutiny-muted)">{rationales[row.id]}</p>}
                         </li>)}
                       </ul>}
-                      <p className="text-[11px] text-muted-foreground">
-                        {readOnly ? publicationPreview ? 'Not yet published' : 'Published proposal' : <>Proposed by <strong className="font-medium text-foreground">{active.agent}</strong></>} at Rev {active.baseRevision}
+                      <p className="text-[11px] text-(--mutiny-muted)">
+                        {readOnly ? publicationPreview ? 'Not yet published' : 'Published proposal' : <>Proposed by <strong className="font-medium text-(--mutiny-text)">{active.agent}</strong></>} at Rev {active.baseRevision}
                         {active.diffBasis === 'base' ? ` · showing original diff at Rev ${active.baseRevision} until updated` : active.rebaseStatus === 'rebased' ? ` · cleanly updated onto Rev ${active.currentRevision}` : ''}
                       </p>
                       {active.rebaseStatus === 'conflict' && active.conflicts && active.conflicts.length > 0 ? (
-                        <div className="mt-1.5 space-y-1.5 rounded border border-destructive/40 bg-destructive/5 p-2 text-[11px]" data-testid="proposal-conflict-box">
-                          <div className="flex items-center gap-1 font-semibold text-destructive">
+                        <div className="mt-1.5 space-y-1.5 rounded border border-(--mutiny-danger)/40 bg-(--mutiny-danger)/5 p-2 text-[11px]" data-testid="proposal-conflict-box">
+                          <div className="flex items-center gap-1 font-semibold text-(--mutiny-danger)">
                             <GitBranch className="size-3.5 shrink-0" aria-hidden />
                             <span>Update conflict onto Rev {active.currentRevision}</span>
                           </div>
                           {active.conflicts.map((c, idx) => (
-                            <div key={`${c.stepIndex}-${idx}`} className="space-y-1 text-foreground">
+                            <div key={`${c.stepIndex}-${idx}`} className="space-y-1 text-(--mutiny-text)">
                               <p className="break-words leading-snug">{c.message}</p>
                               {c.fieldConflicts.length > 0 ? (
-                                <ul className="space-y-0.5 pl-2 text-[10px] text-muted-foreground">
+                                <ul className="space-y-0.5 pl-2 text-[10px] text-(--mutiny-muted)">
                                   {c.fieldConflicts.slice(0, 4).map((fc) => (
                                     <li key={fc.path}>
                                       <code>{fc.path}</code>: head=<code>{displayConflict(fc.ours)}</code> vs proposal=<code>{displayConflict(fc.theirs)}</code>
@@ -432,14 +444,14 @@ export function AgentProposalQueueDrawer({
 
                     {active.status === 'pending' ? (
                       <>
-                        <div className="flex flex-wrap items-center justify-between gap-1 border-y border-border py-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1 border-y border-(--mutiny-border) py-1.5">
                           <div className="flex items-center gap-1" role="group" aria-label="Proposal visual diff mode">
                             {SIDES.map(({ side: value, label }) => (
                               <Button
                                 key={value}
                                 type="button"
                                 size="sm"
-                                variant={side === value ? 'secondary' : 'outline'}
+                                variant={side === value ? 'default' : 'outline'}
                                 className="h-6 px-2 text-xs"
                                 aria-pressed={side === value}
                                 onClick={() => {
@@ -473,7 +485,7 @@ export function AgentProposalQueueDrawer({
                             <Button
                               type="button"
                               size="sm"
-                              variant={isolate ? 'secondary' : 'outline'}
+                              variant={isolate ? 'default' : 'outline'}
                               className="h-6 px-2 text-xs"
                               aria-pressed={isolate}
                               onClick={() => {
@@ -493,7 +505,7 @@ export function AgentProposalQueueDrawer({
 
                         {/* Impacted Sheets for this agent proposal */}
                         <div className="flex flex-col gap-1" data-testid="proposal-impacted-sheets">
-                          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                          <div className="flex items-center justify-between text-[11px] font-medium text-(--mutiny-muted)">
                             <span className="inline-flex items-center gap-1">
                               <FileText className="size-3.5" aria-hidden />
                               Impacted sheets ({impactedSheets.length})
@@ -512,9 +524,13 @@ export function AgentProposalQueueDrawer({
                                   <Button
                                     key={s.sheetId}
                                     type="button"
-                                    variant={isOpenSheet ? 'secondary' : 'outline'}
+                                    variant="outline"
                                     size="sm"
-                                    className="h-auto w-full min-w-0 flex-col items-start gap-0.5 overflow-hidden whitespace-normal px-2 py-1.5 text-left"
+                                    aria-pressed={isOpenSheet}
+                                    className={cn(
+                                      'h-auto w-full min-w-0 flex-col items-start gap-0.5 overflow-hidden whitespace-normal px-2 py-1.5 text-left',
+                                      isOpenSheet && 'border-(--mutiny-accent) bg-(--mutiny-subtle)',
+                                    )}
                                     onClick={() => {
                                       setActiveSheetId(isOpenSheet ? null : s.sheetId)
                                       setFocusRequest(null)
@@ -522,14 +538,14 @@ export function AgentProposalQueueDrawer({
                                     data-testid={`proposal-sheet-${s.number}`}
                                   >
                                     <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                                      <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                      <span className="min-w-0 flex-1 truncate font-medium text-(--mutiny-text)">
                                         <span className="font-mono">{s.number}</span> · {s.name}
                                       </span>
                                       <Badge variant={isOpenSheet ? 'default' : 'secondary'} className="shrink-0 text-[10px]">
                                         {isOpenSheet ? 'Viewing diff' : 'Sheet diff'}
                                       </Badge>
                                     </div>
-                                    <span className="w-full truncate text-[11px] font-normal text-muted-foreground">
+                                    <span className="w-full truncate text-[11px] font-normal text-(--mutiny-muted)">
                                       {s.reasons[0] ?? `${s.changedElementIds.length} changed element(s)`}
                                     </span>
                                   </Button>
@@ -537,7 +553,7 @@ export function AgentProposalQueueDrawer({
                               })}
                             </div>
                           ) : (
-                            <p className="text-[11px] text-muted-foreground">No placed sheets reference these changed elements.</p>
+                            <p className="text-[11px] text-(--mutiny-muted)">No placed sheets reference these changed elements.</p>
                           )}
                         </div>
 
@@ -552,7 +568,7 @@ export function AgentProposalQueueDrawer({
                           />
                         ) : <div className="flex flex-col gap-1.5">
                           {diffRows.map((row) => (
-                            <div key={row.id} className="rounded border border-border p-1.5">
+                            <div key={row.id} className="rounded border border-(--mutiny-border) p-1.5">
                               <div className="flex items-center justify-between gap-1">
                                 <Button
                                   type="button"
@@ -577,17 +593,17 @@ export function AgentProposalQueueDrawer({
                                   {row.status}
                                 </Badge>
                               </div>
-                              <div className="px-1 text-[11px] text-muted-foreground">
+                              <div className="px-1 text-[11px] text-(--mutiny-muted)">
                                 {row.kind}{!readOnly && <> · <code>{row.id}</code></>}
                               </div>
                               {rationales?.[row.id] && <p className="px-1 py-1 text-xs">{rationales[row.id]}</p>}
                               {row.fields.length > 0 ? (
-                                <ul className="mt-1 space-y-0.5 border-t border-border pt-1 px-1 text-[11px]">
+                                <ul className="mt-1 space-y-0.5 border-t border-(--mutiny-border) pt-1 px-1 text-[11px]">
                                   {row.fields.slice(0, 4).map((f) => (
                                     <li key={f.path} className="break-words">
-                                      <span className="font-medium text-foreground">{f.path}</span>:{' '}
-                                      <span className="text-muted-foreground line-through">{f.before}</span> →{' '}
-                                      <span className="text-foreground">{f.after}</span>
+                                      <span className="font-medium text-(--mutiny-text)">{f.path}</span>:{' '}
+                                      <span className="text-(--mutiny-muted) line-through">{f.before}</span> →{' '}
+                                      <span className="text-(--mutiny-text)">{f.after}</span>
                                     </li>
                                   ))}
                                 </ul>
@@ -596,11 +612,11 @@ export function AgentProposalQueueDrawer({
                           ))}
                         </div>}
 
-                        {readOnly ? <p className="border-t border-border pt-2 text-xs text-muted-foreground">Comparison only. The saved model is unchanged.</p> : !active.reviewVersion ? (
-                          <p className="text-xs text-muted-foreground">Reload the review queue with an updated server before deciding.</p>
+                        {readOnly ? <p className="border-t border-(--mutiny-border) pt-2 text-xs text-(--mutiny-muted)">Comparison only. The saved model is unchanged.</p> : !active.reviewVersion ? (
+                          <p className="text-xs text-(--mutiny-muted)">Reload the review queue with an updated server before deciding.</p>
                         ) : returningId === reviewKey ? (
-                          <div className="flex flex-col gap-2 border-t border-border pt-2">
-                            <div className="text-[11px] text-muted-foreground">
+                          <div className="flex flex-col gap-2 border-t border-(--mutiny-border) pt-2">
+                            <div className="text-[11px] text-(--mutiny-muted)">
                               Pinned element: <code>{effectivePin ?? 'none'}</code> (click any diff item above to pin)
                             </div>
                             <Textarea
@@ -628,7 +644,7 @@ export function AgentProposalQueueDrawer({
                             </div>
                           </div>
                         ) : (
-                          <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
+                          <div className="flex flex-wrap items-center gap-1.5 border-t border-(--mutiny-border) pt-2">
                             <Button
                               type="button"
                               size="sm"

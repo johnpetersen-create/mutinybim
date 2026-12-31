@@ -36,6 +36,7 @@ import {
   type NoteRun,
   lineStyleFor,
   modifyCommand,
+  noteAlignGroupColumns,
   noteContentFingerprint,
   polygonLines,
   rectangleLines,
@@ -472,6 +473,8 @@ export interface DraftNoteSpec {
   readonly paragraphs?: readonly NoteParagraph[];
   /** Paper-space wrapping width (default `units.in(2.4)`). */
   readonly width?: Measure;
+  /** Optional fixed paper-space box height; omit or pass `null` to grow with the text. */
+  readonly height?: Measure | null;
   /** Paper-space cap height (default `units.in(0.09375)` = 3/32"). */
   readonly textHeight?: Measure;
   readonly align?: NoteAlign;
@@ -482,6 +485,8 @@ export interface DraftNoteSpec {
   readonly mask?: boolean;
   readonly textStyleId?: string;
   readonly leaders?: readonly DraftLeaderSpec[];
+  /** Explicit view-scoped alignment group name so separately editable notes align wrapped lines to the group's widest marker. */
+  readonly alignGroup?: string;
   /** Element IDs this note speaks for (up to 50). Draws nothing; lint warns if any named element is deleted. */
   readonly about?: readonly string[];
   readonly id?: string;
@@ -510,6 +515,8 @@ export interface DraftEditNoteSpec {
   readonly underline?: boolean;
   /** Turn the paper-white background mask on or off; absent keeps it. */
   readonly mask?: boolean;
+  /** Assign this note to a named alignment group in its view/sheet, or pass `null` to remove it from any group. Absent keeps the current group. */
+  readonly alignGroup?: string | null;
   /** Replace the element IDs this note speaks for (up to 50), or pass `[]` / `null` to clear. Absent keeps the existing list. */
   readonly about?: readonly string[] | null;
 }
@@ -658,6 +665,22 @@ export interface DraftGroupSpec {
   readonly view: string;
   readonly items: readonly string[];
   readonly group: string;
+}
+
+export interface DraftAlignNotesSpec {
+  /** View or sheet that owns every note in `notes`. Cross-view selection is refused. */
+  readonly view: string;
+  /** Text note item ids to assign to (or remove from, with `group: null`) the alignment group. */
+  readonly notes: readonly string[];
+  /** Named alignment group scoped to `view`, or `null` to remove the notes from any alignment group. */
+  readonly group: string | null;
+}
+
+export interface DraftNoteAlignGroupInfo {
+  readonly group: string;
+  readonly notes: readonly string[];
+  /** Shared paper-mm column where wrapped body lines align, or null when no member has a leading marker. */
+  readonly columnMm: number | null;
 }
 
 interface OwnerInfo {
@@ -983,14 +1006,15 @@ const GROUT_BED_OPTIONS = knownOptionKeys<DraftGroutBedSpec>({ ...ITEM_STYLE, vi
 
 const BREAK_LINE_OPTIONS = knownOptionKeys<DraftBreakLineSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, maskSide: true, maskDepth: true, cuts: true, id: true });
 const NOTE_OPTIONS = knownOptionKeys<DraftNoteSpec>({
-  view: true, at: true, text: true, paragraphs: true, width: true, textHeight: true, align: true, bold: true, italic: true, underline: true,
-  mask: true, textStyleId: true, leaders: true, about: true, id: true,
+  view: true, at: true, text: true, paragraphs: true, width: true, height: true, textHeight: true, align: true, bold: true, italic: true, underline: true,
+  mask: true, textStyleId: true, leaders: true, alignGroup: true, about: true, id: true,
 });
 const LEADER_OPTIONS = knownOptionKeys<DraftLeaderSpec>({ to: true, elbow: true, arrow: true, route: true });
 const EDIT_NOTE_OPTIONS = knownOptionKeys<DraftEditNoteSpec>({
   note: true, text: true, paragraphs: true, replace: true, append: true, insertAt: true, removeParagraphs: true, textHeight: true,
-  align: true, bold: true, italic: true, underline: true, mask: true, about: true,
+  align: true, bold: true, italic: true, underline: true, mask: true, alignGroup: true, about: true,
 });
+const ALIGN_NOTES_OPTIONS = knownOptionKeys<DraftAlignNotesSpec>({ view: true, notes: true, group: true });
 const DETAIL_TITLE_OPTIONS = knownOptionKeys<DraftDetailTitleSpec>({
   view: true, at: true, title: true, subtitle: true, width: true, ruleLength: true, textHeight: true, underline: true, id: true,
 });
@@ -1587,7 +1611,10 @@ export const drafting = {
     const owner = ownerOf(ctx, spec.view, "drafting.note");
     const at = ptMm(spec.at, "note.at");
     const widthMm = spec.width ? mm(spec.width, "note.width") : 2.4 * IN_MM;
+    const heightMm = spec.height === undefined ? undefined : spec.height === null ? null : mm(spec.height, "note.height");
     const textSizeMm = spec.textHeight ? mm(spec.textHeight, "note.textHeight") : DEFAULT_NOTE_SIZE_MM;
+    const alignGroup = spec.alignGroup !== undefined ? spec.alignGroup.trim() : undefined;
+    if (spec.alignGroup !== undefined && !alignGroup) throw new ScriptRunError("drafting.note: alignGroup must be a non-empty group name.");
     const paragraphs = paragraphsFromSpec(spec);
     const measured = layoutNote(paragraphs, { width: widthMm, height: null, size: textSizeMm });
     const firstMidPaperMm = measured.lines[0] ? measured.lines[0].top + measured.lines[0].height / 2 : measured.height / 2;
@@ -1637,11 +1664,13 @@ export const drafting = {
       ownerId: owner.id,
       at,
       width: widthMm,
+      ...(heightMm !== undefined ? { height: heightMm } : {}),
       textSize: textSizeMm,
       paragraphs,
       ...(mask ? { mask: true } : {}),
       ...(spec.textStyleId ? { textStyleId: spec.textStyleId } : {}),
       ...(leaders && leaders.length > 0 ? { leaders } : {}),
+      ...(alignGroup ? { alignGroup } : {}),
       ...(spec.about && spec.about.length > 0 ? { aboutElementIds: [...spec.about] } : {}),
     });
     return itemId;
@@ -1704,6 +1733,7 @@ export const drafting = {
       ...(appendParagraphs ? { appendParagraphs } : {}),
       ...(spec.textHeight ? { textSize: mm(spec.textHeight, "editNote.textHeight") } : {}),
       ...(spec.mask !== undefined ? { mask: spec.mask } : {}),
+      ...(spec.alignGroup !== undefined ? { alignGroup: spec.alignGroup === null ? null : spec.alignGroup.trim() } : {}),
       ...(spec.about !== undefined ? { aboutElementIds: spec.about === null ? null : [...spec.about] } : {}),
     });
   },
@@ -1920,6 +1950,54 @@ export const drafting = {
       ctx.edit({ type: "update_drawing_item", itemId, detailGroup: name });
     }
     void owner;
+  },
+
+  /**
+   * Explicitly assigns separately editable text notes in ONE view or sheet to a named alignment group
+   * (`set_note_align_group`), or removes them with `group: null`. Every note keeps its own identity,
+   * owner, width, leaders, mask and independent editability; wrapped lines align to the group's widest
+   * marker. Refuses notes from another view or non-text items.
+   */
+  alignNotes(ctx: ScriptContext, spec: DraftAlignNotesSpec): void {
+    assertKnownOptions(spec, ALIGN_NOTES_OPTIONS, "drafting.alignNotes");
+    const owner = ownerOf(ctx, spec.view, "drafting.alignNotes");
+    if (spec.notes.length === 0) throw new ScriptRunError("drafting.alignNotes requires at least one note id in `notes`.");
+    const alignGroup = spec.group === null ? null : spec.group.trim();
+    if (alignGroup !== null && alignGroup.length === 0) {
+      throw new ScriptRunError("drafting.alignNotes requires a non-empty group name, or null to remove notes from their group.");
+    }
+    ctx.edit({
+      type: "set_note_align_group",
+      itemIds: [...spec.notes],
+      alignGroup,
+      ownerId: owner.id,
+    });
+  },
+
+  /** Read-only: every explicit note alignment group in a view or sheet, its member note ids, and its resolved paper-mm column. */
+  noteAlignGroups(ctx: ScriptContext, viewRef: string): readonly DraftNoteAlignGroupInfo[] {
+    return onWorking(ctx, "drafting.noteAlignGroups", (m) => {
+      const owner = resolveOwner(ctx, m, viewRef, "drafting.noteAlignGroups");
+      const items = documentIndex(m).itemsByOwner.get(owner.id) ?? [];
+      const columns = noteAlignGroupColumns(items, owner.id, unitSystemOf(m));
+      const grouped = new Map<string, string[]>();
+      for (const item of items) {
+        if (item.deleted || item.shape !== "text" || !item.alignGroup) continue;
+        let list = grouped.get(item.alignGroup);
+        if (!list) {
+          list = [];
+          grouped.set(item.alignGroup, list);
+        }
+        list.push(item.id);
+      }
+      return [...grouped.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([group, notes]) => ({
+          group,
+          notes,
+          columnMm: columns.get(group) ?? null,
+        }));
+    });
   },
 
   /** Lists all available 2D detail components (kernel + active discipline packs), hatch patterns, region tones, line styles, patterns, weights, and leader arrows. */

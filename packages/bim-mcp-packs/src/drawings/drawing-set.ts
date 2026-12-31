@@ -429,6 +429,7 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
         sheets: z.array(sheetRef).max(300).optional().describe("Sheet numbers or ids; absent: every sheet."),
         add_revision: revisionInput.optional(),
         accept_changes_since_print: z.boolean().optional(),
+        purpose: z.enum(["standard", "decision"]).optional().describe("Issue purpose: 'standard' (default, e.g. permit/bid/review) or 'decision' (Issued for decision, e.g. site summary go/no-go)."),
       },
     },
     async (args, extra) => {
@@ -443,6 +444,7 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
           ...(args.sheets ? { sheets: args.sheets } : {}),
           ...(args.add_revision ? { addRevision: args.add_revision } : {}),
           ...(args.accept_changes_since_print !== undefined ? { acceptChangesSincePrint: args.accept_changes_since_print } : {}),
+          ...(args.purpose ? { purpose: args.purpose } : {}),
         });
         switch (result.status) {
           case "refused":
@@ -462,6 +464,7 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
               sheets: result.sheets,
               references: result.references,
               print_check: result.comparison.status,
+              ...(result.purpose ? { purpose: result.purpose } : {}),
               ...(result.acceptedChangesSincePrint ? { accepted_changes_since_print: true } : {}),
               filed: result.filed,
               download_url: result.downloadUrl,

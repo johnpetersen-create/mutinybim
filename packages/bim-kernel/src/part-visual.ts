@@ -12,7 +12,8 @@ import type { ParamValue, PartInstance } from "./types";
  * their size. A part type asks for one by naming the row in its `PART_VISUAL_PARAM` type value. Nothing else opts in.
  *
  * It is for looking at only. Clashes, quantities, schedules, sections, calculations and exports read the part's own
- * geometry and values and never call this. When a row can't draw the part, the part's own geometry is drawn.
+ * geometry and values. A mesh export asks for the detailed model only to say that it left it out. When a row can't
+ * draw the part, the part's own geometry is drawn.
  */
 export const PART_VISUAL_PARAM = { name: "detailed_model", label: "Detailed 3D model", kind: "text", maxLength: 120 } as const satisfies ParamDef;
 

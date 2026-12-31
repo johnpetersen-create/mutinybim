@@ -9,7 +9,7 @@ import { elementValues } from "../store";
 import type { ModelState } from "../types";
 import { phaseWorkReader } from "./phase-work";
 import { modelPackSet, withPackSet } from "../packs/scope";
-import { bidPackageSplit, type BidPackageDef, type BidPackageResult } from "./bid-packages";
+import { bidPackageSplit, extractBidPackageDef, singleBidPackageProblems, type BidPackageDef, type BidPackageResult } from "./bid-packages";
 import { codeAndStage, elementsOfWork, evaluatePriceTakeoff, nativeLineIdentity, priceTakeoff, pricingTakeoff, scopedPricingTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
 import type { ReaderParty } from "./sources";
 import { convertPinnedMajorQuote } from "./currency-evidence";
@@ -92,6 +92,8 @@ export interface BidLevelingComparison {
 export interface BidLevelingScope {
   readonly packageId: string;
   readonly label: string;
+  /** Role this package carries in a deliberate scope split (e.g. `"furnish"`, `"install"`). Absent when unset. */
+  readonly splitRole?: string;
   /** The package's elements with work in the split, sorted: the only ones the bids are priced and checked on. */
   readonly elementIds: readonly string[];
   /** The package's code prefixes no measured element's code starts with (a typo shows up here). */
@@ -109,28 +111,23 @@ export interface CompareCostSourcesOptions extends PriceTakeoffOptions {
   readonly scope?: BidPackageDef | BidPackageResult;
 }
 
-/** The package's own definition, from a definition or from a split's result. */
-function packageDef(p: BidPackageDef | BidPackageResult): BidPackageDef {
-  const { id, label, system, codes, exclude, include } = p;
-  return {
-    id,
-    ...(label !== undefined ? { label } : {}),
-    ...(system !== undefined && system !== null ? { system } : {}),
-    ...(codes !== undefined ? { codes } : {}),
-    ...(exclude !== undefined ? { exclude } : {}),
-    ...(include !== undefined ? { include } : {}),
-  };
-}
-
 /** The package's elements on this revision, with what the comparison reports about it. */
 function packageScope(model: ModelState, p: BidPackageDef | BidPackageResult, phaseId: string | undefined): BidLevelingScope {
-  if (p === null || typeof p !== "object" || Array.isArray(p)) throw new Error("Bid leveling: scope must be one bid package, { id, label?, system?, codes?, exclude?, include? }.");
-  // A split's result carries its lines too: keep its definition. A definition is checked as written, unknown keys included.
-  const def = "lines" in p && "elementIds" in p ? packageDef(p) : p;
-  const split = withPackSet(modelPackSet(model.modelId), () => bidPackageSplit(model, [def as BidPackageDef], phaseId !== undefined ? { phaseId } : {}));
+  if (p === null || typeof p !== "object" || Array.isArray(p)) throw new Error("Bid leveling: scope must be one bid package, { id, label?, system?, codes?, exclude?, include?, splitRole?, allowSharedWith? }.");
+  const splitOpts = phaseId !== undefined ? { phaseId } : {};
+  const problems = singleBidPackageProblems(p, splitOpts);
+  if (problems.length > 0) throw new Error(`Bid packages: ${problems.join("; ")}.`);
+  const def = extractBidPackageDef(p, false);
+  const split = withPackSet(modelPackSet(model.modelId), () => bidPackageSplit(model, [def], splitOpts));
   const [only] = split.packages;
   if (!only) throw new Error("Bid leveling: the scope's package was not split.");
-  return { packageId: only.id, label: only.label, elementIds: only.elementIds, unmatchedCodes: only.unmatchedCodes };
+  return {
+    packageId: only.id,
+    label: only.label,
+    ...(only.splitRole !== null ? { splitRole: only.splitRole } : {}),
+    elementIds: only.elementIds,
+    unmatchedCodes: only.unmatchedCodes,
+  };
 }
 
 type ScopeLine = Pick<BidLevelingLine, "system" | "code" | "stageId" | "work">;

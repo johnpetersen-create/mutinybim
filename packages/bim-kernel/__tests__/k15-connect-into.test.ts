@@ -144,10 +144,18 @@ describe("into a stack", () => {
     expect(validateModel(m.head)).toEqual([]);
   });
 
-  it("refuses a horizontal main, a riser on a different system and a riser below the connection", () => {
+  it("joins a horizontal main of another level that runs at the end's true height (#414)", () => {
     const m = pumpedRiser();
     m.ok({ type: "route_run", idPrefix: "main", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 4700, system: SAN, pumped: true, points: [{ x: 4000, y: -1000 }, { x: 4000, y: 1000 }] });
-    expect(m.refused({ ...join, into: "main-s1" })).toMatch(/another level/);
+    const main = m.seg("main-s1");
+    m.ok({ ...join, into: "main-s1" });
+    expect(m.seg("main-s1")).toMatchObject({ levelId: "lvl-1", start: main.start, end: main.end });
+    expect(m.takeoffsOn("main-s1").map((f) => [f.levelId, f.position.z])).toEqual([["lvl-1", 4700]]);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("refuses a riser on a different system and a riser below the connection", () => {
+    const m = pumpedRiser();
     m.ok({ type: "route_run", idPrefix: "short", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 2000, system: SAN, pumped: true, points: [{ x: 3500, y: 0, elevationMm: 3500 }] });
     expect(m.refused({ ...join, into: "short-s1" })).toMatch(/of the end of|fitting at the end/);
     m.ok({ type: "route_run", idPrefix: "other", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 2000, system: { ...SAN, id: "san2", name: "Sanitary 2" }, pumped: true, points: [{ x: 5000, y: 0, elevationMm: 6000 }] });

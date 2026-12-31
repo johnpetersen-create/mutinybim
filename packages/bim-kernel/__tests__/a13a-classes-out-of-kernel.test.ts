@@ -47,13 +47,13 @@ describe("a13a classes out of kernel", () => {
       const bare = { ...wall, classId: undefined, classSource: undefined };
       expect(builtinClassOf(bare)).toBe("arch.wall");
     }
-    expect(ARCHITECTURE_PACK.contributions.map((c) => c.pointId)).toEqual(["kernel.form_schedule", "kernel.derived_zone_rule", "kernel.part_type", "lint.rule", "kernel.class", "kernel.parameter_set", "kernel.command", "kernel.pack_read", "kernel.rating_kind", "kernel.class_plan_graphics", "kernel.view_graphics", "kernel.element_kind", "kernel.field_provider", "kernel.ifc_relation", "kernel.ifc_import_rule", "kernel.library_rows", "kernel.class_solids", "kernel.linked_plan_display", "kernel.tag_style_preset", "kernel.starter_element_type", "kernel.surface_face", "kernel.surface_coverage_slab_class", "kernel.measure_rule", "kernel.material", "kernel.material_layer_set", "kernel.usable_source", "kernel.play_values", "kernel.calc_sheet"]);
+    expect(ARCHITECTURE_PACK.contributions.map((c) => c.pointId)).toEqual(["kernel.form_schedule", "kernel.derived_zone_rule", "kernel.opening_obstacle", "kernel.part_type", "lint.rule", "kernel.class", "kernel.parameter_set", "kernel.command", "kernel.pack_read", "kernel.rating_kind", "kernel.class_plan_graphics", "kernel.view_graphics", "kernel.element_kind", "kernel.field_provider", "kernel.ifc_relation", "kernel.ifc_import_rule", "kernel.library_rows", "kernel.class_solids", "kernel.linked_plan_display", "kernel.tag_style_preset", "kernel.starter_element_type", "kernel.surface_face", "kernel.surface_coverage_slab_class", "kernel.measure_rule", "kernel.material", "kernel.material_layer_set", "kernel.usable_source", "kernel.play_values", "kernel.calc_sheet"]);
   });
 
   it("wall, door and floor types carry parameters with their IFC homes", () => {
     const fields = fieldProviderRegistry();
     expect(fields.field("arch.wall", "thickness")).toMatchObject({ unit: "mm", source: "provider:architecture.building" });
-    expect(fields.field("arch.room", "name")?.writer.kind).toBe("none");
+    expect(fields.field("arch.room", "name")?.writer.kind).toBe("command");
     const reg = withPackParameters(activeClassRegistry());
     expect(reg.field("arch.wall", "architecture.wall_function")).toMatchObject({ valueType: "choice", ifc: { pset: "MutinyBIM_Architecture", property: "WallFunction" } });
     expect(reg.field("arch.wall", "architecture.wall_function")?.choices).toContain("PLUMBINGWALL");

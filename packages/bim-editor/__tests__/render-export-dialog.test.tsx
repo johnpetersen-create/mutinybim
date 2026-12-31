@@ -1,9 +1,11 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import type { CameraPath } from '@permitzip/bim-kernel'
+import type { CameraPath, FlythroughPresentationTheme } from '@permitzip/bim-kernel'
 import {
   RenderExportDialog,
+  type ApplyPresentationTemplateRequest,
   type RenderExportSavedViewItem,
+  type RenderExportStoryboardInfo,
   type RenderFlythroughRequest,
   type RenderStillRequest,
 } from '../src/editor/lighting/RenderExportDialog'
@@ -23,6 +25,7 @@ beforeAll(() => {
       disconnect() {}
     }
   }
+  HTMLCanvasElement.prototype.getContext = jest.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext
 })
 
 function chooseOption(testId: string, option: RegExp) {
@@ -288,4 +291,104 @@ test('shared storage is opt-in per output, local downloads stay the default', ()
   fireEvent.click(screen.getByRole('switch', { name: /Save to model files/i }))
   fireEvent.click(screen.getByTestId('render-flythrough-export'))
   expect(video.mock.calls[0][0].saveToModel).toBe(true)
+})
+
+describe('Presentation templates, themes, aspect ratio and read-only mode', () => {
+  const SAVED_STORYBOARD_PATH: CameraPath = {
+    id: 'flythrough:v-tour',
+    name: 'Campus Tour',
+    fps: 30,
+    loop: false,
+    keyframes: SHOWCASE_ORBIT_PATH.keyframes,
+  }
+  const STORYBOARD_INFO: Readonly<Record<string, RenderExportStoryboardInfo>> = {
+    'flythrough:v-tour': {
+      viewId: 'v-tour',
+      durationSec: 12,
+      shots: [
+        { label: 'Exterior', caption: 'Exterior approach' },
+        { label: 'Entry', caption: 'Ground-floor entry' },
+      ],
+      titleCards: [{ title: 'Campus Tour', subtitle: 'Synthetic demo', atShot: 0, durationSec: 2.5 }],
+      presentationTheme: { preset: 'editorial_light' },
+    },
+  }
+
+  it('applies a presentation template, updates theme presets/tokens, and switches portrait/landscape aspect', () => {
+    const onApplyTemplate = jest.fn<CameraPath | void, [ApplyPresentationTemplateRequest]>()
+    const onUpdateTheme = jest.fn<void, [string, FlythroughPresentationTheme | null]>()
+    const onExport = jest.fn<void, [RenderFlythroughRequest]>()
+
+    render(
+      <RenderExportDialog
+        cameraPaths={[SAVED_STORYBOARD_PATH]}
+        storyboards={STORYBOARD_INFO}
+        availableRooms={[{ id: 'rm-1', name: 'Reception', levelName: 'Level 1' }]}
+        canEditStoryboards
+        onApplyPresentationTemplate={onApplyTemplate}
+        onUpdateStoryboardTheme={onUpdateTheme}
+        onExportFlythrough={onExport}
+      />,
+    )
+
+    openRenderDialog()
+    activateTab('render-tab-flythrough')
+
+    // Choose Plan to Room + Editorial Dark + Reception and apply template
+    chooseOption('render-template-select', /Plan to Room/i)
+    chooseOption('render-template-theme-select', /Editorial Dark/i)
+    chooseOption('render-template-room-select', /Reception/i)
+    fireEvent.click(screen.getByTestId('render-apply-template'))
+    expect(onApplyTemplate).toHaveBeenCalledWith({
+      template: 'plan_to_room',
+      themePreset: 'editorial_dark',
+      roomId: 'rm-1',
+    })
+
+    // Switch saved storyboard theme preset to Blueprint Minimal and back to Default (Classic)
+    chooseOption('render-theme-preset-select', /Blueprint Minimal/i)
+    expect(onUpdateTheme).toHaveBeenLastCalledWith('v-tour', { preset: 'blueprint_minimal' })
+
+    chooseOption('render-theme-preset-select', /Default \(Classic Paper\)/i)
+    expect(onUpdateTheme).toHaveBeenLastCalledWith('v-tour', null)
+
+    // Switch framing aspect to Portrait 9:16 and verify preview + export request carry portrait_9_16
+    chooseOption('render-flythrough-aspect-select', /Portrait 9:16/i)
+    expect(screen.getByTestId('render-overlay-preview')).toHaveAttribute('data-aspect', 'portrait_9_16')
+    fireEvent.click(screen.getByTestId('render-flythrough-export'))
+    expect(onExport).toHaveBeenCalledWith({
+      path: SAVED_STORYBOARD_PATH,
+      mode: 'auto',
+      aspect: 'portrait_9_16',
+    })
+  })
+
+  it('respects read-only sharing by disabling template/theme edits while keeping preview and export active', () => {
+    const onPreview = jest.fn<void, [CameraPath]>()
+    const onApplyTemplate = jest.fn()
+    const onUpdateTheme = jest.fn()
+
+    render(
+      <RenderExportDialog
+        cameraPaths={[SAVED_STORYBOARD_PATH]}
+        storyboards={STORYBOARD_INFO}
+        canEditStoryboards={false}
+        onApplyPresentationTemplate={onApplyTemplate}
+        onUpdateStoryboardTheme={onUpdateTheme}
+        onPreviewFlythrough={onPreview}
+      />,
+    )
+
+    openRenderDialog()
+    activateTab('render-tab-flythrough')
+
+    expect(screen.getByTestId('render-templates-readonly')).toHaveTextContent('Read-only')
+    expect(screen.getByTestId('render-apply-template')).toBeDisabled()
+    expect(screen.queryByTestId('render-theme-preset-select')).toBeNull()
+    expect(screen.getByTestId('render-theme-readonly')).toHaveTextContent('Editorial Light')
+
+    // Preview still works in read-only mode
+    fireEvent.click(screen.getByTestId('render-flythrough-preview'))
+    expect(onPreview).toHaveBeenCalledWith(SAVED_STORYBOARD_PATH)
+  })
 })

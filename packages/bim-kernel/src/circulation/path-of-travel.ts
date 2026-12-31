@@ -308,10 +308,13 @@ function routeTools(items: readonly Indexed[], allThroats: readonly PathOfTravel
   const far = r + 300;
   const throats = allThroats.filter((t) => t.outline.length >= 3 && t.widthMm > 0);
   const needAt = (p: Vec2) => throats.reduce((m, t) => (inside(p, t.outline) ? Math.min(m, t.widthMm / 2) : m), r);
-  const clearanceOf = (a: Vec2, b: Vec2): { d: number; id: string | null } => {
+  const clearanceOf = (a: Vec2, b: Vec2, skipOpeningId?: string | null): { d: number; id: string | null } => {
     let d = Infinity, id: string | null = null;
     for (const it of index.near(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y), far)) {
       const e = segmentOutlineDistance(a, b, it.o.outline);
+      // Inside an opening's own throat, its own open closure only blocks if the path physically crosses it;
+      // the doorway's clear passage is governed by the throat's width.
+      if (skipOpeningId && it.o.openingId === skipOpeningId && e > 0) continue;
       if (e < d) { d = e; id = it.o.id; }
     }
     return { d, id };
@@ -350,7 +353,7 @@ function routeTools(items: readonly Indexed[], allThroats: readonly PathOfTravel
     let margin = Infinity, d = Infinity, id: string | null = null;
     let nearest = Infinity;
     for (const part of parts(a, b)) {
-      const c = clearanceOf(part.a, part.b);
+      const c = clearanceOf(part.a, part.b, part.throat);
       // The least distance and the least margin can occur on different sides of a throat.
       nearest = Math.min(nearest, c.d);
       if (c.d - part.need < margin) { margin = c.d - part.need; d = c.d; id = c.id; }
@@ -371,6 +374,7 @@ function routeTools(items: readonly Indexed[], allThroats: readonly PathOfTravel
       const { a: pa, b: pb } = part;
       for (const it of index.near(Math.min(pa.x, pb.x), Math.min(pa.y, pb.y), Math.max(pa.x, pb.x), Math.max(pa.y, pb.y), part.need)) {
         const e = segmentOutlineDistance(pa, pb, it.o.outline);
+        if (part.throat && it.o.openingId === part.throat && e > 0) continue;
         if (e - part.need >= -1e-9) continue;
         // A body is in the way for certain when any exact piece of it is.
         const was = worst.get(it.o.id), exact = it.o.grade === "exact";
@@ -405,7 +409,23 @@ function routeTools(items: readonly Indexed[], allThroats: readonly PathOfTravel
       const near = index.near(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y), reach)
         .map((it, order) => ({ it, order, gap: Math.hypot(Math.max(it.x0 - mid.x, 0, mid.x - it.x1), Math.max(it.y0 - mid.y, 0, mid.y - it.y1)) }))
         .sort((p, q) => p.gap - q.gap);
-      for (let s = Math.min(sample / 2, L / 2); s < L; s += sample) {
+      const stations: number[] = [];
+      for (let s = Math.min(sample / 2, L / 2); s < L; s += sample) stations.push(s);
+      // Thin obstacles narrower than the uniform sample step (such as a 45 mm open leaf) can sit wholly
+      // between two uniform stations. Add the clamped projection midpoint of any such obstacle so rays never skip it.
+      for (const { it } of near) {
+        let sMin = Infinity, sMax = -Infinity;
+        for (const v of it.o.outline) {
+          const proj = (v.x - a.x) * u.x + (v.y - a.y) * u.y;
+          if (proj < sMin) sMin = proj;
+          if (proj > sMax) sMax = proj;
+        }
+        if (sMax > 0 && sMin < L && sMax - sMin < sample) {
+          const sMid = (Math.max(0, sMin) + Math.min(L, sMax)) / 2;
+          if (sMid > 1e-6 && sMid < L - 1e-6) stations.push(sMid);
+        }
+      }
+      for (const s of stations) {
         const p = { x: a.x + u.x * s, y: a.y + u.y * s };
         // In a doorway the door's own width governs, and the route was held to its throat's width there.
         if (throats.some((t) => inside(p, t.outline))) continue;
@@ -492,14 +512,34 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
   }
   // What a body at a point needs: half its width, or half a throat's width inside a throat.
   const need = new Float32Array(N).fill(r);
+  const openingObstacleIds = new Set(items.flatMap((it) => (it.o.openingId ? [it.o.openingId] : [])));
+  const ownOpeningThroatCells = openingObstacleIds.size > 0 ? new Uint8Array(N) : null;
   for (const t of throats) {
     const xs = t.outline.map((q) => q.x), ys = t.outline.map((q) => q.y);
     const i0 = Math.max(0, Math.floor((Math.min(...xs) - x0) / cell)), i1 = Math.min(nx - 1, Math.floor((Math.max(...xs) - x0) / cell));
     const j0 = Math.max(0, Math.floor((Math.min(...ys) - y0) / cell)), j1 = Math.min(ny - 1, Math.floor((Math.max(...ys) - y0) / cell));
+    const hasOwnOpening = ownOpeningThroatCells !== null && openingObstacleIds.has(t.id);
+    const throatNear = hasOwnOpening ? index.near(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), far) : null;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const c = j * nx + i;
       const now = need[c];
-      if (now !== undefined && inside(center(c), t.outline)) need[c] = Math.min(now, t.widthMm / 2);
+      const p = center(c);
+      if (now !== undefined && inside(p, t.outline)) {
+        need[c] = Math.min(now, t.widthMm / 2);
+        if (hasOwnOpening && throatNear && ownOpeningThroatCells) {
+          ownOpeningThroatCells[c] = 1;
+          // Inside an opening's own throat, its own open closure only blocks cells on/inside the closure itself.
+          let m = far;
+          for (const it of throatNear) {
+            if (p.x < it.x0 - m || p.x > it.x1 + m || p.y < it.y0 - m || p.y > it.y1 + m) continue;
+            const d = pointOutlineDistance(p, it.o.outline);
+            if (it.o.openingId === t.id && d > 0) continue;
+            m = Math.min(m, d);
+            if (m === 0) break;
+          }
+          clear[c] = m;
+        }
+      }
     }
   }
   const fits = (c: number) => {
@@ -543,7 +583,7 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
   // and otherwise when the exact check of the step says so. Inside a throat the bound is
   // held to the full half width, so steps there go to the exact check.
   const stepFits = (c: number, n: number, here: number, there: number, L: number) =>
-    (here + there - L) / 2 >= r + 1e-3 || passes(center(c), center(n));
+    (!(ownOpeningThroatCells && (ownOpeningThroatCells[c] || ownOpeningThroatCells[n])) && (here + there - L) / 2 >= r + 1e-3) || passes(center(c), center(n));
   // One flood from every target. A little extra cost near the limit keeps routes off the edges, as people walk.
   const dist = new Float64Array(N).fill(Infinity), next = new Int32Array(N).fill(-1), owner = new Int32Array(N).fill(-1);
   const heap = new Heap();

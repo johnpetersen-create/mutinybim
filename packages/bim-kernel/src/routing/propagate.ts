@@ -1,15 +1,16 @@
 import { isFaceConnection } from "./topology";
 import { KernelError, type TrackedReader } from "../model";
 import type { BimElement, ElementId, PartInstance } from "../types";
-import { add3, dot3, len3, linkAt, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
+import { add3, dot3, isPlumbLeg, len3, linkAt, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
 import { hostedPortsAt } from "./hosted-double";
 import { straightPiece, transitionSeat, type TransitionFlat } from "./fittings/geometry";
 import { bentFlex } from "./flex";
+import { wouldTilt } from "./own-line";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { partLabelOf, runLabel } from "./validate";
 import { sizeLabel } from "./rules";
 import { lengthText, unitSystemOf } from "../display-units";
-import type { PortRef, RunFitting, RunPoint, RunSegment } from "./types";
+import { AIR_RUN_DOMAIN, type PortRef, type RunFitting, type RunPoint, type RunSegment } from "./types";
 
 const EPS = 1e-6;
 
@@ -38,7 +39,8 @@ function perpendicular(d: RunPoint, axis: RunPoint): boolean {
 /** Sloped pipe (a drain pitched up to MAX_PITCH_IN_PER_FT) moves whole under a push square to its plan run, keeping its slope. */
 const PITCH_SIN = Math.sin(Math.atan(MAX_PITCH_IN_PER_FT / 12)) + 1e-6;
 function nearlySquare(seg: RunSegment, d: RunPoint, axis: RunPoint): boolean {
-  return seg.domain === "pipe" && Math.abs(dot3(unit3(d), unit3(axis))) <= PITCH_SIN;
+  const u = unit3(axis);
+  return seg.domain === "pipe" && Math.abs(u.z) <= PITCH_SIN && Math.abs(dot3(unit3(d), u)) <= PITCH_SIN;
 }
 
 /** A move rounded to 0.001 mm can miss by at most half a step per plan coordinate. */
@@ -175,6 +177,21 @@ export class RunPropagator {
       return;
     }
     const axis = sub3(seg.end, seg.start);
+    // An unbranched open (or capped) stub hanging off a plumb riser's hosted takeoff rides along whole with the riser, matching collectRiserElements.
+    if ((end === "start" || end === "end") && seg.branches.length === 0) {
+      const near = end === "start" ? seg.links.start : seg.links.end;
+      const far = end === "start" ? seg.links.end : seg.links.start;
+      const nearEl = near ? this.current(near.elementId) : null;
+      const nearHost = nearEl?.kind === "run_fitting" && nearEl.host ? this.current(nearEl.host.segmentId) : null;
+      const farEl = far ? this.current(far.elementId) : null;
+      const freeEnd = !far || (farEl?.kind === "run_fitting" && farEl.fittingType === "cap" && farEl.ports.length === 1);
+      if (freeEnd && nearHost?.kind === "run_segment" && parallel({ x: 0, y: 0, z: 1 }, segmentAxis(nearHost))) {
+        this.moved.set(seg.id, d);
+        this.set({ ...seg, start: round3(add3(seg.start, d)), end: round3(add3(seg.end, d)) });
+        if (far) this.translateInto(far, d);
+        return;
+      }
+    }
     // A level push can look parallel to a shallow lateral or nearly square to a steeper one.
     // Resolve the slide and change of length before either angular shortcut.
     if (this.refitOntoTakeoff(seg, end, d)) return;
@@ -182,6 +199,11 @@ export class RunPropagator {
     if (parallel(d, axis) && this.carryThroughTransition(seg, end, d)) return;
     if (parallel(d, axis)) {
       // Stretch or shrink: only the entered end moves. Branches keep their place in the building.
+      // `parallel` is an angle, so a long push may carry a little height or a step aside, which would tilt the piece.
+      const [held, from] = end === "start" ? [seg.end, seg.start] : [seg.start, seg.end];
+      if (wouldTilt(seg, held, round3(add3(from, d)))) {
+        throw new KernelError("unsupported_geometry", `This moves the end of ${this.label(seg)} a little off its own line, which would tilt it. Move it exactly along itself, or square to itself`, [seg.id]);
+      }
       if (end === "start") {
         const along = dot3(d, unit3(axis));
         this.set({ ...seg, start: round3(add3(seg.start, d)) });
@@ -258,16 +280,22 @@ export class RunPropagator {
     // Pure axial stretch/shrink: the far end stays put (avoids sub-micron round3 dust pushing into anchored parts on sloped or diagonal runs).
     // The angular tolerance alone can swallow millimetres of sideways
     // travel on a long extension. Test a pitched grip against the plan grid.
-    if (atGrade ? alongPitchedTrunk(seg, { ...d, z: 0 }, u) !== null : parallel(d, u)) return { x: 0, y: 0, z: 0 };
+    // An air run's end that would leave the run's own line takes the far end sideways with it, so the run never tilts.
+    const [held, from] = end === "start" ? [seg.end, seg.start] : [seg.start, seg.end];
+    const axial = parallel(d, u) && !wouldTilt(seg, held, round3(add3(from, d)));
+    if (atGrade ? alongPitchedTrunk(seg, { ...d, z: 0 }, u) !== null : axial) return { x: 0, y: 0, z: 0 };
     // A grade-preserving grip already accounts for the rounded elevations.
     // Carry only its sideways travel. Projecting in 3D here would move the
     // far elevation by the accumulated rounding error on a short drain.
-    const axis = atGrade ? unit3({ x: u.x, y: u.y, z: 0 }) : u;
+    // An upright air run a hair out of plumb is carried as upright: along its own line it would lean out further the longer it gets.
+    const upright = seg.domain === AIR_RUN_DOMAIN && !seg.flex && isPlumbLeg(sub3(seg.end, seg.start));
+    const own = upright ? { x: 0, y: 0, z: Math.sign(u.z) } : u;
+    const axis = atGrade ? unit3({ x: u.x, y: u.y, z: 0 }) : own;
     const shift = atGrade ? { x: d.x, y: d.y, z: 0 } : d;
     const square = sub3(shift, scale3(axis, dot3(shift, axis)));
     const a = this.legAxisBeyond(end === "start" ? seg.links.end : seg.links.start);
     if (!a || len3(square) < EPS) return square;
-    return absorbInto(d, u, a) ?? square;
+    return absorbInto(d, own, a) ?? square;
   }
 
   /**
@@ -328,15 +356,11 @@ export class RunPropagator {
       const was = f.ports[0]?.position;
       this.moved.set(f.id, d);
       this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: at.ports });
-      // A double fitting: the branch on the other side slides with it.
-      this.followOtherBranches(f, at.ports, port);
       // A level push along a pitched trunk: the takeoff followed the trunk's fall, so its branch takes that change in height too.
       const fall = was && !onAxis ? Math.round((at.branch.z - was.z - d.z) * 1000) / 1000 : 0;
-      if (Math.abs(fall) > EPS) {
-        const cause: SlopeCause = { id: f.id, words: `${this.label(f)} follows its trunk's slope, which ${fall < 0 ? "lowers" : "raises"} its branch by ${this.heightText(fall)}` };
-        const wave = new Map<ElementId, number>([[f.id, fall]]);
-        for (const p of f.ports) if (p.link) this.settleInto(p.link, fall, cause, wave);
-      }
+      // A double fitting: the branch on the other side slides with it (in plan when slope fall is settled separately below).
+      this.followOtherBranches(f, at.ports, port, Math.abs(fall) > EPS);
+      if (Math.abs(fall) > EPS) this.settleTakeoffFall(f, fall);
       return;
     }
     const owed = this.owed.get(f.id);
@@ -417,40 +441,67 @@ export class RunPropagator {
     return true;
   }
 
+  /** True when `ref` leads directly (or through in-line two-port fittings) to a plumb piece, flex, or a takeoff on a plumb trunk. */
+  private canSettleVertically(ref: PortRef | undefined): boolean {
+    let cur = ref;
+    for (let guard = 0; guard < 8 && cur; guard++) {
+      const el = this.current(cur.elementId);
+      if (el.kind === "run_segment") {
+        return el.flex !== undefined || parallel({ x: 0, y: 0, z: 1 }, segmentAxis(el));
+      }
+      if (el.kind === "run_fitting") {
+        if (el.host) {
+          const host = this.current(el.host.segmentId);
+          return host.kind === "run_segment" && parallel({ x: 0, y: 0, z: 1 }, segmentAxis(host));
+        }
+        if (el.ports.length !== 2) return false;
+        const enteredPort = cur.port;
+        cur = el.ports.find((p) => p.id !== enteredPort)?.link;
+        continue;
+      }
+      return false;
+    }
+    return false;
+  }
+
   /**
-   * A lateral of more than one leg, at least one of them pitched, pushed level
-   * by `d` at its foot while its far end sits on a takeoff on a trunk that
-   * stays (a stack's foot lateral that runs north off its wye, then east, then
-   * turns up into the moved stack). Each leg keeps its direction and slope:
+   * A sloped pipe branch pushed level by `d` at one end while its far end sits
+   * either on a hosted takeoff on a trunk that stays (two or more legs, e.g. a
+   * stack's foot lateral that runs north off its wye, then east, then turns up
+   * into the moved stack) or on a fixed part (one or more sloped legs, with or
+   * without a plumb drop at the part). Each leg keeps its direction and slope:
    * the legs that run with the move stretch or shrink to take it up (the one
-   * nearest the foot that runs with `d`, or else the first two that run in
-   * different directions), the others move square to themselves, and the
-   * takeoff stays. Only when every leg runs one way does the takeoff slide
-   * along its trunk for the rest. What pushed the foot takes the change in
-   * height. Refuses naming the leg when nothing can take up the move, or when
-   * a leg would shrink shorter than its fittings need. False when this isn't
-   * that case, and the usual rules apply.
+   * nearest the pushed end that runs with `d`, or else the first two that run
+   * in different directions), the others move square to themselves, and the
+   * anchor stays. Only when every leg of a takeoff-anchored lateral runs one
+   * way does the takeoff slide along its trunk for the rest. The height change
+   * produced by the sloped legs settles into the pushed end (sliding a takeoff
+   * on a plumb riser or stretching a plumb foot), or into a terminal plumb
+   * drop at a fixed part when the pushed side has no plumb absorption. Refuses
+   * naming the leg when a leg would shrink shorter than its fittings need.
+   * False when this isn't that case, and the usual rules apply.
    */
   private refitLateralLegs(seg: RunSegment, end: string, d: RunPoint): boolean {
     if (seg.domain !== "pipe" || (end !== "start" && end !== "end") || Math.abs(d.z) > EPS) return false;
     interface Leg {
       readonly id: ElementId;
       readonly foot: "start" | "end";
-      /** From its takeoff end to its foot end, per unit of plan length; null for a plumb leg. */
+      /** From its anchor end to its pushed end, per unit of plan length; null for a plumb leg. */
       readonly along: RunPoint | null;
       readonly plan: { readonly x: number; readonly y: number } | null;
       readonly planLength: number;
     }
     const legs: Leg[] = [];
-    const joints: ElementId[] = [];
+    const jointGroups: ElementId[][] = [];
     let cur: RunSegment = seg;
     let foot: "start" | "end" = end;
     let takeoff: RunFitting | null = null;
     let takeoffRef: PortRef | null = null;
     let trunkId: ElementId | null = null;
-    for (let guard = 0; guard < 32 && !takeoff; guard++) {
+    let anchoredPart: PartInstance | null = null;
+    for (let guard = 0; guard < 32 && !takeoff && !anchoredPart; guard++) {
       if (cur.domain !== "pipe" || cur.flex || this.moving.has(cur.id) || (cur.id !== seg.id && this.moved.has(cur.id))) return false;
-      // Hosted fittings that join nothing (a cleanout on the lateral) ride along; a branch off a leg is left to the usual rules.
+      // Hosted fittings that join nothing (a cleanout on the leg) ride along; a branch off a leg is left to the usual rules.
       for (const bid of cur.branches) {
         const b = this.current(bid);
         if (b.kind !== "run_fitting" || !b.host || this.moving.has(b.id) || b.ports.some((p) => p.link)) return false;
@@ -468,33 +519,53 @@ export class RunPropagator {
         plan: planLength > EPS ? { x: v.x / planLength, y: v.y / planLength } : null,
         planLength,
       });
-      const far = cur.links[other];
-      if (!far) return false;
-      const next = this.current(far.elementId);
-      if (next.kind === "run_fitting" && next.host) {
-        const trunk = this.current(next.host.segmentId);
-        if (trunk.kind !== "run_segment" || this.moving.has(next.id) || this.moving.has(trunk.id) || this.moved.has(next.id)) return false;
-        takeoff = next;
-        takeoffRef = far;
-        trunkId = trunk.id;
-        break;
-      }
-      let into: PortRef | undefined = far;
-      if (next.kind === "run_fitting") {
-        if (next.ports.length !== 2 || this.moving.has(next.id) || this.moved.has(next.id)) return false;
-        joints.push(next.id);
-        into = next.ports.find((p) => p.id !== far.port)?.link;
-      } else if (next.kind !== "run_segment") {
+      // Step through zero or more in-line two-port fittings (elbows, reducers/adapters) to the next segment or anchor.
+      const group: ElementId[] = [];
+      jointGroups.push(group);
+      let ref: PortRef | undefined = cur.links[other];
+      let nextSeg: { seg: RunSegment; port: "start" | "end" } | null = null;
+      for (let hops = 0; hops < 8; hops++) {
+        if (!ref) return false;
+        const next = this.current(ref.elementId);
+        if (next.kind === "run_fitting" && next.host) {
+          const trunk = this.current(next.host.segmentId);
+          if (trunk.kind !== "run_segment" || this.moving.has(next.id) || this.moving.has(trunk.id) || this.moved.has(next.id)) return false;
+          takeoff = next;
+          takeoffRef = ref;
+          trunkId = trunk.id;
+          break;
+        }
+        if (next.kind === "part") {
+          if (this.moving.has(next.id)) return false;
+          anchoredPart = next;
+          break;
+        }
+        if (next.kind === "run_fitting") {
+          if (next.ports.length !== 2 || this.moving.has(next.id) || this.moved.has(next.id)) return false;
+          group.push(next.id);
+          const enteredPort = ref.port;
+          ref = next.ports.find((p) => p.id !== enteredPort)?.link;
+          continue;
+        }
+        if (next.kind === "run_segment" && (ref.port === "start" || ref.port === "end")) {
+          nextSeg = { seg: next, port: ref.port };
+          break;
+        }
         return false;
       }
-      const after = into ? this.current(into.elementId) : null;
-      if (!into || after?.kind !== "run_segment" || (into.port !== "start" && into.port !== "end")) return false;
-      cur = after;
-      foot = into.port;
+      if (takeoff || anchoredPart) break;
+      if (!nextSeg) return false;
+      cur = nextSeg.seg;
+      foot = nextSeg.port;
     }
     const [footLeg] = legs;
-    if (!takeoff || !takeoffRef || !trunkId || !footLeg || legs.length < 2 || !legs.some((l) => l.along && Math.abs(l.along.z) > EPS)) return false;
-    if (joints.length !== legs.length - 1) return false;
+    if (!footLeg || !legs.some((l) => l.along && Math.abs(l.along.z) > EPS)) return false;
+    const allJoints = jointGroups.flat();
+    if (takeoff) {
+      if (!takeoffRef || !trunkId || legs.length < 2) return false;
+    } else if (!anchoredPart) {
+      return false;
+    }
 
     const cross = (a: { x: number; y: number }, b: { x: number; y: number }) => a.x * b.y - a.y * b.x;
     const push = { x: d.x, y: d.y };
@@ -519,6 +590,9 @@ export class RunPropagator {
         const det = cross(p.plan, q.plan);
         stretch.set(p.leg, cross(push, q.plan) / det);
         stretch.set(q.leg, cross(p.plan, push) / det);
+      } else if (anchoredPart || !takeoff || !trunkId) {
+        // A fixed part cannot slide: let the usual propagation push into the part and refuse naming it.
+        return false;
       } else {
         // Every leg runs one way: the takeoff slides along its trunk for the rest.
         const first = running[0];
@@ -547,47 +621,72 @@ export class RunPropagator {
       const scale = leg.along ? len3(leg.along) : 1;
       const now = (leg.planLength + lambda) * scale;
       if (now < piece.cutStart + piece.cutEnd + EPS) {
+        const hint = anchoredPart ? "Move it less that way, or re-route the branch" : "Move the stack less that way, or re-route the lateral";
         throw new KernelError(
           "unsupported_geometry",
-          `${this.label(el)} (${el.id}) would ${now <= 0 ? "have to shrink past its own length" : `shrink to ${lengthText(now, units)}, shorter than the ${lengthText(piece.cutStart + piece.cutEnd, units)} its fittings need`}. Move the stack less that way, or re-route the lateral`,
+          `${this.label(el)} (${el.id}) would ${now <= 0 ? "have to shrink past its own length" : `shrink to ${lengthText(now, units)}, shorter than the ${lengthText(piece.cutStart + piece.cutEnd, units)} its fittings need`}. ${hint}`,
           [el.id],
         );
       }
     }
 
-    // Everything on the lateral is accounted for here: nothing should push back into it.
+    const back = seg.links[end];
+    const netDz = Math.round([...stretch].reduce((sum, [leg, lambda]) => sum + (leg.along ? leg.along.z * lambda : 0), 0) * 1000) / 1000;
+    const lastLeg = legs[legs.length - 1];
+    // If the pushed side cannot absorb the slope height change vertically, let a terminal plumb drop at the fixed part absorb it.
+    const drop = anchoredPart && Math.abs(netDz) > EPS && !this.canSettleVertically(back) && legs.length >= 2 && lastLeg && !lastLeg.along ? lastLeg : null;
+    if (drop) {
+      const dropEl = this.current(drop.id) as RunSegment;
+      const dropOther: "start" | "end" = drop.foot === "start" ? "end" : "start";
+      const dropVec = sub3(dropEl[drop.foot], dropEl[dropOther]);
+      const dropNewLen = (dropVec.z - netDz) * Math.sign(dropVec.z);
+      const dropPiece = straightPiece(this.working, dropEl);
+      if (dropNewLen < dropPiece.cutStart + dropPiece.cutEnd + EPS) {
+        throw new KernelError(
+          "unsupported_geometry",
+          `${this.label(dropEl)} (${dropEl.id}) would ${dropNewLen <= 0 ? "have to shrink past its own length" : `shrink to ${lengthText(dropNewLen, units)}, shorter than the ${lengthText(dropPiece.cutStart + dropPiece.cutEnd, units)} its fittings need`}. Move it less that way, or re-route the branch`,
+          [dropEl.id],
+        );
+      }
+    }
+
+    // Everything on the branch is accounted for here: nothing should push back into it.
     for (const l of legs) this.moved.set(l.id, d);
-    for (const j of joints) this.moved.set(j, d);
-    if (len3(slide) > EPS) {
+    for (const j of allJoints) this.moved.set(j, d);
+    if (takeoffRef && len3(slide) > EPS) {
       for (const l of legs) {
         const el = this.current(l.id) as RunSegment;
         this.set({ ...el, start: round3(add3(el.start, slide)), end: round3(add3(el.end, slide)) });
       }
-      for (const j of joints) {
+      for (const j of allJoints) {
         const f = this.current(j) as RunFitting;
         this.set({ ...f, position: round3(add3(f.position, slide)), ports: f.ports.map((p) => ({ ...p, position: round3(add3(p.position, slide)) })) });
       }
       this.translateInto(takeoffRef, slide);
     }
-    // From the takeoff back to the foot: each leg's takeoff end moves by what the legs past it did, its foot end by that plus its own change of length.
+    // From the anchor back to the pushed end: each leg's anchor end moves by what the legs past it did, its pushed end by that plus its own change of length.
     let carried: RunPoint = { x: 0, y: 0, z: 0 };
     for (const [i, leg] of [...legs.entries()].reverse()) {
       const el = this.current(leg.id) as RunSegment;
       const lambda = stretch.get(leg) ?? 0;
-      const atFoot = leg.along ? add3(carried, scale3(leg.along, lambda)) : carried;
-      const back: "start" | "end" = leg.foot === "start" ? "end" : "start";
-      this.set({ ...el, [back]: round3(add3(el[back], carried)), [leg.foot]: round3(add3(el[leg.foot], atFoot)) });
+      const atFoot = leg === drop ? { x: 0, y: 0, z: -netDz } : leg.along ? add3(carried, scale3(leg.along, lambda)) : carried;
+      const other: "start" | "end" = leg.foot === "start" ? "end" : "start";
+      this.set({ ...el, [other]: round3(add3(el[other], carried)), [leg.foot]: round3(add3(el[leg.foot], atFoot)) });
       carried = atFoot;
-      const joint = i > 0 ? joints[i - 1] : undefined;
-      if (joint && len3(carried) > EPS) {
-        const f = this.current(joint) as RunFitting;
-        this.set({ ...f, position: round3(add3(f.position, carried)), ports: f.ports.map((p) => ({ ...p, position: round3(add3(p.position, carried)) })) });
+      const between = i > 0 ? jointGroups[i - 1] : undefined;
+      if (between && len3(carried) > EPS) {
+        for (const joint of between) {
+          const f = this.current(joint) as RunFitting;
+          this.set({ ...f, position: round3(add3(f.position, carried)), ports: f.ports.map((p) => ({ ...p, position: round3(add3(p.position, carried)) })) });
+        }
       }
     }
-    // A fitting hosted on a leg keeps its distance from the leg's takeoff end, so it stays where it was along the lateral.
+    // A fitting hosted on a leg keeps its distance from the leg's anchor end, so it stays where it was along the branch.
     for (const leg of legs) {
       const el = this.current(leg.id) as RunSegment;
-      const grew = leg.foot === "start" && leg.along ? (stretch.get(leg) ?? 0) * len3(leg.along) : 0;
+      const grew = leg === drop
+        ? (leg.foot === "start" ? -dot3({ x: 0, y: 0, z: -netDz }, segmentAxis(el)) : 0)
+        : leg.foot === "start" && leg.along ? (stretch.get(leg) ?? 0) * len3(leg.along) : 0;
       for (const bid of el.branches) {
         const b = this.current(bid);
         if (b.kind !== "run_fitting" || !b.host) continue;
@@ -598,10 +697,10 @@ export class RunPropagator {
       }
     }
     const dz = Math.round(carried.z * 1000) / 1000;
-    const back = seg.links[end];
-    if (back && Math.abs(dz) > EPS) {
-      const cause: SlopeCause = { id: seg.id, words: `The lateral's legs keep their slope as their lengths change, which ${dz < 0 ? "lowers" : "raises"} its foot by ${this.heightText(dz)}` };
-      const wave = new Map<ElementId, number>([...legs.map((l) => [l.id, 0] as const), ...joints.map((j) => [j, 0] as const)]);
+    if (!drop && back && Math.abs(dz) > EPS) {
+      const what = anchoredPart ? (legs.length === 1 ? `${this.label(seg)}` : "The branch's legs") : "The lateral's legs";
+      const cause: SlopeCause = { id: seg.id, words: `${what} ${legs.length === 1 && anchoredPart ? "keeps its slope as its length changes" : "keep their slope as their lengths change"}, which ${dz < 0 ? "lowers" : "raises"} ${anchoredPart ? "this end" : "its foot"} by ${this.heightText(dz)}` };
+      const wave = new Map<ElementId, number>([...legs.map((l) => [l.id, 0] as const), ...allJoints.map((j) => [j, 0] as const)]);
       this.settleInto(back, dz, cause, wave);
     }
     return true;
@@ -698,26 +797,68 @@ export class RunPropagator {
     }
   }
 
-  /** Slide a branch fitting to `s` on its host, dragging its branch with it. */
+  /** Carry the vertical fall a takeoff picked up sliding along a pitched trunk into every linked branch. */
+  private settleTakeoffFall(f: RunFitting, fall: number): void {
+    const cause: SlopeCause = { id: f.id, words: `${this.label(f)} follows its trunk's slope, which ${fall < 0 ? "lowers" : "raises"} its branch by ${this.heightText(fall)}` };
+    const wave = new Map<ElementId, number>([[f.id, fall]]);
+    for (const p of f.ports) if (p.link) this.settleInto(p.link, fall, cause, wave);
+  }
+
+  /** True when the branch reachable from `ref` contains a plumb segment, flex, or takeoff on a plumb trunk that can absorb a vertical takeoff fall. */
+  private branchReachesVertical(ref: PortRef): boolean {
+    const seen = new Set<ElementId>();
+    const queue: PortRef[] = [ref];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      if (!cur || seen.has(cur.elementId)) continue;
+      seen.add(cur.elementId);
+      const el = this.current(cur.elementId);
+      if (el.kind === "run_segment") {
+        if (el.flex !== undefined || parallel({ x: 0, y: 0, z: 1 }, segmentAxis(el))) return true;
+        const far = cur.port === "start" ? el.links.end : cur.port === "end" ? el.links.start : undefined;
+        if (far) queue.push(far);
+        for (const bid of el.branches) {
+          const b = this.current(bid);
+          if (b.kind !== "run_fitting") continue;
+          for (const p of b.ports) if (p.link) queue.push(p.link);
+        }
+      } else if (el.kind === "run_fitting") {
+        if (el.host) {
+          const host = this.current(el.host.segmentId);
+          if (host.kind === "run_segment" && parallel({ x: 0, y: 0, z: 1 }, segmentAxis(host))) return true;
+        }
+        for (const p of el.ports) if (p.id !== cur.port && p.link) queue.push(p.link);
+      }
+    }
+    return false;
+  }
+
+  /** Slide a branch fitting to `s` on its host, dragging its branch with it. On a pitched pipe trunk whose branch reaches a plumb foot, the branch moves in plan and takes the trunk's fall through `settleInto`, so the plumb foot absorbs the change in height; otherwise the branch follows the full 3D slide along the trunk's pitch. */
   slide(f: RunFitting, s: number): void {
     if (!f.host) throw new KernelError("wrong_kind", `${f.label} isn't on a trunk, so it doesn't slide`, [f.id]);
     const host = this.current(f.host.segmentId);
     if (host.kind !== "run_segment") throw new KernelError("disconnected", `${f.label} isn't on a trunk`, [f.id]);
+    const axis = segmentAxis(host);
     const at = hostedPortsAt(this.working, host, { ...f.host, s }, f.ports);
     const d = round3(sub3(at.branch, f.ports[0]?.position ?? at.branch));
+    const pitched = host.domain === "pipe" && Math.abs(axis.z) > EPS && Math.abs(axis.z) <= PITCH_SIN;
+    const fall = pitched ? Math.round(d.z * 1000) / 1000 : 0;
+    const splitFall = Math.abs(fall) > EPS && f.ports.some((p) => p.link && this.branchReachesVertical(p.link));
     this.moved.set(host.id, scale3(d, 0));
-    this.moved.set(f.id, d);
+    this.moved.set(f.id, splitFall ? { x: d.x, y: d.y, z: 0 } : d);
     this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: at.ports });
-    this.followOtherBranches(f, at.ports, null);
+    this.followOtherBranches(f, at.ports, null, splitFall);
+    if (splitFall) this.settleTakeoffFall(f, fall);
   }
 
-  /** Push each branch of a hosted fitting by how far its own opening moved (both branches of a double fitting; `except` came in through one). */
-  private followOtherBranches(was: RunFitting, now: readonly RunFitting["ports"][number][], except: string | null): void {
+  /** Push each branch of a hosted fitting by how far its own opening moved (both branches of a double fitting; `except` came in through one; `levelOnly` sends only the plan shift when slope fall is settled separately). */
+  private followOtherBranches(was: RunFitting, now: readonly RunFitting["ports"][number][], except: string | null, levelOnly = false): void {
     for (const p of was.ports) {
       if (p.id === except || !p.link) continue;
       const to = now.find((q) => q.id === p.id);
       if (!to) continue;
-      const d = round3(sub3(to.position, p.position));
+      const raw = round3(sub3(to.position, p.position));
+      const d = levelOnly ? { x: raw.x, y: raw.y, z: 0 } : raw;
       if (len3(d) > EPS) this.translateInto(p.link, d);
     }
   }

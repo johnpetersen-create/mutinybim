@@ -19,6 +19,7 @@ const KNOWN = new Set<string>([
   ...SHEAR_WALL_SOURCED_KEYS.map((k) => `${k}_source`),
   "segments",
   "load_basis",
+  "dead_load_justification",
   "mark",
   "useBuiltinFallback",
 ]);
@@ -39,6 +40,7 @@ export function shearWallUnitShearInputsFromOptions(options: Readonly<Record<str
   const inputs: Record<string, unknown> = { segments: list.records };
   if (opts.story_shear_kip !== undefined) inputs.story_shear_kip = opts.story_shear_kip;
   if (opts.load_basis !== undefined) inputs.load_basis = opts.load_basis;
+  if (opts.dead_load_justification !== undefined) inputs.dead_load_justification = opts.dead_load_justification;
   for (const key of SHEAR_WALL_SOURCED_KEYS) {
     const value = opts[key];
     const source = opts[`${key}_source`];
@@ -91,6 +93,7 @@ export function shearWallUnitShearSheetSpec(request: CalcSheetBuildRequest): Cal
     text(s.id),
     fmt(s.lengthFt, 2),
     fmt(s.heightFt, 2),
+    fmt(s.aspectRatio, 4),
     fmt(s.shearKip, 2),
     fmt(s.overturningMomentKipFt, 2),
     s.resistingMomentKipFt !== null ? fmt(s.resistingMomentKipFt, 2) : "not checked",
@@ -109,8 +112,12 @@ export function shearWallUnitShearSheetSpec(request: CalcSheetBuildRequest): Cal
     ],
     checks: [],
     citations: [
-      { section: "Segmented shear wall statics", note: "v = V / Sum(L), M_ot = v L_i h_i, M_r = gamma_D w_D L_i^2 / 2, T_hd = max(0, (M_ot - M_r) / L_i)" },
+      ...(r.deadLoadReview ? [{ section: "Stability", note: text(r.deadLoadReview) }] : []),
+      { section: "Segmented shear wall statics", note: "M_ot = V_i h_i. M_u = w_U L_i^2 / 2000. M_r = gamma_D w_D L_i^2 / 2000. T_hd = max(0, (M_ot + M_u - M_r) / a)." },
+      ...(i.segments.some(seg => !seg.uplift_plf || !seg.hold_down_arm_ft) ? [{ section: "VERIFY TENSION", note: "Omitted uplift or an assumed full-length arm can understate hold-down demand." }] : []),
       ...i.segments.flatMap((segment) => [
+        ...(segment.uplift_plf ? [{ section: text(segment.id), note: text(`Uplift ${segment.uplift_plf.value} plf from ${segment.uplift_plf.source}`) }] : []),
+        ...(segment.hold_down_arm_ft ? [{ section: text(segment.id), note: text(`Arm ${segment.hold_down_arm_ft.value} ft from ${segment.hold_down_arm_ft.source}`) }] : []),
         ...(segment.unit_shear_cap_plf ? [{ section: text(segment.id), note: text(`Shear capacity ${segment.unit_shear_cap_plf.value} plf from ${segment.unit_shear_cap_plf.source}`) }] : []),
         ...(segment.hold_down_cap_kip ? [{ section: text(segment.id), note: text(`Hold-down capacity ${segment.hold_down_cap_kip.value} kip from ${segment.hold_down_cap_kip.source}`) }] : []),
       ]),
@@ -122,8 +129,19 @@ export function shearWallUnitShearSheetSpec(request: CalcSheetBuildRequest): Cal
     sections: [
       {
         title: "Shear wall segment summary",
-        headers: ["Segment", "L (ft)", "h (ft)", "V (kip)", "M_ot (kip-ft)", "M_r (kip-ft)", "T_hd (kip)", "Shear D/C", "HD D/C"],
+        headers: ["Segment", "L (ft)", "h (ft)", "h/L", "V (kip)", "M_ot (kip-ft)", "M_r (kip-ft)", "T_hd (kip)", "Shear D/C", "HD D/C"],
         rows: segRows,
+      },
+      {
+        title: "Hold-down loads and toe-to-anchor arm",
+        headers: ["Segment", "Dead (plf)", "Uplift (plf)", "M_u (kip-ft)", "Arm a (ft)"],
+        rows: r.segments.map((s, j) => {
+          const seg = i.segments[j];
+          return [text(s.id), seg?.dead_load_plf === undefined ? "no credit" : fmt(seg.dead_load_plf),
+            seg?.uplift_plf ? fmt(seg.uplift_plf.value) : "omitted",
+            s.upliftMomentKipFt === null ? "omitted" : fmt(s.upliftMomentKipFt, 3),
+            seg?.hold_down_arm_ft ? fmt(s.holdDownArmFt, 3) : `${fmt(s.lengthFt)} assumed`];
+        }),
       },
     ],
     result: { key: "unit_shear", label: "Wall-line unit shear v (plf)" },

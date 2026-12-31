@@ -21,7 +21,7 @@ import { useEditorHost } from '@permitzip/bim-editor/host'
 import { fetchProposalProgressFrom, fetchProposeStateFrom, startProposalFrom, stopProposalFrom } from './propose-api'
 import { ImportPreview } from './ImportPreview'
 import { rememberImportUndo } from '../model-session'
-import { ImportObjectEvidence } from './ImportObjectEvidence'
+import { ImportObjectEvidence, type ImportPlacementRepairPort } from './ImportObjectEvidence'
 import { PipeMaterialChoices } from './PipeMaterialChoices'
 import type { ProposalObjectFocus } from './proposal-object-focus'
 
@@ -408,9 +408,9 @@ function noteSentences(notes: readonly string[]) {
 }
 
 /** What converted and what stays as the linked model, by kind, with the reasons. */
-export function ImportReport({ report, focus, retrySizes }: { readonly report: ImportReportView; readonly retrySizes?: PipeSizeRetry; readonly focus?: {
+export function ImportReport({ report, focus, retrySizes, repair }: { readonly report: ImportReportView; readonly retrySizes?: PipeSizeRetry; readonly focus?: {
   readonly branchId: string; readonly inspect: (target: ProposalObjectFocus) => void
-} }) {
+}; readonly repair?: ImportPlacementRepairPort }) {
   const left = report.classes.filter((c) => c.linked.length > 0)
   return (
     <div className="flex flex-col gap-2 text-sm" data-testid="propose-report">
@@ -465,7 +465,7 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
           )}
         </section>
       )}
-      {report.objectEvidence && <ImportObjectEvidence evidence={report.objectEvidence} focus={focus ? { ...focus, sourceVersion: report.source.id } : undefined} />}
+      {report.objectEvidence && <ImportObjectEvidence evidence={report.objectEvidence} focus={focus ? { ...focus, sourceVersion: report.source.id } : undefined} repair={repair} />}
     </div>
   )
 }

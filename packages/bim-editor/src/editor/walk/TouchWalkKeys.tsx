@@ -52,6 +52,12 @@ function TouchKey({ code, label, className, children }: { readonly code: string;
   }, [release, releaseAll])
   return <Button type="button" variant="outline" aria-label={label} className={cn('touch-none bg-(--mutiny-panel)/90 p-0 text-xs', className)}
     onContextMenu={(e) => e.preventDefault()}
+    onClick={(e) => {
+      // Enter, Space and assistive clicks have no pointer press to send.
+      if (e.detail !== 0 || held.current.size) return
+      send('keydown', code)
+      send('keyup', code)
+    }}
     onPointerDown={(e) => {
       if (e.button > 0) return
       e.preventDefault()

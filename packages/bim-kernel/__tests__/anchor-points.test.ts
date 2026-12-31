@@ -1,5 +1,20 @@
 /** @jest-environment node */
-import { anchorPointsFieldPath, isResolvableFieldPath, resolveField, parseFieldTemplate, anchorPointLines, asElementId, DEFAULT_SETTINGS, partTypeDefinitionSchema, supportAnchorPoints, type BimElement, type ModelState } from "../src";
+import {
+  anchorPointsFieldPath,
+  isResolvableFieldPath,
+  resolveField,
+  parseFieldTemplate,
+  anchorPointLines,
+  asElementId,
+  DEFAULT_SETTINGS,
+  executeCommand,
+  partTypeDefinitionSchema,
+  renderFieldBlock,
+  supportAnchorPoints,
+  withUpgradePolicy,
+  type BimElement,
+  type ModelState,
+} from "../src";
 
 const ver = { version: 1, authoredRev: {} };
 const part = (level: string) => ({ ...ver, partition: { level, zone: "Z1", discipline: "mechanical" as const } });
@@ -167,5 +182,197 @@ describe("support anchor points", () => {
       ["taper#1", "slab", 3200, 400],
       ["field#1", "slab", 3400, 600],
     ]);
+  });
+
+  it("carries anchorType and embedmentMm from support type or instance values without guessing when absent", () => {
+    const typedDef = partTypeDefinitionSchema.parse({
+      familyName: "Support", typeName: "drop-in", category: "generic",
+      typeParams: [
+        { name: "anchor_type", label: "Anchor type", kind: "text" },
+        { name: "anchor_embedment", label: "Anchor embedment", kind: "length", unit: "mm", min: 0 },
+      ],
+      typeValues: { anchor_type: "3/8 in. drop-in", anchor_embedment: 50.8 },
+      instanceParams: [
+        { name: "anchor_type", label: "Anchor type", kind: "text" },
+        { name: "anchor_embedment", label: "Anchor embedment", kind: "length", unit: "mm", min: 0 },
+      ],
+      connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 0], size: [900, 41, 41] }, rod(-400), rod(400)],
+      symbol: [{ kind: "rect", center: [0, 0], size: [100, 100] }],
+      tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "test" },
+    });
+    const typed = { ...ver, id: asElementId("drop-in"), kind: "part_type", definition: typedDef } as BimElement;
+    const m = frame([
+      typed, hangerType,
+      support("t-type", "drop-in", { x: 2000, y: 2000 }),
+      support("t-inst", "drop-in", { x: 3500, y: 2000 }, { values: { anchor_type: "wedge 1/2 in.", anchor_embedment: 76.2 } }),
+      support("h-bare", "clevis", { x: 5000, y: 2000 }),
+      support("h-alias", "clevis", { x: 6000, y: 2000 }, { values: { anchorType: "screw anchor", anchor_embedment_mm: 64 } }),
+    ]);
+    const set = supportAnchorPoints(m);
+    const byId = new Map(set.points.map((p) => [p.id, p]));
+    expect(byId.get("t-type#1")).toMatchObject({ anchorType: "3/8 in. drop-in", embedmentMm: 50.8, hostSlabThicknessMm: 200, flags: [] });
+    expect(byId.get("t-type#2")).toMatchObject({ anchorType: "3/8 in. drop-in", embedmentMm: 50.8, hostSlabThicknessMm: 200, flags: [] });
+    expect(byId.get("t-inst#1")).toMatchObject({ anchorType: "wedge 1/2 in.", embedmentMm: 76.2, flags: [] });
+    expect(byId.get("h-alias#1")).toMatchObject({ anchorType: "screw anchor", embedmentMm: 64, flags: [] });
+    // Missing metadata stays omitted, never guessed or defaulted.
+    expect(byId.get("h-bare#1")?.anchorType).toBeUndefined();
+    expect(byId.get("h-bare#1")?.embedmentMm).toBeUndefined();
+    expect(byId.get("h-bare#1")?.embedmentWarning).toBeUndefined();
+    expect(byId.get("h-bare#1")?.flags).toEqual([]);
+  });
+
+  it("flags over_embedment geometrically against host slab thickness and minSlabCoverMm, including thickened edges", () => {
+    const thick = {
+      ...part("Level 2"), id: asElementId("slab"), kind: "slab", thickness: 200,
+      outline: [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 10_000 }, { x: 0, y: 10_000 }],
+      placement: { kind: "area", levelId: "L2", offsetMm: 0, vertical: "top", outline: [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 10_000 }, { x: 0, y: 10_000 }] },
+      edgeThickenings: [{ id: "te1", run: { from: { x: 0, y: 0 }, to: { x: 10_000, y: 0 }, ordinal: 0, edgeCount: 1, vertexCount: 4 }, widthMm: 600, depthMm: 400, profile: "tapered", bottomWidthMm: 400 }],
+    } as unknown as BimElement;
+    const base = frame([
+      hangerType,
+      support("ok", "clevis", { x: 3000, y: 2000 }, { values: { anchor_embedment: 150 } }),
+      support("thru", "clevis", { x: 4000, y: 2000 }, { values: { anchor_embedment: 200 } }),
+      support("deep", "clevis", { x: 5000, y: 2000 }, { values: { anchor_embedment: 250 } }),
+      // Under thickened edge (200 + 400 = 600 mm thick): 250 mm embedment fits geometrically.
+      support("in-thick", "clevis", { x: 5000, y: 300 }, { values: { anchor_embedment: 250 } }),
+      // Under the beam (y = 5000): lands on beam, not flagged over_embedment against slab thickness.
+      support("on-bm", "clevis", { x: 3000, y: 5050 }, { values: { anchor_embedment: 250 } }),
+    ]);
+    const m: ModelState = { ...base, elements: { ...base.elements, slab: thick } };
+    const defaultCheck = supportAnchorPoints(m);
+    const byId = new Map(defaultCheck.points.map((p) => [p.id, p]));
+    expect(byId.get("ok#1")?.flags).toEqual([]);
+    expect(byId.get("ok#1")?.embedmentWarning).toBeUndefined();
+    expect(byId.get("thru#1")?.flags).toContain("over_embedment");
+    expect(byId.get("thru#1")?.embedmentWarning).toMatch(/Geometric slab-thickness check only, not anchor capacity design/);
+    expect(byId.get("deep#1")?.flags).toContain("over_embedment");
+    expect(byId.get("in-thick#1")).toMatchObject({ hostSlabThicknessMm: 600, flags: [] });
+    expect(byId.get("on-bm#1")).toMatchObject({ beamId: "bm", flags: ["on_beam"] });
+
+    // Caller-supplied minSlabCoverMm: 200 - 150 = 50 mm remaining < 75 mm cover check.
+    const coverCheck = supportAnchorPoints(m, { minSlabCoverMm: 75 });
+    const okWithCover = coverCheck.points.find((p) => p.id === "ok#1");
+    expect(okWithCover?.flags).toContain("over_embedment");
+    expect(okWithCover?.embedmentWarning).toMatch(/cover check.*Geometric slab-thickness check only, not anchor capacity design/);
+
+    expect(() => supportAnchorPoints(m, { minSlabCoverMm: -10 })).toThrow(RangeError);
+  });
+
+  it("redraws the live anchor block when anchor type or embedment changes on the support type", () => {
+    const typedDef = partTypeDefinitionSchema.parse({
+      familyName: "Support", typeName: "live-trapeze", category: "generic",
+      typeParams: [
+        { name: "anchor_type", label: "Anchor type", kind: "text" },
+        { name: "anchor_embedment", label: "Anchor embedment", kind: "length", unit: "mm", min: 0 },
+      ],
+      typeValues: {},
+      instanceParams: [],
+      connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 0], size: [80, 80, 40] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [100, 100] }],
+      tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "test" },
+    });
+    const m = frame([
+      { ...ver, id: asElementId("live-trapeze"), kind: "part_type", definition: typedDef } as BimElement,
+      support("h1", "live-trapeze", { x: 2000, y: 2000 }),
+    ]);
+    const before = resolveField(m.elements, "h1", anchorPointsFieldPath()).text;
+    expect(before).not.toContain("embedment");
+    expect(before).toContain("clear");
+
+    const updated = withUpgradePolicy(() => true, () => executeCommand(m, {
+      type: "set_parameters", id: "live-trapeze", scope: "type", values: { anchor_type: "3/8 in. wedge", anchor_embedment: 175 },
+    }));
+    if (!updated.ok) throw new Error(updated.error.message);
+
+    const after = resolveField(updated.model.elements, "h1", anchorPointsFieldPath()).text;
+    expect(after).toContain("anchor 3/8 in. wedge");
+    expect(after).toContain("embedment");
+    expect(after).toContain("clear");
+
+    const withCoverPath = anchorPointsFieldPath(150, 150, 50);
+    expect(parseFieldTemplate(`{${withCoverPath}}`).ok).toBe(true);
+    expect(isResolvableFieldPath(withCoverPath)).toBe(true);
+    const overText = resolveField(updated.model.elements, "h1", withCoverPath).text;
+    expect(overText).toContain("OVER EMBEDMENT");
+    expect(overText).toContain("geometric check only");
+
+    // Field block dependency list includes the part type, so editing type values redraws the block.
+    const deps = renderFieldBlock(updated.model, { title: "H1", subjectId: asElementId("h1"), template: `{${withCoverPath}}` }).dependsOn;
+    expect(deps).toEqual(expect.arrayContaining(["h1", "live-trapeze", "slab"]));
+  });
+
+  it("measures support spacing along carried runs, flags overMaxSpacing against caller limits, and refuses non-positive limits", () => {
+    const seg = (id: string, x1: number, x2: number, y: number): BimElement => ({
+      ...part("Level 1"),
+      id: asElementId(id),
+      kind: "run_segment",
+      domain: "pipe",
+      systemId: asElementId("sys-1"),
+      levelId: asElementId("L1"),
+      start: { x: x1, y, z: 2800 },
+      end: { x: x2, y, z: 2800 },
+      size: { shape: "pipe", nominalMm: 100, material: "copper" },
+      links: {},
+      branches: [],
+      flow: 0,
+    } as unknown as BimElement);
+    const m = frame([
+      hangerType,
+      seg("run-a", 1000, 9000, 2000), // 8000 mm long
+      seg("run-b", 1000, 7000, 3500), // 6000 mm long, zero supports
+      // Placed out of order along run-a: stations 1000, 5500, 7000 -> gaps 4500, 1500; endGaps start 1000, end 1000.
+      support("h3", "clevis", { x: 8000, y: 2000 }, { supportedRunId: asElementId("run-a") }),
+      support("h1", "clevis", { x: 2000, y: 2000 }, { supportedRunId: asElementId("run-a") }),
+      support("h2", "clevis", { x: 6500, y: 2000 }, { supportedRunId: asElementId("run-a") }),
+    ]);
+
+    // Without maxSpacing, measures stations/gaps without flagging against any default code table.
+    const unflagged = supportAnchorPoints(m);
+    expect(unflagged.runSpacing).toHaveLength(1);
+    expect(unflagged.runSpacing[0]).toMatchObject({
+      segmentId: "run-a",
+      segmentLengthMm: 8000,
+      supportCount: 3,
+      maxGapMm: 4500,
+      endGaps: { startMm: 1000, endMm: 1000 },
+      overMaxSpacing: [],
+    });
+    expect(unflagged.runSpacing[0]?.supports.map((s) => [s.supportId, s.stationMm])).toEqual([
+      ["h1", 1000], ["h2", 5500], ["h3", 7000],
+    ]);
+    expect(unflagged.runSpacing[0]?.maxSpacingMm).toBeUndefined();
+
+    // With caller-supplied maxSpacingMm: 3000 -> flags the 4500 mm interior gap.
+    const checked = supportAnchorPoints(m, { maxSpacingMm: 3000 });
+    expect(checked.runSpacing[0]?.overMaxSpacing).toEqual([
+      expect.objectContaining({ kind: "between_supports", supportIds: ["h1", "h2"], distanceMm: 4500, limitMm: 3000 }),
+    ]);
+
+    // Tighter maxEndDistanceMm flags both 1000 mm end gaps while interior 4500 mm passes 5000 mm maxSpacingMm.
+    const endChecked = supportAnchorPoints(m, { maxSpacingMm: 5000, maxEndDistanceMm: 600 });
+    expect(endChecked.runSpacing[0]?.overMaxSpacing.map((f) => [f.kind, f.supportIds, f.distanceMm, f.limitMm])).toEqual([
+      ["from_start", ["h1"], 1000, 600],
+      ["from_end", ["h3"], 1000, 600],
+    ]);
+
+    // Per-run override maxSpacingByRunMm overrides maxSpacingMm and also catches unsupported run-b.
+    const perRun = supportAnchorPoints(m, { maxSpacingMm: 3000, maxSpacingByRunMm: { "run-a": 4500, "run-b": 2500 } });
+    expect(perRun.runSpacing.find((r) => r.segmentId === "run-a")?.overMaxSpacing).toEqual([]);
+    expect(perRun.runSpacing.find((r) => r.segmentId === "run-b")).toMatchObject({
+      segmentId: "run-b",
+      supportCount: 0,
+      maxGapMm: null,
+      endGaps: null,
+      overMaxSpacing: [expect.objectContaining({ kind: "no_supports", supportIds: [], distanceMm: 6000, limitMm: 2500 })],
+    });
+
+    // Invalid non-positive limits are refused cleanly.
+    expect(() => supportAnchorPoints(m, { maxSpacingMm: 0 })).toThrow(RangeError);
+    expect(() => supportAnchorPoints(m, { maxSpacingMm: -100 })).toThrow(RangeError);
+    expect(() => supportAnchorPoints(m, { maxSpacingMm: Number.NaN })).toThrow(RangeError);
+    expect(() => supportAnchorPoints(m, { maxEndDistanceMm: 0 })).toThrow(RangeError);
+    expect(() => supportAnchorPoints(m, { maxSpacingByRunMm: { "run-a": -50 } })).toThrow(RangeError);
   });
 });

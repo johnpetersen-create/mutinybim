@@ -1,10 +1,14 @@
 import { measure, type Measure } from "@permitzip/bim-units";
 import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
-import { areaRingsProblem } from "../placement/area-holes";
+import { tiltedZ } from "../geometry";
+import { hostVoidRow, type HostVoid } from "../hosting/contract";
+import { areaRingsProblem, simpleRingSignedAreaMm2 } from "../placement/area-holes";
 import { areaOf } from "../placement/geometric-math";
-import { flatSlabTopOffsetMm } from "../placement/slab-top";
-import { hasPotentialHostedCut, slabCutKinds } from "../surfaces/floor-junction-clearance";
-import type { BimElement, Level, Vec2 } from "../types";
+import { slabTop } from "../placement/slab-top";
+import { hostedIds } from "../qto/hosted";
+import { isLiveElement } from "../store";
+import { slabCutKinds } from "../surfaces/floor-junction-clearance";
+import type { BimElement, Level, Slab, Vec2 } from "../types";
 import { floorAreaBudget, floorAreaBudgetProblem, type FloorAreaBudget, type FloorAreaBudgetInput } from "./area-budget";
 import { visitDiagonalCoverage, type CoverageRing } from "./floor-coverage-diagonal";
 import { axisRectangle, rectangleArea, type FloorRoomCoverageAreas, type FloorRoomCoverageRegion, type RoomRectangle } from "./rectangle-coverage";
@@ -28,8 +32,9 @@ const cellArea = (mm2: number, surfaceFactor: number | undefined) => ({
 
 /**
  * `plan`: a room counts when it is on the slab's level and overlaps it in plan.
- * `horizontal_contact`: a room counts when its modeled floor is at the slab's
- * flat top, on any level; one above or below is excluded with its gap.
+ * `horizontal_contact`: a room counts when its modeled floor stands on the
+ * slab's top plane (flat or planar sloped), on any level; one above, below or
+ * on a different slope is excluded with its gap.
  */
 export type FloorRoomCoverageMode = "plan" | "horizontal_contact";
 
@@ -37,7 +42,7 @@ export interface FloorRoomCoverageExclusion {
   readonly roomId: string;
   readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside" | "vertical_separation";
   readonly reason: string;
-  /** `vertical_separation` only: the room's floor less the slab top. Positive: the room floor is above the slab. */
+  /** `vertical_separation` only: the room's floor less the slab top (worst-case signed gap when slopes differ). Positive: above the slab. */
   readonly verticalGap?: Measure;
 }
 
@@ -49,7 +54,7 @@ export type FloorRoomCoverage =
       readonly mode: FloorRoomCoverageMode;
       readonly slabId: string;
       readonly levelId: string;
-      /** `horizontal_contact` only: the slab's flat top above project zero, where room floors were compared. */
+      /** `horizontal_contact` on a flat slab only: the slab's flat top above project zero, where room floors were compared. */
       readonly contactElevation?: Measure;
       readonly checkedRoomIds: readonly string[];
       readonly excluded: readonly FloorRoomCoverageExclusion[];
@@ -95,16 +100,68 @@ function nearOrigin(ring: readonly Vec2[], origin: Vec2 | undefined = ring[0]): 
 }
 
 const readableSlope = (slope: { readonly rise: number; readonly directionDeg: number } | undefined) =>
-  slope === undefined || (Number.isFinite(slope?.rise) && Number.isFinite(slope.directionDeg));
+  slope === undefined || (typeof slope === "object" && slope !== null && Number.isFinite(slope.rise) && Number.isFinite(slope.directionDeg));
 
 const intersects = (a: Box, b: Box) => a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
 
-interface StripEdge { readonly minX: number; readonly maxX: number; readonly y: number; readonly roomId?: string }
+interface ElevationPlane {
+  /** Elevation above project zero at `at`, mm. */
+  readonly zMm: number;
+  readonly at: Vec2;
+  /** Rise per unit run in plan x and y, mm/mm. */
+  readonly rise: Vec2;
+}
 
-function stripEdges({ points, roomId }: CoverageRing): StripEdge[] {
+const planeZ = (plane: ElevationPlane, p: Vec2): number =>
+  tiltedZ(plane.zMm, plane.rise.x === 0 && plane.rise.y === 0 ? undefined : { at: plane.at, rise: plane.rise }, p);
+
+const planeGapMm = (room: ElevationPlane, slab: ElevationPlane, p: Vec2): number => planeZ(room, p) - planeZ(slab, p);
+
+function areaPlane(levelMm: number, baseOffsetMm: number, outline: readonly Vec2[], slope?: { readonly directionDeg: number; readonly rise: number }): ElevationPlane | undefined {
+  const zMm = levelMm + baseOffsetMm;
+  const first = outline[0] ?? { x: 0, y: 0 };
+  if (!Number.isFinite(zMm)) return undefined;
+  if (!slope || slope.rise === 0) return { zMm, at: first, rise: { x: 0, y: 0 } };
+  const rad = (slope.directionDeg * Math.PI) / 180;
+  const rise = { x: Math.cos(rad) * slope.rise, y: Math.sin(rad) * slope.rise };
+  if (!Number.isFinite(rise.x) || !Number.isFinite(rise.y)) return undefined;
+  let low = first;
+  let lowDot = Infinity;
+  for (const q of outline) {
+    const d = q.x * rise.x + q.y * rise.y;
+    if (d < lowDot) {
+      lowDot = d;
+      low = q;
+    }
+  }
+  const plane: ElevationPlane = { zMm, at: low, rise };
+  return outline.every((p) => Number.isFinite(planeZ(plane, p))) ? plane : undefined;
+}
+
+function verticalSeparationReason(minGapMm: number, maxGapMm: number, units: UnitSystem): string {
+  if (maxGapMm - minGapMm <= 1e-6) {
+    const gapMm = (minGapMm + maxGapMm) / 2;
+    return `The room's floor is ${lengthText(Math.abs(gapMm), units)} ${gapMm > 0 ? "above" : "below"} the slab top, so it does not stand on this slab.`;
+  }
+  if (minGapMm >= -1e-6) {
+    return `The room's floor has a different slope from the slab top (up to ${lengthText(maxGapMm, units)} above the slab top across the overlap), so it does not stand on this slab.`;
+  }
+  if (maxGapMm <= 1e-6) {
+    return `The room's floor has a different slope from the slab top (up to ${lengthText(Math.abs(minGapMm), units)} below the slab top across the overlap), so it does not stand on this slab.`;
+  }
+  return `The room's floor has a different slope from the slab top (from ${lengthText(Math.abs(minGapMm), units)} below to ${lengthText(maxGapMm, units)} above the slab top across the overlap), so it does not stand on this slab.`;
+}
+
+interface StripEdge { readonly minX: number; readonly maxX: number; readonly y: number; readonly cutId?: number; readonly roomId?: string }
+
+function stripEdges({ points, cutId, roomId }: CoverageRing): StripEdge[] {
   return points.flatMap((p, i) => {
     const q = points[(i + 1) % points.length];
-    return q && p.y === q.y && p.x !== q.x ? [{ minX: Math.min(p.x, q.x), maxX: Math.max(p.x, q.x), y: p.y, ...(roomId === undefined ? {} : { roomId }) }] : [];
+    return q && p.y === q.y && p.x !== q.x ? [{
+      minX: Math.min(p.x, q.x), maxX: Math.max(p.x, q.x), y: p.y,
+      ...(cutId === undefined ? {} : { cutId }),
+      ...(roomId === undefined ? {} : { roomId }),
+    }] : [];
   });
 }
 
@@ -143,38 +200,50 @@ function addCell(t: Tally, mm2: number, active: ReadonlySet<string>, limit: numb
 
 /**
  * Strip sweep over axis-aligned rings. Inside one x band the horizontal edges
- * give every y crossing, including exits and re-entries at notches. Native
- * validation keeps slab openings strictly inside and apart, so the slab
- * outline and its openings toggle one solid flag. Each room toggles its own
- * flag, with its own holes, and a claim by several rooms counts once.
+ * give every y crossing, including exits and re-entries at notches. The slab
+ * outline toggles `inSlab`, each opening or hosted cut toggles its own `cutId`
+ * (so overlapping or edge-crossing cuts remove material once), and each room
+ * toggles its own flag with its own holes.
  */
-function orthogonalCells(floor: Box, rings: readonly CoverageRing[], surfaceFactor: number | undefined): Tally | undefined {
+function visitOrthogonalCoverage(floor: Box, rings: readonly CoverageRing[], cell: (mm2: number, active: ReadonlySet<string>, box: Box) => void): boolean {
   const edges = rings.flatMap(stripEdges);
   const xs = [...new Set([floor.minX, floor.maxX, ...edges.flatMap((e) => [e.minX, e.maxX])])]
     .filter((x) => floor.minX <= x && x <= floor.maxX).sort((a, b) => a - b);
-  const t = tally();
   for (const [i, x1] of xs.entries()) {
     const x0 = xs[i - 1];
     if (x0 === undefined) continue;
     const events = edges.filter((e) => e.minX <= x0 && x1 <= e.maxX).sort((a, b) => a.y - b.y);
     const active = new Set<string>();
-    let solid = false, at = 0;
+    const activeCuts = new Set<number>();
+    let inSlab = false, at = 0;
     for (let lowest = events[at]; lowest; lowest = events[at]) {
       const y0 = lowest.y;
       for (let event = events[at]; event?.y === y0; event = events[++at]) {
-        if (event.roomId === undefined) solid = !solid;
-        else if (!active.delete(event.roomId)) active.add(event.roomId);
+        if (event.roomId !== undefined) {
+          if (!active.delete(event.roomId)) active.add(event.roomId);
+        } else if (event.cutId !== undefined) {
+          if (!activeCuts.delete(event.cutId)) activeCuts.add(event.cutId);
+        } else {
+          inSlab = !inSlab;
+        }
       }
       const y1 = events[at]?.y;
-      if (y1 === undefined || !solid) continue;
+      if (y1 === undefined || !inSlab || activeCuts.size > 0) continue;
       const mm2 = (x1 - x0) * (y1 - y0);
-      if (!(mm2 > 0) || !Number.isFinite(mm2)) return undefined;
-      addCell(t, mm2, active, MAX_REGIONS_PER_KIND, () =>
-        ({ min: point(x0, y0), max: point(x1, y1), ...cellArea(mm2, surfaceFactor), roomIds: [...active].sort() }));
+      if (!(mm2 > 0) || !Number.isFinite(mm2)) return false;
+      cell(mm2, active, { minX: x0, maxX: x1, minY: y0, maxY: y1 });
     }
-    if (solid || active.size) return undefined;
+    if (inSlab || activeCuts.size > 0 || active.size > 0) return false;
   }
-  return t;
+  return true;
+}
+
+function orthogonalCells(floor: Box, rings: readonly CoverageRing[], surfaceFactor: number | undefined): Tally | undefined {
+  const t = tally();
+  return visitOrthogonalCoverage(floor, rings, (mm2, active, box) =>
+    addCell(t, mm2, active, MAX_REGIONS_PER_KIND, () =>
+      ({ min: point(box.minX, box.minY), max: point(box.maxX, box.maxY), ...cellArea(mm2, surfaceFactor), roomIds: [...active].sort() })))
+    ? t : undefined;
 }
 
 function diagonalCells(rings: readonly CoverageRing[], surfaceFactor: number | undefined): Tally | "complex" | "unreadable" {
@@ -187,6 +256,90 @@ function diagonalCells(rings: readonly CoverageRing[], surfaceFactor: number | u
     };
   }));
   return problem ?? t;
+}
+
+function overlapGapRange(
+  floor: Box,
+  slabRings: readonly CoverageRing[],
+  roomId: string,
+  room: RoomRings,
+  roomPlane: ElevationPlane,
+  slabPlane: ElevationPlane,
+): { readonly hasOverlap: boolean; readonly minGapMm: number; readonly maxGapMm: number } | "complex" | "unreadable" {
+  const pairRings: CoverageRing[] = [...slabRings, { points: room.outline, roomId }, ...room.holes.map((points) => ({ points, roomId }))];
+  let hasOverlap = false;
+  let minGapMm = Infinity;
+  let maxGapMm = -Infinity;
+  const record = (p: Vec2) => {
+    const gap = planeGapMm(roomPlane, slabPlane, p);
+    if (gap < minGapMm) minGapMm = gap;
+    if (gap > maxGapMm) maxGapMm = gap;
+  };
+  if (pairRings.every(isOrthogonal)) {
+    const ok = visitOrthogonalCoverage(floor, pairRings, (_mm2, active, box) => {
+      if (!active.has(roomId)) return;
+      hasOverlap = true;
+      record({ x: box.minX, y: box.minY });
+      record({ x: box.maxX, y: box.minY });
+      record({ x: box.maxX, y: box.maxY });
+      record({ x: box.minX, y: box.maxY });
+    });
+    if (!ok) return "unreadable";
+  } else {
+    const problem = visitDiagonalCoverage(pairRings, (_mm2, active, region) => {
+      if (!active.has(roomId)) return;
+      hasOverlap = true;
+      for (const corner of region().outline) record(corner);
+    });
+    if (problem) return problem;
+  }
+  return { hasOverlap, minGapMm, maxGapMm };
+}
+
+function readHostedSlabCuts(
+  records: Records,
+  slab: Slab,
+  origin: Vec2,
+  usedCorners: number,
+): { readonly cuts: readonly (readonly Vec2[])[]; readonly corners: number } | { readonly reason: string } {
+  const cutKinds = slabCutKinds();
+  if (cutKinds.length === 0) return { cuts: [], corners: usedCorners };
+  const cuts: (readonly Vec2[])[] = [];
+  let corners = usedCorners;
+  for (const id of [...hostedIds(records, slab.id)].sort()) {
+    const child = Object.hasOwn(records, id) ? records[id] : undefined;
+    if (!child) return { reason: "A hosted element on this slab is missing from the read, so its hosted cut cannot be checked." };
+    if (!isLiveElement(child) || !cutKinds.includes(child.kind)) continue;
+    const row = hostVoidRow(child.kind);
+    if (!row) return { reason: "The slab has a hosted cut whose geometry could not be read." };
+    let cut: HostVoid | null;
+    try {
+      cut = row.voidOf(child, slab, records);
+    } catch {
+      return { reason: "The slab has a hosted cut whose geometry could not be read." };
+    }
+    if (cut === null) continue;
+    if (!cut || typeof cut !== "object" || cut.hostId !== slab.id || (cut.role !== "open" && cut.role !== "fill")) {
+      return { reason: "The slab has a hosted cut whose geometry could not be read." };
+    }
+    if (cut.depthMm !== undefined) {
+      if (typeof cut.depthMm !== "number" || !Number.isFinite(cut.depthMm) || cut.depthMm <= 0) {
+        return { reason: "The slab has a hosted cut whose depth could not be read." };
+      }
+      if (!Number.isFinite(slab.thickness) || slab.thickness <= 0 || cut.depthMm < slab.thickness - 1e-6) {
+        return { reason: "The slab has a partial-depth hosted cut whose geometry this read does not measure." };
+      }
+    }
+    if (!Array.isArray(cut.profile)) return { reason: "The slab has a hosted cut whose outline could not be read." };
+    corners += cut.profile.length;
+    if (corners > MAX_VERTICES) return { reason: `Read no more than ${MAX_VERTICES} slab, opening and room corners together.` };
+    const ring = straightRing(cut.profile);
+    if (!ring || simpleRingSignedAreaMm2(nearOrigin(ring, origin)) === null) {
+      return { reason: "Every hosted cut on the slab needs a simple outline with straight edges." };
+    }
+    cuts.push(ring);
+  }
+  return { cuts, corners };
 }
 
 interface RoomRings { readonly outline: readonly Vec2[]; readonly holes: readonly (readonly Vec2[])[] }
@@ -211,15 +364,15 @@ function roomRings(room: Extract<BimElement, { kind: "room" | "space" }>): RoomR
 
 /**
  * Plan evidence for one straight-edged slab and explicitly named rooms.
- * The slab can be notched, have openings (taken out of its area), have
- * diagonal edges or slope in one plane. A room is read from its own outline,
- * less its own holes. The lookup can be a model slice; never search for
- * other rooms. A missing or unreadable room makes the answer unknown, not
- * zero. Areas are union areas within the slab, not per-pair sums, and do not
- * imply a clash. Pass the records so that a slab with a hosted cut, whose
- * geometry this read does not measure, is refused rather than read as solid.
- * With a budget, the net plan area is also set against each room's target
- * and a reserve; on a sloped slab the budget uses plan areas.
+ * The slab can be notched, have openings or readable hosted cuts (taken out of
+ * its area), have diagonal edges or slope in one plane. A room is read from
+ * its own outline, less its own holes. The lookup can be a model slice; never
+ * search for other rooms. A missing or unreadable room makes the answer
+ * unknown, not zero. Areas are union areas within the slab, not per-pair sums,
+ * and do not imply a clash. Pass the records so hosted cuts on the slab can be
+ * measured (or refused if their geometry is unreadable). With a budget, the
+ * net plan area is also set against each room's target and a reserve; on a
+ * sloped slab the budget uses plan areas.
  */
 export function floorRoomCoverage(records: Records | ((id: string) => BimElement | undefined), slabId: string, roomIds: readonly string[], levels: readonly Level[],
   mode: FloorRoomCoverageMode = "plan", units: UnitSystem = DEFAULT_UNIT_SYSTEM, budget?: FloorAreaBudgetInput): FloorRoomCoverage {
@@ -232,8 +385,6 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
   if (typeof records === "function") {
     // A lookup can answer for a named room, but cannot enumerate a slab's hosted elements.
     if (slabCutKinds().length) return notChecked("Pass the model records to check for hosted cuts on this slab.");
-  } else if (hasPotentialHostedCut(records, slab)) {
-    return notChecked("The slab has a hosted cut whose geometry this read does not measure.");
   }
   if (slab.placement && slab.placement.kind !== "area") return notChecked("The slab's placement is not a plan area.");
   const placement = slab.placement?.kind === "area" ? slab.placement : undefined;
@@ -244,22 +395,6 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
   if (mode !== "plan" && mode !== "horizontal_contact") return notChecked('Choose mode "plan" or "horizontal_contact".');
   const budgetProblem = budget === undefined ? undefined : floorAreaBudgetProblem(budget);
   if (budgetProblem) return notChecked(budgetProblem);
-  // Contact compares each room floor with one flat top. A sloped, curved or gable surface is not read.
-  let contactMm: number | undefined;
-  if (mode === "horizontal_contact") {
-    if ((placement?.slope?.rise ?? 0) !== 0) {
-      return notChecked("Contact mode reads a flat slab top only. This slab slopes; curved and gable surfaces are not read either. Read it in plan mode.");
-    }
-    // Drawing readers can fall back to the level. A fallback cannot prove contact.
-    if (placement && (!Number.isFinite(placement.offsetMm) ||
-      !["top", "center", "bottom"].includes(placement.vertical) ||
-      (placement.vertical !== "top" && (!Number.isFinite(slab.thickness) || slab.thickness <= 0)))) {
-      return notChecked("The slab's top offset is not a readable height.");
-    }
-    const top = (lookup.elevations.get(levelId) ?? NaN) + flatSlabTopOffsetMm(slab);
-    if (!Number.isFinite(top)) return notChecked("The slab's level or top offset is not a readable height.");
-    contactMm = top;
-  }
   if (roomIds.length === 0 || roomIds.length > MAX_ROOMS) return notChecked(`Supply 1 to ${MAX_ROOMS} explicitly named rooms or spaces.`);
   const tooManyCorners = () => notChecked(`Read no more than ${MAX_VERTICES} slab, opening and room corners together.`);
   const rawOutline = placement?.outline ?? slab.outline;
@@ -278,14 +413,68 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
   const localHoles = holes.map((ring) => nearOrigin(ring, outline[0]));
   const slabProblem = areaRingsProblem(localOutline, localHoles);
   if (slabProblem) return notChecked(`The slab plan could not be checked: ${slabProblem}.`);
-  const { planAreaMm2, surfaceAreaMm2 } = areaOf({ outline: localOutline, holes: localHoles, slope: placement?.slope });
-  if (!(planAreaMm2 > 0) || !Number.isFinite(planAreaMm2)) return notChecked("The slab does not have a readable positive net plan area.");
+
   const sloped = (placement?.slope?.rise ?? 0) !== 0;
+  let slabPlane: ElevationPlane | undefined;
+  let contactMm: number | undefined;
+  if (mode === "horizontal_contact") {
+    // Drawing readers can fall back to the level. A fallback cannot prove contact.
+    if (placement && (!Number.isFinite(placement.offsetMm) ||
+      !["top", "center", "bottom"].includes(placement.vertical) ||
+      (placement.vertical !== "top" && (!Number.isFinite(slab.thickness) || slab.thickness <= 0)))) {
+      return notChecked("The slab's top offset is not a readable height.");
+    }
+    const top = slabTop({ ...slab, outline });
+    const slabZMm = (lookup.elevations.get(levelId) ?? NaN) + top.topMm;
+    const plane: ElevationPlane = { zMm: slabZMm, at: top.at, rise: top.tilt?.rise ?? { x: 0, y: 0 } };
+    if (!Number.isFinite(plane.zMm) || !Number.isFinite(plane.rise.x) || !Number.isFinite(plane.rise.y) ||
+      !outline.every((p) => Number.isFinite(planeZ(plane, p)))) {
+      return notChecked("The slab's level or top offset is not a readable height.");
+    }
+    slabPlane = plane;
+    if (!sloped) contactMm = plane.zMm;
+  }
+
+  const floorBox = boxOf(outline);
+  const slabSpan = Math.max(floorBox.maxX - floorBox.minX, floorBox.maxY - floorBox.minY, 1);
+  let hostedCuts: readonly (readonly Vec2[])[] = [];
+  if (typeof records !== "function") {
+    const readCuts = readHostedSlabCuts(records, slab, outline[0] ?? { x: 0, y: 0 }, corners);
+    if ("reason" in readCuts) return notChecked(readCuts.reason);
+    hostedCuts = readCuts.cuts;
+    corners = readCuts.corners;
+  }
+  const activeHostedCuts = hostedCuts.filter((cut) => intersects(floorBox, boxOf(cut)));
+  const slabRings: CoverageRing[] = [
+    { points: outline },
+    ...holes.map((points, i) => ({ points, cutId: i })),
+    ...activeHostedCuts.map((points, i) => ({ points, cutId: holes.length + i })),
+  ];
+
+  let planAreaMm2: number;
+  let surfaceAreaMm2: number;
+  if (activeHostedCuts.length === 0) {
+    ({ planAreaMm2, surfaceAreaMm2 } = areaOf({ outline: localOutline, holes: localHoles, slope: placement?.slope }));
+  } else {
+    let netMm2 = 0;
+    if (slabRings.every(isOrthogonal)) {
+      if (!visitOrthogonalCoverage(floorBox, slabRings, (mm2) => { netMm2 += mm2; })) {
+        return notChecked("The slab area with hosted cuts could not be measured from these stored coordinates.");
+      }
+    } else {
+      const problem = visitDiagonalCoverage(slabRings, (mm2) => { netMm2 += mm2; });
+      if (problem === "complex") return notChecked("The supplied outlines and hosted cuts cross too many times to check together.");
+      if (problem === "unreadable") return notChecked("The diagonal plan with hosted cuts could not be measured from these stored coordinates.");
+    }
+    planAreaMm2 = netMm2;
+    const rise = placement?.slope?.rise ?? 0;
+    surfaceAreaMm2 = planAreaMm2 * Math.sqrt(1 + rise * rise);
+  }
+  if (!(planAreaMm2 > 0) || !Number.isFinite(planAreaMm2)) return notChecked("The slab does not have a readable positive net plan area.");
   if (sloped && !Number.isFinite(surfaceAreaMm2)) return notChecked("The slab does not have a readable sloped surface area.");
   // One plane: every plan cell grows by the same ratio on the sloped face.
   const surfaceFactor = sloped ? surfaceAreaMm2 / planAreaMm2 : undefined;
-  const floorBox = boxOf(outline);
-  const rings: CoverageRing[] = [outline, ...holes].map((points) => ({ points }));
+  const rings: CoverageRing[] = [...slabRings];
 
   const candidates: string[] = [];
   for (const id of [...new Set(roomIds)].sort()) {
@@ -300,22 +489,28 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
       skip("unsupported", "This room's level is missing or ambiguous. Read the model's levels and check the room's level.");
       continue;
     }
-    if (contactMm === undefined) {
+    const roomSloped = (roomPlacement?.slope?.rise ?? 0) !== 0;
+    let roomLevelMm = NaN;
+    let roomFloorOffsetMm = 0;
+    if (slabPlane === undefined) {
       if (actual !== levelId) { skip("other_level", "This room is on another level."); continue; }
     } else {
-      // A space's floor is its level. A room's floor is its area placement's offset above its level.
+      // A space's floor is its level. A room's floor is its area placement's offset above its level (and optional slope).
       if (room.kind === "room" && room.placement && (!roomPlacement || !Number.isFinite(roomPlacement.offsetMm) || !readableSlope(roomPlacement.slope))) {
         skip("unsupported", "This room's floor placement could not be read.");
         continue;
       }
-      const floorMm = (lookup.elevations.get(actual) ?? NaN) + (room.kind === "room" ? roomBody(room).floorOffsetMm : 0);
+      roomLevelMm = lookup.elevations.get(actual) ?? NaN;
+      roomFloorOffsetMm = room.kind === "room" ? roomBody(room).floorOffsetMm : 0;
+      const floorMm = roomLevelMm + roomFloorOffsetMm;
       if (!Number.isFinite(floorMm)) { skip("unsupported", "This room's floor height could not be read."); continue; }
-      if (roomPlacement?.slope && roomPlacement.slope.rise !== 0) { skip("unsupported", "Contact mode needs the room's floor to be flat."); continue; }
-      const gapMm = floorMm - contactMm;
-      if (Math.abs(gapMm) > CONTACT_TOLERANCE_MM) {
-        excluded.push({ roomId: id, code: "vertical_separation", verticalGap: measure("length", gapMm, "mm"),
-          reason: `The room's floor is ${lengthText(Math.abs(gapMm), units)} ${gapMm > 0 ? "above" : "below"} the slab top, so it does not stand on this slab.` });
-        continue;
+      if (!sloped && !roomSloped) {
+        const gapMm = floorMm - slabPlane.zMm;
+        if (Math.abs(gapMm) > CONTACT_TOLERANCE_MM) {
+          excluded.push({ roomId: id, code: "vertical_separation", verticalGap: measure("length", gapMm, "mm"),
+            reason: verticalSeparationReason(gapMm, gapMm, units) });
+          continue;
+        }
       }
     }
     if (bounds?.kind === "bounded" && bounds.open) { skip("open", "The room is no longer closed. Its last outline is not current."); continue; }
@@ -325,8 +520,47 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
     if (corners > MAX_VERTICES) return tooManyCorners();
     const read = roomRings(room);
     if (typeof read === "string") { skip("unsupported", read); continue; }
+    const roomIntersectsSlab = intersects(floorBox, boxOf(read.outline));
+    if (slabPlane !== undefined && (sloped || roomSloped)) {
+      const roomPlane = areaPlane(roomLevelMm, roomFloorOffsetMm, read.outline, roomPlacement?.slope);
+      if (!roomPlane) { skip("unsupported", "This room's floor height could not be read."); continue; }
+      const gradDiff = Math.hypot(roomPlane.rise.x - slabPlane.rise.x, roomPlane.rise.y - slabPlane.rise.y);
+      const originDist = Math.hypot(roomPlane.at.x - slabPlane.at.x, roomPlane.at.y - slabPlane.at.y);
+      if (gradDiff * Math.max(slabSpan, originDist, 1) <= 1e-6) {
+        // Same slope: the gap between the two planes is constant everywhere.
+        const gapMm = planeGapMm(roomPlane, slabPlane, slabPlane.at);
+        if (!Number.isFinite(gapMm)) { skip("unsupported", "This room's floor height could not be read."); continue; }
+        if (Math.abs(gapMm) > CONTACT_TOLERANCE_MM) {
+          excluded.push({ roomId: id, code: "vertical_separation", verticalGap: measure("length", gapMm, "mm"),
+            reason: verticalSeparationReason(gapMm, gapMm, units) });
+          continue;
+        }
+      } else if (roomIntersectsSlab) {
+        const gap = overlapGapRange(floorBox, slabRings, id, read, roomPlane, slabPlane);
+        if (gap === "complex") return notChecked("The supplied outlines cross too many times to check together. Read fewer rooms.");
+        if (gap === "unreadable") return notChecked("The diagonal plan could not be measured from these stored coordinates.");
+        if (!gap.hasOverlap) {
+          candidates.push(id);
+          continue;
+        }
+        if (!Number.isFinite(gap.minGapMm) || !Number.isFinite(gap.maxGapMm)) {
+          skip("unsupported", "This room's floor height could not be read.");
+          continue;
+        }
+        if (Math.max(Math.abs(gap.minGapMm), Math.abs(gap.maxGapMm)) > CONTACT_TOLERANCE_MM) {
+          const gapMm = Math.abs(gap.maxGapMm) >= Math.abs(gap.minGapMm) ? gap.maxGapMm : gap.minGapMm;
+          excluded.push({
+            roomId: id,
+            code: "vertical_separation",
+            verticalGap: measure("length", gapMm, "mm"),
+            reason: verticalSeparationReason(gap.minGapMm, gap.maxGapMm, units),
+          });
+          continue;
+        }
+      }
+    }
     candidates.push(id);
-    if (intersects(floorBox, boxOf(read.outline))) {
+    if (roomIntersectsSlab) {
       for (const points of [read.outline, ...read.holes]) rings.push({ points, roomId: id });
     }
   }

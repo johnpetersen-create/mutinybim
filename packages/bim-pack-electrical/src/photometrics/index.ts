@@ -8,6 +8,7 @@ export * from "./occlusion";
 export * from "./radiosity";
 export * from "./daylight";
 export * from "./daylight-study";
+export * from "./annual-daylight";
 export * from "./calc";
 export { ELECTRICAL_LAMPS } from "./lamps";
 export * from "./exterior";

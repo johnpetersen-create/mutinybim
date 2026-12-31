@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 import type { CivilCitation } from "./citations";
 import { runoffCoefficientProblem, runoffCoefficientRow, RUNOFF_COEFFICIENTS } from "./runoff";
+import { TIME_OF_CONCENTRATION_REFERENCES } from "./reference-cases";
 
 /**
  * Stormwater hydrology utilities:
@@ -356,6 +357,14 @@ export function lookupIdfIntensity(
   };
 }
 
+/** Why a return period can't be read from these curves, in words; null when they cover it. The nearest curve is another storm. */
+export function returnPeriodIssue(curves: readonly Table2DColumn[], returnPeriodYr: number): string | null {
+  const keys = curves.map((c) => c.key);
+  const least = Math.min(...keys);
+  const most = Math.max(...keys);
+  return returnPeriodYr >= least && returnPeriodYr <= most ? null : `the rainfall table covers ${least} to ${most} years, not ${returnPeriodYr}`;
+}
+
 export interface CompositeSubareaInput {
   readonly label?: string;
   readonly areaFt2: number;
@@ -511,7 +520,10 @@ export const timeOfConcentrationInput = z
     /** Minimum inlet time floor (min). Default 5 min. */
     min_inlet_time_min: z.number().nonnegative().optional(),
     /** Optional return period (yr) to evaluate design intensity from the default IDF curves. */
-    return_period_yr: z.number().positive().optional(),
+    return_period_yr: z.number().positive().superRefine((years, ctx) => {
+      const uncovered = returnPeriodIssue(DEFAULT_IDF_CURVES, years);
+      if (uncovered) ctx.addIssue({ code: "custom", message: `${uncovered}. Give a return period it covers, or leave it out` });
+    }).optional(),
     /** Optional subareas to compute composite C alongside Tc. */
     subareas: z.array(compositeSubareaSchema).min(1).optional(),
   })
@@ -690,5 +702,6 @@ export const TIME_OF_CONCENTRATION_CALC = defineCalc({
   needsModel: false,
   input: timeOfConcentrationInput,
   example: TIME_OF_CONCENTRATION_EXAMPLE,
+  references: TIME_OF_CONCENTRATION_REFERENCES,
   run: (input) => runTimeOfConcentration(input),
 });

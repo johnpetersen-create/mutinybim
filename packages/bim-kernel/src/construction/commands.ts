@@ -16,6 +16,7 @@ import { constructionStages, isConstructionStage, stageMembersOf } from "./membe
 import { nativeStageDateRebaseInput, nativeStageDateReviewDigest, reviewNativeStageDateRebase } from "./date-rebase";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 import { isPlannedDate } from "./stage-dates";
+import { MAX_STAGE_NAME, MAX_SEGMENTS, MAX_DEPENDENCIES, MAX_LAG_DAYS } from "./stage-limits";
 import { INSTALL_BY_MAX_LENGTH, INSTALL_STATUSES, INSTALL_STATUS_FEATURE, nextInstallRecord, readInstallRecord, withInstallRecord } from "./install-status";
 
 /**
@@ -26,21 +27,21 @@ import { INSTALL_BY_MAX_LENGTH, INSTALL_STATUSES, INSTALL_STATUS_FEATURE, nextIn
  */
 
 const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
-const name = z.string().trim().min(1).max(80);
+const name = z.string().trim().min(1).max(MAX_STAGE_NAME);
 const isoDate = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}(T[0-9:.+\-Z]{0,30})?$/, "a date as YYYY-MM-DD");
 const stageKind = z.enum(["task", "milestone"]);
 const stageDependency = z
   .object({
     predecessorId: id,
     type: z.enum(["FS", "SS", "FF", "SF"]),
-    lagDays: z.number().int().min(-3650).max(3650).optional(),
+    lagDays: z.number().int().min(-MAX_LAG_DAYS).max(MAX_LAG_DAYS).optional(),
   })
   .strict();
 const stageSegment = z
   .object({
     start: isoDate,
     finish: isoDate,
-    label: z.string().trim().min(1).max(80).optional(),
+    label: z.string().trim().min(1).max(MAX_STAGE_NAME).optional(),
   })
   .strict();
 const MAX_IDS = 500;
@@ -66,8 +67,8 @@ export const constructionCommandSchemas = [
       baselineStart: isoDate.optional(),
       baselineFinish: isoDate.optional(),
       percentComplete: z.number().min(0).max(100).optional(),
-      dependencies: z.array(stageDependency).max(40).optional(),
-      segments: z.array(stageSegment).max(24).optional(),
+      dependencies: z.array(stageDependency).max(MAX_DEPENDENCIES).optional(),
+      segments: z.array(stageSegment).max(MAX_SEGMENTS).optional(),
     })
     .strict(),
   z
@@ -86,8 +87,8 @@ export const constructionCommandSchemas = [
       baselineStart: isoDate.nullable().optional(),
       baselineFinish: isoDate.nullable().optional(),
       percentComplete: z.number().min(0).max(100).nullable().optional(),
-      dependencies: z.array(stageDependency).max(40).nullable().optional(),
-      segments: z.array(stageSegment).max(24).nullable().optional(),
+      dependencies: z.array(stageDependency).max(MAX_DEPENDENCIES).nullable().optional(),
+      segments: z.array(stageSegment).max(MAX_SEGMENTS).nullable().optional(),
     })
     .strict(),
   /** Recheck a reviewed native stage-date mapping as one atomic edit. */
@@ -257,7 +258,7 @@ function checkZones(e: Edit, zoneIds: readonly string[] | undefined): void {
 }
 
 /** Kinds that carry a stage: built core/classified kinds, ceilings, fittings, and any registered physical add-on kind. */
-function takesStage(el: BimElement): boolean {
+export function takesStage(el: BimElement): boolean {
   if (isCoreElement(el) || isClassifiedElement(el) || el.kind === "ceiling" || el.kind === "run_fitting") return true;
   const row = elementKindTable().row(el.kind);
   return row !== undefined && kindNatureOf(row) === "physical";

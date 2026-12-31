@@ -9,6 +9,7 @@ import { drawPartModelPlan } from "./part-plan-lines";
 import { ringPoints, type ElementSolid } from "./solids";
 import { cutsStraightEnd, drawsLibraryBody, fittingBody, segmentRings, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
 import { resolveFitting } from "../routing/fittings/library";
+import { MIN_LEAN_DEG, MIN_LEAN_SLACK_DEG } from "../routing/geometry";
 import { resolveSegmentFlowDirection } from "../routing/flow-direction";
 import { pipeBranchStyle, type PipeBranchStyle } from "../routing/pipe/families";
 import { drawnWidth, hostedHalfLength } from "../routing/pipe/geometry";
@@ -293,8 +294,10 @@ export interface RunDrawOptions {
 }
 
 const plan = (p: { x: number; y: number }): Vec2 => ({ x: p.x, y: p.y });
-/** Truly plumb (vertical) port direction (> ~81°); 45° slopes stay non-plumb so they project as bends. */
-const isPlumb = (d: { x: number; y: number; z: number }): boolean => Math.hypot(d.x, d.y) < 0.15 && Math.abs(d.z) > 0.85;
+/** What a unit direction may reach in plan and still count as upright: the least a run may lean (`MIN_LEAN_DEG`). */
+const UPRIGHT_REACH = Math.sin(((MIN_LEAN_DEG - MIN_LEAN_SLACK_DEG) * Math.PI) / 180);
+/** A port that faces straight up or down. A leaning run is drawn as the slope it is, never with a riser's symbol. */
+const isPlumb = (d: { x: number; y: number; z: number }): boolean => Math.hypot(d.x, d.y) < UPRIGHT_REACH && Math.abs(d.z) > 0.85;
 const flatDir = (d: { x: number; y: number; z: number }): boolean => !isPlumb(d);
 
 /** Paper-mm schematic symbol radii, scaled by `scaleMmPerPaperMm` into model mm. */

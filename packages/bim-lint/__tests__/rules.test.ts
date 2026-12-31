@@ -701,6 +701,7 @@ describe("availability", () => {
     const e = engineFor(new Model().head);
     const off = e.availability(config({ ruleset: "issue" })).filter((r) => !r.available);
     expect(off.map((r) => r.rule).sort()).toEqual([
+      "architecture.fall_hazard",
       "clearance-intrusion",
       "envelope-missing-thermal-data",
       "envelope-missing-thermal-zone",

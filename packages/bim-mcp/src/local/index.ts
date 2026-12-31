@@ -3,6 +3,7 @@ export { CONTAINER_RUNS_WHERE, createLocalHost, LOCAL_RUNS_WHERE, type LocalHost
 export { localScriptFileExporter } from "./export-files";
 export { devServerBranchMerges } from "./branch-merges";
 export { devServerLinkedSurfaces, devServerOrigin } from "./linked-surfaces";
+export { devServerProposalQueue } from "./proposal-queue";
 export { MemoryScriptLibrary } from "./library";
 export { demoPointCloudLinks, localPointClouds, type LocalPointCloudLink } from "./point-clouds";
 export { remoteModelServer, startInMemoryModelServer, type InMemoryModelServerOptions, type LocalModelServer } from "./model-server";

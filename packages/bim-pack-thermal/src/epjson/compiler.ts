@@ -384,6 +384,9 @@ export interface EpJsonCompileResult {
   readonly roomCapacitance?: CompiledRoomCapacitance;
 }
 
+/** Where the design-day loads and the energy model place a site with no location. A weather file's own location replaces it. */
+export const DEFAULT_SITE_COORDINATES = { latitudeDeg: 39.7392, longitudeDeg: -104.9903 } as const;
+
 /** Fallback design days when a site has no authored `designConditions`. */
 export const DEFAULT_DESIGN_CONDITIONS: readonly SiteDesignCondition[] = [
   {
@@ -1161,8 +1164,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     );
   }
 
-  const lat = site.location?.latitudeDeg ?? 39.7392;
-  const lon = site.location?.longitudeDeg ?? -104.9903;
+  const lat = site.location?.latitudeDeg ?? DEFAULT_SITE_COORDINATES.latitudeDeg;
+  const lon = site.location?.longitudeDeg ?? DEFAULT_SITE_COORDINATES.longitudeDeg;
   // Keep the original order for hashed design-day receipts. Later interzone
   // warnings can move to the front, so a saved array offset would go stale.
   const defaultLocationWarning = `Site has no authored geographic location; using default Site:Location coordinates (${lat}, ${lon}).`;

@@ -34,6 +34,7 @@ import {
   type PerformanceCurveItem,
 } from "./items/performance";
 import { demandProfileItemSchema, type DemandProfileItem } from "./items/demand-profile";
+import { starterRuleTableItemSchema, type StarterRuleTableItem } from "./items/starter-rule-table";
 
 export { CONTENT_HASH_PATTERN, ITEM_ID_PATTERN };
 
@@ -298,6 +299,8 @@ export const libraryBundleSchema = z.object({
   operatingSchedules: z.array(operatingScheduleItemSchema).max(1000).default([]),
   /** A firm's demand profiles: how loads below a node become a calculated load, whole or derived with a reason on each change. */
   demandProfiles: z.array(demandProfileItemSchema).max(1000).default([]),
+  /** Reusable Firm Starter Rule Tables: reviewed starting parameter values with source provenance and bounds. */
+  starterRuleTables: z.array(starterRuleTableItemSchema).max(500).default([]),
 });
 
 export type ViewTemplateItem = z.infer<typeof viewTemplateItemSchema>;
@@ -345,6 +348,7 @@ export const ITEM_SECTIONS = {
   performance_curve: "performanceCurves",
   operating_schedule: "operatingSchedules",
   demand_profile: "demandProfiles",
+  starter_rule_table: "starterRuleTables",
 } as const satisfies Record<string, keyof LibraryBundle>;
 
 export type LibraryItemType = keyof typeof ITEM_SECTIONS;
@@ -377,6 +381,7 @@ export interface ItemBodyByType {
   readonly performance_curve: PerformanceCurveItem;
   readonly operating_schedule: OperatingScheduleItem;
   readonly demand_profile: DemandProfileItem;
+  readonly starter_rule_table: StarterRuleTableItem;
 }
 
 /** One item with its type: what providers return and what pins hold. */
@@ -409,6 +414,7 @@ export const ITEM_TYPE_LABELS: Readonly<Record<LibraryItemType, string>> = {
   performance_curve: "Performance curve",
   operating_schedule: "Operating schedule",
   demand_profile: "Demand profile",
+  starter_rule_table: "Starter rule table",
 };
 
 const ITEM_SCHEMAS = {
@@ -438,6 +444,7 @@ const ITEM_SCHEMAS = {
   performance_curve: performanceCurveItemSchema,
   operating_schedule: operatingScheduleItemSchema,
   demand_profile: demandProfileItemSchema,
+  starter_rule_table: starterRuleTableItemSchema,
 } as const;
 
 /** Pairs a body with its type. (TypeScript can't correlate a generic key with the union it indexes, hence the one assertion.) */

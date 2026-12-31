@@ -1,6 +1,18 @@
 /** @jest-environment node */
-import { createFlythroughSampler, flythroughSchema, type Flythrough } from "@permitzip/bim-kernel";
-import { drawFlythroughOverlay, flythroughTimeline, loadFlythroughSoundtrack, recordFlythroughStoryboard } from "../src/flythrough-storyboard";
+import {
+  FLYTHROUGH_THEME_PRESETS,
+  createFlythroughSampler,
+  flythroughSchema,
+  type Flythrough,
+  type FlythroughPresentationTheme,
+} from "@permitzip/bim-kernel";
+import {
+  computeFlythroughOverlayLayout,
+  drawFlythroughOverlay,
+  flythroughTimeline,
+  loadFlythroughSoundtrack,
+  recordFlythroughStoryboard,
+} from "../src/flythrough-storyboard";
 
 /** A 2D context stand-in that records what the overlay paints. */
 function recordingContext() {
@@ -84,6 +96,73 @@ describe("flythrough storyboard overlay", () => {
   it("reports a soundtrack problem in words when the browser has no Web Audio", async () => {
     const result = await loadFlythroughSoundtrack({ uri: "https://media.example.com/theme.ogg" });
     expect("problem" in result && result.problem).toMatch(/exported without its soundtrack/);
+  });
+
+  it("keeps themed caption and title layouts strictly inside safe margins at landscape (16:9 / 1440x900) and portrait (9:16)", () => {
+    const sizes: readonly [number, number][] = [
+      [1920, 1080],
+      [1440, 900],
+      [1080, 1920],
+      [720, 1280],
+    ];
+    for (const preset of FLYTHROUGH_THEME_PRESETS) {
+      const theme: FlythroughPresentationTheme = { preset, safeMarginRatio: 0.07 };
+      for (const [w, h] of sizes) {
+        const layout = computeFlythroughOverlayLayout(w, h, theme);
+        expect(layout.isPortrait).toBe(h > w);
+        expect(layout.safeRect.x).toBeGreaterThanOrEqual(12);
+        expect(layout.safeRect.y).toBeGreaterThanOrEqual(12);
+        expect(layout.safeRect.x + layout.safeRect.width).toBeLessThanOrEqual(w - 12);
+        expect(layout.safeRect.y + layout.safeRect.height).toBeLessThanOrEqual(h - 12);
+
+        // Title card frame
+        const sampler = createFlythroughSampler({ ...flythrough, presentationTheme: theme });
+        const titleRec = recordingContext();
+        drawFlythroughOverlay(titleRec.ctx, sampler.sample(0.5), w, h, { theme });
+        expect(titleRec.texts).toContain("Riverside Commons");
+        // Full-frame background + accent rule strictly inside safeRect
+        expect(titleRec.fills[0]!.rect).toEqual([0, 0, w, h]);
+        const ruleRect = titleRec.fills[1]!.rect;
+        expect(ruleRect[0]).toBeGreaterThanOrEqual(layout.safeRect.x);
+        expect(ruleRect[0] + ruleRect[2]).toBeLessThanOrEqual(layout.safeRect.x + layout.safeRect.width);
+        expect(ruleRect[1]).toBeGreaterThanOrEqual(layout.safeRect.y);
+        expect(ruleRect[1] + ruleRect[3]).toBeLessThanOrEqual(layout.safeRect.y + layout.safeRect.height);
+
+        // Caption frame
+        const capRec = recordingContext();
+        drawFlythroughOverlay(capRec.ctx, sampler.sample(2.5), w, h, { theme });
+        expect(capRec.texts).toEqual(["Aerial approach"]);
+        const bandRect = capRec.fills[0]!.rect;
+        expect(bandRect[0]).toBeGreaterThanOrEqual(layout.safeRect.x);
+        expect(bandRect[0] + bandRect[2]).toBeLessThanOrEqual(layout.safeRect.x + layout.safeRect.width);
+        expect(bandRect[1]).toBeGreaterThanOrEqual(layout.safeRect.y);
+        expect(bandRect[1] + bandRect[3]).toBeLessThanOrEqual(layout.safeRect.y + layout.safeRect.height);
+      }
+    }
+  });
+
+  it("draws identical overlay commands for live preview and exported frames with reducedMotion", () => {
+    const theme: FlythroughPresentationTheme = {
+      preset: "editorial_dark",
+      titlePlacement: "top_left",
+      captionPlacement: "top_left",
+      reducedMotion: "prefer_cuts",
+    };
+    const themed: Flythrough = { ...flythrough, presentationTheme: theme };
+    const previewSampler = createFlythroughSampler(themed, { reducedMotion: false });
+    const exportTimeline = flythroughTimeline(themed, { reducedMotion: false });
+
+    for (const t of [0.5, 2.5, 5.0]) {
+      const a = recordingContext();
+      const b = recordingContext();
+      const pFrame = previewSampler.sample(t);
+      const eFrame = exportTimeline.sample(t);
+      expect(eFrame).toEqual(pFrame);
+      drawFlythroughOverlay(a.ctx, pFrame, 1280, 720, { theme });
+      drawFlythroughOverlay(b.ctx, eFrame, 1280, 720, { theme });
+      expect(b.texts).toEqual(a.texts);
+      expect(b.fills).toEqual(a.fills);
+    }
   });
 });
 

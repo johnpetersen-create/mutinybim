@@ -1,6 +1,7 @@
+import { assemblyRatingKA, deviceRating } from "../calc/equipment-ratings";
 import { parseConductorSize } from "@permitzip/bim-calc";
 import { projectBranchMinimum } from "../circuiting/wire-settings";
-import { faultCurrentKA, interruptingRatingA } from "../calc/fault-current";
+import { faultCurrentKA } from "../calc/fault-current";
 import { equipmentRole } from "../connections/equipment-role";
 import { hasIncompleteLoad } from "../connections/engine";
 import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
@@ -95,7 +96,10 @@ export const ELECTRICAL_FIELD_PATHS: readonly FieldPathInfo[] = [
   { path: "primary_system", label: "Transformer primary", on: "panel", example: "480V Δ" },
   { path: "secondary_system", label: "Transformer secondary", on: "panel", example: "208Y/120V" },
   { path: "kva", label: "Transformer rating, kVA", on: "panel", example: "75" },
-  { path: "kaic", label: "Short-circuit rating", on: "panel", example: "22 kAIC" },
+  { path: "kaic", label: "Device interrupting rating", on: "panel", example: "22 kAIC" },
+  { path: "required_sccr_ka", label: "Required assembly SCCR (kA)", on: "panel", example: "65 kA SCCR required" },
+  { path: "verified_sccr_ka", label: "Verified assembly SCCR (kA)", on: "panel", example: "65 kA SCCR verified" },
+  { path: "rating_review", label: "Legacy rating review", on: "panel", example: "Check legacy SCCR and units" },
   { path: "mounting", label: "Mounting", on: "panel", example: "Surface" },
   { path: "spaces", label: "Circuits / spaces", on: "panel", example: "42" },
   { path: "connected_kva", label: "Connected load (kVA)", on: "panel", example: "48.20" },
@@ -335,12 +339,6 @@ function ownDistributionField(elements: Elements, part: PartInstance, info: Dist
     }
     case "spaces":
       return info?.spaces ?? null;
-    case "kaic": {
-      const rating = interruptingRatingA(elements, part);
-      if (rating !== null) return rating / 1000;
-      const text = rawParam(elements, part, "aic", "sccr", "kaic", "aic_rating");
-      return typeof text === "string" ? text : null;
-    }
     default:
       return undefined;
   }
@@ -372,10 +370,24 @@ function ownField(elements: Elements, part: PartInstance, path: string, opts: Fi
       const v = rawParam(elements, part, "service");
       return out(typeof v === "string" ? v.toLowerCase() : null);
     }
+    case "rating_review": {
+      const issues: string[] = [];
+      if (rawParam(elements, part, "sccr") !== null) issues.push("Check legacy SCCR and units");
+      if (deviceRating(elements, part).review) issues.push("Check device interrupting rating and units");
+      return out(issues.join(". ") || null);
+    }
+    case "required_sccr_ka":
+    case "verified_sccr_ka": {
+      // Explicitly unit-bearing fields only. Neither is evidence for a device AIC.
+      const ka = assemblyRatingKA(elements, part, path);
+      if (ka === null) return out(null);
+      return out(ka, String(ka) + " kA SCCR " + (path === "required_sccr_ka" ? "required" : "verified"));
+    }
     case "kaic":
     case "aic": {
-      const v = ownDistributionField(elements, part, distributionOf(elements, part), "kaic") ?? null;
-      return out(v, typeof v === "number" ? `${faultCurrentKA(v * 1000)} kAIC` : v === null ? "" : String(v));
+      const { amps, review } = deviceRating(elements, part);
+      if (amps === null) return out(null);
+      return out(amps / 1000, `${faultCurrentKA(amps)} kAIC${review ? " (verify units)" : ""}`);
     }
   }
   const info = distributionOf(elements, part);
@@ -834,7 +846,7 @@ function resolvableHere(path: string): boolean {
 const COMPUTED_BARE = new Set([
   "circuit", "panel", "feeder", "source", "supply_from", "fed_from", "load", "load_va", "load_kva", "load_class", "voltage_phase",
   "bus", "bus_rating", "main_rating", "mains", "mains_text", "volts", "voltage_system", "primary_system", "secondary_system",
-  "wireway_size", "kaic", "phases_wires", "connected_kva", "demand_kva", "connected_a", "demand_a", "capacity_a",
+  "wireway_size", "kaic", "required_sccr_ka", "verified_sccr_ka", "rating_review", "phases_wires", "connected_kva", "demand_kva", "connected_a", "demand_a", "capacity_a",
 ]);
 
 // ------------------------------------------------------------------ the row

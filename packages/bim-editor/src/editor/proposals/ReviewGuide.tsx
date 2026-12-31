@@ -199,10 +199,18 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
     if (summary) return
     root.current?.querySelector('.rg-tabs [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
   }, [index, view, open, summary])
+  // Count the visible change even when its next destination is the summary.
+  // A host may restore another drawing through the summary before first paint.
+  useLayoutEffect(() => {
+    if (!open || summary || !drawing) return
+    const frame = requestAnimationFrame(() => {
+      setVisited(old => old.includes(index) ? old : [...old, index])
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open, summary, drawing, index])
   function select(i: number, requestedView = 0) {
     const next = stops[i]
     if (!next) return
-    if (!summary) setVisited(old => old.includes(index) ? old : [...old, index])
     setIndex(i)
     setView(Number.isInteger(requestedView) ? Math.max(0, Math.min(requestedView, next.drawings.length - 1)) : 0)
     setSummary(false)
@@ -271,7 +279,7 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
       <nav ref={navigation} aria-label="Review stops" className="rg-stops">
         <small>Changes</small>
         {stops.map((s, i) => <button key={s.name} type="button" aria-current={i === index && !summary ? 'step' : undefined} onClick={() => select(i)}>
-          <b>{visited.includes(i) && i !== index ? <Check aria-label="Visited" /> : i + 1}</b>{s.name}</button>)}
+          <b>{visited.includes(i) && (summary || i !== index) ? <Check aria-label="Visited" /> : i + 1}</b>{s.name}</button>)}
         <button type="button" aria-current={summary ? 'page' : undefined} onClick={() => setSummary(true)}><Layers />{guide.summaryLabel}</button>
       </nav>
       <div className="rg-center">

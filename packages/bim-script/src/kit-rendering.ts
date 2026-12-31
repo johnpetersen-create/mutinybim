@@ -89,13 +89,19 @@ import {
   type Space,
   type Vec2,
   STILL_RESOLUTION_PRESETS,
+  buildPresentationTemplateStoryboard,
   cameraPathDurationSec,
   cameraPathSchema,
+  flythroughPresentationThemeSchema,
   flythroughSchema,
   flythroughSummary,
+  PRESENTATION_TEMPLATE_IDS,
   viewCamera3d,
   type Flythrough,
+  type FlythroughPresentationTheme,
   type FlythroughShot,
+  type PresentationTemplateId,
+  type PresentationTemplateTargetRoom,
   type ViewElement,
   stillRenderSpecSchema,
   type CameraKeyframe,
@@ -653,6 +659,12 @@ function prepareShowcase(ctx: ScriptContext) {
   });
 }
 
+type MeetingRequest = Extract<ShowcaseRequest, { action: "meetingLink" | "revokeMeetingLink" }>;
+function meetingLink(ctx: ScriptContext, request: MeetingRequest): void {
+  if (request.action !== "meetingLink" && request.action !== "revokeMeetingLink") throw new ScriptRunError("Choose meetingLink or revokeMeetingLink.");
+  showcaseRelease(ctx, request);
+}
+
 function showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void {
   const result = showcaseRequestSchema.safeParse(request);
   if (!result.success) {
@@ -673,6 +685,8 @@ function walkMap(ctx: ScriptContext, elevation: Measure) {
 }
 
 export interface RenderingKit {
+  /** Propose creating or revoking a project booking link. */
+  meetingLink(request: MeetingRequest): void;
   /** Default whole-building entry and facing point in plan millimetres. Requires reads: { all: true }. */
   walkStart(place?: number): ReturnType<typeof walkStart>;
   /** The same plan Walk shows at this elevation. Requires reads: { all: true }. */
@@ -742,9 +756,11 @@ export interface RenderingKit {
   renderStill(spec?: RenderStillSpec): RenderJobInfo;
   /** Render a camera path on the server as a ZIP of PNG frames (path traced), saved as an export file with a download link. */
   renderFlythrough(spec: RenderFlythroughSpec): RenderJobInfo;
-  /** Save a presentation flythrough (shots, captions, title cards, soundtrack) as a 3D view Render Export lists and exports. Returns the view id. */
+  /** Save a presentation flythrough (shots, captions, title cards, soundtrack, optional presentationTheme) as a 3D view Render Export lists and exports. Returns the view id. */
   saveFlythrough(spec: FlythroughSpecInput): string;
-  /** The model's saved flythroughs, with their shots, captions, title cards and soundtrack. */
+  /** Generate an editable presentation template storyboard (`"arrival"` or `"plan_to_room"`) from the native model's actual bounds, entrance and rooms, with optional presentationTheme. Saves as a 3D view by default (`save: false` returns an editable draft without writing). Requires `reads: { all: true }`. */
+  presentationTemplate(spec: PresentationTemplateSpecInput): PresentationTemplateInfo;
+  /** The model's saved flythroughs, with their shots, captions, title cards, soundtrack and optional presentationTheme. */
   flythroughs(): readonly SavedFlythroughInfo[];
   /** Set or clear per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain. */
   setMaterialUv(elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
@@ -1018,8 +1034,58 @@ export interface FlythroughSpecInput {
   readonly shots: readonly FlythroughShotInput[];
   readonly titleCards?: readonly FlythroughTitleCardInput[];
   readonly soundtrack?: FlythroughSoundtrackInput | null;
+  /** Optional presentation theme (preset, typography, colour palette, title/caption placement, safe margin, reduced-motion mode). Omit or pass `null` to preserve classic styling. */
+  readonly presentationTheme?: FlythroughPresentationTheme | null;
   /** The view's own look between shots that set none. */
   readonly atmosphere?: ViewAtmosphere;
+}
+
+/** Input for `rendering.presentationTemplate(ctx, spec)`. */
+export interface PresentationTemplateSpecInput {
+  /** Native storyboard template: `"arrival"` (exterior overview -> eye-level approach -> interior arrival) or `"plan_to_room"` (plan overview -> room focus -> eye-level interior). */
+  readonly template: PresentationTemplateId;
+  /** Optional saved 3D view id when `save` is true (default). An existing 3D view with this id is replaced. */
+  readonly id?: string;
+  /** Optional saved storyboard name (defaults to `<title> — Arrival` or `<title> — Plan to Room`). */
+  readonly name?: string;
+  /** Opening title card heading. */
+  readonly title?: string;
+  /** Opening title card subtitle. */
+  readonly subtitle?: string;
+  /** Closing title card heading. */
+  readonly closingTitle?: string;
+  /** Closing title card subtitle. */
+  readonly closingSubtitle?: string;
+  /** Target room/space id (for `"plan_to_room"`, or destination room in `"arrival"`). */
+  readonly roomId?: string;
+  /** Target room/space name or number (case-insensitive; used when `roomId` is omitted). */
+  readonly roomName?: string;
+  /** Frame rate (10–60 fps, default 30). */
+  readonly fps?: number;
+  /** Presentation theme (defaults to `{ preset: "editorial_light" }`; pass `null` to preserve classic paper-and-ink styling). */
+  readonly presentationTheme?: FlythroughPresentationTheme | null;
+  /** Optional default atmosphere applied across generated shots. */
+  readonly atmosphere?: ViewAtmosphere;
+  /** Optional soundtrack reference carried on the generated storyboard. */
+  readonly soundtrack?: FlythroughSoundtrackInput | null;
+  /** Save the generated storyboard onto a 3D view (default `true`). Pass `false` to inspect or customize shots/captions before calling `rendering.saveFlythrough`. */
+  readonly save?: boolean;
+}
+
+/** Generated (and optionally saved) presentation template storyboard returned by `rendering.presentationTemplate`. */
+export interface PresentationTemplateInfo {
+  /** Saved 3D view id when `saved` is `true`. */
+  readonly id?: string;
+  readonly saved: boolean;
+  readonly template: PresentationTemplateId;
+  readonly name: string;
+  readonly fps: number;
+  readonly durationSec: number;
+  readonly presentationTheme?: FlythroughPresentationTheme;
+  readonly targetRoom?: PresentationTemplateTargetRoom;
+  readonly shots: SavedFlythroughInfo["shots"];
+  readonly titleCards: SavedFlythroughInfo["titleCards"];
+  readonly soundtrack?: FlythroughSoundtrackInput;
 }
 
 /** A saved flythrough as `rendering.flythroughs` reads it back. */
@@ -1030,6 +1096,7 @@ export interface SavedFlythroughInfo {
   /** Video length, title cards and holds included. */
   readonly durationSec: number;
   readonly atmosphere?: ViewAtmosphere;
+  readonly presentationTheme?: FlythroughPresentationTheme;
   readonly shots: readonly {
     readonly label?: string;
     readonly caption?: string;
@@ -1230,7 +1297,25 @@ const FLYTHROUGH_OPTIONS = knownOptionKeys<FlythroughSpecInput>({
   shots: true,
   titleCards: true,
   soundtrack: true,
+  presentationTheme: true,
   atmosphere: true,
+});
+
+const PRESENTATION_TEMPLATE_OPTIONS = knownOptionKeys<PresentationTemplateSpecInput>({
+  template: true,
+  id: true,
+  name: true,
+  title: true,
+  subtitle: true,
+  closingTitle: true,
+  closingSubtitle: true,
+  roomId: true,
+  roomName: true,
+  fps: true,
+  presentationTheme: true,
+  atmosphere: true,
+  soundtrack: true,
+  save: true,
 });
 
 const FLYTHROUGH_SHOT_OPTIONS = knownOptionKeys<FlythroughShotInput>({
@@ -2650,12 +2735,22 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       };
     });
     if (spec.soundtrack) assertKnownOptions(spec.soundtrack, FLYTHROUGH_SOUNDTRACK_OPTIONS, `${caller} soundtrack`);
+    let presentationTheme: FlythroughPresentationTheme | undefined;
+    if (spec.presentationTheme !== undefined && spec.presentationTheme !== null) {
+      const parsedTheme = flythroughPresentationThemeSchema.safeParse(spec.presentationTheme);
+      if (!parsedTheme.success) {
+        const msg = parsedTheme.error.issues.map((i) => `${i.path.join(".") || "presentationTheme"}: ${i.message}`).join("; ");
+        throw new ScriptRunError(`${caller}: invalid presentationTheme (${msg}).`);
+      }
+      presentationTheme = parsedTheme.data;
+    }
 
     const parsed = flythroughSchema.safeParse({
       fps: spec.fps ?? 30,
       shots: plan.shots,
       ...(titleCards.length > 0 ? { titleCards } : {}),
       ...(spec.soundtrack ? { soundtrack: spec.soundtrack } : {}),
+      ...(presentationTheme ? { presentationTheme } : {}),
     });
     if (!parsed.success) {
       const msg = parsed.error.issues.map((i) => `${i.path.join(".") || "flythrough"}: ${i.message}`).join("; ");
@@ -2708,6 +2803,116 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return viewId;
   }
 
+  function presentationTemplate(spec: PresentationTemplateSpecInput): PresentationTemplateInfo {
+    const caller = "rendering.presentationTemplate";
+    if (!spec || typeof spec !== "object") {
+      throw new ScriptRunError(`${caller} requires a template options object.`);
+    }
+    assertKnownOptions(spec, PRESENTATION_TEMPLATE_OPTIONS, caller);
+    if (!(PRESENTATION_TEMPLATE_IDS as readonly string[]).includes(spec.template)) {
+      throw new ScriptRunError(`${caller}: unknown template "${String(spec.template)}". Choose one of: ${PRESENTATION_TEMPLATE_IDS.join(", ")}.`);
+    }
+    if (spec.soundtrack) assertKnownOptions(spec.soundtrack, FLYTHROUGH_SOUNDTRACK_OPTIONS, `${caller} soundtrack`);
+    const atmosphere = spec.atmosphere !== undefined ? parseViewAtmosphereInput({ atmosphere: spec.atmosphere }, caller) : undefined;
+    let presentationTheme: FlythroughPresentationTheme | null | undefined = spec.presentationTheme;
+    if (spec.presentationTheme !== undefined && spec.presentationTheme !== null) {
+      const parsedTheme = flythroughPresentationThemeSchema.safeParse(spec.presentationTheme);
+      if (!parsedTheme.success) {
+        const msg = parsedTheme.error.issues.map((i) => `${i.path.join(".") || "presentationTheme"}: ${i.message}`).join("; ");
+        throw new ScriptRunError(`${caller}: invalid presentationTheme (${msg}).`);
+      }
+      presentationTheme = parsedTheme.data;
+    }
+
+    const generated = onCompleteWorking(ctx, caller, (model) => {
+      try {
+        return buildPresentationTemplateStoryboard(model, {
+          template: spec.template,
+          ...(spec.name !== undefined ? { name: spec.name } : {}),
+          ...(spec.title !== undefined ? { title: spec.title } : {}),
+          ...(spec.subtitle !== undefined ? { subtitle: spec.subtitle } : {}),
+          ...(spec.closingTitle !== undefined ? { closingTitle: spec.closingTitle } : {}),
+          ...(spec.closingSubtitle !== undefined ? { closingSubtitle: spec.closingSubtitle } : {}),
+          ...(spec.roomId !== undefined ? { roomId: spec.roomId } : {}),
+          ...(spec.roomName !== undefined ? { roomName: spec.roomName } : {}),
+          ...(spec.fps !== undefined ? { fps: spec.fps } : {}),
+          ...(presentationTheme !== undefined ? { presentationTheme } : {}),
+          ...(atmosphere !== undefined ? { atmosphere } : {}),
+          ...(spec.soundtrack ? { soundtrack: spec.soundtrack } : {}),
+        });
+      } catch (err) {
+        throw new ScriptRunError(err instanceof Error ? `${caller}: ${err.message}` : `${caller}: could not build template.`);
+      }
+    });
+
+    const save = spec.save !== false;
+    let savedViewId: string | undefined;
+    if (save) {
+      const flythrough = generated.flythrough;
+      const [first] = flythrough.shots;
+      if (!first) throw new ScriptRunError(`${caller}: generated storyboard has no shots.`);
+      const dist = Math.hypot(first.targetMm.x - first.eyeMm.x, first.targetMm.y - first.eyeMm.y, first.targetMm.z - first.eyeMm.z);
+      const camera: View3dCamera = {
+        eye: first.eyeMm,
+        target: first.targetMm,
+        up: Math.abs((first.targetMm.z - first.eyeMm.z) / dist) > 0.999 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 },
+        fovDeg: first.fovDeg,
+        orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(cameraPoseHeightMm(first)))),
+      };
+      const existing = onWorking(ctx, caller, (model) => {
+        const el = spec.id?.trim() ? (model.elements[spec.id.trim()] as ViewElement | undefined) : undefined;
+        if (el && !el.deleted && (el.kind !== "view" || el.viewType !== "three_d")) {
+          throw new ScriptRunError(`${caller}: "${spec.id}" is not a 3D view, so it can't hold a flythrough. Pick another id.`);
+        }
+        return el && !el.deleted ? el : undefined;
+      });
+      const lookAtmosphere = atmosphere ?? first.atmosphere;
+      if (existing) {
+        savedViewId = existing.id;
+        if (existing.name !== generated.name) ctx.edit({ type: "rename_view", viewId: existing.id, name: generated.name });
+        ctx.edit({
+          type: "set_view_properties",
+          viewId: existing.id,
+          props: { flythrough, ...(lookAtmosphere ? { atmosphere: lookAtmosphere } : {}) },
+        });
+        ctx.edit({ type: "set_3d_view_camera", viewId: existing.id, camera, projection: "perspective" });
+      } else {
+        savedViewId = spec.id?.trim() || ctx.id("flythrough");
+        ctx.edit({
+          type: "create_view",
+          viewId: savedViewId,
+          name: generated.name,
+          viewType: "three_d",
+          props: {
+            visualStyle: "realistic",
+            projection: "perspective",
+            detailLevel: "fine",
+            cropView: false,
+            showCropBox: false,
+            flythrough,
+            ...(lookAtmosphere ? { atmosphere: lookAtmosphere } : {}),
+          },
+        });
+        ctx.edit({ type: "set_3d_view_camera", viewId: savedViewId, camera, projection: "perspective" });
+      }
+    }
+
+    const f = generated.flythrough;
+    return {
+      ...(savedViewId ? { id: savedViewId } : {}),
+      saved: save,
+      template: generated.template,
+      name: generated.name,
+      fps: f.fps,
+      durationSec: Math.round(flythroughSummary(f).durationSec * 1000) / 1000,
+      ...(f.presentationTheme ? { presentationTheme: { ...f.presentationTheme } } : {}),
+      ...(generated.targetRoom ? { targetRoom: generated.targetRoom } : {}),
+      shots: f.shots.map((shot) => ({ ...shot })),
+      titleCards: (f.titleCards ?? []).map((card) => ({ ...card })),
+      ...(f.soundtrack ? { soundtrack: { ...f.soundtrack } } : {}),
+    };
+  }
+
   function flythroughs(): readonly SavedFlythroughInfo[] {
     return onWorking(ctx, "rendering.flythroughs", (model) =>
       elementsOfKind(model.elements, "view")
@@ -2720,6 +2925,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
             fps: f.fps,
             durationSec: Math.round(flythroughSummary(f).durationSec * 1000) / 1000,
             ...(v.props?.atmosphere ? { atmosphere: v.props.atmosphere } : {}),
+            ...(f.presentationTheme ? { presentationTheme: { ...f.presentationTheme } } : {}),
             shots: f.shots.map((shot) => ({ ...shot })),
             titleCards: (f.titleCards ?? []).map((card) => ({ ...card })),
             ...(f.soundtrack ? { soundtrack: { ...f.soundtrack } } : {}),
@@ -2987,6 +3193,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     walkStart: (place) => walkStart(ctx, place),
     walkMap: (elevation) => walkMap(ctx, elevation),
     showcaseSnapshot: () => prepareShowcase(ctx),
+    meetingLink: (request) => meetingLink(ctx, request),
     showcaseRelease: (request) => showcaseRelease(ctx, request),
     exportGlbSummary,
     visualAssets,
@@ -3000,6 +3207,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     renderStill,
     renderFlythrough,
     saveFlythrough,
+    presentationTemplate,
     flythroughs,
     setMaterialUv,
     importSiteBuildingsGeoJson,
@@ -3015,6 +3223,7 @@ export interface RenderingNamespace {
   walkStart(ctx: ScriptContext, place?: number): ReturnType<typeof walkStart>;
   walkMap(ctx: ScriptContext, elevation: Measure): ReturnType<typeof walkMap>;
   showcaseSnapshot(ctx: ScriptContext): ReturnType<typeof prepareShowcase>;
+  meetingLink(ctx: ScriptContext, request: MeetingRequest): void;
   showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void;
   (ctx: ScriptContext): RenderingKit;
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[];
@@ -3047,6 +3256,7 @@ export interface RenderingNamespace {
   renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo;
   renderFlythrough(ctx: ScriptContext, spec: RenderFlythroughSpec): RenderJobInfo;
   saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string;
+  presentationTemplate(ctx: ScriptContext, spec: PresentationTemplateSpecInput): PresentationTemplateInfo;
   flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[];
   setMaterialUv(ctx: ScriptContext, elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
   importSiteBuildingsGeoJson(ctx: ScriptContext, geojson: unknown, opts?: ImportSiteBuildingsGeoJsonOptions): { readonly count: number; readonly ids: readonly string[] };
@@ -3071,6 +3281,7 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   walkMap,
   walkStart,
   showcaseSnapshot(ctx: ScriptContext) { return prepareShowcase(ctx); },
+  meetingLink,
   showcaseRelease,
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[] {
     return createRenderingKit(ctx).materials(filter);
@@ -3152,6 +3363,9 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   },
   saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string {
     return createRenderingKit(ctx).saveFlythrough(spec);
+  },
+  presentationTemplate(ctx: ScriptContext, spec: PresentationTemplateSpecInput): PresentationTemplateInfo {
+    return createRenderingKit(ctx).presentationTemplate(spec);
   },
   flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[] {
     return createRenderingKit(ctx).flythroughs();

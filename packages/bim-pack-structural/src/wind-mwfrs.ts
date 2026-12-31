@@ -49,11 +49,11 @@ export const WIND_KE_DEFAULT = asce("§26.9, Table 26.9-1", "ground elevation fa
 
 /** Said on every run: what the calc takes on trust and what to compare it with. */
 export const WIND_MWFRS_INPUTS_NOTE =
-  "Inputs taken as given: V is the site's basic wind speed and Kd, Kzt, Ke, Kh, Kz, G, GCpi and Cp are read from ASCE 7-22 tables and figures; none are built in. Check each against its source, and compare the result with a hand calculation from the same inputs (the calc's reference cases show three).";
+  "Inputs taken as given: Pressures are strength-level for ultimate wind speeds. Apply the wind factor in the governing load combination (0.6W for ASD) once. V is the site's basic wind speed and Kd, Kzt, Ke, Kh, Kz, G, GCpi and Cp are read from ASCE 7-22 tables and figures; none are built in. Check each against its source, and compare the result with a hand calculation from the same inputs (the calc's reference cases show three).";
 
 /** Said on every run: scope of the directional procedure surface pressure calculation. */
 export const WIND_MWFRS_SCOPE_NOTE =
-  "MWFRS directional procedure surface pressures only (Eq. 26.10-1 and Eq. 27.3-1 with qi = qh): minimum design wind load (§27.1.5), torsional load cases (Fig. 27.3-8), partially enclosed qi = qz at opening height, flexible-building gust factor Gf, and Components & Cladding (Ch. 30) are not checked.";
+  "MWFRS directional procedure surface pressures only (Eq. 26.10-1 and Eq. 27.3-1 with qi = qh): free roofs on open buildings (use net coefficients), minimum design wind load (§27.1.5), torsional load cases (Fig. 27.3-8), partially enclosed qi = qz at opening height, flexible-building gust factor Gf, and Components & Cladding (Ch. 30) are not checked.";
 
 export const WIND_SURFACE_KINDS = ["windward_wall", "leeward_wall", "side_wall", "roof"] as const;
 export type WindSurfaceKind = (typeof WIND_SURFACE_KINDS)[number];
@@ -87,7 +87,7 @@ export const windMwfrsInputSchema = z
     kh: sourced(z.number().finite().positive().max(5)),
     /** Gust-effect factor G (§26.11). */
     g: sourced(z.number().finite().positive().max(5)),
-    /** Magnitude of internal pressure coefficient |GCpi| (Table 26.13-1, e.g. 0.18 enclosed, 0.55 partially enclosed, 0 open). Both +GCpi and -GCpi are evaluated. */
+    /** Magnitude of internal pressure coefficient |GCpi| (Table 26.13-1, e.g. 0.18 enclosed, 0.55 partially enclosed). Both +GCpi and -GCpi are evaluated. */
     gcpi: sourced(z.number().finite().min(0).max(2)),
     /** Named surfaces to evaluate (1 to 30). */
     surfaces: z.array(windSurfaceSchema).min(1, "Give at least one named surface").max(30),

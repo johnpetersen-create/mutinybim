@@ -6,7 +6,7 @@
  */
 import { asElementId, type BimElement, type ModelState, type Primitive, type ViewElement, type ViewGraphicsContext, type ViewProps } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-pack";
-import { CIVIL_PACK, CIVIL_SITE_GRAPHICS_ROW, SITE_LAYOUT_CLASS } from "../src";
+import { CIVIL_CLASS, CIVIL_PACK, CIVIL_SITE_GRAPHICS_ROW, SITE_LAYOUT_CLASS } from "../src";
 import type { CivilSiteViewProps } from "../src/site-plan-overlay";
 
 const SET = PackSet.create([CIVIL_PACK]);
@@ -75,6 +75,19 @@ describe("civil overlay view visibility", () => {
     expect(words).toEqual(["BUILDING SETBACK LINE"]);
   });
 
+  it("names each service in the utility legend without a pipe material, class or size", () => {
+    expect(texts(draw(modelOf(), "utilities", {}, { maskBuildingInterior: false }))).toEqual([
+      "SITE UTILITY LEGEND",
+      "W", "Domestic Water Main",
+      "FP", "Fire Protection Main (NFPA 24)",
+      "SS", "Sanitary Sewer",
+      "SD", "Storm Drainage (Halftone Ref.)",
+      "WMV", "Water Meter Vault / 5' Bldg POC",
+      "FH", "Fire Hydrant / PIV / FDC Assembly",
+      "SAN", "Sanitary Manhole / CO",
+    ]);
+  });
+
   it("prints a shown parcel's bearings, not a hidden parcel's", () => {
     const first = zone("first", SITE_LAYOUT_CLASS.parcel, 0, 10_000);
     const second = zone("second", SITE_LAYOUT_CLASS.parcel, 30_000, 40_000);
@@ -116,5 +129,26 @@ describe("civil overlay lettering", () => {
   it("capitalizes a zone's name as the rest of the drawing does, keeping its symbols", () => {
     const strip = { ...zone("z", SITE_LAYOUT_CLASS.easement, 0), name: "5 µm filter strip" } as BimElement;
     expect(texts(draw(modelOf(strip), "site_plan"))).toContain("5 µm FILTER STRIP");
+  });
+
+  it("prints the type code on erosion control parts and storm structures without a mark", () => {
+    const part = (id: string, classId: string, x: number, mark: string): BimElement =>
+      ({ id: asElementId(id), kind: "part", classId, typeId: "t", mark, values: {}, position: { x, y: 0, z: 0 }, version: 1 }) as unknown as BimElement;
+    const words = (mark: (code: string) => string) => texts(draw(modelOf(
+      part("ce", SITE_LAYOUT_CLASS.escConstructionEntrance, 0, mark("CE")),
+      part("ci", CIVIL_CLASS.stormInlet, 20_000, mark("CI")),
+      part("ci-sack", CIVIL_CLASS.stormInlet, 40_000, mark("CI")),
+      part("sack", SITE_LAYOUT_CLASS.escInletProtection, 40_500, mark("IP")),
+      part("ip", SITE_LAYOUT_CLASS.escInletProtection, 60_000, mark("IP")),
+      part("mh", CIVIL_CLASS.manhole, 80_000, mark("SMH")),
+      part("of", CIVIL_CLASS.outfall, 100_000, mark("OF")),
+    ), "esc", {}, { showLegend: false, maskBuildingInterior: false }));
+    const labels = (n: string) => [
+      `CE${n} — STABILIZED CONST. ENTRANCE`, `CI${n} STORM INLET`, `CI${n} INLET / IP${n} SILT SACK`,
+      `IP${n} INLET PROTECTION`, `SMH${n} STORM MH`, `OF${n} OUTFALL / RIPRAP`,
+    ].sort();
+    expect(words(() => "").sort()).toEqual(labels(""));
+    expect(words(() => " ").sort()).toEqual(labels(""));
+    expect(words((code) => `${code}-7`).sort()).toEqual(labels("-7"));
   });
 });

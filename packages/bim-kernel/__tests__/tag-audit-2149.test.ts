@@ -192,4 +192,56 @@ describe("tag audit across the set (#2149)", () => {
   it("refuses a view that is not a schedule", () => {
     expect(() => tagAudit(m, { scheduleIds: ["v-plan"] })).toThrow("not a schedule view");
   });
+
+  it("audits by category using placed schedules when present, and directly when no schedule is placed", () => {
+    // With placed schedule v-sched: behaves like auditing v-sched, reporting filtered-out d4 in taggedNotScheduled.
+    const placed = tagAudit(m, { categories: ["plumbing_fixture"] });
+    expect(placed.schedules).toEqual([{ scheduleId: "v-sched", name: "Drains", placedOn: ["P-601"], rows: 4, instanceRows: true }]);
+    expect(placed.taggedNotScheduled.map((t) => t.elementId)).toEqual(["d4"]);
+    expect(placed.duplicateMarks).toEqual([{ scheduleId: "v-sched", mark: "D1", elementIds: ["d1", "d3"] }]);
+    expect([...placed.scheduledNotTagged].sort()).toEqual(["d2", "d3", "d5"]);
+    expect(placed.noMark).toEqual(["d5"]);
+
+    // Without any placed schedule of that category: audits all live elements of the category directly.
+    const unplaced = run(m, { type: "remove_viewport", viewportId: "vp-sched" });
+    const direct = tagAudit(unplaced, { categories: ["plumbing_fixtures"] });
+    expect(direct.schedules).toEqual([{ scheduleId: "mep.plumbing_fixture", name: "Plumbing fixtures", placedOn: [], rows: 5, instanceRows: true }]);
+    expect(direct.counts).toMatchObject({ rows: 5, tagged: 2, scheduledNotTagged: 3, taggedNotScheduled: 0, duplicateMarks: 1, noMark: 1 });
+    expect(direct.duplicateMarks).toEqual([{ scheduleId: "mep.plumbing_fixture", mark: "D1", elementIds: ["d1", "d3"] }]);
+    expect([...direct.scheduledNotTagged].sort()).toEqual(["d2", "d3", "d5"]);
+  });
+
+  it("supports multi-category audits without false duplicates or out-of-category tag noise", () => {
+    let g = run(m, { type: "create_element", elementId: "w1", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 15 * FT }, end: { x: 40 * FT, y: 15 * FT } }, size: { heightMm: 2700, thicknessMm: 150 } });
+    g = run(g, { type: "create_hosted", elementId: "dr1", kind: "opening", openingType: "door", hostId: "w1", s: 3000, side: 1, mark: "M-1", size: { widthMm: 900, heightMm: 2100 } });
+    g = run(g, { type: "create_hosted", elementId: "dr2", kind: "opening", openingType: "door", hostId: "w1", s: 6000, side: 1, mark: "M-1", size: { widthMm: 900, heightMm: 2100 } });
+    g = run(g, { type: "create_hosted", elementId: "win1", kind: "opening", openingType: "window", hostId: "w1", s: 9000, side: 1, mark: "M-1", size: { widthMm: 900, heightMm: 900 } });
+    const plan = g.elements["v-plan"] as ViewElement;
+    g = { ...g, elements: { ...g.elements, "v-plan": { ...plan, props: { ...plan.props, categoryOverrides: { opening_tags: { visible: false }, part_marks: { visible: false } } } } } } as ModelState;
+    g = run(g, { type: "add_drawing_item", itemId: "t-dr1", ownerId: "v-plan", shape: "tag", points: [{ x: 3000, y: 17 * FT }], tag: { elementId: "dr1", template: "mark", leader: false } });
+    g = run(g, { type: "add_drawing_item", itemId: "t-win1", ownerId: "v-plan", shape: "tag", points: [{ x: 9000, y: 17 * FT }], tag: { elementId: "win1", template: "mark", leader: false } });
+
+    // Auditing only "doors" ignores the tagged window and plumbing fixtures.
+    const doorsOnly = tagAudit(g, { categories: ["doors"] });
+    expect(doorsOnly.schedules).toEqual([{ scheduleId: "arch.door", name: "Doors", placedOn: [], rows: 2, instanceRows: true }]);
+    expect(doorsOnly.counts).toMatchObject({ rows: 2, tagged: 1, scheduledNotTagged: 1, taggedNotScheduled: 0, duplicateMarks: 1 });
+    expect(doorsOnly.duplicateMarks).toEqual([{ scheduleId: "arch.door", mark: "M-1", elementIds: ["dr1", "dr2"] }]);
+
+    // Auditing ["doors", "windows"] covers both; the window sharing "M-1" with the doors is not a duplicate of the doors.
+    const both = tagAudit(g, { categories: ["doors", "windows"] });
+    expect(both.schedules.map((s) => s.scheduleId)).toEqual(["arch.door", "arch.window"]);
+    expect(both.counts).toMatchObject({ rows: 3, tagged: 2, scheduledNotTagged: 1, taggedNotScheduled: 0, duplicateMarks: 1 });
+    expect(both.duplicateMarks).toEqual([{ scheduleId: "arch.door", mark: "M-1", elementIds: ["dr1", "dr2"] }]);
+
+    // sheetIds filter limits which sheets' tags count.
+    const onSchedSheet = tagAudit(g, { categories: ["doors"], sheetIds: ["s-sched"] });
+    expect(onSchedSheet.counts).toMatchObject({ rows: 2, tagged: 0, scheduledNotTagged: 2 });
+  });
+
+  it("refuses missing, conflicting, or unknown categories", () => {
+    expect(() => tagAudit(m, {})).toThrow("needs scheduleIds or categories");
+    expect(() => tagAudit(m, { scheduleIds: ["v-sched"], categories: ["plumbing_fixture"] })).toThrow("not both");
+    expect(() => tagAudit(m, { categories: ["nonexistent_category_xyz"] })).toThrow(/Unknown category/);
+    expect(() => tagAudit(m, { categories: ["   "] })).toThrow(/non-empty/);
+  });
 });

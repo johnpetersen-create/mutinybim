@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { STAGE_AT_LIMIT, stageAtDefinition, stageAtIds, stageAtRows, stageAtRowsInModel, stageAtStageIds, type BimElement } from "../src";
+import { STAGE_AT_LIMIT, classifyStageChange, compareStageAt, stageAtDefinition, stageAtIds, stageAtRows, stageAtRowsInModel, stageAtStageIds, type BimElement, type StageAtRow } from "../src";
 import { STAGE_MEMBERSHIP_SHEET, stageMembershipIdsFromOptions, stageMembershipSheetOptions, stageMembershipSheetSpec } from "../src/calc-sheets";
 
 const el = (record: Record<string, unknown>) => record as unknown as BimElement;
@@ -98,5 +98,129 @@ describe("stage membership block (#2350)", () => {
     expect(spec.sections?.[0]?.rows).toEqual([["W1 (w-1)", "wall", "Shell", "2", "— to —"], ["gone", "—", "Not in the model", "—", "—"]]);
     expect(spec.reads).toEqual(["w-1", "gone", "shell"]);
     expect(STAGE_MEMBERSHIP_SHEET.additionalReads?.({} as never, {} as never)(stage("new", { name: "N", order: 1 }))).toBe(true);
+  });
+});
+
+describe("compareStageAt (#2350 Later Step 1)", () => {
+  const shellStage = { id: "shell", name: "Shell", order: 0, start: "2027-01-05", finish: "2027-02-20" };
+  const shellRevised = { id: "shell", name: "Shell revised", order: 1, start: "2027-01-05", finish: "2027-03-10" };
+  const fitoutStage = { id: "fitout", name: "Fit-out", order: 1, start: "2027-02-21", finish: "2027-04-01" };
+
+  const assigned = (id: string, stageId: string, meta: typeof shellStage | null): StageAtRow => ({
+    id, state: "assigned", kind: "wall", stageId, stage: meta,
+  });
+  const unassigned = (id: string): StageAtRow => ({ id, state: "unassigned", kind: "wall" });
+  const absent = (id: string): StageAtRow => ({ id, state: "absent" });
+  const unread = (id: string): StageAtRow => ({ id, state: "unread" });
+
+  it("classifies every transition and never treats unread as unchanged", () => {
+    expect(classifyStageChange(assigned("e", "shell", shellStage), assigned("e", "fitout", fitoutStage))).toBe("changed");
+    expect(classifyStageChange(assigned("e", "shell", shellStage), assigned("e", "shell", shellRevised))).toBe("unchanged");
+    expect(classifyStageChange(unassigned("e"), assigned("e", "shell", shellStage))).toBe("changed");
+    expect(classifyStageChange(assigned("e", "shell", shellStage), unassigned("e"))).toBe("changed");
+    expect(classifyStageChange(absent("e"), assigned("e", "shell", shellStage))).toBe("changed");
+    expect(classifyStageChange(absent("e"), unassigned("e"))).toBe("changed");
+    expect(classifyStageChange(assigned("e", "shell", shellStage), absent("e"))).toBe("changed");
+    expect(classifyStageChange(unassigned("e"), absent("e"))).toBe("changed");
+    expect(classifyStageChange(unassigned("e"), unassigned("e"))).toBe("unchanged");
+    expect(classifyStageChange(absent("e"), absent("e"))).toBe("unchanged");
+    // Fail closed: unread on either or both sides is always unread, never unchanged or changed.
+    expect(classifyStageChange(unread("e"), assigned("e", "shell", shellStage))).toBe("unread");
+    expect(classifyStageChange(assigned("e", "shell", shellStage), unread("e"))).toBe("unread");
+    expect(classifyStageChange(unread("e"), unassigned("e"))).toBe("unread");
+    expect(classifyStageChange(absent("e"), unread("e"))).toBe("unread");
+    expect(classifyStageChange(unread("e"), unread("e"))).toBe("unread");
+  });
+
+  it("preserves full from/to stage metadata, computes counts, and filters with onlyChanged", () => {
+    const from = {
+      rows: [
+        assigned("e-moved", "shell", shellStage),
+        unassigned("e-assigned"),
+        assigned("e-cleared", "shell", shellStage),
+        absent("e-added-staged"),
+        absent("e-added-unstaged"),
+        assigned("e-deleted-staged", "shell", shellStage),
+        unassigned("e-deleted-unstaged"),
+        assigned("e-same-stage", "shell", shellStage),
+        unassigned("e-same-unassigned"),
+        absent("e-same-absent"),
+        unread("e-unread-from"),
+        assigned("e-unread-to", "shell", shellStage),
+      ],
+      notAssessed: ["e-over-1"],
+    };
+    const to = {
+      rows: [
+        assigned("e-moved", "fitout", fitoutStage),
+        assigned("e-assigned", "shell", shellRevised),
+        unassigned("e-cleared"),
+        assigned("e-added-staged", "fitout", fitoutStage),
+        unassigned("e-added-unstaged"),
+        absent("e-deleted-staged"),
+        absent("e-deleted-unstaged"),
+        assigned("e-same-stage", "shell", shellRevised),
+        unassigned("e-same-unassigned"),
+        absent("e-same-absent"),
+        assigned("e-unread-from", "shell", shellRevised),
+        unread("e-unread-to"),
+      ],
+      notAssessed: ["e-over-1", "e-over-2"],
+    };
+
+    const full = compareStageAt(from, to);
+    expect(full.counts).toEqual({ changed: 7, unchanged: 3, unread: 2 });
+    expect(full.rows).toHaveLength(12);
+    expect(full.notAssessed).toEqual(["e-over-1", "e-over-2"]);
+    expect(full.rows[0]).toEqual({
+      id: "e-moved",
+      status: "changed",
+      from: assigned("e-moved", "shell", shellStage),
+      to: assigned("e-moved", "fitout", fitoutStage),
+    });
+    expect(full.rows.find((r) => r.id === "e-same-stage")).toEqual({
+      id: "e-same-stage",
+      status: "unchanged",
+      from: assigned("e-same-stage", "shell", shellStage),
+      to: assigned("e-same-stage", "shell", shellRevised),
+    });
+
+    const filtered = compareStageAt(from, to, { onlyChanged: true });
+    expect(filtered.counts).toEqual({ changed: 7, unchanged: 3, unread: 2 });
+    expect(filtered.rows.map((r) => r.id)).toEqual([
+      "e-moved",
+      "e-assigned",
+      "e-cleared",
+      "e-added-staged",
+      "e-added-unstaged",
+      "e-deleted-staged",
+      "e-deleted-unstaged",
+    ]);
+    expect(filtered.notAssessed).toEqual(["e-over-1", "e-over-2"]);
+  });
+
+  it("caps assessed elements at STAGE_AT_LIMIT and treats missing snapshot rows as unread unless listed in notAssessed", () => {
+    const ids = Array.from({ length: STAGE_AT_LIMIT + 4 }, (_, i) => `item-${i}`);
+    const fromRows = ids.map((id) => assigned(id, "shell", shellStage));
+    const toRows = ids.map((id, i) => (i === 0 ? assigned(id, "fitout", fitoutStage) : assigned(id, "shell", shellStage)));
+    const capped = compareStageAt({ rows: fromRows }, { rows: toRows });
+    expect(capped.rows).toHaveLength(STAGE_AT_LIMIT);
+    expect(capped.counts).toEqual({ changed: 1, unchanged: STAGE_AT_LIMIT - 1, unread: 0 });
+    expect(capped.notAssessed).toEqual(["item-40", "item-41", "item-42", "item-43"]);
+
+    // Missing from one snapshot without being in notAssessed fails closed as unread; listed in notAssessed stays notAssessed.
+    const partial = compareStageAt(
+      { rows: [assigned("a", "shell", shellStage)], notAssessed: ["c"] },
+      { rows: [assigned("a", "shell", shellStage), assigned("b", "shell", shellStage)], notAssessed: ["c"] },
+      { ids: ["a", "b", "c"] },
+    );
+    expect(partial.counts).toEqual({ changed: 0, unchanged: 1, unread: 1 });
+    expect(partial.rows.find((r) => r.id === "b")).toEqual({
+      id: "b",
+      status: "unread",
+      from: unread("b"),
+      to: assigned("b", "shell", shellStage),
+    });
+    expect(partial.notAssessed).toEqual(["c"]);
   });
 });

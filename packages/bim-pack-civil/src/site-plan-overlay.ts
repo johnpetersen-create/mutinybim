@@ -33,6 +33,7 @@ import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { CIVIL_CLASS } from "./ids";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./site-layout";
 import { evaluateSiteStatistics, floorAreaIsPartial, isZoneOfCivilClass } from "./site-zoning";
+import { evaluateZoningEnvelope, EDGE_ROLES, heightCapControlSchema, setbackControlSchema, type EdgeRole } from "./zoning-envelope";
 import { evaluateSweptPath, evaluateTerrainLine } from "./swept-path";
 import { evaluateEscPlan } from "./esc";
 import { plantSizeText, siteAreaText, siteDistanceText, siteElevationText } from "./units-text";
@@ -88,6 +89,18 @@ export interface CivilSiteViewProps {
   readonly showZoneLabels?: boolean;
   /** One zone's own colour and outline pen, by element id; beats the class's `categoryOverrides`. */
   readonly zoneStyles?: Readonly<Record<string, { readonly colour?: string; readonly weight?: "thin" | "medium" | "wide" | "heavy" }>>;
+  /** Live derived buildable envelope overlay drawn from `evaluateZoningEnvelope` on site plans. */
+  readonly zoningEnvelope?: {
+    readonly parcelId: string;
+    readonly edges: readonly EdgeRole[];
+    readonly setbacks: {
+      readonly front?: { readonly valueMm: number; readonly source: string; readonly verified?: boolean } | { readonly fromParcel: true; readonly source?: string; readonly verified?: boolean };
+      readonly side?: { readonly valueMm: number; readonly source: string; readonly verified?: boolean } | { readonly fromParcel: true; readonly source?: string; readonly verified?: boolean };
+      readonly rear?: { readonly valueMm: number; readonly source: string; readonly verified?: boolean } | { readonly fromParcel: true; readonly source?: string; readonly verified?: boolean };
+    };
+    readonly heightCap?: { readonly valueMm: number; readonly basis: string; readonly source: string; readonly verified?: boolean } | { readonly fromParcel: true; readonly basis?: string; readonly source?: string; readonly verified?: boolean } | { readonly none: true; readonly source: string; readonly verified?: boolean };
+    readonly showEdgeLabels?: boolean;
+  };
 }
 
 declare module "@permitzip/bim-kernel" {
@@ -117,6 +130,17 @@ export const civilSiteViewPropsSchema = z
       .record(z.string().min(1).max(256), z.object({ colour: z.string().regex(/^#[0-9a-f]{6}$/i, "a colour as #rrggbb"), weight: z.enum(["thin", "medium", "wide", "heavy"]) }).partial().strict())
       .refine((o) => Object.keys(o).length <= 500, "A view can style at most 500 zones.")
       .optional(),
+    zoningEnvelope: z.strictObject({
+      parcelId: z.string().trim().min(1).max(200),
+      edges: z.array(z.enum(EDGE_ROLES)).max(500),
+      setbacks: z.strictObject({
+        front: setbackControlSchema.optional(),
+        side: setbackControlSchema.optional(),
+        rear: setbackControlSchema.optional(),
+      }),
+      heightCap: heightCapControlSchema.optional(),
+      showEdgeLabels: z.boolean().optional(),
+    }).optional(),
   })
   .strict();
 
@@ -147,6 +171,9 @@ function polyBounds(pts: readonly Vec2[]): { minX: number; minY: number; maxX: n
   }
   return { minX, minY, maxX, maxY, cx: (minX + maxX) * 0.5, cy: (minY + maxY) * 0.5, w: maxX - minX, h: maxY - minY };
 }
+
+/** What a part's label prints: its mark, or its type code while it has none. A part placed without a mark stores "". */
+const markOr = (mark: unknown, code: string): string => String(mark ?? "").trim() || code;
 
 function insideWindow(p: Vec2, w: { min: Vec2; max: Vec2 }, pad = 1): boolean {
   return p.x >= w.min.x + pad && p.x <= w.max.x - pad && p.y >= w.min.y + pad && p.y <= w.max.y - pad;
@@ -902,19 +929,91 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
       drawClosedPoly(prims, ctx, outline, { pen: "medium", color: CIVIL_INK.setback, dash: [3.0, 1.6] });
-      const b = polyBounds(outline);
-      const topMid = ctx.toPaper({ x: b.cx, y: b.maxY });
-      if (insideWindow(topMid, ctx.window, 2)) {
-        prims.push({
-          kind: "text",
-          at: { x: topMid.x, y: topMid.y - 1.2 },
-          text: "BUILDING SETBACK LINE",
-          size: 1.4,
-          anchor: "middle",
-          bold: true,
-          color: "#0369a1",
-          mask: true,
+      if (!hints.zoningEnvelope) {
+        const b = polyBounds(outline);
+        const topMid = ctx.toPaper({ x: b.cx, y: b.maxY });
+        if (insideWindow(topMid, ctx.window, 2)) {
+          prims.push({
+            kind: "text",
+            at: { x: topMid.x, y: topMid.y - 1.2 },
+            text: "BUILDING SETBACK LINE",
+            size: 1.4,
+            anchor: "middle",
+            bold: true,
+            color: "#0369a1",
+            mask: true,
+          });
+        }
+      }
+    }
+
+    // 4b. Live derived buildable envelope overlay (derived directly via evaluateZoningEnvelope)
+    if (hints.zoningEnvelope) {
+      const units = unitSystemOf(ctx.model);
+      const { showEdgeLabels, ...envInput } = hints.zoningEnvelope;
+      const env = evaluateZoningEnvelope(
+        ctx.model,
+        { ...envInput, display: units },
+        { complete: true, holdsAll: () => true },
+      );
+      if (!("refused" in env) && env.footprint && env.footprint.length >= 3) {
+        const unverified = env.unverified.length > 0;
+        const envColor = unverified ? "#b45309" : "#0f766e";
+        // Draw the derived buildable envelope as a bold dashed boundary (no opaque fill)
+        // so modeled buildings, easements, and site context inside remain fully legible.
+        drawClosedPoly(prims, ctx, env.footprint, {
+          pen: "heavy",
+          color: envColor,
+          dash: [3.2, 1.4],
         });
+        const eb = polyBounds(env.footprint);
+        const topCenter = ctx.toPaper({ x: eb.cx, y: eb.maxY });
+        const areaText = siteAreaText((env.footprintAreaMm2 ?? 0) / (FT_MM * FT_MM), units);
+        const htText = env.envelope3d
+          ? `  |  MAX HT ${siteDistanceText(env.envelope3d.heightCapMm / FT_MM, units)} (${env.envelope3d.heightBasis.toUpperCase()})`
+          : "";
+        const statusTag = env.approximate ? " [APPROX]" : unverified ? " [UNVERIFIED]" : "";
+        if (insideWindow(topCenter, ctx.window, 3)) {
+          prims.push({
+            kind: "text",
+            at: { x: topCenter.x, y: topCenter.y - 1.4 },
+            text: `DERIVED BUILDABLE ENVELOPE: ${areaText}${htText}${statusTag}`,
+            size: 1.45,
+            anchor: "middle",
+            bold: true,
+            color: envColor,
+            mask: true,
+          });
+        }
+        if (showEdgeLabels !== false) {
+          for (const edge of env.edges) {
+            if (!edge.role || edge.setbackMm === null) continue;
+            const midM = { x: (edge.from.x + edge.to.x) * 0.5, y: (edge.from.y + edge.to.y) * 0.5 };
+            const p = ctx.toPaper(midM);
+            const dx = Math.abs(edge.to.x - edge.from.x);
+            const dy = Math.abs(edge.to.y - edge.from.y);
+            const isVert = dy > dx;
+            const ox = midM.x - eb.cx;
+            const oy = midM.y - eb.cy;
+            const labelAt = {
+              x: p.x + (isVert ? (ox >= 0 ? 3.2 : -3.2) : 0),
+              y: p.y + (!isVert ? (oy >= 0 ? -2.2 : 3.0) : 0),
+            };
+            if (!insideWindow(labelAt, ctx.window, 2)) continue;
+            const dist = siteDistanceText(edge.setbackMm / FT_MM, units);
+            const label = `${edge.role.toUpperCase()} ${dist}${edge.verified ? "" : " (UNVERIFIED)"}`;
+            prims.push({
+              kind: "text",
+              at: labelAt,
+              text: label,
+              size: 1.35,
+              anchor: isVert ? (ox >= 0 ? "start" : "end") : "middle",
+              bold: true,
+              color: edge.verified ? "#0f766e" : "#b45309",
+              mask: true,
+            });
+          }
+        }
       }
     }
 
@@ -1129,7 +1228,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         prims.push({
           kind: "text",
           at: { x: pos.x, y: pos.y + 4.8 },
-          text: `${p.mark ?? "CE-1"} — STABILIZED CONST. ENTRANCE`,
+          text: `${markOr(p.mark, "CE")} — STABILIZED CONST. ENTRANCE`,
           size: 1.45,
           anchor: "middle",
           bold: true,
@@ -1142,8 +1241,8 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         );
         if (nearbyIp) pairedIpIds.add(nearbyIp.id);
         const label = nearbyIp
-          ? `${p.mark ?? "CI"} INLET / ${nearbyIp.mark ?? "IP"} SILT SACK`
-          : `${p.mark ?? "CI"} STORM INLET`;
+          ? `${markOr(p.mark, "CI")} INLET / ${markOr(nearbyIp.mark, "IP")} SILT SACK`
+          : `${markOr(p.mark, "CI")} STORM INLET`;
         prims.push({
           kind: "text",
           at: { x: pos.x, y: pos.y - 3.6 },
@@ -1158,7 +1257,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         placeTag({
           kind: "text",
           at: { x: pos.x, y: pos.y + 3.8 },
-          text: `${p.mark ?? "SMH"} STORM MH`,
+          text: `${markOr(p.mark, "SMH")} STORM MH`,
           size: 1.35,
           anchor: "middle",
           bold: true,
@@ -1169,7 +1268,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         placeTag({
           kind: "text",
           at: { x: pos.x, y: pos.y + 3.8 },
-          text: `${p.mark ?? "OF"} OUTFALL / RIPRAP`,
+          text: `${markOr(p.mark, "OF")} OUTFALL / RIPRAP`,
           size: 1.35,
           anchor: "middle",
           bold: true,
@@ -1185,7 +1284,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
       prims.push({
         kind: "text",
         at: { x: pos.x, y: pos.y - 3.4 },
-        text: `${ip.mark ?? "IP"} INLET PROTECTION`,
+        text: `${markOr(ip.mark, "IP")} INLET PROTECTION`,
         size: 1.4,
         anchor: "middle",
         bold: true,
@@ -1411,13 +1510,13 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     // 3. Site utility key. The pipes print black (storm halftone) with their line codes, so the samples do too.
     if (hints.showLegend !== false) {
       drawCompactLegend(prims, ctx, "SITE UTILITY LEGEND", [
-        { code: "W", label: "Domestic Water Main (DI, Cl. 52)" },
-        { code: "FP", label: "Fire Protection Main (6\" DI, NFPA 24)" },
-        { code: "SS", label: "Sanitary Sewer (PVC SDR-35)" },
-        { code: "SD", label: "Storm Drainage (RCP, Halftone Ref.)", tone: "halftone" },
+        { code: "W", label: "Domestic Water Main" },
+        { code: "FP", label: "Fire Protection Main (NFPA 24)" },
+        { code: "SS", label: "Sanitary Sewer" },
+        { code: "SD", label: "Storm Drainage (Halftone Ref.)", tone: "halftone" },
         { code: "WMV", label: "Water Meter Vault / 5' Bldg POC" },
         { code: "FH", label: "Fire Hydrant / PIV / FDC Assembly" },
-        { code: "SAN", label: "Sanitary Manhole (48\" Precast) / CO" },
+        { code: "SAN", label: "Sanitary Manhole / CO" },
       ]);
     }
     return;

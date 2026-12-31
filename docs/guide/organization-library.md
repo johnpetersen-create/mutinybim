@@ -13,7 +13,13 @@ Anyone with access to the model can see a layout copied into it. Removing a memb
 
 ## Publish or update items
 
-Owners and members with admin permission can choose a `.mutinylib.json` file smaller than 2 MB with up to 50 title blocks and part types. Use stable IDs and include only reusable definitions. Avoid embedding project values in text or pictures.
+Every member can add new items. Only owners and admins can publish a new revision of an existing ID, even if you added the original. If your file mixes new and existing IDs, separate the new items or ask an owner or admin to publish the whole file.
+
+| Before adding items | After adding two title blocks |
+| --- | --- |
+| ![A member can choose a file in an empty library](images/organization-library-member-light.png) | ![Both title blocks appear in the member’s library](images/organization-library-member-dark.png) |
+
+Choose a `.mutinylib.json` file smaller than 2 MB with up to 50 title blocks and part types. Use stable IDs and include only reusable definitions. Avoid embedding project values in text or pictures.
 
 1. Check the selected organization, each ID, paper size or part key, and proposed revision. A new item keeps its file revision. An existing ID in the selected organization gets the next revision.
 2. Choose **Publish** to add all revisions together. If someone updated an item after your preview, reopen the library and review the file again.

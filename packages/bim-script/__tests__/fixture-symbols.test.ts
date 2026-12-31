@@ -160,6 +160,23 @@ describe("plumbing.readFixtureSymbols", () => {
   it("refuses a layer the sheet does not have", async () => {
     await expect(read(SINK, { layers: ["P-FIXT"] })).rejects.toThrow(/has no layer "P-FIXT"/);
   });
+
+  it("distinguishes opposite water-closet tank ends and rejects unequal locker leaves through the vector mark matcher", async () => {
+    const wcEastTank = [
+      ...box(F, 0, -225, 700, 450),
+      line(F, [520, -225], [520, 225]),
+      ...circle(F, 250, 0, 160), ...circle(F, 250, 0, 35),
+    ];
+    const unequalLockers = [
+      ...box(F, 2000, 0, 1200, 450),
+      line(F, [2300, 0], [2300, 450]),
+      line(F, [2900, 0], [2900, 450]), // leaves 300, 600, 300 — unequal
+    ];
+    const r = await read([...wcEastTank, ...unequalLockers]);
+    expect(r.symbols).toHaveLength(1);
+    expect(r.symbols[0]).toMatchObject({ kind: "water_closet", backDeg: 0 });
+    expect(r.notes).toEqual([expect.stringMatching(/3 unequal parts/)]);
+  });
 });
 
 it.each(["recognise plumbing fixtures", "recognize plumbing fixtures", "count lockers", "locker bank"])(

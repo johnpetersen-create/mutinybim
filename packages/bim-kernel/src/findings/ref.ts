@@ -100,3 +100,27 @@ export function findingWords(text: string): string {
 export function isBlockingSeverity(severity: FindingSeverity): boolean {
   return severity === "blocking";
 }
+
+/** The model ids a finding id names: the parts of its local id (`<rule>:<a>|<b>`) that are elements in the model, or in `alsoIds`. */
+export function findingIdSubjects(
+  findingId: string,
+  model: { readonly elements: Readonly<Record<string, unknown>> },
+  alsoIds: ReadonlySet<string> = new Set(),
+): string[] {
+  const at = findingId.indexOf(":");
+  if (at < 0) return [];
+  const local = findingId.slice(at + 1);
+  const lint = findingId.slice(0, at) === "lint_rule";
+  const rule = local.indexOf(":");
+  // Long lint IDs have a truncated suffix and hash. Even a valid prefix
+  // could be the start of a longer id, so never infer local references.
+  if (lint && (rule < 1 || /^.{150}#[0-9a-f]{1,8}$/.test(local))) return [];
+  // An empty first place: what the finding is about didn't fit, so the ids that follow would name the wrong thing.
+  if (lint && local[rule + 1] === "|") return [];
+  const out = new Set<string>();
+  for (const part of lint ? local.slice(rule + 1).split("|") : [local]) {
+    if (!part || (lint && (part.startsWith("linked:") || part.startsWith("subject:")))) continue;
+    if (Object.hasOwn(model.elements, part) || alsoIds.has(part)) out.add(part);
+  }
+  return [...out].sort();
+}

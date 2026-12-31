@@ -82,15 +82,19 @@ it("doesn't silently pass extra specifications, different cardinality, or unsupp
   if (!inside) throw new Error("expected a single authored specification");
   for (const outside of [
     text.replace("</specifications>", `${inside}</specifications>`),
-    text.replace('<attribute cardinality="required">', '<attribute cardinality="optional">'),
-    text.replace('minOccurs="1"', 'minOccurs="0"'),
+    text.replace('<attribute cardinality="required">', '<attribute cardinality="invalid">'),
+    text.replace('minOccurs="1"', 'minOccurs="-1"'),
     text.replace("<simpleValue>Name</simpleValue>", "<simpleValue>Description</simpleValue>"),
-    text.replace("<simpleValue>IFCDOOR</simpleValue>", "<simpleValue>IFCWALL</simpleValue>"),
+    text.replace("<simpleValue>IFCDOOR</simpleValue>", "<simpleValue>IFCCARTESIANPOINT</simpleValue>"),
     text.replace("IDS/1.0/ids.xsd", "IDS/0.9/ids.xsd"),
-    text.replace("<value>", '<value xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:restriction base="xs:string"><xs:pattern value=".*"/></xs:restriction>').replace("<simpleValue>Entrée &amp; Est</simpleValue>", ""),
+    text.replace("<value>", '<value xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:restriction base="xs:string"><xs:whiteSpace value="collapse"/></xs:restriction>').replace("<simpleValue>Entrée &amp; Est</simpleValue>", ""),
     text.replace("<ids ", '<!DOCTYPE ids SYSTEM "https://example.invalid/never-load.dtd"><ids '),
   ]) expect(check(bytes, encode(outside))).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
   expect(check(bytes, encode('<ids xmlns="http://standards.buildingsmart.org/IDS">'))).toMatchObject({ status: "not-checked", code: "unreadable-ids" });
+  // Supported XSD pattern restriction and optional/numeric applicability cardinality evaluate cleanly
+  const patternIds = text.replace("<simpleValue>Entrée &amp; Est</simpleValue>", '<xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="Entrée &amp; .*"/></xs:restriction>');
+  expect(check(bytes, encode(patternIds))).toMatchObject({ status: "pass", checked: 1, passed: 1 });
+  expect(check(issueSyntheticIfc([]).bytes, encode(text.replace('minOccurs="1"', 'minOccurs="0"')))).toMatchObject({ status: "pass", checked: 0, passed: 0 });
 });
 
 it("distinguishes a missing Name from an unreadable or ambiguous STEP record", () => {
@@ -260,12 +264,14 @@ describe("a literal text property requirement", () => {
     for (const outside of [
       source.replace(' dataType="IFCLABEL"', ""),
       source.replace('dataType="IFCLABEL"', 'dataType="IFCREAL"'),
-      source.replace('cardinality="required">', 'cardinality="optional">'),
+      source.replace('cardinality="required">', 'cardinality="maybe">'),
       source.replace("<property dataType", '<property uri="https://identifier.buildingsmart.org/uri/example" dataType'),
       source.replace("<value><simpleValue>NEW</simpleValue></value>", ""),
-      source.replace("<value><simpleValue>NEW</simpleValue></value>", '<value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:enumeration value="NEW"/></xs:restriction></value>'),
-      source.replace("</property>", "</property><attribute><name><simpleValue>Name</simpleValue></name><value><simpleValue>Entrée</simpleValue></value></attribute>"),
+      source.replace("<value><simpleValue>NEW</simpleValue></value>", '<value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:fractionDigits value="2"/></xs:restriction></value>'),
+      source.replace("</property>", "</property><attribute><name><simpleValue>Description</simpleValue></name><value><simpleValue>Entrée</simpleValue></value></attribute>"),
     ]) expect(checkStatus(bytes, encode(outside))).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
+    const enumIds = source.replace("<value><simpleValue>NEW</simpleValue></value>", '<value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:enumeration value="NEW"/><xs:enumeration value="EXISTING"/></xs:restriction></value>');
+    expect(checkStatus(bytes, encode(enumIds))).toMatchObject({ status: "pass", checked: 1, passed: 1 });
 
     const { door, set, line } = statusLineOf(text, report.globalIds["door-0"]!);
     const property = /^#(\d+)/.exec(line)?.[1];

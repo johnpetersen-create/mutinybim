@@ -6,6 +6,7 @@
  * and one with a real problem. The crash used to be written to the console
  * and nothing else, so the second looked as clean as the first.
  */
+import { importedBodiesChanged } from "@permitzip/bim-kernel";
 import type { BimElement, Command, Sheet, ViewElement, Viewport } from "@permitzip/bim-kernel";
 import { ALL_RULES, LintEngine, lintEdit, notCheckedWords, type Finding, type RuleDef } from "../src";
 import { config, id, Model } from "./fixtures";
@@ -46,6 +47,14 @@ const labels = () => {
   overlap(m, "c");
   return m.head;
 };
+const strayTags = () => {
+  const m = new Model();
+  m.put(sheet("a", "M-101"), sheet("b", "M-102"), sheet("c", "M-103"),
+    { ...schedule("plan", "Plan", "x"), viewType: "floor_plan", cropMax: { x: 10000, y: 10000 }, props: { level: "Level 1" } } as ViewElement, { ...placed("plan", 200), sheetId: id("c") });
+  m.ok({ type: "create_space", spaces: [{ spaceId: "hall", levelId: "lvl-1", number: "100", name: "Hall", outline: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 4000 }, { x: 0, y: 4000 }] }] } as Command);
+  m.ok({ type: "add_drawing_item", itemId: "tag", ownerId: "plan", shape: "tag", points: [{ x: 8000, y: 8000 }], tag: { elementId: "hall", template: "auto", leader: false } } as Command);
+  return m.head;
+};
 const titles = () => {
   const m = new Model();
   // C's client is longer than its title block has room for.
@@ -61,6 +70,7 @@ const schedules = () => {
 
 const CASES = [
   { rule: "labels-collide-on-sheet", model: labels, said: "Sheet M-102 not checked for label collisions. The check failed: injected fault", real: /^Sheet M-103: 2 labels in 1 collisions/ },
+  { rule: "label-outside-room", model: strayTags, said: "Sheet M-102 not checked for labels outside their room. The check failed: injected fault", real: /^Sheet M-103: 1 label prints outside its room/ },
   { rule: "title-field-not-printing", model: titles, said: "Sheet M-102's title block not checked. The check failed: injected fault", real: /^Sheet M-103's title block: client set but/ },
   { rule: "empty-schedule-on-sheet", model: schedules, said: "Schedule Fans not checked for rows. The check failed: injected fault", real: /^Schedule Fixtures is on a sheet with no rows/ },
 ];
@@ -69,6 +79,28 @@ describe("a document check that crashes", () => {
   let logged: jest.SpyInstance;
   beforeEach(() => { logged = jest.spyOn(console, "error").mockImplementation(() => undefined); });
   afterEach(() => logged.mockRestore());
+
+  it("rechecks both label rules when imported bodies change without a model edit", () => {
+    const state = labels();
+    let unavailable = false;
+    const drawing = Object.defineProperty({ ...state }, "settings", {
+      enumerable: true, get: () => unavailable ? fault() : state.settings,
+    });
+    const rules: RuleDef[] = ALL_RULES.filter((r) => ["labels-collide-on-sheet", "label-outside-room"].includes(r.id))
+      .map((r): RuleDef => ({ ...r, run: (ctx, el) => r.run({ ...ctx, model: drawing }, el) }));
+    const engine = new LintEngine(rules);
+    engine.build(state);
+    const problems = () => engine.check({ config: config({ ruleset: "documents" }) })
+      .filter((f) => f.elementIds.includes("c")).map((f) => [f.rule, f.subject ?? "collision"]).sort();
+    const initial = [["labels-collide-on-sheet", "collision"]];
+    expect(problems()).toEqual(initial);
+    unavailable = true;
+    importedBodiesChanged();
+    expect(problems()).toEqual([["label-outside-room", "not-checked"], ["labels-collide-on-sheet", "not-checked"]]);
+    unavailable = false;
+    importedBodiesChanged();
+    expect(problems()).toEqual(initial);
+  });
 
   it.each(CASES)("$rule: names what it couldn't check, still checks the next one, and clears once it runs", ({ rule, model, said, real }) => {
     const broken = new Set(["b"]);

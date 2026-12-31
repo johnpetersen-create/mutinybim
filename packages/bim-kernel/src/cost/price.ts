@@ -201,8 +201,14 @@ export type RateTarget = Pick<TakeoffTotal, "classId" | "sizeGroup" | "stageId" 
   readonly measure: { readonly key: string };
 };
 
+/** The selector fields shared by cost rates and embodied carbon factors when matching takeoff or delta rows. */
+export type RateSelector = Pick<
+  CostRate,
+  "classification" | "classId" | "groupKey" | "stageId" | "typeId" | "sizeGroup" | "systemId" | "systemKind" | "measure"
+>;
+
 /** The more a rate is limited, the higher: the most limited rate that matches wins. */
-export function specificity(rate: CostRate): number {
+export function specificity(rate: RateSelector): number {
   return (
     (rate.groupKey !== undefined ? 64 : 0) +
     (rate.systemId !== undefined ? 32 : 0) +
@@ -218,7 +224,7 @@ function matchesClass(rateClassId: string, line: RateTarget): boolean {
   return line.classId === rateClassId || line.group.key === `class:${rateClassId}`;
 }
 
-function filtersMatch(rate: CostRate, line: RateTarget): boolean {
+function filtersMatch(rate: RateSelector, line: RateTarget): boolean {
   if (rate.measure !== line.measure.key) return false;
   if (rate.stageId !== undefined && rate.stageId !== line.stageId) return false;
   if (rate.typeId !== undefined && rate.typeId !== line.typeId) return false;
@@ -229,7 +235,7 @@ function filtersMatch(rate: CostRate, line: RateTarget): boolean {
 }
 
 /** Whether a rate for a code covers this quantity, with every limit the rate states. */
-export function classificationRateMatches(rate: CostRate, line: RateTarget): boolean {
+export function classificationRateMatches(rate: RateSelector, line: RateTarget): boolean {
   const rc = rate.classification;
   const lc = line.group.classification;
   if (!rc || !lc || lc.system !== rc.system || lc.code !== rc.code) return false;
@@ -238,7 +244,7 @@ export function classificationRateMatches(rate: CostRate, line: RateTarget): boo
   return filtersMatch(rate, line);
 }
 
-function hasNativeSelector(rate: CostRate): boolean {
+function hasNativeSelector(rate: RateSelector): boolean {
   return (
     rate.classId !== undefined ||
     rate.groupKey !== undefined ||
@@ -250,7 +256,7 @@ function hasNativeSelector(rate: CostRate): boolean {
 }
 
 /** Whether a rate with no code (for a class, group, type, size or system) covers this quantity. */
-export function selectorRateMatches(rate: CostRate, line: RateTarget): boolean {
+export function selectorRateMatches(rate: RateSelector, line: RateTarget): boolean {
   if (rate.classification !== undefined || !hasNativeSelector(rate)) return false;
   if (rate.groupKey !== undefined && rate.groupKey !== line.group.key) return false;
   if (rate.classId !== undefined && !matchesClass(rate.classId, line)) return false;

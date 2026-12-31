@@ -11,7 +11,7 @@ import type { Vec2 } from "@permitzip/bim-kernel/types";
  *
  * Plain geometry in the model frame (millimetres), so the derived-zone rule,
  * the load path and the tests share one answer. Limits, said plainly:
- * rectangular one-way decks (the outline's extent is used), supports square
+ * rectangular one-way decks (the strips use the outline's extent), supports square
  * to the span (within 1°). The neighbours can change along a support.
  */
 
@@ -49,7 +49,7 @@ export interface TributaryStrip {
 /** Square to the span within this angle. */
 const SQUARE_TOLERANCE = Math.sin((1 * Math.PI) / 180);
 /** A support may sit this far outside the deck's outline and still carry it (an edge beam drawn on the edge). */
-const EDGE_TOLERANCE_MM = 50;
+export const EDGE_TOLERANCE_MM = 50;
 /** Two supports closer than this along the span are one line. */
 export const SAME_LINE_MM = 1;
 
@@ -133,6 +133,32 @@ export function* deckBands<T extends Axis>(deck: Pick<DeckSpan, "outline" | "spa
     const mid = (from + to) / 2;
     yield { f, from, to, lines: sorted.filter(l => l.p0 <= mid && mid <= l.p1) };
   }
+}
+
+/**
+ * Where the deck itself lies along its span, strip by strip across it: one piece, or several where the outline leaves an opening between them. A new strip starts at each corner of the outline.
+ * `atFrom` and `atTo` are the least and greatest reach at the strip's two sides. They differ along an edge that isn't square
+ * to the span.
+ */
+export function deckReaches(f: Frame, outline: readonly Vec2[]) {
+  const corners = outline.map((v) => ({ s: dot(v, f.s), p: dot(v, f.p) }));
+  const sides = [...new Set(corners.map((c) => c.p))].sort((a, b) => a - b);
+  return sides.slice(1).flatMap((to, i) => {
+    const from = sides[i] ?? to;
+    if (to - from < 1e-6) return [];
+    const mid = (from + to) / 2;
+    const crossing = corners.flatMap((a, k) => {
+      const b = corners[(k + 1) % corners.length] ?? a;
+      if ((a.p <= mid) === (b.p <= mid)) return [];
+      const along = (p: number) => a.s + ((b.s - a.s) * (p - a.p)) / (b.p - a.p);
+      return [{ atFrom: along(from), atTo: along(to), atMid: along(mid), square: Math.abs(b.s - a.s) <= SQUARE_TOLERANCE * Math.hypot(b.s - a.s, b.p - a.p) }];
+    }).sort((a, b) => a.atMid - b.atMid);
+    // The outline goes in and out of the deck in turn.
+    return crossing.flatMap((first, k) => {
+      const last = crossing[k + 1];
+      return k % 2 === 0 && last ? [{ from, to, first, last }] : [];
+    });
+  });
 }
 
 const at = (f: Frame, s: number, p: number): Vec2 => ({ x: s * f.s.x + p * f.p.x, y: s * f.s.y + p * f.p.y });

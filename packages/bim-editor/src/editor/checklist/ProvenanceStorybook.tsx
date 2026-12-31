@@ -22,6 +22,7 @@ import { Input } from '../../ui/input'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemHeader, ItemTitle } from '../../ui/item'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { partyLabel } from '../hub/party-label'
+import { ExactSourceEvidenceRow } from './ExactSourceEvidenceRow'
 
 /**
  * Provenance Storybook: chronological human-readable feed of model engineering
@@ -117,10 +118,15 @@ function buildStorybookEntries(model: ModelState | null, privateNotesVisible: bo
       const privateNotes = privateNotesFor(det, privateNotesVisible ? '*' : null)
       const valueText = `${String(det.value)}${det.unit ? ` ${det.unit}` : ''}`
       const sortTimeMs = det.decidedAt && Number.isFinite(Date.parse(det.decidedAt)) ? Date.parse(det.decidedAt) : 0
-      const evidence = (det.inputs ?? []).flatMap((source) => {
+      const inputEvidence = (det.inputs ?? []).flatMap((source) => {
         const anchor = documentEvidenceOf(source.evidence)
         return anchor ? [{ anchor, input: source.key, observation: source.value === undefined ? '' : `${source.value}${source.unit ? ` ${source.unit}` : ''}`.slice(0, 100) }] : []
       })
+      const ownEvidence = (det.evidence ?? []).flatMap((raw) => {
+        const anchor = documentEvidenceOf(raw)
+        return anchor ? [{ anchor, input: det.key, observation: valueText.slice(0, 100) }] : []
+      })
+      const evidence = [...inputEvidence, ...ownEvidence]
 
       entries.push({
         id: el.id,
@@ -464,12 +470,13 @@ export function ProvenanceStorybook({ model, privateNotesVisible = true, onSelec
                   ) : null}
 
                   {entry.evidence?.length ? <ul className="space-y-1 text-[11px]" aria-label="Source evidence">
-                    {entry.evidence.filter(({ anchor }) => filter !== 'pending-evidence' || anchor.reading === 'ocr_pending').slice(0, 8).map(({ anchor, input, observation }, index) => <li key={`${input}-${index}`} className="rounded border p-2" data-testid="storybook-source-evidence">
-                      <p className="font-medium">{input}{observation ? ` · ${observation}` : ''}</p>
-                      <p className="break-all font-mono">{anchor.assetRef} · {documentLocatorWords(anchor)}</p>
-                      <p className="break-all font-mono text-muted-foreground">{anchor.digest}</p>
-                      {anchor.reading === 'ocr_pending' ? <Badge variant="outline">OCR to review</Badge> : null}
-                    </li>)}
+                    {entry.evidence.filter(({ anchor }) => filter !== 'pending-evidence' || anchor.reading === 'ocr_pending').slice(0, 8).map(({ anchor, input, observation }, index) => (
+                      <ExactSourceEvidenceRow
+                        key={`${input}-${index}`}
+                        anchor={anchor}
+                        heading={`${input}${observation ? ` · ${observation}` : ''}`}
+                      />
+                    ))}
                   </ul> : null}
 
                   {entry.publicNote ? (

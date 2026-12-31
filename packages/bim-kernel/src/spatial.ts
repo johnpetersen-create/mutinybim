@@ -3,6 +3,7 @@ import { lengthText, unitSystemOf } from "./display-units";
 import { round, roundVec, tiltedZ } from "./geometry";
 import { supportsPlacement } from "./materials/registry";
 import { partHosting } from "./library/part-hosting";
+import { carryLineJoins, lineJoinsOf } from "./joins/solve";
 import { carryHostedIndex } from "./qto/hosted";
 import { planGapsOf, planHostHoles } from "./hosting/voids";
 import { viewFloorMm } from "./levels";
@@ -96,18 +97,21 @@ export const partHostSchema = z.discriminatedUnion("kind", [
     followXY: z.boolean().optional(),
   }).strict(),
   /**
-   * Mounted flush on one vertical finish face of a wall at a station along its
-   * start → end axis. `side: 1` is the left face (+normal) and `side: -1` is
-   * the right face (-normal), matching `Opening.side`. Local +Y points out of
-   * the finish face into the room. Written only to peers advertising
-   * `parts:wall_face_host` (part-model/unit-gate.ts).
+   * Mounted flush on one vertical finish face of a wall: either a long face
+   * (`side: 1` left/+normal, `side: -1` right/-normal) at `stationMm` along its
+   * start → end axis (extending past 0 or length along a joined outer corner),
+   * or a narrow end face (`side: "start"` or `"end"`) at lateral offset
+   * `stationMm` across the end face (0 = centred). Local +Y points out of the
+   * finish face into the room. Long faces with `stationMm >= 0` require
+   * `parts:wall_face_host`; end faces and negative stations additionally
+   * require `parts:wall_end_host` (part-model/unit-gate.ts).
    */
   z
     .object({
       kind: z.literal("wall_face"),
       elementId: idSchema,
-      stationMm: z.number().finite().min(0).max(10_000_000),
-      side: z.union([z.literal(1), z.literal(-1)]),
+      stationMm: z.number().finite().min(-10_000_000).max(10_000_000),
+      side: z.union([z.literal(1), z.literal(-1), z.literal("start"), z.literal("end")]),
       faceOffsetMm: z.number().finite().min(-1000).max(1000).optional(),
     })
     .strict(),
@@ -143,8 +147,52 @@ export function mountCarrier(el: BimElement | undefined, kind: PartMountHost["ki
   return { id: el.id, mark: el.typeName, position: el.position, rotationDeg: el.rotationDeg, levelId: el.placement.levelId, offsetMm: el.placement.offsetMm ?? 0 };
 }
 
+export const WALL_FACE_SIDES = [1, -1, "start", "end"] as const;
+export type WallFaceSide = (typeof WALL_FACE_SIDES)[number];
+export type WallLongFaceSide = 1 | -1;
+export type WallEndFaceSide = "start" | "end";
+
+export function isWallEndSide(side: WallFaceSide): side is WallEndFaceSide {
+  return side === "start" || side === "end";
+}
+
 /** The protocol feature for a part mounted on a wall's finish face (`PartHost` kind `wall_face`). */
 export const PARTS_WALL_FACE_HOST_FEATURE = "parts:wall_face_host";
+
+/**
+ * The protocol feature for a part mounted on a wall's start/end face
+ * (`side: "start" | "end"`) or on a joined outer-corner stretch before the
+ * wall's start (`stationMm < 0`).
+ */
+export const PARTS_WALL_END_HOST_FEATURE = "parts:wall_end_host";
+
+export interface WallFaceSpan {
+  readonly minMm: number;
+  readonly maxMm: number;
+}
+
+/**
+ * Visible station range `[minMm, maxMm]` along `wall.start -> wall.end` for a
+ * long finish face (`side: 1` left, `-1` right). At a free end this stays
+ * `[0, len]`. At a joined corner where the outer face extends past the
+ * centreline end, the span reaches as far as the joined face does.
+ */
+export function wallFaceSpan(
+  elements: SpatialElements | undefined,
+  wall: Pick<Wall, "start" | "end" | "thickness"> & { readonly id?: ElementId | string },
+  side: WallLongFaceSide,
+): WallFaceSpan {
+  const len = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+  if (!elements || !wall.id) return { minMm: 0, maxMm: len };
+  const joins = lineJoinsOf(elements, wall.id);
+  if (!joins) return { minMm: 0, maxMm: len };
+  const startFace = side === 1 ? joins.faces.startLeft : joins.faces.startRight;
+  const endFace = side === 1 ? joins.faces.endLeft : joins.faces.endRight;
+  return {
+    minMm: Math.min(0, startFace),
+    maxMm: Math.max(len, endFace),
+  };
+}
 
 export const PARTS_LINKED_WALL_FACE_FEATURE = "parts:linked_wall_face";
 export type LinkedWallHost = Extract<PartHost, { kind: "linked_wall_face" }>;
@@ -170,30 +218,65 @@ function normalizeAngleDeg(deg: number): number {
 
 /**
  * Exact plan insertion point and outward-facing rotation on one finish face of
- * `wall` at `stationMm` along `wall.start -> wall.end`. Local +Y points straight
- * out of the chosen finish face so a wall-mounted part's origin sits flush at
- * the finish face (`y = 0`) and its graphic extends outward into the room.
+ * `wall`. For a long face (`side: 1` left, `-1` right), `stationMm` runs along
+ * `wall.start -> wall.end` (extending past 0 or length along a joined outer
+ * corner when `elements` is supplied). For an end face (`side: "start"` or
+ * `"end"`), `stationMm` is the lateral offset across the end face (0 = centred).
+ * Local +Y always points straight out of the chosen finish face.
  */
 export function wallFaceFrame(
-  wall: Pick<Wall, "start" | "end" | "thickness">,
+  wall: Pick<Wall, "start" | "end" | "thickness"> & { readonly id?: ElementId | string },
   stationMm: number,
-  side: 1 | -1,
+  side: WallFaceSide,
   faceOffsetMm = 0,
+  elements?: SpatialElements,
 ): WallFaceFrame {
   const dx = wall.end.x - wall.start.x;
   const dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
   const ux = len > 1e-6 ? dx / len : 1;
   const uy = len > 1e-6 ? dy / len : 0;
+  const baseDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+  if (isWallEndSide(side)) {
+    const isStart = side === "start";
+    const nx = isStart ? (ux === 0 ? 0 : -ux) : ux;
+    const ny = isStart ? (uy === 0 ? 0 : -uy) : uy;
+    // Local +X runs along the end face so local +Y (-sin θ, cos θ) points along (nx, ny).
+    const tx = isStart ? (uy === 0 ? 0 : -uy) : uy;
+    const ty = isStart ? ux : (ux === 0 ? 0 : -ux);
+    const half = wall.thickness / 2;
+    const clamped = Math.min(half, Math.max(-half, stationMm));
+    const anchor = isStart ? wall.start : wall.end;
+    const position = roundVec({
+      x: anchor.x + tx * clamped + nx * faceOffsetMm,
+      y: anchor.y + ty * clamped + ny * faceOffsetMm,
+    });
+    const rotationDeg = normalizeAngleDeg(baseDeg + (isStart ? 90 : -90));
+    return {
+      position,
+      rotationDeg,
+      normal: { x: nx, y: ny },
+      tangent: { x: tx, y: ty },
+      clampedStationMm: round(clamped),
+      wallLengthMm: round(len),
+    };
+  }
   const nx = side === 1 ? -uy : uy;
   const ny = side === 1 ? ux : -ux;
-  const clamped = len > 1e-6 ? Math.min(len, Math.max(0, stationMm)) : 0;
+  let clamped: number;
+  if (len <= 1e-6) {
+    clamped = 0;
+  } else if (stationMm >= 0 && stationMm <= len) {
+    clamped = stationMm;
+  } else {
+    const span = elements && wall.id ? wallFaceSpan(elements, wall, side) : { minMm: 0, maxMm: len };
+    clamped = Math.min(span.maxMm, Math.max(span.minMm, stationMm));
+  }
   const out = wall.thickness / 2 + faceOffsetMm;
   const position = roundVec({
     x: wall.start.x + ux * clamped + nx * out,
     y: wall.start.y + uy * clamped + ny * out,
   });
-  const baseDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
   const rotationDeg = normalizeAngleDeg(baseDeg + (side === 1 ? 0 : 180));
   return {
     position,
@@ -213,26 +296,69 @@ export function wallFaceSideToward(wall: Pick<Wall, "start" | "end">, point: Vec
   return cross >= 0 ? 1 : -1;
 }
 
-/** Project `point` onto `wall`: clamped station from `wall.start`, facing side, and distance to that finish face. */
+/** Project `point` onto a long face of `wall`: clamped station from `wall.start`, facing side, and distance to that finish face. */
 export function wallStationOf(
-  wall: Pick<Wall, "start" | "end" | "thickness">,
+  wall: Pick<Wall, "start" | "end" | "thickness"> & { readonly id?: ElementId | string },
   point: Vec2,
+  elements?: SpatialElements,
+  allowNegativeStation = true,
 ): { readonly stationMm: number; readonly side: 1 | -1; readonly distanceMm: number; readonly frame: WallFaceFrame } {
   const dx = wall.end.x - wall.start.x;
   const dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
   const proj = len > 1e-6 ? ((point.x - wall.start.x) * dx + (point.y - wall.start.y) * dy) / len : 0;
-  const stationMm = len > 1e-6 ? Math.min(len, Math.max(0, proj)) : 0;
   const side = wallFaceSideToward(wall, point);
-  const frame = wallFaceFrame(wall, stationMm, side);
+  let stationMm: number;
+  if (len <= 1e-6) {
+    stationMm = 0;
+  } else if (proj >= 0 && proj <= len) {
+    stationMm = proj;
+  } else {
+    const span = elements && wall.id ? wallFaceSpan(elements, wall, side) : { minMm: 0, maxMm: len };
+    const minMm = allowNegativeStation ? span.minMm : Math.max(0, span.minMm);
+    stationMm = Math.min(span.maxMm, Math.max(minMm, proj));
+  }
+  const frame = wallFaceFrame(wall, stationMm, side, 0, elements);
   const distanceMm = Math.hypot(point.x - frame.position.x, point.y - frame.position.y);
   return { stationMm: round(stationMm), side, distanceMm, frame };
+}
+
+/** Project `point` onto the nearest visible face of `wall` (long faces including joined corners, plus free start/end faces when `wallEndAllowed`). */
+function nearestFaceOnWall(
+  wall: Wall,
+  point: Vec2,
+  elements: SpatialElements,
+  wallEndAllowed: boolean,
+): { readonly stationMm: number; readonly side: WallFaceSide; readonly distanceMm: number; readonly frame: WallFaceFrame } {
+  let best: { readonly stationMm: number; readonly side: WallFaceSide; readonly distanceMm: number; readonly frame: WallFaceFrame } =
+    wallStationOf(wall, point, elements, wallEndAllowed);
+  if (!wallEndAllowed) return best;
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const len = Math.hypot(dx, dy);
+  if (len <= 1e-6) return best;
+  const proj = ((point.x - wall.start.x) * dx + (point.y - wall.start.y) * dy) / len;
+  if (proj > 0 && proj < len) return best;
+  const joins = lineJoinsOf(elements, wall.id);
+  const candidateSide: WallEndFaceSide | null =
+    proj <= 0 && (!joins || joins.cleanups[0].style === "free")
+      ? "start"
+      : proj >= len && (!joins || joins.cleanups[1].style === "free")
+        ? "end"
+        : null;
+  if (!candidateSide) return best;
+  const frame = wallFaceFrame(wall, 0, candidateSide, 0, elements);
+  const distanceMm = Math.hypot(point.x - frame.position.x, point.y - frame.position.y);
+  if (distanceMm < best.distanceMm) {
+    best = { stationMm: 0, side: candidateSide, distanceMm, frame };
+  }
+  return best;
 }
 
 export interface NearestWallFace {
   readonly wallId: ElementId;
   readonly stationMm: number;
-  readonly side: 1 | -1;
+  readonly side: WallFaceSide;
   readonly position: Vec2;
   readonly rotationDeg: number;
   readonly distanceMm: number;
@@ -528,6 +654,8 @@ interface WallFaceSearchOptions {
   readonly heightMm?: number;
   readonly maxDistanceMm?: number;
   readonly excludeIds?: ReadonlySet<string>;
+  /** Whether snapping may select a free wall end (`"start" | "end"`) or a negative joined-corner station. Defaults to true. */
+  readonly wallEndAllowed?: boolean;
   /** Optional committed base record whose spatial index can be queried when `model.elements` is a mutable draft overlay. */
   readonly baseElements?: SpatialElements;
   /** Wall ids added or moved in the draft overlay beyond `baseElements`. */
@@ -575,6 +703,13 @@ export function wallFaceSearch(
   if (opts.overlayWallIds) {
     for (const id of opts.overlayWallIds) candidateIds.add(id);
   }
+  if (opts.baseElements) {
+    const changed = opts.overlayWallIds
+      ? [...opts.overlayWallIds, ...(opts.overlayChangedIds ?? [])]
+      : (opts.overlayChangedIds ?? []);
+    carryLineJoins(opts.baseElements, model.elements, changed);
+  }
+  const wallEndAllowed = opts.wallEndAllowed ?? true;
   let best: NearestWallFace | null = null;
   let blocked = false;
   for (const wallId of candidateIds) {
@@ -582,15 +717,18 @@ export function wallFaceSearch(
     const wall = model.elements[wallId];
     if (wall?.kind !== "wall") continue;
     if (levelName && wall.partition?.level && wall.partition.level !== levelName) continue;
-    const hit = wallStationOf(wall, point);
+    const hit = nearestFaceOnWall(wall, point, model.elements, wallEndAllowed);
     if (hit.distanceMm > maxDist) continue;
     if (!best || hit.distanceMm < best.distanceMm) {
-      if (opts.baseElements) carryHostedIndex(opts.baseElements, model.elements, opts.overlayChangedIds ?? []);
-      const gaps = planGapsOf(model.elements, wall.id, opts.heightMm);
-      if (gaps.some(gap => hit.stationMm >= gap.a && hit.stationMm <= gap.b)) {
-        blocked = true;
-        continue;
+      if (!isWallEndSide(hit.side)) {
+        if (opts.baseElements) carryHostedIndex(opts.baseElements, model.elements, opts.overlayChangedIds ?? []);
+        const gaps = planGapsOf(model.elements, wall.id, opts.heightMm);
+        if (gaps.some(gap => hit.stationMm >= gap.a && hit.stationMm <= gap.b)) {
+          blocked = true;
+          continue;
+        }
       }
+      const faceWord = hit.side === 1 ? "left" : hit.side === -1 ? "right" : hit.side;
       best = {
         wallId: wall.id,
         stationMm: hit.stationMm,
@@ -598,7 +736,7 @@ export function wallFaceSearch(
         position: hit.frame.position,
         rotationDeg: hit.frame.rotationDeg,
         distanceMm: hit.distanceMm,
-        label: `wall ${wall.id} ${hit.side === 1 ? "left" : "right"} face`,
+        label: `wall ${wall.id} ${faceWord} face`,
       };
     }
   }
@@ -643,7 +781,7 @@ export function resolveMovedWallFacePart(
     if (snap) {
       const faceOffsetMm = prev.host.faceOffsetMm ?? 0;
       const wall = model.elements[snap.wallId];
-      const frame = wall?.kind === "wall" ? wallFaceFrame(wall, snap.stationMm, snap.side, faceOffsetMm) : { position: snap.position, rotationDeg: snap.rotationDeg };
+      const frame = wall?.kind === "wall" ? wallFaceFrame(wall, snap.stationMm, snap.side, faceOffsetMm, model.elements) : { position: snap.position, rotationDeg: snap.rotationDeg };
       // Connected runs cannot rotate with a part: if snapping would turn it onto a differently oriented wall, detach the host and keep its translated orientation.
       if (hasLinks && frame.rotationDeg !== prev.rotationDeg) {
         return { position: candidatePos, rotationDeg: prev.rotationDeg, host: undefined, changed: true };
@@ -671,7 +809,7 @@ export function resolveMovedWallFacePart(
     const snap = nearestWallFace(model, prev.levelId, candidatePos, search);
     if (!snap) return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
     const wall = model.elements[snap.wallId];
-    const frame = wall?.kind === "wall" ? wallFaceFrame(wall, snap.stationMm, snap.side, 0) : { position: snap.position, rotationDeg: snap.rotationDeg };
+    const frame = wall?.kind === "wall" ? wallFaceFrame(wall, snap.stationMm, snap.side, 0, model.elements) : { position: snap.position, rotationDeg: snap.rotationDeg };
     if (hasLinks && frame.rotationDeg !== prev.rotationDeg) {
       return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
     }
@@ -1019,8 +1157,13 @@ export function hostName(model: ModelState, host: PartHost): string {
   }
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
+    if (wall?.kind !== "wall") return `wall ${host.elementId} (deleted)`;
+    if (isWallEndSide(host.side)) {
+      const face = host.side === "start" ? "start face" : "end face";
+      return host.stationMm !== 0 ? `wall ${wall.id} ${face}, ${along(host.stationMm)}` : `wall ${wall.id} ${face}`;
+    }
     const face = host.side === 1 ? "left face" : "right face";
-    return wall?.kind === "wall" ? `wall ${wall.id} ${face}, ${along(host.stationMm)}` : `wall ${host.elementId} (deleted)`;
+    return `wall ${wall.id} ${face}, ${along(host.stationMm)}`;
   }
   if (host.kind === "element") {
     const el = model.elements[host.elementId];
@@ -1062,7 +1205,13 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
     const wall = part.host.kind === "wall_face" ? model.elements[part.host.elementId] : { ...part.host, kind: "wall" as const, thickness: 0 };
     if (wall?.kind !== "wall") return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
     const top = hostTopMm(model, part.host, part.position);
-    const expected = wallFaceFrame(wall, part.host.stationMm, part.host.side, part.host.faceOffsetMm ?? 0);
+    const expected = wallFaceFrame(
+      wall,
+      part.host.stationMm,
+      part.host.side,
+      part.host.faceOffsetMm ?? 0,
+      part.host.kind === "wall_face" ? model.elements : undefined,
+    );
     const gap = round(Math.hypot(part.position.x - expected.position.x, part.position.y - expected.position.y));
     if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} off ${name}`, topMm: top, curbMm, gapMm: gap };
     return { status: "seated", label: `Mounted on ${name}`, topMm: top, curbMm, gapMm: gap };

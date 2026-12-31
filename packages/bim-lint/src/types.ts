@@ -1,12 +1,32 @@
-import { checkRuleOverridesSchema, linkedServiceKind, type LinkedStraightBody, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
+import {
+  CHECK_RULE_STAGES,
+  checkRuleOverridesSchema,
+  linkedServiceKind,
+  type CheckRuleStage,
+  type CheckRuleStageFloors,
+  type LinkedStraightBody,
+  type LinkedSurfaceSource,
+} from "@permitzip/bim-kernel";
+import type { ValueBasis } from "@permitzip/bim-kernel/basis";
 import { z } from "zod";
 import type { Aabb, Convex, P3 } from "./geometry/convex";
 import { RULESETS } from "./rulesets";
 
 export type Severity = "error" | "warning" | "info";
+export { CHECK_RULE_STAGES, type CheckRuleStage, type CheckRuleStageFloors };
+export const LINT_STAGES = CHECK_RULE_STAGES;
+export type LintStage = CheckRuleStage;
+export type StageSeverityFloors = CheckRuleStageFloors;
+
+/** Why `stage` is not a valid check stage, in plain words; null when valid or omitted. */
+export function lintStageProblem(stage: unknown): string | null {
+  if (stage === undefined) return null;
+  if (typeof stage === "string" && (CHECK_RULE_STAGES as readonly string[]).includes(stage)) return null;
+  return `stage is "author", "review" or "issue"; ${JSON.stringify(stage)} was given.`;
+}
 
 /** The rule packs this release ships. A pack's rules name their own (`zz`, the pack's namespace): an open string. */
-export const KNOWN_RULE_PACKS = ["coordination", "placement", "clearance", "systems", "documents", "electrical", "process"] as const;
+export const KNOWN_RULE_PACKS = ["coordination", "placement", "clearance", "systems", "documents", "electrical", "process", "constructability"] as const;
 export type KnownRulePack = (typeof KNOWN_RULE_PACKS)[number];
 /** @deprecated Read `KNOWN_RULE_PACKS`; a rule's `pack` is open. */
 export const RULE_PACKS = KNOWN_RULE_PACKS;
@@ -86,13 +106,19 @@ export const lintConfigSchema = z
     snapshot: z.enum(SNAPSHOT_MODES).default("off"),
     disabled_rules: z.array(z.string().min(1).max(60)).max(40).default([]),
     rule_overrides: checkRuleOverridesSchema.optional(),
+    /** Optional check stage (`author`, `review`, `issue`) that applies per-stage severity floors (raise-only). */
+    stage: z.enum(CHECK_RULE_STAGES).optional(),
   })
   .strict();
 /** One rule's setting in a session's settings: the same shape the model stores (`checkRuleOverrideSchema`), read-only. */
 export interface LintRuleOverride {
   readonly enabled?: boolean;
   readonly severity?: Severity;
+  readonly stages?: StageSeverityFloors;
+  readonly requireAvailable?: boolean;
   readonly params?: Readonly<Record<string, number | string | boolean | readonly string[]>>;
+  /** Per-parameter value basis (shared `ValueBasis` schema, #2315). */
+  readonly paramBasis?: Readonly<Record<string, ValueBasis>>;
   readonly note?: string;
 }
 export type LintConfig = Omit<z.infer<typeof lintConfigSchema>, "rule_overrides"> & { readonly rule_overrides?: Readonly<Record<string, LintRuleOverride>> };

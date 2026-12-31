@@ -230,7 +230,8 @@ describe("documents.scheduleCsv", () => {
     expect(new TextDecoder().decode(out.bytes)).toBe(file.text);
     expect(out.row.mediaType).toBe("text/csv");
     expect(out.row.fileName).toBe("Box_schedule.csv");
-    expect(out.row.digest).toMatch(/\S{16,}/);
+    expect(out.row.digest).toMatch(/^sha384:[a-f0-9]{96}$/);
+    expect(file.csvHash).toBe(out.row.digest);
     expect(out.row.counts).toEqual({ rows: 7, columns: 4, protected_cells: 2, skipped_columns: 0 });
     expect(out.row.warnings.join(" ")).toMatch(/2 text cells start like a spreadsheet formula/);
     expect(exportTo("csv", input).row.digest).toBe(out.row.digest);

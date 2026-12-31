@@ -22,6 +22,9 @@ branch commits.
 Open **Changes** to see the target on the left and the proposed branch on the
 right. Sheets with direct edits come first. Other sheets may also show changes
 in a view. Search by number or title, or step through the set with the arrows.
+For more than 75 sheets or records, use the range selector to jump ahead.
+Search covers the full list. On dense drawings, turn on **Callouts** to see
+individual labels over the highlighted changes.
 Use **Expand comparison** for more room. Press Escape to return to the review.
 
 ![Expanded comparison of two revisions of A-101](images/pull-request-split-dark.png)
@@ -29,6 +32,8 @@ Use **Expand comparison** for more room. Press Escape to return to the review.
 Try **Swipe** to move the dividing line across a detail or **Overlay** to see
 both versions together. Turn off **Halftone** for stronger background lines.
 Use **Records** to find an individual change by name, type or status.
+The **Changes** badge counts records in the pull request. **Records** compares
+the two saved revisions, including differences from work on the target branch.
 **Compare in 3D** opens a separate read-only view in the review. On large
 models, choose a record to focus on its geometry.
 

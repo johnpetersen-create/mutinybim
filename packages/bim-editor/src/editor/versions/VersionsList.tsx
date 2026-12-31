@@ -10,7 +10,7 @@ import { Input } from '../../ui/input'
 import { ItemGroup } from '../../ui/item'
 import { Spinner } from '../../ui/spinner'
 import type { VersionEntry } from '../../contracts/building-model/branch-versions'
-import { VersionRow } from './VersionRow'
+import { VersionRow, type VersionRowReviewState } from './VersionRow'
 import type { VersionsState } from './useVersions'
 
 export interface VersionsListProps {
@@ -24,10 +24,11 @@ export interface VersionsListProps {
   /** Lane O's slot on each row. */
   readonly renderExtra?: (entry: VersionEntry) => ReactNode
   readonly rowId?: (key: string) => string
+  readonly rowReview?: (entry: VersionEntry) => VersionRowReviewState | undefined
 }
 
 /** Building Model › Manage › Versions: the versions you can start a branch from. */
-export function VersionsList({ state, onRetry, cantEditReason, onNewBranchFrom, onSaveVersion, renderExtra, rowId }: VersionsListProps) {
+export function VersionsList({ state, onRetry, cantEditReason, onNewBranchFrom, onSaveVersion, renderExtra, rowId, rowReview }: VersionsListProps) {
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -116,9 +117,19 @@ export function VersionsList({ state, onRetry, cantEditReason, onNewBranchFrom, 
             </Empty>
           ) : null}
           <ItemGroup className="gap-2">
-            {state.entries.map((entry) => (
-              <VersionRow key={entry.key} entry={entry} {...(cantEditReason ? { cantStartReason: cantEditReason } : { onNewBranch: onNewBranchFrom })} {...(renderExtra ? { renderExtra } : {})} {...(rowId ? { anchorId: rowId(entry.key) } : {})} />
-            ))}
+            {state.entries.map((entry) => {
+              const review = rowReview?.(entry)
+              return (
+                <VersionRow
+                  key={entry.key}
+                  entry={entry}
+                  {...(cantEditReason ? { cantStartReason: cantEditReason } : { onNewBranch: onNewBranchFrom })}
+                  {...(renderExtra ? { renderExtra } : {})}
+                  {...(rowId ? { anchorId: rowId(entry.key) } : {})}
+                  {...(review ? { review } : {})}
+                />
+              )
+            })}
           </ItemGroup>
         </>
       ) : null}

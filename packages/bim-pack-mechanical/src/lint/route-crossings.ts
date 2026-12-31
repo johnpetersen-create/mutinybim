@@ -1,4 +1,4 @@
-import type { BimElement } from "@permitzip/bim-kernel";
+import { asCeiling, type BimElement } from "@permitzip/bim-kernel";
 import { checkRouteLegs, routeSpanFrame, type RouteConstraintHit, type RouteLegCheck } from "@permitzip/bim-kernel/rated-routes";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { MECHANICAL_ROUTE_RULES } from "../constraints/rated-crossings";
@@ -27,6 +27,26 @@ function legOf(ctx: RuleContext, el: BimElement): RouteLegCheck | undefined {
 function at(ctx: RuleContext, el: BimElement, leg: RouteLegCheck, hit: RouteConstraintHit) {
   return { level: ctx.levelNameOf(el), x_ft: feet(hit.at.x), y_ft: feet(hit.at.y), z_ft: feet(routeSpanFrame(leg.span).station(hit.at).centreMm) };
 }
+
+/**
+ * The runs over or under a ceiling an edit changed, on its level and on either side of the edit. A ceiling has no clash
+ * body, so its edit's own scope holds none of them. A run's body includes its wrap.
+ */
+const runsAtCeilings: NonNullable<RuleDef["readersOf"]> = function* (index, changedIds, otherElements) {
+  const seen = new Set<string>();
+  for (const id of changedIds) {
+    for (const ceiling of [asCeiling(index.model[id]), asCeiling(otherElements?.[id])]) {
+      if (!ceiling) continue;
+      const xs = ceiling.outline.map((p) => p.x), ys = ceiling.outline.map((p) => p.y);
+      const box = { min: { x: Math.min(...xs), y: Math.min(...ys), z: -Infinity }, max: { x: Math.max(...xs), y: Math.max(...ys), z: Infinity } };
+      for (const run of index.elementsMeeting(box, "run_segment")) {
+        if (run.kind !== "run_segment" || run.levelId !== ceiling.levelId || seen.has(run.id)) continue;
+        seen.add(run.id);
+        yield run;
+      }
+    }
+  }
+};
 
 export const DUCT_RATED_CROSSING_RULE_ID = "duct-rated-crossing";
 export const DUCT_CEILING_CLEARANCE_RULE_ID = "duct-ceiling-clearance";
@@ -64,6 +84,7 @@ export const routeCrossingRules: readonly RuleDef[] = [
     title: "A ceiling, soffit or step is too close to a duct or its outer wrap",
     scope: "element",
     kinds: ["run_segment"],
+    readersOf: runsAtCeilings,
     run: (ctx, el) => {
       const leg = legOf(ctx, el);
       if (!leg) return;

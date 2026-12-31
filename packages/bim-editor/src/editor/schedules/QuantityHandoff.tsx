@@ -12,6 +12,7 @@ import type { SubmitCommand } from '../views-sheets/types'
 import { ReferenceMeasurements } from '../spaces/ReferenceMeasurements'
 import { observeReferencePdfs } from '../spaces/reference-pdf'
 import { QuantityAllowancePreview } from './QuantityAllowancePreview'
+import { ReferenceDuplicatesPanel } from './ReferenceDuplicatesPanel'
 
 type Props = {
   readonly model: ModelState
@@ -120,7 +121,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
-          <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} submit={submit} editBlocked={editBlocked} />
+          <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} elements={model.elements} submit={submit} editBlocked={editBlocked} />
         </> : <p className="text-sm">No PDF underlays. Add a PDF page from the Spaces panel on a floor plan.</p>)}
         <div hidden={tab !== 'handoff'} className="space-y-3">
           <p className="text-sm">{report.modelQuantities.length} model quantity rows · revision {report.capture.revision} plus any working edits.</p>
@@ -128,6 +129,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
             {Object.entries(report.referenceCounts).map(([status, count]) => <Badge key={status} variant="secondary">{count} PDF {status}</Badge>)}
           </div>
           <p className="text-sm text-muted-foreground">PDF measurements never add to model totals. Pending, stale, omitted, and unverified rows are included as evidence only.</p>
+          <ReferenceDuplicatesPanel report={report} submit={submit} editBlocked={editBlocked} disabled={downloading} />
           <QuantityAllowancePreview report={report} disabled={downloading} onPlan={setAllowance} />
           <h3 className="font-medium">Scope to check</h3>
           <p className="text-sm text-muted-foreground">

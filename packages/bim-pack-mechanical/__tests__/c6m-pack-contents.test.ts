@@ -49,8 +49,8 @@ describe("the Mechanical add-on", () => {
     expect(count(TAG_STYLE_PRESET_POINT)).toBe(5);
     // Round 9 A9: `set_terminal_cfm` came with the terminal kind (its stored name unchanged). Round 11 K11: the three
     // round-1 commands' cases for its kinds (`claims`), which are never parsed under their own type.
-    // Building Automation's own, `mechanical.create_control_points`, and the sequence's steps and field tests.
-    expect(count(COMMAND_POINT)).toBe(10);
+    // Building Automation's own, `mechanical.create_control_points`, the sequence's steps and field tests, and measured energy series records.
+    expect(count(COMMAND_POINT)).toBe(11);
     expect(count(BLOCK_TABLE_POINT)).toBe(7);
     expect(count(OUTDOOR_AIR_READER_POINT)).toBe(1);
     expect(count(PRESSURE_TARGET_POINT)).toBe(1);
@@ -120,7 +120,7 @@ describe("the Mechanical add-on", () => {
     const rows = MECHANICAL_PACK.contributions.filter((c) => c.pointId === COMMAND_POINT.id).flatMap((c) => c.items);
     const typeOf = (r: unknown) => (typeof r === "object" && r !== null && "type" in r ? r.type : null);
     const claimOf = (r: unknown) => (typeof r === "object" && r !== null && "claims" in r ? r.claims : undefined);
-    expect(rows.filter((r) => claimOf(r) === undefined).map(typeOf)).toEqual(["set_run_insulation", "set_pipe_insulation", "mechanical.configure_rtu", "set_terminal_cfm", "mechanical.create_control_points", "mechanical.create_sequence_steps", "mechanical.record_sequence_test"]);
+    expect(rows.filter((r) => claimOf(r) === undefined).map(typeOf)).toEqual(["set_run_insulation", "set_pipe_insulation", "mechanical.configure_rtu", "set_terminal_cfm", "mechanical.create_control_points", "mechanical.create_sequence_steps", "mechanical.record_sequence_test", "mechanical.save_measured_energy"]);
     // The kernel's stored command names stay the kernel's; the add-on claims their cases for its kinds.
     expect(rows.flatMap((r) => (claimOf(r) === undefined ? [] : [claimOf(r)]))).toEqual([
       { command: "slide_branch", kinds: ["tap"] },

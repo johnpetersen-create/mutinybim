@@ -143,10 +143,150 @@ describe("routes.comparePreview", () => {
     expect(r.choices[0]).toMatchObject({ status: "clear", rank: 1, reasons: [] });
   }, 120_000);
 
-  it("asks for what is missing, and refuses what it doesn't compare", async () => {
+  it("asks for what is missing, and refuses incompatible size/system combinations", async () => {
     const r = await compare(model, { minimumClearance: undefined as unknown as Measure, obstacles: [] });
     expect(r).toMatchObject({ status: "incomplete", missing: ["obstacles", "minimumClearance"], choices: [] });
-    await expect(compare(model, { size: routes.round(mm(200)) })).rejects.toThrow(/rectangular profile routes/);
+    await expect(compare(model, { size: routes.round(mm(200)) })).rejects.toThrow(/profile routes need a rectangular size/i);
+    await expect(compare(model, { system: { id: "cw", kind: "domestic_cold_water", name: "CW" }, size: routes.round(mm(50)) })).rejects.toThrow(/routes\.pipe/);
+    await expect(compare(model, { system: { id: "pwr", kind: "power", name: "Power" }, size: routes.conduit(units.in(1), "emt") })).rejects.toThrow(/routes\.suggestConduit/);
     await expect(compare(model, { choices: [{ id: "a", via: [] }, { id: "a", via: [] }] })).rejects.toThrow(/Two choices are called "a"/);
+  }, 120_000);
+
+  it("compares pipe routes using real catalogue OD and external wrap insulation", async () => {
+    // 2 in. copper Type L has OD = 53.975 mm (radius 26.9875 mm), NOT nominal 50.8 mm.
+    // Wall W1 ends at y = 1500 mm. With 150 mm clearance:
+    // - bare pipe at y = 1700 mm: centre is 200 mm past wall end -> gap ~ 200 - 26.99 = 173 mm (> 150 mm -> clear).
+    // - wrapped pipe (+25.4 mm wrap -> outer radius 52.3875 mm) at y = 1700 mm: gap ~ 200 - 52.39 = 147.6 mm (< 150 mm -> too_close!).
+    const pipeBase: Partial<RouteCompareSpec> = {
+      system: { id: "cw", kind: "domestic_cold_water", name: "Cold Water" },
+      size: routes.pipe(units.in(2), "copper"),
+      minimumClearance: mm(150),
+      choices: [
+        { id: "direct", via: [] },
+        { id: "tight", via: detour(1700) },
+        { id: "wide", via: detour(2000) },
+      ],
+    };
+
+    const bare = await compare(model, pipeBase);
+    expect(bare.choices.map((c) => [c.id, c.status, c.rank])).toEqual([
+      ["direct", "blocked", null],
+      ["tight", "clear", 1],
+      ["wide", "clear", 2],
+    ]);
+    expect(bare.best).toBe("tight");
+    expect(bare.choices[1]?.route.domain).toBe("pipe");
+    expect(bare.notChecked.join(" ")).toMatch(/hydraulics/);
+
+    const wrapped = await compare(model, { ...pipeBase, insulation: { kind: "wrap", thicknessMm: 25.4 } });
+    expect(wrapped.choices.map((c) => [c.id, c.status, c.rank])).toEqual([
+      ["direct", "blocked", null],
+      ["tight", "too_close", null],
+      ["wide", "clear", 1],
+    ]);
+    expect(wrapped.best).toBe("wide");
+    expect(wrapped.choices[1]?.route.insulation).toEqual({ kind: "wrap", thicknessMm: 25.4 });
+    expect(inMm(wrapped.choices[1]?.near[0]?.gap)).toBeLessThan(150);
+  }, 120_000);
+
+  it("compares gas and level vent/pumped-sanitary pipe routes cleanly", async () => {
+    const gas = await compare(model, {
+      system: { id: "gas", kind: "natural_gas", name: "Gas" },
+      size: routes.pipe(units.in(1.5), "black_steel"),
+      minimumClearance: mm(100),
+      choices: [{ id: "direct", via: [] }, { id: "north", via: detour(1900) }, { id: "south", via: detour(-1900) }],
+    });
+    expect(gas.choices.map((c) => [c.id, c.status, c.rank])).toEqual([["direct", "blocked", null], ["north", "clear", 1], ["south", "clear", 1]]);
+    expect(gas.best).toBeNull();
+
+    const pumpedSan = await compare(model, {
+      system: { id: "san-p", kind: "sanitary", name: "Force Main" },
+      size: routes.pipe(units.in(2), "pvc"),
+      pumped: true,
+      minimumClearance: mm(100),
+      choices: [{ id: "direct", via: [] }, { id: "north", via: detour(1900) }],
+    });
+    expect(pumpedSan.choices.map((c) => c.status)).toEqual(["blocked", "clear"]);
+    expect(pumpedSan.best).toBe("north");
+  }, 120_000);
+
+  it("compares round duct routes including insulation wrap and 12-sided clearance range", async () => {
+    // 12 in. (304.8 mm) round duct (radius 152.4 mm). Wall ends at y = 1500 mm.
+    // Bare at y = 1900 mm: centre is 400 mm past wall end -> real gap = 400 - 152.4 = 247.6 mm (> 200 mm -> clear).
+    // Wrapped (+50.8 mm wrap -> radius 203.2 mm) at y = 1900 mm: real gap = 400 - 203.2 = 196.8 mm (< 200 mm -> too_close!).
+    const ductBase: Partial<RouteCompareSpec> = {
+      system: { id: "sa-round", kind: "supply_air", name: "Supply Round" },
+      size: routes.round(units.in(12)),
+      minimumClearance: mm(200),
+      choices: [
+        { id: "direct", via: [] },
+        { id: "mid", via: detour(1900) },
+        { id: "wide", via: detour(2400) },
+      ],
+    };
+
+    const bare = await compare(model, ductBase);
+    expect(bare.choices.map((c) => [c.id, c.status, c.rank])).toEqual([
+      ["direct", "blocked", null],
+      ["mid", "clear", 1],
+      ["wide", "clear", 2],
+    ]);
+    expect(bare.best).toBe("mid");
+    expect(bare.choices[1]?.route.domain).toBe("duct");
+    expect(bare.notChecked.join(" ")).toMatch(/airflow/);
+
+    const wrapped = await compare(model, { ...ductBase, insulation: { kind: "wrap", thicknessMm: 50.8 } });
+    expect(wrapped.choices.map((c) => [c.id, c.status, c.rank])).toEqual([
+      ["direct", "blocked", null],
+      ["mid", "too_close", null],
+      ["wide", "clear", 1],
+    ]);
+    expect(wrapped.best).toBe("wide");
+
+    // 12-sided round section boundary: a 400 mm round duct (radius 200 mm) has 12-sided flat facet inset
+    // of 200 * (1 - cos(pi/12)) ~ 6.81 mm. Placing the duct centre at y = 1500 + 200 + 200 = 1900 mm with
+    // minimumClearance = 203 mm (or at y = 1898 mm with minimumClearance = 200 mm) puts the real curve
+    // closer than 200 mm while the 12-sided corners sit right past 200 mm -> must be `too_close`, never `clear`,
+    // and report `leastGap` alongside `gap`.
+    const facetTest = await compare(model, {
+      system: { id: "sa-facet", kind: "supply_air", name: "Supply Facet" },
+      size: routes.round(mm(400)),
+      minimumClearance: mm(200),
+      choices: [{ id: "edge", via: detour(1902) }],
+    });
+    // At y = 1902, centre-to-wall-end is 402 mm; radius 200 mm -> real gap = 202 mm (clear).
+    expect(facetTest.choices[0]?.status).toBe("clear");
+    // At y = 1898, real gap is 198 mm (< 200 mm -> too_close).
+    const facetClose = await compare(model, {
+      system: { id: "sa-facet", kind: "supply_air", name: "Supply Facet" },
+      size: routes.round(mm(400)),
+      minimumClearance: mm(200),
+      choices: [{ id: "edge", via: detour(1898) }],
+    });
+    expect(facetClose.choices[0]?.status).toBe("too_close");
+    expect(facetClose.choices[0]?.near[0]?.leastGap).toBeDefined();
+  }, 120_000);
+
+  it("compares rectangular duct routes and distinguishes wrap (outside) from liner (inside)", async () => {
+    // 400 x 250 mm rect duct (half-width 200 mm). Wall ends at y = 1500 mm.
+    // At y = 1920 mm: bare side is at 1720 mm -> gap = 220 mm (> 200 mm -> clear).
+    // With 25.4 mm wrap: outer side is at 1694.6 mm -> gap = 194.6 mm (< 200 mm -> too_close).
+    // With 25.4 mm liner: outer side stays at 1720 mm -> gap = 220 mm (> 200 mm -> clear).
+    const rectDuct: Partial<RouteCompareSpec> = {
+      system: { id: "sa-rect", kind: "supply_air", name: "Supply Rect" },
+      size: routes.rect(mm(400), mm(250)),
+      minimumClearance: mm(200),
+      choices: [{ id: "direct", via: [] }, { id: "detour", via: detour(1920) }],
+    };
+
+    const bare = await compare(model, rectDuct);
+    expect(bare.choices.map((c) => c.status)).toEqual(["blocked", "clear"]);
+
+    const wrapped = await compare(model, { ...rectDuct, insulation: { kind: "wrap", thicknessMm: 25.4 } });
+    expect(wrapped.choices.map((c) => c.status)).toEqual(["blocked", "too_close"]);
+    expect(inMm(wrapped.choices[1]?.near[0]?.gap)).toBeCloseTo(194.6, 0);
+
+    const lined = await compare(model, { ...rectDuct, insulation: { kind: "liner", thicknessMm: 25.4 } });
+    expect(lined.choices.map((c) => c.status)).toEqual(["blocked", "clear"]);
   }, 120_000);
 });

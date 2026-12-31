@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtinPartType, type Command, type LibraryEntry, type ModelState } from "@permitzip/bim-kernel";
+import { builtinPartType, frameShiftMm, type Command, type LibraryEntry, type ModelState } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
@@ -43,7 +43,9 @@ const PUMPED_AT = pt(X0 + 11 * FT, Y0 - 8 * FT);
  * 706.3). Synthetic, on its own systems, far outside the campus and hidden in
  * every other view.
  */
-export function showcaseDoubleFittingRuns(): readonly Command[] {
+export function showcaseDoubleFittingRuns(model: ModelState): readonly Command[] {
+  // The stack vent rises to 1 ft above the roof level, so it does not end inside.
+  const ventTop = frameShiftMm(model.elements, "ROOF", "L1") + Math.round(FT);
   const lavStarter = builtinPartType("builtin:plumbing-lavatory@1");
   if (!lavStarter) throw new Error("The starter library has no lavatory");
   const washerType: LibraryEntry = {
@@ -140,9 +142,9 @@ export function showcaseDoubleFittingRuns(): readonly Command[] {
       domain: "pipe",
       size: pvc(PUMPED_STACK_IN),
       system: VENT_SYSTEM,
-      elevationMm: 10 * FT,
+      elevationMm: ventTop,
       from: { kind: "run_end", elementId: `${DOUBLE_PUMPED_STACK}-s1`, port: "end" },
-      points: [{ ...PUMPED_AT, elevationMm: 10 * FT }],
+      points: [{ ...PUMPED_AT, elevationMm: ventTop }],
     },
     { type: "place_part", partId: DOUBLE_PUMPED_WASHER, typeId: washerType.id, partType: washerType.definition, levelId: "L1", position: pt(PUMPED_AT.x + 2 * FT, PUMPED_AT.y), offsetMm: 0, rotationDeg: 0, mark: "CW-P105" },
     // The starter lavatory's waste is 20 mm behind its centre; offset it +20 mm at 180° so its waste aligns with PUMPED_AT.y.

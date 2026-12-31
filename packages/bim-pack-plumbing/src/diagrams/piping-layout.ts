@@ -1,4 +1,4 @@
-import { riserBandOf } from "./riser-bands";
+import { riserBandOf, trimRiserLevelsBelow } from "./riser-bands";
 import { diagramNodes, drainSystemKinds, oneLineItemsExtent, oneLineTextHeight, oneLineTextWidth } from "@permitzip/bim-kernel";
 import { edgeLengthText } from "./edge-text";
 import type { UnitSystem, BimElement, DiagramEdge, DiagramHints, DiagramNode, ElementId, LinePattern, OneLineItem, OneLineLayout, OneLineTextLine, Pen, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
@@ -120,9 +120,29 @@ function maybeFit(layout: PipingLayout, maxWidthMm: number | undefined): PipingL
 }
 
 /**
+ * Smallest paper width (mm) that lets every word in `lines` sit unbroken on its
+ * own line, so compact columns and `maxWidthMm` compression never split words
+ * into 2-letter vertical stacks (`OP / EN / EN / D`).
+ */
+export function minReadableTextWidth(lines: readonly OneLineTextLine[], maxW: number, textSizeMm?: number): number {
+  let widest = 0;
+  for (const line of lines) {
+    for (const token of line.text.trim().split(/\s+/)) {
+      if (!token) continue;
+      const w = oneLineTextWidth([{ text: token, ...(line.bold ? { bold: true } : {}) }], 999, textSizeMm);
+      if (w > widest) widest = w;
+    }
+  }
+  if (widest <= 0) return Math.round(Math.min(maxW, 8) * 100) / 100;
+  const cap = Math.min(maxW, 34);
+  return Math.round(Math.min(cap, Math.max(widest + 0.8, Math.min(cap, 8))) * 100) / 100;
+}
+
+/**
  * Uniformly compress a riser layout's horizontal coordinates so its total width
  * fits within `maxWidthMm` (e.g. ~820 mm for ARCH D), preserving vertical level
- * bands, the left level-label margin, and relative horizontal order.
+ * bands, the left level-label margin, readable whole-word label widths, and
+ * relative horizontal order.
  */
 export function fitRiserLayoutWidth(layout: PipingLayout, maxWidthMm: number): PipingLayout {
   if (!Number.isFinite(maxWidthMm) || maxWidthMm <= 0) return layout;
@@ -176,7 +196,9 @@ export function fitRiserLayoutWidth(layout: PipingLayout, maxWidthMm: number): P
             const widthMm = Math.round(Math.min(item.widthMm, Math.max(10, gutter - 2)) * 100) / 100;
             return { ...item, at: { x: curMinX, y: item.at.y }, widthMm };
           }
-          const widthMm = Math.round(Math.max(4, Math.min(item.widthMm, item.widthMm * Math.max(scaleX, 0.35))) * 100) / 100;
+          const maxBoxW = Math.max(10, maxWidthMm - 2);
+          const minReadable = minReadableTextWidth(item.lines, Math.min(item.widthMm, maxBoxW), item.textSizeMm);
+          const widthMm = Math.round(Math.min(maxBoxW, Math.max(minReadable, Math.min(item.widthMm, item.widthMm * Math.max(scaleX, 0.55)))) * 100) / 100;
           const oldCx = item.at.x + item.widthMm / 2;
           const newCx = mapX(oldCx);
           const atX = Math.min(rightBound - widthMm, Math.max(curMinX, newCx - widthMm / 2));
@@ -203,14 +225,13 @@ export function fitRiserLayoutWidth(layout: PipingLayout, maxWidthMm: number): P
     };
   };
 
-  let fitted = transform(baseScale);
-  let fittedWidth = fitted.extent.max.x - fitted.extent.min.x;
-  if (fittedWidth > maxWidthMm + 0.5) {
-    fitted = transform(baseScale * (maxWidthMm / fittedWidth));
-    fittedWidth = fitted.extent.max.x - fitted.extent.min.x;
-    if (fittedWidth > maxWidthMm + 0.5) {
-      fitted = transform(baseScale * (maxWidthMm / fittedWidth) * 0.96);
-    }
+  let scale = baseScale;
+  let fitted = transform(scale);
+  for (let pass = 0; pass < 4; pass++) {
+    const fittedWidth = fitted.extent.max.x - fitted.extent.min.x;
+    if (fittedWidth <= maxWidthMm + 0.5) break;
+    scale *= (maxWidthMm / fittedWidth) * (pass >= 2 ? 0.96 : 0.99);
+    fitted = transform(scale);
   }
   return fitted;
 }
@@ -230,8 +251,13 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
   if (hasMergedDwvRoots(roots)) {
     return maybeFit(layoutDwvRiser(roots, levels, opts), opts.maxWidthMm);
   }
+  const effectiveLevels = trimRiserLevelsBelow(levels, roots);
   const col = opts.compact ? 11 : COL;
+  const deviceW = opts.compact ? 8 : DEVICE_W;
+  const stub = opts.compact ? 4 : STUB;
+  const tierStep = opts.compact ? 6 : TIER;
   const rootLead = opts.compact ? 12 : ROOT_LEAD;
+  const rootGap = opts.compact ? col * 1.5 : col * 3;
   const items: OneLineItem[] = [];
   const pipes: Record<string, PipeRef> = {};
   const ranges: Record<string, readonly [number, number]> = {};
@@ -239,8 +265,8 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
   const nodes: Array<{ id: string; kind: DiagramNode["kind"]; name: string; center: Vec2; depth: number }> = [];
   let usedUnknown = false;
   const band = (n: DiagramNode): number => {
-    const b = riserBandOf(levels, n.at?.z, n.levelId);
-    if (b >= levels.length) usedUnknown = true;
+    const b = riserBandOf(effectiveLevels, n.at?.z, n.levelId);
+    if (b >= effectiveLevels.length) usedUnknown = true;
     return b;
   };
   const floorY = (b: number) => -(b + 1) * ROW;
@@ -266,8 +292,8 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
       if (!stacked) x += prev ? (widthOf.get(prev) ?? col) : lead;
       // A fixture that feeds a system of its own (the water heater on the cold line) makes room for that system's line.
       const base =
-        s.role === "branch" ? (isDrop(s.children, b) ? col : Math.max(col, measure(s.children, b))) : s.role === "device" ? DEVICE_W : s.children.length > 0 ? Math.max(col, measure(s.children, b, HEATER_LEAD)) : col;
-      const w = base + (stacked && s.role !== "device" ? STUB : 0);
+        s.role === "branch" ? (isDrop(s.children, b) ? col : Math.max(col, measure(s.children, b))) : s.role === "device" ? deviceW : s.children.length > 0 ? Math.max(col, measure(s.children, b, HEATER_LEAD)) : col;
+      const w = base + (stacked && s.role !== "device" ? stub : 0);
       widthOf.set(s, w);
       upStack.set(s, stacked);
       max = Math.max(max, x + w);
@@ -290,7 +316,7 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
     };
     markDepth(root.children, 0);
     const tierY = (b: number, depth: number): number =>
-      drain ? floorY(b) - 5 - (Math.min(maxDepth, 4) - Math.min(depth, 4)) * TIER : Math.max(floorY(b) + 26, topY(b) - 8 - depth * TIER);
+      drain ? floorY(b) - 5 - (Math.min(maxDepth, 4) - Math.min(depth, 4)) * tierStep : Math.max(floorY(b) + 26, topY(b) - 8 - depth * tierStep);
     const fixtureY = (b: number) => (drain ? floorY(b) + 4 : floorY(b) + 15);
     const rb = band(root);
     const width = Math.max(col, measure(root.children, rb, rootLead)) + col;
@@ -469,7 +495,7 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
         } else {
           label(s, s.feed, pipeLine(s, s.feed, cur, at), printed, false);
           // Off a stack, the pipe steps sideways before it drops to what it serves.
-          const off = stacked ? { x: at.x + STUB, y: at.y } : at;
+          const off = stacked ? { x: at.x + stub, y: at.y } : at;
           if (s.role === "terminal") {
             pipeLine(s, s.feed, at, off);
             fixture(s, off, b, {}, depth, s.feed ?? null);
@@ -523,11 +549,11 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
     nodes.push({ id: root.id, kind: root.kind, name: root.name, center: round({ x: sx, y: start.y }), depth: 0 });
     drawLine(root.children, start, 0, rootLead);
     ranges[root.id] = [t0, items.length];
-    originX += width + col * 3;
+    originX += width + rootGap;
   }
 
   const extentX = originX;
-  const rows = [...levels.map((l) => l.name), ...(usedUnknown ? ["No level"] : [])];
+  const rows = [...effectiveLevels.map((l) => l.name), ...(usedUnknown ? ["No level"] : [])];
   rows.forEach((name, i) => {
     const y = floorY(i);
     items.push({ shape: "line", points: [round({ x: 0, y }), round({ x: extentX, y })], weight: "thin", nodeId: "levels" });

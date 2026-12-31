@@ -185,6 +185,37 @@ describe("a steel roof on supplier trusses", () => {
     expect(contacts && !("problem" in contacts) ? contacts.supplier : null).toContain("Synthetic Truss Co.");
   });
 
+  it("fits steel roof trusses on a catalogue-only steel beam type and tracks typeId in dependsOn", async () => {
+    const base = await roof({
+      skipFrame: true,
+      walls: (ctx) => {
+        wall(ctx, "wS", [0, 2.75], [360, 2.75], EAVE_WALL);
+        ctx.edit({ type: "create_element_type", typeId: "BT1", name: "Steel eave beam", forKinds: ["beam"], values: { "struct.section": "W8X31" } });
+        building.beam(ctx, { id: "SB1", level: "L1", classId: "struct.beam_steel", typeId: "BT1", from: { x: inch(0), y: inch(285.25) }, to: { x: inch(360), y: inch(285.25) }, baseOffset: inch(EAVE_WALL) });
+      },
+    });
+    const m = await edit(base, (ctx) => {
+      const t = building.steelTruss(ctx, T1);
+      const ids = building.placeWoodTrusses(ctx, { truss: t.type, id: "TR", level: "L1", at: { x: inch(1), y: ft(0) }, rotationDeg: 90, side: "right", height: inch(EAVE_WALL), count: 15 });
+      structural.steelRoof(ctx, { roof: "RF", id: "SR", trusses: { ...ASK, parts: ids, supports: ["wS-1", "SB1"] } });
+    });
+    const r = read(m, "SR");
+    expect(errorsOf(r)).toEqual([]);
+    expect(r.complete).toBe(true);
+    expect(r.trusses.every((t) => t.bearings.map((b) => b.on).join(",") === "wS-1,SB1")).toBe(true);
+    expect(r.dependsOn).toEqual(expect.arrayContaining(["SB1", "BT1"]));
+
+    const retyped = await edit(m, (ctx) => { ctx.edit({ type: "set_element_values", elementIds: ["BT1"], values: { "struct.section": "W12X26" } }); });
+    expect(read(retyped, "SR").signature).not.toBe(r.signature);
+    expect(read(retyped, "SR").dependsOn).toEqual(expect.arrayContaining(["SB1", "BT1"]));
+
+    const cleared = await edit(m, (ctx) => { ctx.edit({ type: "set_element_values", elementIds: ["BT1"], values: { "struct.section": null } }); });
+    const bad = read(cleared, "SR");
+    expect(bad.complete).toBe(false);
+    expect(errorsOf(bad).join(" ")).toMatch(/beam SB1 has no section size to bear on/);
+    expect(bad.dependsOn).toEqual(expect.arrayContaining(["SB1", "BT1"]));
+  });
+
   it("shares the drawn truss with a guest, and none of its data", async () => {
     const m = await trussRoof();
     const copy = JSON.stringify(playCopy(m).model);

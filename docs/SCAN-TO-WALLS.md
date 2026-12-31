@@ -45,6 +45,17 @@ reads: { levels: true, pointClouds: ["showcase-scan"] }, // or pointClouds: true
   only one face, `thickness` is null and the side is the person's to choose.
   The confidence score combines face count, line fit and overlap. A high
   score does not establish the identity or accuracy of the proposed wall.
+- `building.fitHorizontalPlanes(ctx, spec)`: candidate floor, ceiling and
+  horizontal slab planes sorted by elevation ascending, with fitted elevation,
+  RMS residual, point count, 2D footprint `bounds` and `outline` (ready for
+  `building.floor` or `building.ceiling`), `areaMm2`, `confidence`, and
+  suggested `role` (`"floor"`, `"ceiling"`, or `"horizontal"` when the
+  vertical neighborhood is ambiguous). Read-only.
+- `building.fitWallOpenings(ctx, spec)`: candidate door, window and cased
+  openings from gaps in a wall's scan points (placed wall id or inline
+  `{ from, to, thicknessMm?, baseElevationMm?, heightMm? }`). Reports
+  `coverage` and `unmeasuredSpans` explicitly so unmeasured ends outside the
+  scan's extent are never mistaken for openings. Read-only.
 - `building.scanDeviation(ctx, { link, walls, tolerance })`: how far each
   wall's faces sit from the scan, with mean, 95th percentile, largest distance
   and a within/beyond status for nearby sample points. A wall without

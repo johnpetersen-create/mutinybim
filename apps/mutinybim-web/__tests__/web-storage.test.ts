@@ -435,3 +435,27 @@ test.each(["records", "creator"])("optional host without template %s keeps model
     expect((await fetch(url, { headers: { ...headers, "x-expected-user-id": "other" } })).status).toBe(409);
   }
 });
+
+test.each(["branchReviewMarker", "setBranchReviewMarker"])("without %s Main markers stay available while branch markers degrade cleanly", async missing => {
+  const settings = config(root);
+  let localModels: ReturnType<typeof createLocalWebStorage>["models"] | null = null;
+  const { base, cookie, modelId } = await start(settings, context => {
+    const local = createLocalWebStorage(context);
+    localModels = local.models;
+    if (missing === "branchReviewMarker") delete context.db.branchReviewMarker;
+    else delete context.db.setBranchReviewMarker;
+    return local;
+  }, true);
+  const owner = (await app!.db.userByEmail("storage@example.test"))!;
+  const host = await localModels!.host(modelId);
+  const head = await host.main.sequencer.head();
+  const branch = await host.registry.create({ baseModelId: modelId, name: "Fallback branch", baseRevision: head.revision, createdBy: owner.id });
+  const page = await fetch(base + "/m/" + modelId, { headers: { cookie } });
+  const pageHtml = await page.text();
+  expect(pageHtml).toContain('"accountReviewMarkers":true');
+  expect(pageHtml).toContain('"accountBranchReviewMarkers":false');
+  const branchUrl = `${base}/api/hosted/models/${modelId}/review-marker?branch=${encodeURIComponent(branch.branchId)}`;
+  const headers = { cookie, origin: settings.origin, "x-expected-user-id": owner.id, "content-type": "application/json" };
+  expect(await (await fetch(branchUrl, { headers })).json()).toEqual({ marker: null });
+  expect((await fetch(branchUrl, { method: "POST", headers, body: JSON.stringify({ revision: 0, versionId: "v1" }) })).status).toBe(409);
+});

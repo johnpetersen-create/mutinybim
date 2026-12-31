@@ -63,6 +63,7 @@ const EVENTS: { readonly [K in MeetingEvent["kind"]]: Decided<EventOf<K>> | null
   host: { kind: true, id: true },
   signal: { kind: true, from: true, data: true },
   chat: { kind: true, from: true, text: true },
+  estimate: { kind: true, estimate: true },
   muted: { kind: true },
   gather: { kind: true, to: true },
   over: { kind: true, reason: true },

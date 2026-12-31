@@ -36,7 +36,7 @@ import {
 } from "../src";
 import { elementSolid } from "../src/drawing/solids";
 import { projectSolid, type Projector } from "../src/drawing/projection";
-import { querySurfaceElevation, querySurfaceElevations, sampleSurfaceAlongPath, surfaceProfileAlong } from "../src/placement/terrain-query";
+import { querySurfaceElevation, querySurfaceElevations, sampleSurfaceAlongPath, surfaceProfileAlong, terrainRecords } from "../src/placement/terrain-query";
 import { ELEMENT_KIND_POINT } from "../src/registry/element-kind-point";
 import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from "../src/packs";
 import { elementSolids } from "../../bim-viewer-3d/src/native-geometry";
@@ -453,6 +453,11 @@ describe("KindSurfaceQueryFace, terrain-query, and surface binding to terrain", 
       const target = { elementId: asElementId("surf-proposed") };
       expect(querySurfaceElevation(afterDelete, 2000, 5000, target)).toBeNull();
       expect(querySurfaceElevations(afterDelete, [{ x: 2000, y: 5000 }])[0]?.elementId).toBe(existing.id);
+      expect(terrainRecords(afterDelete).map(el => el.id)).toEqual([existing.id]);
+      const background = jest.fn((el: { id: string }) => el.id !== proposed.id);
+      const grid = querySurfaceElevations(elements, [{ x: 2000, y: 5000 }, { x: 4000, y: 5000 }], { filter: background });
+      expect(grid.map(p => p?.elementId)).toEqual([existing.id, existing.id]);
+      expect(background).toHaveBeenCalledTimes(2);
       const filter = jest.fn(() => true);
       expect(querySurfaceElevation(afterDelete, 2000, 5000, { filter })?.elementId).toBe(existing.id);
       expect(filter).not.toHaveBeenCalledWith(removed);

@@ -9,7 +9,19 @@ export { checkOpenSpaceBoundaries, type OpenSpaceBoundariesSpec, type OpenSpaceB
 export { sprinkleredDecision, sprinkleredEvidence, type SprinklerEvidenceState, type SprinkleredReport, type SprinkleredSpec } from "./sprinklered";
 export { evaluateExitWidth, type ExitMeasurement, type ExitWidthSpec, type ExitWidthRow, type ExitWidthReport } from "./exit-width";
 export { checkInsulationPenetration, checkInsulationFit, type InsulationPenetrationSpec, type InsulationPenetrationResult, type InsulationFitSpec, type InsulationFitResult } from "./insulation";
-export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
+export {
+  checkStairArrival,
+  checkStairContinuity,
+  checkStairEnd,
+  type StairArrivalResult,
+  type StairContinuityOptions,
+  type StairContinuityResult,
+  type StairEnd,
+  type StairEndCause,
+  type StairEndOptions,
+  type StairEndResult,
+  type StairEndStatus,
+} from "./stair-arrival";
 export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
 export { planEaveDrain, type EaveDrainSpec, type EaveDrainResult } from "./eave-drain";
 export { INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "./rafter-insulation";
@@ -28,6 +40,7 @@ export {
   type RafterInsulationBaysPreview,
 } from "./rafter-insulation-bays";
 export { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, DOOR_LANDING_SIDE_RULE, EXTERIOR_DOOR_LANDING_RULE, DOOR_LANDING_BASES, doorLandingOf, recordedLandingBasis, type DoorLandingBasis } from "./door-clearance-rule";
+export { DOOR_OPEN_OBSTACLE } from "./door-open-obstacles";
 export { CONSTRUCTABILITY_SHEET, CONSTRUCTABILITY_SHEET_ID, constructabilitySheetSpec } from "./constructability-sheet";
 export { TRIM_STOCK_SHEET, TRIM_STOCK_SHEET_ID, trimStockSheetSpec } from "./trim-stock-sheet";
 export { CURTAIN_WALL_PANELS_SHEET, CURTAIN_WALL_PANELS_SHEET_ID, curtainWallPanelSheetSpec } from "./curtain-wall-panel-sheet";
@@ -49,7 +62,9 @@ export {
   type BuildingCodeCheck, type CodeCheckItem, type CodeMarker, type CodeParams, type CodeStatus, type EdgeScan, type EdgeSpec, type EdgeStation, type TierOpenness,
 } from "./building-code";
 export { LAYER_THICKNESS_RULE, layerThicknessRule } from "./layer-thickness-rule";
-export { fallHazards, FALL_HAZARD_NOTE, SLAB_PART_NOT_WALKED, type FallHazardEdge, type FallHazardNearby, type FallHazardOpening, type FallHazardReport, type FallHazardSpec, type FallHazardSurface } from "./fall-hazards";
+export { fallHazards, FALL_HAZARD_NOTE, SLAB_PART_NOT_WALKED, type FallHazardEdge, type FallHazardNearby, type FallHazardOpening, type FallHazardOpenWhile, type FallHazardReport, type FallHazardSpec, type FallHazardStage, type FallHazardStageInfo, type FallHazardStageSnapshot, type FallHazardSurface, type FallHazardTiming } from "./fall-hazards";
+export { FALL_HAZARD_RULE, fallHazardRule } from "./fall-hazard-rule";
+export { fallHazardPlanSheetCommands, levelsWithWalkableSurfaces, type FallHazardPlanSheetBuild, type FallHazardPlanSheetOptions, type FallHazardSheetTitleBlock } from "./fall-hazard-sheet";
 export { SIMILAR_SPACES_FORM, SIMILAR_SPACES_FORM_WEIGHTS } from "./similar-spaces-form";
 export { roomConstraints, roomConstraintName, type RoomConstraints, type RoomConstraintsQuery, type RoomDoor, type RoomDoorLeaf, type RoomKeepOut, type RoomObstruction, type RoomWindow } from "./room-constraints";
 export { checkRoomLayout, type LayoutClash, type LayoutClashKind, type LayoutPiece, type LayoutPieceCheck, type LayoutStatus, type RoomLayoutCheck, type RoomLayoutQuery } from "./room-layout";
@@ -57,6 +72,7 @@ export { proposeRoomLayout, type LayoutItem, type LayoutItemSearch, type LayoutP
 export { ROOM_LAYOUT_SHEET, ROOM_LAYOUT_SHEET_ID } from "./room-layout-sheet";
 export { furnitureList, type FurnitureList, type FurnitureListLine, type FurnitureListOptions, type FurnitureProblem, type FurnitureProblemKind, type FurnitureRow } from "./furniture-list";
 export * from "./ffe-schedule";
+export * from "./ffe-finish-legend";
 export { FURNITURE_LIST_SHEET, FURNITURE_LIST_SHEET_ID, parseFurnitureLines } from "./furniture-list-sheet";
 export { type SunContext, type SunContextOptions, type SunCounted, type SunNotAssessed, type SunShadeBody } from "./sun-context";
 export { SUN_HOURS_NOT_COUNTED, sunHours, type SunHours, type SunHoursOptions, type SunPlace, type SunPlaceSpec } from "./sun-hours";
@@ -68,9 +84,10 @@ export { BUILDING_CODE_RULES, BUILDING_CODE_UNVERIFIED_RULE, reviewBuildingCode,
 export { lintScene, modelScene, spansAt, type CodeScene, type CodeSolid } from "./building-code-geometry";
 export { ARCHITECTURE_PACK, ARCHITECTURE_CONTRIBUTIONS, ARCHITECTURE_KIND_ROWS } from "./pack";
 export {
-  STARTER_FIELDS, STARTER_FIELD_NAMES, STARTER_ID_PATTERN, STARTER_RULE_SOURCES, STARTER_SAME_WITHIN_MM, STARTER_TRACE_FORM, STARTER_TRACE_KEY, STARTER_TRACE_VERSION,
-  encodeStarterStamp, extendStarterStamp, readStarterStamp, readStarterTrace, starterRuleProblems, starterValueBasis, starterValueText,
+  STARTER_ASSUMED_VALUES_RULE, STARTER_FIELDS, STARTER_FIELD_NAMES, STARTER_ID_PATTERN, STARTER_RULE_SOURCES, STARTER_SAME_WITHIN_MM, STARTER_TRACE_FORM, STARTER_TRACE_KEY, STARTER_TRACE_VERSION,
+  checkUnconfirmedStarterValues, encodeStarterStamp, extendStarterStamp, readStarterStamp, readStarterTrace, starterAssumedValuesRule, starterRuleProblems, starterValueBasis, starterValueText,
   type StarterField, type StarterRule, type StarterRuleSource, type StarterStamp, type StarterStampField, type StarterTraceEntry, type StarterTraceRead, type StarterTraceRow, type StarterTraceStatus, type StarterValueKind,
+  type UnconfirmedStarterValue, type UnconfirmedStarterValuesOptions, type UnconfirmedStarterValuesReport,
 } from "./building-starters";
 export {
   ARCHITECTURE_LINKED_PLAN_DISPLAY,
@@ -113,6 +130,30 @@ export { roomFinishSchedule, type RoomCeilingFinish, type RoomFinish, type RoomF
 export { compartmentReport, type Compartment, type CompartmentBeyond, type CompartmentIssue, type CompartmentOpening, type CompartmentOptions, type CompartmentProblemKind, type CompartmentRating, type CompartmentReport, type CompartmentSide } from "./compartments";
 export { COMPARTMENT_SHEET, COMPARTMENT_SHEET_ID, compartmentSheetSpec } from "./compartments-sheet";
 export { assemblyFireEvidenceReport, assemblyFireInputProblem, ASSEMBLY_FIRE_MAX_EVIDENCE, ASSEMBLY_FIRE_MAX_PARTICIPANTS, ASSEMBLY_FIRE_MAX_ROWS, ASSEMBLY_FIRE_ROLES, type AssemblyFireEvidenceInput, type AssemblyFireEvidenceItem, type AssemblyFireEvidenceReport, type AssemblyFireEvidenceRow, type AssemblyFireParticipant, type AssemblyRole, type FirePerformance, type RecordedFirePerformance } from "./assembly-fire-evidence";
+export {
+  roofInterfaceInputProblem,
+  roofInterfaceReport,
+  ROOF_INTERFACE_MAX_INSTALLATIONS,
+  ROOF_INTERFACE_MAX_OUTLINE_POINTS,
+  ROOF_INTERFACE_MAX_RESERVATIONS,
+  type RoofInterfaceCurbInput,
+  type RoofInterfaceElectricalConnectorReceipt,
+  type RoofInterfaceInput,
+  type RoofInterfaceInstallationInput,
+  type RoofInterfaceInstallationReceipt,
+  type RoofInterfaceModeledEquipment,
+  type RoofInterfacePlanPoint,
+  type RoofInterfacePowerBasisInput,
+  type RoofInterfaceQuantityInput,
+  type RoofInterfaceReport,
+  type RoofInterfaceReservationInput,
+  type RoofInterfaceReservationReceipt,
+  type RoofInterfaceRoofReceipt,
+  type RoofInterfaceSummary,
+  type RoofInterfaceSuppliedQuantity,
+  type RoofInterfaceUntypedWeightParam,
+  type RoofReservationKind,
+} from "./roof-interface";
 export { ARCHITECTURE_RATINGS, FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, ACOUSTIC_RATING, stcClass, scheduleFireRatingText, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, ratingHours } from "./ratings";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
 export { ARCHITECTURE_FIELD_PROVIDER } from "./fields";

@@ -180,6 +180,19 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
   });
 
+  it("rounds the 9 1/4 inch eave depth consistently on either axis without changing a smaller depth", () => {
+    const log = twoLevels("beam-section-half-tenth");
+    for (const [id, depthMm, x, y] of [["east", 234.95, 5000, 0], ["north", 234.95, 0, 5000], ["below", 234.949, -5000, 0]] as const) {
+      log.ok({
+        type: "create_element", elementId: id, levelId: "L1", kind: "beam",
+        placement: { kind: "line", start: { x: 0, y: 0 }, end: { x, y } },
+        size: { widthMm: 139.7, depthMm },
+      });
+    }
+    const { of } = landed(log.head, exported(log.head));
+    expect([of("east").depthMm, of("north").depthMm, of("below").depthMm]).toEqual([235, 235, 234.9]);
+  });
+
   it("lands each level showcase beam (including unblocked precast members) at its original heights and keeps sloped and blocked-out beams linked", () => {
     const showcase = createShowcaseDemoModel("beam-height-showcase");
     // Showcase has 16 classed precast beams (#1217): 10 level unblocked members round-trip natively;
@@ -191,7 +204,7 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const slopedPrecast = precast.filter((b) => b.id.startsWith("ramp-"));
     const levelPrecast = precast.filter((b) => !blockedOutPrecast.includes(b) && !slopedPrecast.includes(b));
     // S-503's two RB24/16 tie beams are plain beams whose type names the section; they come back as precast beams.
-    const { steelCount, envelopes, moved, stretched, connectivity, shell, feedback, plates, rafters, bay, timber, statedBay } = showcaseBeamInventory(originals);
+    const { steelCount, moved, stretched, connectivity, shell, feedback, plates, rafters, bay, eave, envelopes, timber, statedBay } = showcaseBeamInventory(originals);
     const { back, after, of, isLinked } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
     expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({
@@ -267,6 +280,11 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
       if (bay.includes(before)) {
         expect(got.widthMm).toBe(before.widthMm);
         expect(got.depthMm).toBe(before.depthMm);
+      }
+      if (eave.includes(before)) {
+        expect(got.widthMm).toBe(139.7);
+        // A 9 1/4 inch beam lands on the half-tenth boundary of the IFC importer.
+        expect(got.depthMm).toBe(235);
       }
       if (timber.includes(before)) {
         // 7 1/2 x 11 1/4 in. is 190.5 x 285.75 mm, and the importer keeps sizes to 0.1 mm.

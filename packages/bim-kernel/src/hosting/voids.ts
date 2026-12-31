@@ -4,15 +4,17 @@ import { areaConvexPieces, clipConvexHalfPlane } from "../placement/area-pieces"
 import { joinPlanPieces } from "../placement/join-pieces";
 import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
 import type { PhaseStanding } from "../organization/standing";
-import { wallBaseAtMm, wallBodyProfile, wallPointTopAtOffsetMm, wallProfileHasCrossSlope } from "../placement/wall-span";
+import { wallBaseAtMm, wallBodyProfile, wallProfileStretch, wallPointTopAtOffsetMm, wallPointTopMm, wallProfileHasCrossSlope } from "../placement/wall-span";
+import { lengthText, type UnitSystem } from "../display-units";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { geometryAt } from "../math/geometry-index";
 import { hostedIds } from "../qto/hosted";
 import type { Tilt } from "../geometry";
-import type { BimElement, Opening, Vec2, Wall, WallBodyPoint } from "../types";
+import type { BimElement, MaterialLayer, Opening, Vec2, Wall, WallBodyPoint } from "../types";
+import { isStudSpaceLayer, layerBandsMm, layerStackMm } from "../elements/material-layers";
 import { openingSillMm } from "./rows";
 import { hostVoidRow, type HostVoid } from "./contract";
-import { recessProfile, wallDepthLayers, type DepthLayer } from "./wall-cuts";
+import { recessProfile, wallDepthLayers, type CutRecess, type DepthLayer } from "./wall-cuts";
 
 /**
  * Host voids read from the hosted index (`qto/hosted.ts`, carried per
@@ -27,6 +29,29 @@ type Elements = Readonly<Record<string, BimElement>>;
 export function openingBottomOffsetMm(opening: Opening, elements: Elements): number {
   const host = elements[opening.hostId];
   return (host ? wallBaseAtMm(host, opening.offset) : 0) + openingSillMm(opening, elements);
+}
+
+/**
+ * The sill to store for an opening whose bottom should stand `aboveLevelMm` above its wall's level. A stored sill is
+ * measured from the wall's base at the opening's centre, so on a wall that starts below its level the two differ.
+ * Says why instead when the opening would reach outside the wall there, at its own sloped or stepped base and top.
+ */
+export function sillFromLevel(wall: Wall, opening: { readonly what: string; readonly offsetMm: number; readonly widthMm: number; readonly heightMm: number; readonly pastTop?: boolean }, aboveLevelMm: number, units: UnitSystem): { readonly sillMm: number } | { readonly problem: string } {
+  const { what, offsetMm, widthMm, heightMm, pastTop } = opening;
+  const stretch = wallProfileStretch(wall, offsetMm - widthMm / 2, offsetMm + widthMm / 2, wall.height);
+  const len = (mm: number) => lengthText(mm, units);
+  const fromLevel = (mm: number) => (Math.abs(mm) < 0.5 ? "at its level" : `${len(Math.abs(mm))} ${mm < 0 ? "below" : "above"} its level`);
+  const base = Math.max(...stretch.map((p) => p.baseMm));
+  if (base > aboveLevelMm + 0.5) {
+    return { problem: `The ${what}'s sill would be ${fromLevel(aboveLevelMm)}, but wall ${wall.id} starts ${fromLevel(base)} there. Raise the sill to at least that, or lower the wall's base` };
+  }
+  // A full-depth opening has to fit under both faces of a cross-sloped wall.
+  const top = Math.min(...stretch.map((p) => wallPointTopMm(p, "min")));
+  const head = aboveLevelMm + heightMm;
+  if (!pastTop && head > top + 0.5) {
+    return { problem: `The ${what}'s head would be ${fromLevel(head)}, but wall ${wall.id} stops ${fromLevel(top)} there. Lower the sill, make the ${what} shorter or raise the wall` };
+  }
+  return { sillMm: Math.max(0, Math.round((aboveLevelMm - wallBaseAtMm(wall, offsetMm)) * 1000) / 1000) };
 }
 
 /** Plans cut through hosts at this height above their base: a void that spans it is a gap in plan. */
@@ -230,6 +255,25 @@ function profileAtDepthOffset(profile: readonly WallBodyPoint[], offsetMm: numbe
   }));
 }
 
+function wallSliceNetFaceM2(
+  wall: Wall,
+  voids: readonly HostVoid[],
+  recesses: readonly CutRecess[],
+  grossM2: number,
+  lengthMm: number,
+  sliceMidMm: number,
+  profile: readonly WallBodyPoint[] | null,
+  cross: boolean,
+): number {
+  const sliceWall = cross && profile
+    ? { ...wall, bodyProfile: profileAtDepthOffset(profile, sliceMidMm, wall.thickness) }
+    : wall;
+  const sliceGross = cross && sliceWall.bodyProfile
+    ? (profileAreaMm2(sliceWall.bodyProfile, (s) => s.topMm - s.baseMm) ?? grossM2 * 1e6) / 1e6
+    : grossM2;
+  return netWallFaceM2(sliceWall, [...voids, ...recesses.map((r) => ({ profile: recessProfile(r) }))], sliceGross, lengthMm);
+}
+
 /** The wall's own volume, m³: its net face through its thickness, less what its recesses take. Null without a thickness. */
 export function wallVolumeM3(elements: Elements, wall: Wall, voids: readonly HostVoid[], grossM2: number, lengthMm: number): number | null {
   if (!(Number.isFinite(wall.thickness) && wall.thickness > 0)) return null;
@@ -238,14 +282,85 @@ export function wallVolumeM3(elements: Elements, wall: Wall, voids: readonly Hos
   const profile = wallBodyProfile(wall);
   const cross = wallProfileHasCrossSlope(profile);
   return layers.reduce((sum, { from, to, recesses }) => {
-    const sliceWall = cross && profile
-      ? { ...wall, bodyProfile: profileAtDepthOffset(profile, (from + to) / 2, wall.thickness) }
-      : wall;
-    const sliceGross = cross && sliceWall.bodyProfile
-      ? (profileAreaMm2(sliceWall.bodyProfile, (s) => s.topMm - s.baseMm) ?? grossM2 * 1e6) / 1e6
-      : grossM2;
-    return sum + (netWallFaceM2(sliceWall, [...voids, ...recesses.map((r) => ({ profile: recessProfile(r) }))], sliceGross, lengthMm) * (to - from)) / 1000;
+    const faceM2 = wallSliceNetFaceM2(wall, voids, recesses, grossM2, lengthMm, (from + to) / 2, profile, cross);
+    return sum + (faceM2 * (to - from)) / 1000;
   }, 0);
+}
+
+export type WallLayerVolumes =
+  | { readonly ok: true; readonly volumesM3: readonly number[] }
+  | { readonly ok: false; readonly reason: "thickness_mismatch" | "unsided" };
+
+/**
+ * Net volume (m³) of each layer in `layers` across `wall`, deducting hosted
+ * voids and any recesses that reach that layer's depth band. Uses the same
+ * depth slices and face decomposition as `wallVolumeM3`.
+ */
+export function wallLayerVolumesM3(
+  elements: Elements,
+  wall: Wall,
+  layers: readonly MaterialLayer[],
+  netFaceM2: number,
+  grossFaceM2: number,
+  lengthMm: number,
+): WallLayerVolumes {
+  if (layers.length === 0) return { ok: true, volumesM3: [] };
+  const depthLayers = wallDepthLayers(elements, wall);
+  if (!depthLayers) {
+    return { ok: true, volumesM3: layers.map((l) => (netFaceM2 * l.thicknessMm) / 1000) };
+  }
+  if (!(Number.isFinite(wall.thickness) && wall.thickness > 0)) return { ok: false, reason: "thickness_mismatch" };
+  if (!layerStackMm(elements, wall, wall.thickness)) return { ok: false, reason: "thickness_mismatch" };
+  const placed = layerBandsMm(elements, wall, wall.thickness);
+  if (!placed) return { ok: false, reason: "unsided" };
+  if (!placed.sided) {
+    const nonZero = layers.filter((l) => l.thicknessMm > 0);
+    const symmetric = nonZero.length === placed.bands.length && nonZero.every((l, i) => {
+      const mirror = nonZero[nonZero.length - 1 - i];
+      return mirror !== undefined
+        && l.materialId === mirror.materialId
+        && (l.function ?? null) === (mirror.function ?? null)
+        && isStudSpaceLayer(elements, l) === isStudSpaceLayer(elements, mirror);
+    });
+    if (!symmetric) return { ok: false, reason: "unsided" };
+  }
+  const voids = hostVoidsOf(elements, wall.id);
+  const profile = wallBodyProfile(wall);
+  const cross = wallProfileHasCrossSlope(profile);
+  const sliceAreas = !cross
+    ? depthLayers.map((d) =>
+        d.recesses.length === 0
+          ? netFaceM2
+          : wallSliceNetFaceM2(wall, voids, d.recesses, grossFaceM2, lengthMm, (d.from + d.to) / 2, profile, false),
+      )
+    : null;
+  let bandIndex = 0;
+  const volumesM3 = layers.map((l) => {
+    if (l.thicknessMm <= 0) return 0;
+    const band = placed.bands[bandIndex++];
+    if (!band) return 0;
+    const bandLo = Math.min(band.outerMm, band.innerMm);
+    const bandHi = Math.max(band.outerMm, band.innerMm);
+    let insideMm = 0;
+    let volumeM3 = 0;
+    for (let k = 0; k < depthLayers.length; k++) {
+      const d = depthLayers[k] as DepthLayer;
+      const oLo = Math.max(bandLo, d.from);
+      const oHi = Math.min(bandHi, d.to);
+      if (oHi <= oLo) continue;
+      const overlap = oHi - oLo;
+      insideMm += overlap;
+      const faceM2 = sliceAreas
+        ? (sliceAreas[k] as number)
+        : wallSliceNetFaceM2(wall, voids, d.recesses, grossFaceM2, lengthMm, (oLo + oHi) / 2, profile, true);
+      volumeM3 += (faceM2 * overlap) / 1000;
+    }
+    if (l.thicknessMm - insideMm > 1e-9) {
+      volumeM3 += (netFaceM2 * (l.thicknessMm - insideMm)) / 1000;
+    }
+    return volumeM3;
+  });
+  return { ok: true, volumesM3 };
 }
 
 function polygonBlocks(

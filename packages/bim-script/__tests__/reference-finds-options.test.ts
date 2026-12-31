@@ -242,3 +242,20 @@ describe("reference-finds-options", () => {
 it.each(["RFI sheet", "drawing reference"])("finds how to pin an RFI to a drawing for %s", (query) => {
   expect(names(searchReference(query, 3))).toContain("documents.addQuestion");
 });
+
+it.each([
+  "check classification codes on cost report",
+  "unknown classification code",
+  "mixed classification system",
+  "missing classification code in estimate",
+])('"%s" finds cost.checkReport in the first three results', (query) => {
+  expect(names(searchReference(query, 3))).toContain("cost.checkReport");
+});
+
+it.each(["latest revision of drawing", "latest underlay", "linked drawing revision", "supersedes revision"])("finds documents.latestUnderlay for %s", (query) => {
+  expect(names(searchReference(query, 3))).toContain("documents.latestUnderlay");
+});
+
+it.each(["windows from plan", "DWG plan", "DXF plan", "glazing break", "hingeSide"])("finds documents.readPlan for %s", (query) => {
+  expect(names(searchReference(query, 3))).toContain("documents.readPlan");
+});

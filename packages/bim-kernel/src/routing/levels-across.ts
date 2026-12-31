@@ -3,7 +3,7 @@ import { GLOBAL_LEVEL, partitionOf } from "../partition";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Partition } from "../types";
 import { portInfo, type PortInfo } from "./geometry";
-import type { PortRef, RunPoint } from "./types";
+import type { PortRef, RunPoint, RunSegment } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -31,6 +31,14 @@ export function heightFrameOf(el: BimElement | undefined): ElementId | null {
 export function frameShiftMm(elements: Elements, fromLevelId: string, toLevelId: string): number {
   if (fromLevelId === toLevelId) return 0;
   return Math.round((levelElevationOf(elements, fromLevelId) - levelElevationOf(elements, toLevelId)) * 1000) / 1000;
+}
+
+/** A straight run with both ends measured from `frameLevelId`'s floor, to compare with something on that level. */
+export function runOnLevel(elements: Elements, run: RunSegment, frameLevelId: string | null): RunSegment {
+  const shift = frameLevelId === null ? 0 : frameShiftMm(elements, run.levelId, frameLevelId);
+  if (shift === 0) return run;
+  const up = (p: RunPoint): RunPoint => ({ ...p, z: Math.round((p.z + shift) * 1000) / 1000 });
+  return { ...run, start: up(run.start), end: up(run.end) };
 }
 
 /** A port's position and direction with its height measured from `frameLevelId`'s floor. */
