@@ -10,8 +10,11 @@
  * when the pipes themselves disagree, or when anything else it is joined to is outside their system: that may come in
  * joined to it as it is. The file's own words stay on it either way.
  */
+import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { elementsOfKind, ifcImportRecord, landImport, landImportChunk, planIfcImport, type ImportSource, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
+import { elementsOfKind, executeCommand, ifcImportRecord, landImport, landImportChunk, planIfcImport, type Command, type ImportSource, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { pipeSizeCommandFrom, type PipeSystemSizing } from "@permitzip/bim-pack-plumbing";
 import { IFC_PIPE_CHOICES_HOT, ifcPipeChoicesSource } from "../../bim-first-party/src/seed/showcase-ifc-pipe-choices";
 import * as flatDrains from "../../bim-kernel/src/import/flat-drains";
 import * as renewedMarks from "../../bim-kernel/src/import/renewed-marks";
@@ -174,6 +177,25 @@ describe("a piece Revit classes otherwise than the pipes of its system", () => {
     // Its connection points carry what its system does, so the pipes join it now.
     expect(landedOf(before(source)).joins).toEqual([]);
     expect(landedOf(source).joins).toEqual(["Pipe A > Valve", "Pipe B > Valve", "Valve > Pipe A", "Valve > Pipe B"]);
+  });
+
+  it.each<[string, (said: Words) => IfcText]>([["an elbow", (said) => oneBend(RETURN, RETURN, said)], ["a valve", (said) => valveOnHotPipes(RETURN, said)]])("sizes and checks a hot water return with %s classed as cold water as one where it is classed right", (_, drawn) => {
+    const [odd, right] = [[RETURN[0], "Domestic Cold Water", RETURN[2]] as const, RETURN].map((said) => {
+      const landed = importInto(hostModel(), drawn(said).text()).model, [system] = elementsOfKind(landed.elements, "mep_system");
+      const flow = all(() => executeCommand(landed, { type: "save_catalog_entry", entry: { type: "plumbing_settings", name: "Project", sizingMode: "check", dhwrBySystem: { [system!.id]: { designFlowGpm: 4.5, maxVelocityFps: 3 } } } } as Command));
+      if (!flow.ok) throw new Error(flow.error.message);
+      const sized = builtinCalcRegistry().run({ calc: "plumbing.size_system", inputs: { system_id: system!.id }, model: flow.model, state: "VA" });
+      if (!sized.ok) throw new Error(sized.reason);
+      const lint = new LintEngine();
+      lint.build(flow.model, []);
+      const findings = lint.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" }, projectName: "Return" });
+      return { sized: sized.run.detail as PipeSystemSizing, findings: findings.map((x) => [x.rule, x.message]).sort() };
+    });
+    expect(odd).toEqual(right);
+    // One loop of both pipes, with its two real open ends and nothing else to report.
+    expect(odd!.sized).toMatchObject({ service: "dhwr", systemKind: "domestic_hot_water_return", totalLoad: 4.5 });
+    expect(pipeSizeCommandFrom(odd!.sized, true, "k")).toMatchObject({ ok: true, command: { label: "Sized 2 pipes on DHW Return 1 from 4.5 gpm recirculation flow" } });
+    expect(odd!.findings.map(([rule]) => rule)).toEqual(["open-run-end", "open-run-end"]);
   });
 
   it.each([["Fire Protection Pre-Action", true], ["Fire Protection Pre-Action", false], ["Ventilation", true], ["Ventilation", false]])("moves a valve too when the pipes' system says no kind (%s; the file says its openings are for pipe: %s): it no longer says it carries cold water, and nothing else changes", (said, forPipe) => {
