@@ -146,7 +146,8 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
               const coordState = await readCoordinationForSession(s);
               if (coordState) coordinationSummary = summaryCoordinationBlock(coordState);
             } catch {
-              // Coordination summary is advisory; never fail summary if offline/unsupported.
+              // Advisory: a failed read never fails the summary, but it is not an empty board either.
+              coordinationSummary = { unchecked: true };
             }
             branchBlock = {
               ...summaryBranches(cur, branches),

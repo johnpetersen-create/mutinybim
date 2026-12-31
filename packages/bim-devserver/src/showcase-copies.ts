@@ -315,7 +315,7 @@ export async function seedShowcaseCopies(host: InMemoryBranchHost, now: () => st
         branchId: unifiedRow.lineage.id,
         branchName: unifiedRow.lineage.name,
         owner: { accountId: "firm:mep-eor", agentLabel: "struct-support", displayName: "Structural Lead" },
-        target: { elementId: "dc-crah-1", fields: ["values.chw_loop", "values.serves"] },
+        target: { elementId: "dc-crah-1", fields: ["values.chw_loop"] },
         assumption: "CRAH-1 support frame and piping hangers sized for primary CHW loop configuration",
         baseline: { "values.chw_loop": "Primary CHW" },
       });

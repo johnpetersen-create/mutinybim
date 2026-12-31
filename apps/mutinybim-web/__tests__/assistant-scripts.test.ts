@@ -3977,6 +3977,101 @@ test("a script lists which elements and fields conflict on a model pull request,
   } finally { main.close(); branch?.close(); await client.close(); }
 }, 120_000);
 
+test("standing permissions belong to one connection and require every action in a request", async () => {
+  if (!app) throw new Error("Missing host");
+  const email = "issuer@example.test";
+  const cookie = await signUp(email, "Issuer");
+  const curator = await signUp("cover@example.test", "Curator");
+  confirmAddress(dataDir, email);
+  confirmAddress(dataDir, "cover@example.test");
+  const owner = await app.db.userByEmail(email), member = await app.db.userByEmail("cover@example.test");
+  if (!owner || !member) throw new Error("Missing actors");
+  const model = await makeModel(cookie, "Trust test");
+  const team = "252c848a-d65e-4412-8a21-4b5c8752ad15";
+  seedTeamShare(path.join(dataDir, "accounts.sqlite"), {
+    id: team, name: "Studio", ownerId: owner.id, memberId: member.id, modelId: model, role: "view",
+  });
+  const token = await signInAssistant(cookie), delegateToken = await signInAssistant(curator);
+  const endpoint = async (user: string) => {
+    const [grant] = await app!.db.assistantGrantsOf(user);
+    if (!grant) throw new Error("Missing grant");
+    return "/connect/assistants/" + grant.id + "/permissions";
+  };
+  const ownerPath = await endpoint(owner.id), delegatePath = await endpoint(member.id);
+  const form = (user: string, path: string, allow: string[], previous = "initial") => fetch(base + path, {
+    method: "POST", redirect: "manual", headers: { origin: base, cookie: user },
+    body: new URLSearchParams([["previous", previous], ...allow.map(action => ["allow", action])]),
+  });
+  const page = async (user: string) => (await fetch(base + "/connect", { headers: { cookie: user } })).text();
+  expect(await page(curator)).toContain(delegatePath);
+  expect((await form(cookie, delegatePath, ["cover"])).status).toBe(404);
+  expect((await form(curator, delegatePath, ["unknown"])).status).toBe(409);
+  expect((await form(curator, delegatePath, ["cover"])).status).toBe(303);
+  expect((await form(curator, delegatePath, [])).status).toBe(409);
+  expect((await form(cookie, ownerPath, ["save", "publish", "withdraw", "unshare"])).status).toBe(303);
+  const prompts: string[] = [];
+  const author = await connect(token, msg => { prompts.push(msg); return "accept"; });
+  let delegate = await connect(delegateToken, () => "decline");
+  const other = await connect(await signInAssistant(cookie), () => "decline");
+  const script = { source: KIT_EXAMPLE_SOURCES["showcase-release"], reads: {} };
+  const access = { key: "host.model-access", version: "1" };
+  const run = (who: Client, values: Body, host = false) =>
+    call(who, "bim_run_script", { model_id: model, script: host ? access : script, values });
+  const apply = (who: Client, preview: Body) => call(who, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+  try {
+    const save = { step: "save", title: "Synthetic", organization: team, requestId: "99b3c0ea-2018-47cc-85f8-5527c2d31bcb" };
+    expect(await apply(other, await run(other, save))).toMatchObject({ status: "refused" });
+    const ready = await run(author, save);
+    expect(ready).toMatchObject({ showcase: { standingApproval: true } });
+    const saved = await apply(author, ready);
+    expect(saved).toMatchObject({ status: "saved", showcase: { standingApproval: true } });
+    const { id } = saved.showcase as { id: string };
+    expect(prompts).toHaveLength(0);
+    const unlisted = await run(author, { step: "publish", id, consent: true });
+    expect(unlisted).toMatchObject({ showcase: { standingApproval: true } });
+    const published = await apply(author, await run(author, { step: "publish", id, consent: true, listed: true }));
+    const { link, url } = published.showcase as { link: string; url: string };
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("Make this saved walkthrough public");
+    const upload = { model_id: model, script: { key: "host.cover-upload", version: "1" } };
+    const stage = (version: string) => call(delegate, "bim_run_script", { ...upload, values: {
+      id: link, link, coverVersion: version, part0: Buffer.from(encodePng(Buffer.alloc(48 * 27 * 3, 120), 48, 27)).toString("base64"),
+    } });
+    expect(await stage("original")).toMatchObject({ status: "refused" });
+    const policy = { admin: [], manager: [], member: ["covers" as const] };
+    expect(await app.db.organizations.change(owner.id, { action: "roles", team, previous: null, policy })).toBe(true);
+    const staged = await stage("original");
+    expect(staged.status).toBe("staged");
+    const preview = await run(delegate, staged.values as Body);
+    expect(preview).toMatchObject({ showcase: { standingApproval: true, delegated: true } });
+    await delegate.close();
+    delegate = await connect(delegateToken, () => "decline");
+    const changed = await apply(delegate, preview);
+    expect(changed).toMatchObject({ status: "saved", showcase: { standingApproval: true, customCover: true } });
+    const version = (changed.showcase as { coverVersion: string }).coverVersion;
+    const next = await run(delegate, (await stage(version)).values as Body);
+    const html = await page(curator);
+    const previous = html.match(/name="previous" value="([a-f0-9-]{36})"/)?.[1];
+    if (!previous) throw new Error("Missing permission version");
+    expect((await form(curator, delegatePath, [], previous)).status).toBe(303);
+    expect(await apply(delegate, next)).toMatchObject({ status: "refused" });
+    expect((await fetch(url + "/poster")).status).toBe(200);
+    const withdraw = await run(author, { step: "withdraw", id, link });
+    expect(await apply(author, withdraw)).toMatchObject({ status: "saved", showcase: { link: null, standingApproval: true } });
+    expect((await fetch(url + "/poster")).status).toBe(404);
+    const remove = { action: "share", organization: team, previous: "view", grant: "none" };
+    expect(await apply(author, await run(author, remove, true))).toMatchObject({ status: "saved", standingApproval: true });
+    expect(prompts).toHaveLength(1);
+    const add = await run(author, { ...remove, grant: "view", previous: "none" }, true);
+    expect(await apply(author, add)).toMatchObject({ status: "saved" });
+    expect(prompts).toHaveLength(2);
+  } finally {
+    await delegate.close();
+    await author.close();
+    await other.close();
+  }
+}, 300_000);
+
 test("showcase releases go through owner approval, reconnect and withdrawal over /mcp", async () => {
   if (!app) throw new Error("Missing host");
   const email = "publisher@example.test";

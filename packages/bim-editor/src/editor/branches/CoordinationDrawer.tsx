@@ -222,9 +222,19 @@ export function CoordinationDrawer({ state, canEdit, busyId, onRefresh, onAcknow
                   <div key={d.id} className="flex flex-col gap-1 rounded border border-border bg-(--mutiny-panel) p-2" data-testid="coordination-dependency-card">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-foreground">{d.branchName} → {d.target.elementId}</span>
-                      <Badge variant={d.status === 'stale' ? 'destructive' : 'secondary'} className="text-[10px]">{d.status}</Badge>
+                      <span className="flex gap-1">
+                        {(d.status === 'stale' || !d.unchecked) && <Badge variant={d.status === 'stale' ? 'destructive' : 'secondary'} className="text-[10px]">{d.status}</Badge>}
+                        {d.unchecked && <Badge variant="outline" className="text-[10px]">unchecked</Badge>}
+                      </span>
                     </div>
                     <p className="text-muted-foreground">{d.assumption}</p>
+                    {d.differences && (
+                      <ul className="list-disc pl-4 text-[11px] text-muted-foreground">
+                        {d.differences.flatMap((from) => from.changes.map((c) => (
+                          <li key={`${from.sourceBranchId}-${c.field}`}>{`${from.sourceBranchName}: ${formatChange(c)}`}</li>
+                        )))}
+                      </ul>
+                    )}
                   </div>
                 ))}
               </>

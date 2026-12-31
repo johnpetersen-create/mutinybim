@@ -66,7 +66,7 @@ The app pays for no AI and has no AI account. Two ways to use one:
   the assistant (below). Or run the tool server on your own computer with
   an agent key (`mbk_…`, shown once, stored as a digest):
   `node packages/bim-mcp/bin/mutinybim-mcp.mjs --model-server "wss://<this app>/sync?key=mbk_…" --model <model id>`.
-  Every change the assistant proposes asks the person first.
+  By default, changes ask the person first.
 
 ### Outside assistants over the internet
 
@@ -96,7 +96,13 @@ by address and the person signs in; there is no key to paste.
   or working copy. This does not grant access to a named copy. A personal or
   team view/edit grant still cannot reveal internal notes. External model
   exports do not include them.
-- **Approval.** Every change asks the person: in the assistant's own approval
+- **Approval.** Under `/connect#assistant-permissions` a signed-in person
+  can authorize individual showcase, model access and booking actions for
+  one assistant connection. Each choice starts off. The hosted authority
+  stores these preferences in `assistant-permissions.sqlite` in the same
+  persistent data directory as showcases. Disconnecting ends the permission.
+  See [the rules and examples](../../docs/CONNECT-AN-AGENT.md#choose-when-a-hosted-assistant-asks).
+  When review is needed the host asks the person in the assistant's own approval
   box (MCP elicitation) when it has one; otherwise on `/approvals/<id>`
   (an assistant that can open links is asked to show it). The call waits
   about a minute; after that the change stays on the page for 30 minutes and
@@ -2028,7 +2034,7 @@ the pinned guest model again. If the scene cannot be rendered the release
 will have no image. After changing a private cover, refresh the release ID
 before publishing. An earlier approval no longer applies to the new picture.
 
-For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). The owner can inspect status and approve saving, changing a cover, publishing or withdrawing one release at a time through the hosted script API.
+For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). Use Connect to grant standing permission for individual actions such as replacing covers. Model and company rights still apply.
 
 For a gallery, load one active walkthrough in a lazy iframe. Switch its
 source when a visitor picks another project. When a feed row includes

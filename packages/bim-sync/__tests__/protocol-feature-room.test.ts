@@ -33,7 +33,7 @@ async function fullyServingHub(): Promise<SyncHub> {
   const sequencer = await Sequencer.start(store);
   const registry = new InMemoryBranchRegistry();
   const branches: Required<BranchServiceOptions> = {
-    modelId: model.modelId, registry, coordination: new InMemoryCoordinationStore(), history: storeHistory(store), main: storeHistory(store), branch: null, rebaseReparents: true,
+    modelId: model.modelId, registry, coordination: new InMemoryCoordinationStore(), coordinationElements: unused, history: storeHistory(store), main: storeHistory(store), branch: null, rebaseReparents: true,
     head: () => sequencer.head(), mainHead: () => sequencer.head(), historyOfBranch: unused, rebase: unused, mergeInto: { line: unused, decided: unused, land: unused }, reverseMerge: { mainLine: unused, createReversalBranch: unused }, reopenReview: unused,
   };
   const lineages: Required<LineageServiceOptions> = {

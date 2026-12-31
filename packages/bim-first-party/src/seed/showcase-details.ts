@@ -18,6 +18,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { WALL_HEAD_SYSTEM } from "./showcase-wall-openings";
 import { RUN_PARTS_FAMILIES, RUN_PARTS_STORM_SYSTEM, RUN_PARTS_WATER_SYSTEMS } from "./showcase-run-parts";
+import { IRRIGATION, IRRIGATION_FAMILIES } from "./showcase-irrigation";
 import { STUDY_WATER_SYSTEMS } from "./showcase-study-valves";
 import { ROUTE_PROPOSALS } from "./showcase-route-proposals";
 import { HIDE_CATEGORIES_SYSTEM } from "./showcase-hide-categories";
@@ -43,7 +44,7 @@ import { DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM } from "./showcase-
 
 /** Standalone water examples belong on their own sheets, outside both the building riser and legend. */
 export const DEMO_WATER_SYSTEMS = [
-  ...STUDY_WATER_SYSTEMS, ...SERVICE_COORDINATION_WATER, ...SERVICE_NETWORKS_WATER,
+  ...STUDY_WATER_SYSTEMS, IRRIGATION.systemId, ...SERVICE_COORDINATION_WATER, ...SERVICE_NETWORKS_WATER,
   ...RUN_PARTS_WATER_SYSTEMS, WALL_HEAD_SYSTEM, HIDE_CATEGORIES_SYSTEM, IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID, IFC_PIPE_CHOICES_HOT_WATER_SYSTEM,
 ];
 
@@ -772,7 +773,7 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
             template: "Legend",
             title: "PLUMBING LEGEND",
             // P-001 valve study and the other isolated studies are outside the building's plumbing network.
-            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...DEMO_WATER_SYSTEMS, ...SERVICE_NETWORKS_DRAINS, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, DRAIN_OUTFALL_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, DRAIN_DIRECTION_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, CLEANOUT_TRIM_SYSTEM, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, RUN_PARTS_STORM_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES, "Drain outfall", VENT_OPEN_ENDS_TUB_FAMILY] },
+            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...DEMO_WATER_SYSTEMS, ...SERVICE_NETWORKS_DRAINS, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, DRAIN_OUTFALL_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, DRAIN_DIRECTION_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, CLEANOUT_TRIM_SYSTEM, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, RUN_PARTS_STORM_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES, ...Object.values(IRRIGATION_FAMILIES), "Drain outfall", VENT_OPEN_ENDS_TUB_FAMILY] },
           },
         },
       ]
