@@ -23,6 +23,13 @@ The choices behind how IRC 2021 R302.7, R302.11, R302.12 and the chimney and fir
 | CS-17, 2026-12-26 | A masonry fireplace is stated, with 4 in at its back and 2 in elsewhere | R1001.11. Rejected: treating it as a chimney | A factory-built one needs its listing. Other exceptions of R1001.11 are the engineer's | Proposed | The model gains fireplaces |
 | CS-18, 2026-12-26 | Floors framed side by side are added up for draftstopping | Rejected: judging each alone, which hides a large space | The engineer says what divides them | Proposed | - |
 | CS-19, 2026-12-26 | Every Showcase stair keeps its body on the stair in IFC, so the count of flights without one is 3 | Rejected: changing the exporter, importer and scorer for every model in this work | The raised test count needs the owner's agreement | Proposed | Stair flights gain bodies |
+| CS-20, 2026-12-31 | A wall's or floor's rating is read as hours, as text or from its type | Architecture stores hours as a number, often on the type. Only text on the wall itself counted before, so a 1 hour wall could read as unrated and take a note. "0.5 HR" read as none. Rejected: taking a rating that doesn't read as a time for none | A service through such a wall now needs a listed firestop. A rating with no time in it stays open until it is restated | Proposed | - |
+| CS-21, 2026-12-31 | A note on a service answers for sealing its openings, and nothing else | "Fire caulk at each plate" also cleared the same pipe inside a chimney's clearance, through a stair's lining and through a draftstop. Rejected: one note for everything | Those three are noted at their own place, as `service:<id>@<place>` | Proposed | - |
+| CS-22, 2026-12-31 | A chase is closed at every ceiling it goes up through, not only at floors | R302.11 item 1 names ceiling and floor levels. A ceiling within 300 mm of a listed floor's underside is that floor's place | A chase into an attic is asked about at the top ceiling | Proposed | - |
+| CS-23, 2026-12-31 | Floors side by side are added up even where one alone is over 1,000 sq ft | Extends CS-18. A large floor hid the space it shares with its neighbor. With every floor solid and its ceiling fixed to it, neither condition of R302.12 is met and nothing is asked | One more question for some houses | Proposed | - |
+| CS-24, 2026-12-31 | A listing can cover a service at one wall or floor, as `<service>@<host>` | A pipe through a rated wall and a rated floor needs two listings, and only one could be stated. Rejected: a second list | The listing for that host is used before one for the service anywhere | Proposed | - |
+| CS-25, 2027-01-01 | A linked file's pipe or duct is held to the same openings as our own, and is named `linked:<link>/<GlobalId>` in a note or a listing | R302.11 doesn't care which file draws the pipe. The link's own id is used, not its version's, so a note lasts when the file is issued again. Rejected: reading them without being asked, since the check's own setting for linked models decides | New findings where linked models are checked. A file issued again with the pipe moved keeps its note | Proposed | Notes carry the place they were made for |
+| CS-26, 2027-01-01 | A linked body that isn't a straight run is read by the box round it, and the finding says so | Its shape isn't in the index. Rejected: leaving it out, which hides a riser | Some findings where only the box reaches the plate | Proposed | The index carries its shape |
 
 ## Sources
 
@@ -30,6 +37,6 @@ IRC 2021 R302.2, R302.4, R302.7, R302.11 to R302.13, R702.3.1 to R702.3.5.1, R10
 
 ## What was compared
 
-Gap areas, lining areas, block lengths and clearances were compared with hand arithmetic written in the tests. Gap areas were also compared with a separate count of points, written by the same agent. No published worked example was found.
+For CS-20 to CS-24 the clauses were not read again. Gap areas, lining areas, block lengths and clearances were compared with hand arithmetic written in the tests. Gap areas were also compared with a separate count of points, written by the same agent. No published worked example was found.
 
 Engineering review status: none recorded.

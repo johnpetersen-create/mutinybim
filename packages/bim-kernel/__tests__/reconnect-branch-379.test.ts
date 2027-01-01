@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * A branch could not be put back on a stack at a new height: connect_into and trim both refuse an end that already
+ * A branch could not be put back on a stack at a new height: connect_into and trim both refused an end that already
  * points at the stack, so people trimmed the stack and redrew the branch (#379). The branch now keeps its pieces and
  * only its takeoff changes. What can't be done is refused before anything moves.
  */
@@ -72,10 +72,19 @@ describe("reconnecting a branch to a stack at a new height (#379)", () => {
     expect(seg(m, "low-s1")).toEqual(low);
   });
 
-  it("puts an open branch back on a redrawn stack, where connect_into could not", () => {
+  it("joins an open end directly or reconnects at a different height after undo", () => {
     const m = site();
     m.ok({ type: "delete_elements", ids: ["br-f1"], policy: "disconnect", openEnds: "leave" });
-    expect(m.refused({ type: "connect_into", from: [{ elementId: "br-s1", port: "start" }], into: "a-s1", idPrefix: "no" })).toContain("can't join");
+    const open = seg(m, "br-s1"), low = seg(m, "low-s1");
+    const joined = m.ok({ type: "connect_into", from: [{ elementId: "br-s1", port: "start" }], into: "a-s1", idPrefix: "join" });
+    expect(validateModel(m.head)).toEqual([]);
+    expect(seg(m, "a-s1").branches).toHaveLength(2);
+    expect(seg(m, "br-s1").end).toEqual(open.end);
+    expect(fall(seg(m, "br-s1"))).toBeCloseTo(fall(open), 3);
+    expect(seg(m, "low-s1")).toEqual(low);
+    m.ok({ type: "undo", revision: joined.revision });
+    expect(seg(m, "br-s1")).toEqual({ ...open, version: open.version + 2 });
+    expect(seg(m, "a-s1").branches).toEqual(["low-f1"]);
     const r = apply(m, { branch: "br-s1", into: "a-s1", heightMm: 12 * FT, end: "start" });
     expect(r.addedIds).toEqual([r.takeoffId]);
     expect(openEndsOf(m.head.elements, { ids: ["br-s1" as ElementId] }).map((e) => e.port)).toEqual(["end"]);

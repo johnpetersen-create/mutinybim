@@ -608,6 +608,79 @@ describe("Later Step 3: per-meter and per-mep_system breakdowns", () => {
     expect(cmp.unlinkedMeters[0]?.reason).toMatch(/not linked to any mep_system/);
   });
 
+  describe("weather-adjusted meter and system totals", () => {
+    const flatHdd = flat(500);
+    const heating = (over: Partial<WeatherNormalizationInput> = {}): WeatherNormalizationInput => ({
+      baseTemp: { value: 65, unit: "degF_day" },
+      source: "synthetic degree days",
+      predictedHdd: flatHdd,
+      actualHdd: flat(1000), // factor 0.2 + 0.8 * 0.5 = 0.6
+      fuels: { natural_gas: { mode: "heating", baseloadFraction: 0.2, heatingFraction: 0.8 } },
+      ...over,
+    });
+    const missingFeb = [1000, null, ...flat(1000).slice(2)];
+    const gas = (meter: string, months: MeasuredSeries["months"]): MeasuredSeries => ({ meter, fuel: "natural_gas", unit: "kWh", source: "gas.csv", systemIds: ["sys-gas"], months });
+    const compare = (measured: readonly MeasuredSeries[], weatherNormalization?: WeatherNormalizationInput) =>
+      compareMeasuredEnergyInModel(modelWithMetersAndSystems(), { predicted: run(), measured, ...(weatherNormalization ? { weatherNormalization } : {}) });
+
+    it("rounds only after adding the meters and the months of a system", () => {
+      const cmp = compare([gas("GM-A", { "2026-01": 10.01, "2026-02": 10.01 }), gas("GM-B", { "2026-01": 10.01 })], heating());
+      // 10.01 × 0.6 = 6.006. Adding displayed per-meter values would give 18.03.
+      expect(cmp.byMeter[0]?.monthly[0]?.normalizedMeasuredKwh).toBe(6.01);
+      expect(cmp.byMeter[0]?.normalizedMeasuredKwh).toBe(12.01);
+      expect(cmp.bySystem[0]?.monthly[0]?.normalizedMeasuredKwh).toBe(12.01);
+      expect(cmp.bySystem[0]).toMatchObject({ normalizedMeasuredKwh: 18.02, monthsNormalized: 2 });
+    });
+
+    it("gives no adjusted total when a month with readings couldn't be adjusted, and counts the months that were", () => {
+      const cmp = compare([gas("GM-A", { "2026-01": 100, "2026-02": 100 })], heating({ actualHdd: missingFeb }));
+      const partial = { measuredKwh: 200, normalizedMeasuredKwh: null, monthsNormalized: 1, monthsWithReadings: 2 };
+      expect(cmp.byMeter[0]).toMatchObject(partial);
+      expect(cmp.bySystem[0]).toMatchObject(partial);
+      // The months themselves still say which one was adjusted.
+      expect(cmp.byMeter[0]?.monthly.map((m) => m.normalizedMeasuredKwh)).toEqual([60, null]);
+      expect(cmp.bySystem[0]?.monthly.map((m) => m.normalizedMeasuredKwh)).toEqual([60, null]);
+    });
+
+    it("gives no system total when only one of its meters read in the month that couldn't be adjusted", () => {
+      const cmp = compare([gas("GM-A", { "2026-01": 100 }), gas("GM-B", { "2026-01": 50, "2026-02": 50 })], heating({ actualHdd: missingFeb }));
+      expect(cmp.byMeter.map((m) => [m.label, m.normalizedMeasuredKwh, m.monthsNormalized])).toEqual([["GM-A", 60, 1], ["GM-B", null, 1]]);
+      expect(cmp.bySystem).toHaveLength(1);
+      expect(cmp.bySystem[0]).toMatchObject({ meters: ["GM-A", "GM-B"], measuredKwh: 200, normalizedMeasuredKwh: null, monthsNormalized: 1, monthsWithReadings: 2 });
+    });
+
+    it("keeps the adjusted total when every month with readings was adjusted, even in a part year", () => {
+      // February has no degree days, but no reading either. A zero reading is a reading.
+      const cmp = compare([gas("GM-A", { "2026-01": 100, "2026-02": null, "2026-03": 0 })], heating({ actualHdd: missingFeb }));
+      const whole = { measuredKwh: 100, normalizedMeasuredKwh: 60, monthsNormalized: 2, monthsWithReadings: 2 };
+      expect(cmp.byMeter[0]).toMatchObject(whole);
+      expect(cmp.bySystem[0]).toMatchObject(whole);
+      const full = compare([gas("GM-A", year(() => 100))], heating());
+      expect(full.byMeter[0]).toMatchObject({ measuredKwh: 1200, normalizedMeasuredKwh: 720, monthsNormalized: 12 });
+      expect(full.bySystem[0]).toMatchObject({ measuredKwh: 1200, normalizedMeasuredKwh: 720, monthsNormalized: 12 });
+    });
+
+    it("counts zero months when none could be adjusted or none has a reading", () => {
+      const febOnly = compare([gas("GM-A", { "2026-02": 100 })], heating({ actualHdd: missingFeb }));
+      expect(febOnly.byMeter[0]).toMatchObject({ normalizedMeasuredKwh: null, monthsNormalized: 0, monthsWithReadings: 1 });
+      expect(febOnly.bySystem[0]).toMatchObject({ normalizedMeasuredKwh: null, monthsNormalized: 0, monthsWithReadings: 1 });
+      expect(compare([gas("GM-A", { "2026-01": null })], heating()).byMeter[0]).toMatchObject({ normalizedMeasuredKwh: null, monthsNormalized: 0, monthsWithReadings: 0 });
+    });
+
+    it("adds neither field when the measured side isn't adjusted", () => {
+      const months = { "2026-01": 100, "2026-02": 100 };
+      const electricityOnly = heating({ predictedCdd: flatHdd, actualCdd: flatHdd, fuels: { electricity: { mode: "cooling", baseloadFraction: 0.5, coolingFraction: 0.5 } } });
+      for (const wn of [undefined, heating({ target: "actual_weather" }), electricityOnly]) {
+        const cmp = compare([gas("GM-A", months)], wn);
+        for (const row of [cmp.byMeter[0], cmp.bySystem[0]]) {
+          expect(row).toMatchObject({ measuredKwh: 200, monthsWithReadings: 2 });
+          expect(row).not.toHaveProperty("normalizedMeasuredKwh");
+          expect(row).not.toHaveProperty("monthsNormalized");
+        }
+      }
+    });
+  });
+
   it("renders stored recordId, weather normalization, and MEP system link in measuredEnergySheetSpec", () => {
     let model = modelWithMetersAndSystems();
     const res = runSave(model, {

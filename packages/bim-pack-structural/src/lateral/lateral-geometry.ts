@@ -97,16 +97,32 @@ export function notRectangular(shape: DiaphragmShape): string | null {
   return square ? "it is a rectangle turned from x and y, so the load is not square to its sides" : "it is skewed: its chords are not square to the load and its supports";
 }
 
-/** The net area of a diaphragm between two positions across a direction's lines, and its centroid's position. */
-export function bandArea(shape: DiaphragmShape, dir: LateralDirection, c0: number, c1: number): { readonly area: number; readonly at: number } {
+/** The net area of a diaphragm between two positions across a direction's lines, and its centroid’s position across the requested axis. */
+export function bandArea(shape: DiaphragmShape, dir: LateralDirection, c0: number, c1: number, axis: LateralDirection = dir): { readonly area: number; readonly at: number } {
   let area = 0;
   let moment = 0;
   for (const [poly, sign] of [[shape.outline, 1], ...shape.holes.map((h) => [h, -1] as const)] as const) {
     const r = areaCentroid(clipBand(poly, dir, c0, c1));
     area += sign * r.area;
-    moment += sign * r.area * (dir === "x" ? r.cy : r.cx);
+    moment += sign * r.area * perpOf(axis, { x: r.cx, y: r.cy });
   }
   return area > 1e-6 ? { area, at: moment / area } : { area: 0, at: (c0 + c1) / 2 };
+}
+
+/** The net area's second moment between two positions across a direction's lines, about a line at `about` parallel to `axis`, mm⁴. */
+export function bandSecondMoment(shape: DiaphragmShape, dir: LateralDirection, c0: number, c1: number, about: number, axis: LateralDirection = dir): number {
+  let out = 0;
+  for (const [poly, sign] of [[shape.outline, 1], ...shape.holes.map((h) => [h, -1] as const)] as const) {
+    const band = clipBand(poly, dir, c0, c1);
+    let i2 = 0;
+    band.forEach((p, i) => {
+      const q = band[(i + 1) % band.length] as Vec2;
+      const [u, v] = [perpOf(axis, p) - about, perpOf(axis, q) - about];
+      i2 += (alongOf(axis, p) * v - alongOf(axis, q) * u) * (u * u + u * v + v * v);
+    });
+    out += (sign * Math.abs(i2)) / 12;
+  }
+  return out;
 }
 
 /** The net area and centroid of the whole diaphragm. */

@@ -15,6 +15,8 @@ import { uprightPaths } from "./facing-verticals";
 import { frameShiftMm } from "./levels-across";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { isGravity } from "./pipe/design";
+import { exactDrag } from "./trim-end";
+import { bodyReachMm } from "./pipe/geometry";
 import { pipeBranchForAngle } from "./pipe/families";
 import { drawnWidth } from "./pipe/geometry";
 import { isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment } from "./pipe/gravity";
@@ -335,7 +337,22 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     }
     const P1 = { x: r3(P.x + d.x * minStraight * 2), y: r3(P.y + d.y * minStraight * 2) };
     const [c1, c2] = orthoCorners(P1, H);
-    return [route([H]), route([P1, c1, H]), route([P1, c2, H])];
+    const ways = [route([H])];
+    // An end that stops on the stack's centreline, or too near it for the fitting: its own pipe is cut back along itself,
+    // then runs on into the fitting. One step, and only on this end's own run.
+    const ahead = (H.x - P.x) * d.x + (H.y - P.y) * d.y;
+    const aside = Math.abs((H.x - P.x) * d.y - (H.y - P.y) * d.x);
+    const own = end.part ? undefined : elements[end.source.elementId];
+    const room = bodyReachMm(trunk.size) + minStraight;
+    if (own?.kind === "run_segment" && aside <= tol && ahead < 2 * room && ahead > minStraight - room) {
+      for (const leg of [room, 2 * room]) {
+        const back = Math.max(leg - ahead, tol);
+        if (Math.hypot(own.end.x - own.start.x, own.end.y - own.start.y, own.end.z - own.start.z) - back < minStraight) continue;
+        const port = end.source.port === "start" ? "start" : "end";
+        ways.push({ commands: () => [{ type: "drag_run", ...exactDrag(), elementId: own.id, grip: port, delta: { x: r3(-d.x * back), y: r3(-d.y * back), z: r3(-d.z * back) } }, ...(route([H]).commands(model) ?? [])] });
+      }
+    }
+    return [...ways, route([P1, c1, H]), route([P1, c2, H])];
   }
 
   const u = { x: (trunk.end.x - trunk.start.x) / L, y: (trunk.end.y - trunk.start.y) / L };

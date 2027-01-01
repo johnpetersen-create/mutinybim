@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { diaphragmMoment, type StoryCaseInput } from "./lateral-engine";
+import { diaphragmShearAt, type StoryCaseInput } from "./lateral-engine";
 import { extentAlong, perpOf, type LateralDirection } from "./lateral-geometry";
 
 /**
@@ -30,9 +30,10 @@ export interface DiaphragmOpeningDemand {
 }
 
 export function diaphragmOpenings(input: StoryCaseInput, lineForces: ReadonlyMap<string, number>, dir: LateralDirection): DiaphragmOpeningDemand[] {
-  const moment = diaphragmMoment(input, lineForces, dir);
-  const shearAt = (s: number) => Math.abs(moment(s + 0.5) - moment(s - 0.5));
-  const kinks = [...input.lines.filter((l) => l.dir === dir).map((l) => l.position), ...input.points.filter((p) => p.dir === dir).map((p) => p.position)];
+  const shear = diaphragmShearAt(input, lineForces, dir);
+  const shearAt = (s: number) => Math.abs(shear(s));
+  // The lines and loads, and every corner of the outline and of the other openings: the depth changes there.
+  const kinks = [...[input.shape.outline, ...input.shape.holes].flatMap((poly) => poly.map((p) => perpOf(dir, p))), ...input.lines.filter((l) => l.dir === dir).map((l) => l.position), ...input.points.filter((p) => p.dir === dir).map((p) => p.position)];
   return input.shape.holes.flatMap((hole, k) => {
     const at = hole.map((p) => perpOf(dir, p));
     const [s0, s1] = [Math.min(...at), Math.max(...at)];
@@ -40,7 +41,7 @@ export function diaphragmOpenings(input: StoryCaseInput, lineForces: ReadonlyMap
     const inside = [s0 + 1, (s0 + s1) / 2, s1 - 1, ...kinks.flatMap((x) => [x - 1, x + 1]).filter((x) => x > s0 && x < s1)];
     const worst = inside.map((s) => ({ v: shearAt(s), net: extentAlong(input.shape, dir, s).reduce((t, [a, b]) => t + b - a, 0) })).reduce((m, x) => (x.net > 0 && x.v / x.net > m.v / m.net ? x : m), { v: 0, net: 1 });
     if (worst.v === 0) return [];
-    const shear = worst.v / worst.net;
-    return [{ opening: k + 1, dir, shear, tie: (shear * (s1 - s0)) / 2, lengthMm: s1 - s0, netMm: worst.net }];
+    const unit = worst.v / worst.net;
+    return [{ opening: k + 1, dir, shear: unit, tie: (unit * (s1 - s0)) / 2, lengthMm: s1 - s0, netMm: worst.net }];
   });
 }

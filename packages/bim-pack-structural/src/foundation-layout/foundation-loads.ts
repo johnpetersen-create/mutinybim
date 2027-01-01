@@ -6,7 +6,8 @@ import { addForces, forceSum, gravityTransferOf, NO_FORCE, scaleForces, type Cas
  * What a gravity transfer brings to each named wall and column, for its
  * footing: a line load where joists and rafters land close together, and a
  * point load under a post, a beam or an opening's jamb. Every load names the
- * member it came from. What the transfer doesn't carry (the walls' own weight,
+ * member it came from. Live load is left off any span where that makes the
+ * footing's load heavier. What the transfer doesn't carry (the walls' own weight,
  * wind, seismic) is said, never taken as zero.
  */
 const LB = 4.4482216152605;
@@ -30,7 +31,7 @@ export function foundationLoadsFrom(elements: Readonly<Record<string, BimElement
   const loads = new Map<string, HostLoad>();
   for (const id of hosts.walls) { const l = wallLoad(read, elements, id); if (l) loads.set(id, l); }
   for (const id of hosts.columns) {
-    const on = read.result.handoffs.find((h) => h.id === id);
+    const on = read.heaviest.handoffs.find((h) => h.id === id);
     if (on && forceSum(on.load) !== 0) loads.set(id, { hostId: id, line: pounds(on.load), points: [], from: on.from });
   }
   // A load the transfer lost above a footing would make every footing read light. One lost only for want of this footing isn't lost.
@@ -43,7 +44,7 @@ export function foundationLoadsFrom(elements: Readonly<Record<string, BimElement
 }
 
 function wallLoad(read: GravityTransferRead, elements: Readonly<Record<string, BimElement>>, id: string): HostLoad | null {
-  const walls = new Map(read.result.walls.map((w) => [w.id, w])), w = walls.get(id), wall = elements[id];
+  const walls = new Map(read.heaviest.walls.map((w) => [w.id, w])), w = walls.get(id), wall = elements[id];
   if (!w || wall?.kind !== "wall" || !w.leaving.length) return null;
   const nodes = new Map(read.nodes.map((n) => [n.id, n]));
   /** Where a wall takes a load at one spot: under a post or beam, or at a jamb. */

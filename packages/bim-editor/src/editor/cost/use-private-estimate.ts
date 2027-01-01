@@ -2,17 +2,44 @@
 import { useEffect, useState } from 'react'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { privateEstimateAnswer, type PrivatePriceBook } from '@permitzip/bim-editor-contracts/bim/cost-source/private-book'
+import type { ConnectionStatus } from '@permitzip/bim-sync'
+import type { ConnectionProblemKind } from '../operator-messages'
+
+/** A large model reports progress through onProblem. Keep the scoped read alive through
+ * those messages but never expose a book until the editable copy has connected. */
+export function estimateAccess({
+  status, problem, canEdit, modelId, authorityModelId, pageBranch, connectedBranch, preparingModel,
+}: {
+  status: ConnectionStatus | 'read_only'
+  problem?: ConnectionProblemKind
+  canEdit: boolean
+  preparingModel: boolean
+  modelId: string | undefined
+  authorityModelId: string | null
+  pageBranch: string | null
+  connectedBranch: string | null
+}) {
+  if (problem && problem !== 'loading' && problem !== 'waiting') return 'off'
+  // Config may still be on the way. The caller defers the read until it has an authority.
+  if (status === 'connecting' || status === 'catching_up') return 'opening'
+  if (!authorityModelId || (status !== 'live' && status !== 'degraded')) return 'off'
+  // The socket can be live while ModelSession prepares shapes for the first onModel callback.
+  if (problem || (preparingModel && !modelId && connectedBranch === pageBranch)) return 'opening'
+  // A settled socket alone promises no further progress for a viewer or a different copy.
+  return canEdit && modelId === authorityModelId && connectedBranch === pageBranch ? 'ready' : 'off'
+}
 
 type Port = EditorDataHost['privateEstimate']
 interface Snapshot {
   port: Port
+  scope: string
   branch: string
   book: PrivatePriceBook | null
   unavailable: boolean
 }
 
 /** Only the current host can authorize the read. Never report response bodies or validation errors. */
-export function usePrivateEstimate(port: Port, branch: string | null) {
+export function usePrivateEstimate(port: Port, branch: string | null, scope: string) {
   const [snapshot, set] = useState<Snapshot | null>(null)
   useEffect(() => {
     if (!port || !branch) {
@@ -30,7 +57,7 @@ export function usePrivateEstimate(port: Port, branch: string | null) {
     }
     const failure = () => {
       revision = undefined
-      set({ port, branch, book: null, unavailable: true })
+      set({ port, scope, branch, book: null, unavailable: true })
     }
     const refresh = async () => {
       if (document.hidden) {
@@ -58,7 +85,7 @@ export function usePrivateEstimate(port: Port, branch: string | null) {
         const result = privateEstimateAnswer.safeParse(raw)
         if (!result.success) return failure()
         revision = result.data.revision
-        set({ port, branch, book: result.data.book, unavailable: false })
+        set({ port, scope, branch, book: result.data.book, unavailable: false })
       } catch {
         if (!request.signal.aborted) failure()
       } finally {
@@ -78,6 +105,6 @@ export function usePrivateEstimate(port: Port, branch: string | null) {
       window.removeEventListener('focus', poll)
       document.removeEventListener('visibilitychange', poll)
     }
-  }, [port, branch])
-  return snapshot && snapshot.port === port && snapshot.branch === branch ? snapshot : null
+  }, [port, branch, scope])
+  return snapshot && snapshot.scope === scope && snapshot.port === port && snapshot.branch === branch ? snapshot : null
 }

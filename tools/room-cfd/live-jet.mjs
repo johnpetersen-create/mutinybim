@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { referenceFlowM3s } from "./reference-air.mjs";
 import { jetAtFlow, liveJetSpec, compileJets, jetComparison } from "./jet-profile.mjs";
 import { inletTurbulence, jetRans } from "./jet-rans.mjs";
 import { patches } from "./room-faces.mjs";
@@ -47,7 +48,7 @@ export function liveJetChecks(runs) {
   return runs.map(({steps}) => {
     const intervals = steps.map(({stepId,air,appliedHVAC}) => {
       const report = air.jetValidation;
-      const flowM3s = appliedHVAC.massFlowKgS/1.2;
+      const flowM3s = referenceFlowM3s(appliedHVAC.massFlowKgS);
       const passed = report?.flowM3s===flowM3s && (flowM3s===0
         ? report.state==="off" && report.passed===null
         : report.state==="on" && report.passed===true);

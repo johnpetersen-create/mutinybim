@@ -173,6 +173,7 @@ function readSet(elements: Elements, el: BimElement, units: UnitSystem): RoofUpl
   // What is stated against what is there.
   const kindOf = new Map(gravity.framing.map((x) => [x.id, x]));
   const spans = gravity.nodes.filter((n): n is SpanNode => n.kind === "span");
+  const beamIds = new Set(spans.map(n => n.id));
   const trussRoofs = new Set(s.trusses?.framing ?? []);
   const named = (framing: string, what: string) => {
     const g = kindOf.get(framing);
@@ -212,7 +213,15 @@ function readSet(elements: Elements, el: BimElement, units: UnitSystem): RoofUpl
       if (loose.length) find({ code: "truss-loose", severity: "error", ids: [el.id, id, ...loose.slice(0, 4).map((t) => t.partId)], message: `${loose.length} truss${loose.length === 1 ? "" : "es"} of ${id} (${loose[0]?.mark}) lack${loose.length === 1 ? "s" : ""} adequate bearing on a listed wall or beam. Uplift at those bearings goes nowhere here.` });
       const unstated = roof.trusses.filter((t) => t.bearings.some((b) => b.upliftN === null));
       if (unstated.length) find({ code: "truss-uplift-unstated", severity: "error", ids: [el.id, id, ...unstated.slice(0, 4).map((t) => t.partId)], message: `${unstated.length} truss${unstated.length === 1 ? "" : "es"} of ${id} (${unstated[0]?.mark}) state${unstated.length === 1 ? "s" : ""} no uplift at a bearing. Put the supplier's value on the truss, even as 0.` });
-      if (same) for (const t of roof.trusses) for (const b of t.bearings) if (b.on && b.upliftN) reactions.push({ from: `${t.partId}@${b.id}`, to: elements[b.on]?.kind === "beam" ? { kind: "handoff", id: b.on } : { kind: "node", id: b.on }, at: b.at, z: b.zMm, load: force(0, b.upliftN, 0) });
+      if (same) for (const t of roof.trusses) {
+        const truss = gravity.result.trusses.find(n => n.id === t.partId && n.setId === id);
+        for (const b of t.bearings) if (b.on && b.upliftN) {
+          const known = truss?.bearings.find(x => x.id === b.id)?.target;
+          const to: Target = known ?? (elements[b.on]?.kind === "beam" && !beamIds.has(b.on)
+            ? { kind: "handoff", id: b.on } : { kind: "node", id: b.on });
+          reactions.push({ from: `${t.partId}@${b.id}`, to, at: b.at, z: b.zMm, load: force(0, b.upliftN, 0) });
+        }
+      }
     }
   }
 
@@ -261,12 +270,15 @@ function readSet(elements: Elements, el: BimElement, units: UnitSystem): RoofUpl
       if (n?.kind !== "span") continue;
       for (const end of ["a", "b"] as const) {
         const i = end === "a" ? 0 : 1;
-        const p = end === "a" ? n.a : n.b;
-        put({ id: `${n.setId}/${n.keys?.[0] ?? n.id}/${end}`, kind: "member_end", in: n.setId, label: `${n.label} ${end}`, at: p, z: n.baseZ, dir: unit(p, end === "a" ? n.b : n.a), jamb: false, to: say(n.supports[i]) }, name, end === "a" ? r.reactionA : r.reactionB);
+        const p = n.seats?.[i].at ?? (end === "a" ? n.a : n.b);
+        put({ id: `${n.setId}/${n.keys?.[0] ?? n.id}/${end}`, kind: "member_end", in: n.setId, label: `${n.label} ${end}`, at: p, z: n.seats?.[i].z ?? n.baseZ, dir: unit(p, end === "a" ? n.b : n.a), jamb: false, to: say(n.supports[i]) }, name, end === "a" ? r.reactionA : r.reactionB);
       }
       // A member that runs on over supports between its ends lifts off those too.
       const length = Math.hypot(n.b.x - n.a.x, n.b.y - n.a.y) || 1;
-      r.between.forEach((m, i) => put({ id: `${n.setId}/${n.keys?.[0] ?? n.id}/m${i + 1}`, kind: "member_end", in: n.setId, label: `${n.label} over support ${i + 1}`, at: { x: n.a.x + ((n.b.x - n.a.x) * m.station) / length, y: n.a.y + ((n.b.y - n.a.y) * m.station) / length }, z: n.baseZ, dir: unit(n.a, n.b), jamb: false, to: say(m.target) }, name, m.reaction));
+      r.between.forEach((m, i) => {
+        const seat = n.continuous?.between[i];
+        put({ id: `${n.setId}/${n.keys?.[0] ?? n.id}/m${i + 1}`, kind: "member_end", in: n.setId, label: `${n.label} over support ${i + 1}`, at: seat?.at ?? { x: n.a.x + ((n.b.x - n.a.x) * m.station) / length, y: n.a.y + ((n.b.y - n.a.y) * m.station) / length }, z: seat?.z ?? n.baseZ, dir: unit(n.a, n.b), jamb: false, to: say(m.target) }, name, m.reaction);
+      });
     }
     for (const p of result.posts) {
       const n = byId.get(p.id);
@@ -305,7 +317,7 @@ function readSet(elements: Elements, el: BimElement, units: UnitSystem): RoofUpl
     for (const e of result.edges) {
       if (e.load[W] + e.load[N] <= LEAST_N) continue;
       if (e.toKind === "handoff") find({ code: "uplift-handed-off", severity: "warning", ids: [el.id, e.from, e.to], at: e.at, z: e.z, message: `Uplift from ${e.from} goes into ${e.to}. Check that member and its supports in a separate analysis.` });
-      if (e.toKind === "span" && elements[e.from]?.kind === "wall") find({ code: "uplift-on-floor", severity: "warning", ids: [el.id, e.from], at: e.at, z: e.z, message: `Wall ${e.from} stands on floor framing between its supports, so its uplift lifts the floor members. Their bending up and the ties at their ends need their own check.` });
+      if (e.toKind === "span" && elements[e.to]?.kind !== "beam" && elements[e.from]?.kind === "wall") find({ code: "uplift-on-floor", severity: "warning", ids: [el.id, e.from], at: e.at, z: e.z, message: `Wall ${e.from} stands on floor framing between its supports, so its uplift lifts the floor members. Their bending up and the ties at their ends need their own check.` });
     }
     if (result.findings.some((x) => x.code === "transfer-cycle")) find({ code: "path-loop", severity: "error", ids: [el.id, gravity.id], message: "The supports loop, so some uplift reaches no foundation. Fix the gravity path first." });
   }

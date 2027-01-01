@@ -1,4 +1,4 @@
-import { elementsOfKind, elementViewCategory, openingMarksShown, organizationOf, taggedInView, VIEW_CATEGORY_LABELS, viewLevelElements, type BimElement, type ModelState, type ViewCategory, type ViewElement } from '@permitzip/bim-kernel'
+import { elementInkIn, elementsOfKind, elementViewCategory, openingMarksShown, organizationOf, taggedInView, VIEW_CATEGORY_LABELS, viewLevelElements, type BimElement, type ModelState, type ViewCategory, type ViewElement } from '@permitzip/bim-kernel'
 import { similarStartFor } from '../../create-similar'
 
 /**
@@ -14,7 +14,7 @@ export type DrawingMenuTarget =
   | { readonly kind: 'viewport'; readonly viewportId: string; readonly view: ViewElement }
   | { readonly kind: 'paper' }
 
-export type DrawingMenuAction = 'properties' | 'select_like' | 'hide_element_in_view' | 'hide_in_view' | 'opening_mark' | 'lock_element' | 'lock_category' | 'create_similar' | 'zoom_fit' | 'open_view' | 'remove_from_sheet' | 'add_view'
+export type DrawingMenuAction = 'properties' | 'select_like' | 'hide_element_in_view' | 'hide_in_view' | 'full_ink_in_view' | 'opening_mark' | 'lock_element' | 'lock_category' | 'create_similar' | 'zoom_fit' | 'open_view' | 'remove_from_sheet' | 'add_view'
 
 export interface DrawingMenuItem {
   readonly id: DrawingMenuAction
@@ -81,6 +81,12 @@ export function likeThisIds(model: ModelState, view: ViewElement | null, el: Bim
 export function hideElementInViewPatch(view: ViewElement, el: BimElement): { readonly hiddenElementIds: readonly string[] } {
   const hidden = view.props?.hiddenElementIds ?? []
   return { hiddenElementIds: hidden.includes(el.id) ? hidden : [...hidden, el.id] }
+}
+
+/** Full ink for only this element in this view, or its normal look again when the view already names it. */
+export function fullInkInViewPatch(view: ViewElement, el: BimElement): { readonly fullInkElementIds: readonly string[] } {
+  const inked = view.props?.fullInkElementIds ?? []
+  return { fullInkElementIds: inked.includes(el.id) ? inked.filter((id) => id !== el.id) : [...inked, el.id] }
 }
 
 /** Hide category in view: the element's category added to the view's hidden categories; null when it has none this view can hide. */
@@ -151,6 +157,14 @@ export function drawingMenuItems(target: DrawingMenuTarget, ctx: DrawingMenuCont
         : ctx.view.props?.hiddenCategories?.includes(hide.category)
           ? `${hide.label} is already hidden in this view.`
           : null
+  const inkedHere = ctx.view?.props?.fullInkElementIds?.includes(el.id) === true
+  const inkWhy = !ctx.canEdit
+    ? ctx.blockedReason
+    : !ctx.view
+      ? 'Double-click the view on the sheet (or open it) to change what it shows.'
+      : !inkedHere && elementInkIn(ctx.model, ctx.view, el).tone !== 'halftone'
+        ? `${title} isn't greyed in this view.`
+        : null
   const markWhy = !ctx.canEdit
     ? ctx.blockedReason
     : ctx.view && !openingMarksShown(ctx.view)
@@ -174,6 +188,12 @@ export function drawingMenuItems(target: DrawingMenuTarget, ctx: DrawingMenuCont
         ? [{ id: 'opening_mark' as const, label: 'Move or hide its mark…', hint: `Only ${title}'s mark, in this view.`, ...(markWhy ? { disabledReason: markWhy } : {}) }]
         : []),
       { id: 'hide_in_view', label: hide ? `Hide category (${hide.label})` : 'Hide category', ...(hide ? { hint: `Hides every ${hide.label} in this view.` } : {}), ...(hideWhy ? { disabledReason: hideWhy } : {}) },
+      {
+        id: 'full_ink_in_view',
+        label: inkedHere ? 'Use normal ink in view' : 'Full ink in view',
+        hint: inkedHere ? `${title} follows this view's own rules again.` : `Draws ${title} in full ink in this view only.`,
+        ...(inkWhy ? { disabledReason: inkWhy } : {}),
+      },
       {
         id: 'lock_element',
         label: elLocked ? 'Unlock element' : 'Lock element',

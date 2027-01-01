@@ -1,7 +1,7 @@
 # Pack extension points public shape. Written by packages/bim-pack/__tests__/pack-extension-shape.test.ts;
 # rewrite with UPDATE_GOLDEN=1 and commit the result. See docs/COMPATIBILITY.md.
 
-PACK_CONTRACT_VERSION = 1.47.0
+PACK_CONTRACT_VERSION = 1.48.0
 
 ## Extension points (id @ v<version> :: label)
 calc.calc @ v1 :: Calculations

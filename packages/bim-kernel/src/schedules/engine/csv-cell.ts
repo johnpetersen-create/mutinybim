@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { contentDigestOfSync, parseContentDigest, sha384Digest, utf8Bytes, type ContentDigest } from "@permitzip/bim-authorship";
 
-const FORMULA_START = /^[=+@\t\r\n]/;
-const PLAIN_NUMBER = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$|^[+-]?\.\d+$/;
-
-/** Keep formula checks consistent even when a spreadsheet trims leading spaces. */
-export function csvRunsAsFormula(text: string): boolean {
-  const trimmed = text.trimStart();
-  return FORMULA_START.test(text) || FORMULA_START.test(trimmed) || (trimmed.startsWith("-") && !PLAIN_NUMBER.test(trimmed));
-}
-
-export const protectedText = (text: string): string => csvRunsAsFormula(text) ? `'${text}` : text;
+export { csvRunsAsFormula, protectedText } from "../../csv-field";
 
 /** Exact UTF-8 content digest (`sha384:<96 lowercase hex>`) of CSV bytes. */
 export function scheduleCsvHashOfBytes(bytes: Uint8Array): ContentDigest {

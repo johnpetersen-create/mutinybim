@@ -7,7 +7,7 @@ import { importedDisciplinesOf } from "../import/imported-disciplines";
 import type { DrawingItem } from "../documents";
 import { PART_CATEGORY_CLASSES } from "../registry/builtin";
 import { activeClassRegistry } from "../registry/index";
-import { systemLineCode, systemStyle, type SystemStyle } from "../routing/system-graphics";
+import { ownLineCode, systemLineCode, systemStyle, type SystemStyle } from "../routing/system-graphics";
 import type { MepSystem, RunSegment } from "../routing/types";
 import { activeServiceRegistry, serviceById } from "../services/registry";
 import { DEFAULT_SETTINGS, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance, type Vec2 } from "../types";
@@ -54,6 +54,8 @@ export interface LegendSystemEntry {
   readonly serviceLabel: string;
   readonly style: SystemStyle;
   readonly lineCode: string | undefined;
+  /** Other codes printed on some of its runs (`ownLineCode`), in order. */
+  readonly runCodes: readonly string[];
   readonly segmentCount: number;
 }
 
@@ -242,6 +244,12 @@ function compareParts(a: LegendPartEntry, b: LegendPartEntry, sortBy: LegendSort
   }
 }
 
+/** A system's row: its name, or its code in the compact form, and the codes some of its runs print instead. */
+function systemLabel(s: LegendSystemEntry, showDescriptions: boolean): string {
+  const label = showDescriptions ? s.name : (s.lineCode ?? s.name);
+  return s.runCodes.length > 0 ? `${label} (some runs marked ${s.runCodes.join(", ")})` : label;
+}
+
 /** Collects live active routed systems, vertical rise/drop transitions, and placed part types matching `spec`. */
 export function collectLegendData(model: Pick<ModelState, "elements">, spec: LegendTableSpec): LegendSnapshotData {
   const elements = model.elements;
@@ -256,11 +264,14 @@ export function collectLegendData(model: Pick<ModelState, "elements">, spec: Leg
   const segCountBySystem = new Map<string, number>();
   const segDiscBySystem = new Map<string, string>();
   const segIdsBySystem = new Map<string, ElementId[]>();
+  const runCodesBySystem = new Map<string, Set<string>>();
 
   if (includeSystems || includeRiseDrop) {
     for (const el of Object.values(elements)) {
       if (el.kind !== "run_segment") continue;
       segCountBySystem.set(el.systemId, (segCountBySystem.get(el.systemId) ?? 0) + 1);
+      const own = ownLineCode(el);
+      if (own) runCodesBySystem.set(el.systemId, (runCodesBySystem.get(el.systemId) ?? new Set()).add(own));
       const list = segIdsBySystem.get(el.systemId) ?? [];
       list.push(el.id);
       segIdsBySystem.set(el.systemId, list);
@@ -297,6 +308,7 @@ export function collectLegendData(model: Pick<ModelState, "elements">, spec: Leg
           serviceLabel,
           style,
           lineCode,
+          runCodes: [...(runCodesBySystem.get(el.id) ?? [])].filter((c) => c !== lineCode).sort(),
           segmentCount: segCount,
         });
         deps.add(el.id);
@@ -530,7 +542,7 @@ export function renderLegendTable(model: Pick<ModelState, "elements">, spec: Leg
         const code = s.lineCode ? `[${s.lineCode}] ` : "";
         const weight = s.style.weight ? `, ${s.style.weight}` : "";
         const colour = effectiveSystemColor(spec, s.style) ?? "ink";
-        const label = showDescriptions ? s.name : (s.lineCode ?? s.name);
+        const label = systemLabel(s, showDescriptions);
         lines.push(`${code}${label} (${s.style.pattern}, ${colour}${weight})`);
       }
     }
@@ -1076,7 +1088,7 @@ export function renderLegendBlockPrimitives(
         prims.push({ kind: "line", a: { x: sampleX0, y: midY }, b: { x: sampleX1, y: midY }, pen, ...(dash ? { dash } : {}), ...colorProp, ...owner });
       }
 
-      const displayText = showDescriptions ? sys.name : (sys.lineCode ?? sys.name);
+      const displayText = systemLabel(sys, showDescriptions);
       const descLines = wrapLegendText(displayText, labelW, baseSize);
       const [onlyLine] = descLines;
       if (descLines.length === 1 && onlyLine !== undefined) {

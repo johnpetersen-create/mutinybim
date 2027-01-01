@@ -176,7 +176,7 @@ export { type KindSymbolFace, type KindSymbol, type KindTagTextFace, type KindPi
 export { FITTING_FAMILY_POINT, type FittingFamilyRow, type FittingSlotDefault, packFittingFamily, packFittingFamilies, packFittingDefault } from "@permitzip/bim-kernel";
 export { TYPICALS_MIRROR_FEATURE } from "@permitzip/bim-kernel";
 // Contract 1.11.0 (round 13 wave 0).
-export { type KindPlanGraphicsFace, type PlanGraphic, type PlanPen, type PlanGraphicsContext, type PhaseStanding, type KindSectionGraphicsFace, type SectionGraphic, type SectionGraphicsContext } from "@permitzip/bim-kernel";
+export { type KindPlanGraphicsFace, type PlanGraphic, type PlanPen, type PlanGraphicsContext, type PhaseStanding, type KindSectionGraphicsFace, type SectionGraphic, type SectionGraphicsContext, type SectionGraphicsFrame } from "@permitzip/bim-kernel";
 export { DATUM_POINT, type DatumRow, type DatumSnapLine, datumRow, datumSnapLines } from "@permitzip/bim-kernel";
 export { LINE_JOIN_POINT, type LineJoinRow, type JoinStyle, type EndCleanup, JOIN_STYLES, DISALLOW_JOIN_KEYS, lineJoinRow, endCleanupsOf } from "@permitzip/bim-kernel";
 export { HOST_VOID_POINT, type HostVoidRow, type HostVoid, hostVoidRow, voidsOf } from "@permitzip/bim-kernel";

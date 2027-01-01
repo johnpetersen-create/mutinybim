@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Crosshair, FileText, Pencil, Plus, Printer, Search, SlidersHorizontal } from 'lucide-react'
 import {
   documentIndex,
@@ -10,7 +10,9 @@ import {
   formScheduleRow,
   parseFieldTemplate,
   parseScheduleCellLink,
+  sameRow,
   type Command,
+  type FormCellPick,
   type FormScheduleDefinition,
   type ModelState,
   type ParamDef,
@@ -18,6 +20,10 @@ import {
   type ViewElement,
 } from '@permitzip/bim-kernel'
 import { partsAffectedByTypeEdit } from '@permitzip/bim-kernel/schedules'
+import { withDefaultModelStatePacks } from '@permitzip/bim-kernel/packs'
+import { FormCellSourcePanel } from './FormCellSourcePanel'
+import { FormRoutePanel } from './FormRoutePanel'
+import { usePinnedRoute } from './pinned-routes'
 import { FormGridCell, type ActiveFormCell, type FormCellWriter } from './FormGridCell'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
@@ -189,11 +195,36 @@ export function FormScheduleViewer({
   const impact = typeId ? `Type parameter · Updates ${instances} instance${instances === 1 ? '' : 's'}` : active?.impact
   const cellProps = { active, activate, submit, viewName: view.name, statusId }
 
-  const evaluated = useMemo(() => evaluateFormSchedule(model, form), [model, form])
-  const kindLabel = formScheduleKindLabel(form.kind)
+  // The add-ons of the open model evaluate its forms, so a cell and its source come from the same one.
+  const { evaluated, row: formRow, kindLabel } = useMemo(
+    () => withDefaultModelStatePacks(model, () => ({ evaluated: evaluateFormSchedule(model, form), row: formScheduleRow(form.kind), kindLabel: formScheduleKindLabel(form.kind) })),
+    [model, form],
+  )
+  const traceable = formRow?.sourceOf !== undefined
+  const [picked, pickCell] = useState<FormCellPick | null>(null)
+  const [routeId, selectOnRoute] = useState<string | null>(null)
+  const sourceId = useId()
+  const tableRef = useRef<HTMLDivElement>(null)
+  const filterRef = useRef<HTMLInputElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  // A picked value, and its place on the route, belong to the schedule it was picked in.
+  const [pickedIn, setPickedIn] = useState(view.id)
+  if (pickedIn !== view.id) {
+    setPickedIn(view.id)
+    pickCell(null)
+    selectOnRoute(null)
+  }
+  const closeSource = () => {
+    // Back to the value, found by what it is: an edit can move its row, and a filter can hide it.
+    const opened = tableRef.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')
+    const opener = picked?.field === null && openerRef.current?.isConnected ? openerRef.current : null
+    ;(opened ?? opener ?? filterRef.current)?.focus()
+    pickCell(null)
+  }
+  const { pinned, setPinned } = usePinnedRoute(model.modelId, form.elementId)
   const viewport = useMemo(() => viewPlacement(documentIndex(model), view.id), [model, view.id])
   const sheet = useMemo(() => (viewport ? documentIndex(model).sheets.find((s) => s.id === viewport.sheetId) : undefined), [model, viewport])
-  const readOnlyHint = formScheduleRow(form.kind)?.readOnlyHint
+  const readOnlyHint = formRow?.readOnlyHint
   const formElementId = !readOnlyHint && form.kind ? form.elementId : null
 
   const rowEditors = readOnlyHint ? null : formEditors?.rows(model, form.kind)
@@ -238,6 +269,7 @@ export function FormScheduleViewer({
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
+              ref={filterRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter rows…"
@@ -293,7 +325,7 @@ export function FormScheduleViewer({
           ) : !editBlocked && (
             <div id={statusId} role="status" className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background py-1 text-xs text-muted-foreground">
               {impact && <span className="rounded border border-warning-300 bg-warning-50 px-2 py-1 font-medium text-warning-800">{impact}</span>}
-              <span>{active?.hint ?? (active ? 'Enter moves down · Tab moves across · Esc cancels' : 'Click a cell to edit · Enter moves down · Tab moves across')}</span>
+              <span>{active?.hint ?? (active ? 'Enter moves down · Tab moves across · Esc cancels' : traceable ? 'Click a value to see where it comes from' : 'Click a cell to edit · Enter moves down · Tab moves across')}</span>
             </div>
           )}
 
@@ -319,7 +351,7 @@ export function FormScheduleViewer({
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-md border">
+          <div ref={tableRef} className="overflow-x-auto rounded-md border">
             <Table className="text-xs" data-testid="form-schedule-table">
               <TableCaption className="sr-only">{view.name} schedule items</TableCaption>
               {evaluated.grid.headings.length > 0 && (
@@ -364,8 +396,10 @@ export function FormScheduleViewer({
                           const link = parseScheduleCellLink(rawCell)
                           const shownText = link ? link.label : rawCell
                           const colTemplate = rowTemplates?.[colIdx]?.value
+                          const field = fields?.[colIdx]
                           const writer = readOnlyHint || editBlocked || link ? null
-                            : formEditors?.cell?.(model, form, rowIdx, colIdx, fields?.[colIdx]) ?? parameterWriter(model, rowIds, colTemplate)
+                            : formEditors?.cell?.(model, form, rowIdx, colIdx, field) ?? parameterWriter(model, rowIds, colTemplate)
+                          const isPicked = field !== undefined && picked?.field === field && sameRow(picked.ids, rowIds)
                           const splitBorder = evaluated.grid.splitAt === colIdx ? 'border-l-2 border-l-border' : ''
                           return (
                             <TableCell
@@ -384,6 +418,24 @@ export function FormScheduleViewer({
                                 <a href={link.href} target="_blank" rel="noreferrer" className="text-primary underline hover:opacity-80" onClick={(e) => e.stopPropagation()}>
                                   {link.label}
                                 </a>
+                              ) : traceable && rowIds.length > 0 ? (
+                                <Button
+                                  type="button"
+                                  variant={isPicked ? 'secondary' : 'ghost'}
+                                  className="block h-auto min-h-6 w-full min-w-10 truncate rounded-sm px-1.5 py-0 font-normal text-inherit aria-pressed:font-semibold aria-pressed:underline"
+                                  style={{ textAlign: 'inherit' }}
+                                  aria-pressed={isPicked}
+                                  aria-controls={isPicked ? sourceId : undefined}
+                                  aria-label={`${evaluated.grid.headings[colIdx] ?? 'Value'}: ${shownText || 'blank'}. Show its source`}
+                                  title="Show where this value comes from"
+                                  onClick={(e) => {
+                                    openerRef.current = e.currentTarget
+                                    pickCell({ ids: rowIds, field: field ?? null })
+                                    selectOnRoute(rowIds[0] ?? null)
+                                  }}
+                                >
+                                  {shownText || '—'}
+                                </Button>
                               ) : (
                                 <span>{shownText}</span>
                               )}
@@ -420,6 +472,10 @@ export function FormScheduleViewer({
               </TableBody>
             </Table>
           </div>
+
+          {traceable && picked && <FormCellSourcePanel id={sourceId} model={model} form={form} pick={picked} pinned={pinned} onShowInModel={onShowInModel} onClose={closeSource} />}
+
+          {formRow?.routeOf && <FormRoutePanel key={view.id} model={model} form={form} pinned={pinned} onPin={setPinned} selected={routeId} onSelect={selectOnRoute} onShowInModel={onShowInModel} />}
 
           {(evaluated.summary || evaluated.totals.length > 0) && (
             <div className="grid gap-4 md:grid-cols-2">

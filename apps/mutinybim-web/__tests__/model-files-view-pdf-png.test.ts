@@ -8,7 +8,8 @@
  */
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { toolFamily } from "@permitzip/bim-mcp";
+import { asElementId, executeCommand, starterModel } from "@permitzip/bim-kernel";
+import { printPdfsApart, toolFamily } from "@permitzip/bim-mcp";
 import type { ObjectStore } from "@permitzip/bim-object-store";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
@@ -36,11 +37,26 @@ import { localScripts } from "../src/script-sandbox";
 
 useModelFilesHost();
 
-// As in the assistant script suite, bundle the real worker once, before
-// either store's first MCP call. Keep the request and render deadlines.
+// The script runner and the drawing process load independently. Check both
+// before timing Files operations. Use the real shared PDF and PNG worker on
+// an unrelated starter sheet, with the ordinary print and picture deadlines.
 const runner = new LocalScriptRunner({ repoRoot: path.resolve(__dirname, "../../..") });
 beforeAll(async () => {
-  expect(await runner.availability()).toEqual({ ok: true });
+  const sheetId = asElementId("setup");
+  const sheet = executeCommand(starterModel("files-setup"), {
+    type: "create_sheet", sheetId, number: "G-001", name: "Setup",
+  });
+  if (!sheet.ok) throw new Error(sheet.error.message);
+  const [availability, [pdf]] = await Promise.all([
+    runner.availability(),
+    printPdfsApart(sheet.model, [{ input: {
+      project: { id: "files-setup", name: "Setup" }, timeStamp: "2026-01-01T00:00:00Z",
+      scope: { kind: "sheet", sheetId },
+    } }]),
+  ]);
+  expect(availability).toEqual({ ok: true });
+  if (!pdf) throw new Error("The drawing worker returned no setup sheet.");
+  expect(Buffer.from(pdf.bytes.subarray(0, 5)).toString("ascii")).toBe("%PDF-");
 }, 120_000);
 afterAll(() => runner.dispose());
 

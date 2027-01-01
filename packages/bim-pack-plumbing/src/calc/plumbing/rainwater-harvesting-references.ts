@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { CalcReferenceCase } from "@permitzip/bim-calc";
+
+/**
+ * Hand-worked synthetic reference cases for `plumbing.rainwater_harvesting`
+ * (ARCSA/ASPE/ANSI 63-2020, CSA B805, and IPC 2021 Chapter 13).
+ *
+ * Four pinned cases cover:
+ * 1. Seattle/Pacific NW commercial office (40,000 sf TPO roof, 15,000 gal
+ *    cistern, toilet/urinal flushing, >= 70% potable offset PASS).
+ * 2. Atlanta/Southeast campus cooling tower + summer irrigation peak
+ *    (80,000 sf standing-seam metal roof, mass-curve auto-sized cistern PASS).
+ * 3. Arid Southwest / undersized cistern (15,000 sf asphalt shingle roof,
+ *    Phoenix-like low rainfall, per-month storm array, direct monthly_demand_gal,
+ *    50% offset target FAIL).
+ * 4. Edge case: Green roof (C = 0.40) + high first-flush diversion
+ *    (20 gal/1,000 sf) demonstrating strong yield attenuation and zero-overflow
+ *    100% capture efficiency.
+ */
+export const RAINWATER_HARVESTING_REFERENCES: readonly CalcReferenceCase[] = [
+  {
+    calc: "plumbing.rainwater_harvesting",
+    version: "1.0.0",
+    label: "Seattle/Pacific NW commercial office (40,000 sf TPO roof, 15,000 gal cistern, >= 70% offset PASS)",
+    inputs: {
+      catchment_area_sf: 40_000,
+      roof_surface: "membrane_tpo_epdm",
+      filter_efficiency: 0.9,
+      first_flush_gal_per_1000sf: 10,
+      storm_events_per_month: 4,
+      monthly_rainfall_in: [5.6, 3.8, 3.9, 2.8, 1.9, 1.5, 0.7, 0.9, 1.6, 3.6, 6.2, 5.4],
+      toilet_urinal_gpd: 1200,
+      operating_days_per_month: 22,
+      cistern_capacity_gal: 15_000,
+      drought_reserve_days: 14,
+      usable_fraction: 0.85,
+      target_potable_offset_pct: 70,
+      makeup_supply_gpm: 10,
+    },
+    expect: {
+      runoff_coeff: { value: 0.9, unit: "ratio", tol: 1e-4 },
+      first_flush_gal: { value: 400, unit: "gal", tol: 0.1 },
+      annual_rainfall_in: { value: 37.9, unit: "in", tol: 0.01 },
+      annual_yield_gal: { value: 746_281.6, unit: "gal", tol: 1 },
+      annual_demand_gal: { value: 316_800, unit: "gal", tol: 0.1 },
+      annual_rainwater_used_gal: { value: 305_865.8, unit: "gal", tol: 1 },
+      annual_potable_makeup_gal: { value: 10_934.2, unit: "gal", tol: 1 },
+      annual_overflow_gal: { value: 440_415.8, unit: "gal", tol: 1 },
+      potable_offset_pct: { value: 96.55, unit: "pct", tol: 0.05 },
+      capture_efficiency_pct: { value: 40.99, unit: "pct", tol: 0.05 },
+      peak_deficit_month: { value: "Aug" },
+      recommended_cistern_gal: { value: 30_000, unit: "gal", tol: 0 },
+      active_cistern_gal: { value: 15_000, unit: "gal", tol: 0 },
+      usable_storage_gal: { value: 12_750, unit: "gal", tol: 0.1 },
+      required_makeup_gpm: { value: 2.5, unit: "gpm", tol: 0.01 },
+      offset_target_pass: { value: true },
+      makeup_supply_pass: { value: true },
+      pass: { value: true },
+    },
+    source: {
+      kind: "hand",
+      steps: [
+        "Catchment factor: 40,000 sf × (7.48052 / 12) gal/(in·ft²) × 0.90 (TPO) × 0.90 (filter) = 20,197.404 gal/in",
+        "First-flush per event: (40,000 / 1,000) × 10 = 400 gal; 4 events/mo = 1,600 gal/mo (19,200 gal/yr)",
+        "Annual net yield: 37.9 in × 20,197.404 − 19,200 = 746,281.6 gal; demand = 1,200 gpd × 22 d/mo × 12 = 316,800 gal",
+        "Periodic year with 15,000 gal gross (12,750 gal usable): starts Jan full (12,750 gal), draws down in Jul–Aug (peak deficit 10,934.2 gal in Aug), refills by Oct; rainwater used = 305,865.8 gal (96.55% offset >= 70% PASS), overflow = 440,415.8 gal (40.99% capture)",
+        "Recommended cistern: max(14-day drought 12,151.2 gal, mass-curve drawdown 23,684.2 gal) / 0.85 = 27,863.8 gal → rounds to 30,000 gal; 8-hr makeup rate = 1,200 / 480 = 2.50 gpm <= 10 gpm (PASS)",
+      ],
+    },
+  },
+  {
+    calc: "plumbing.rainwater_harvesting",
+    version: "1.0.0",
+    label: "Atlanta/Southeast campus cooling tower + summer irrigation (80,000 sf metal roof, auto-sized cistern PASS)",
+    inputs: {
+      catchment_area_sf: 80_000,
+      roof_surface: "metal_standing_seam",
+      filter_efficiency: 0.9,
+      first_flush_gal_per_1000sf: 10,
+      storm_events_per_month: 4,
+      monthly_rainfall_in: [4.5, 4.4, 4.8, 3.6, 3.8, 4.2, 5.0, 4.1, 4.0, 3.3, 3.9, 4.3],
+      cooling_tower_makeup_gpd: 2500,
+      irrigation_monthly_gal: [0, 0, 20_000, 50_000, 95_000, 140_000, 175_000, 160_000, 95_000, 35_000, 0, 0],
+      operating_days_per_month: 30,
+      drought_reserve_days: 14,
+      usable_fraction: 0.85,
+      target_potable_offset_pct: 75,
+    },
+    expect: {
+      runoff_coeff: { value: 0.95, unit: "ratio", tol: 1e-4 },
+      first_flush_gal: { value: 800, unit: "gal", tol: 0.1 },
+      annual_rainfall_in: { value: 49.9, unit: "in", tol: 0.01 },
+      annual_yield_gal: { value: 2_089_284.3, unit: "gal", tol: 2 },
+      annual_demand_gal: { value: 1_670_000, unit: "gal", tol: 0.1 },
+      annual_rainwater_used_gal: { value: 1_670_000, unit: "gal", tol: 1 },
+      annual_potable_makeup_gal: { value: 0, unit: "gal", tol: 0.1 },
+      annual_overflow_gal: { value: 419_284.3, unit: "gal", tol: 2 },
+      potable_offset_pct: { value: 100, unit: "pct", tol: 0.05 },
+      capture_efficiency_pct: { value: 79.93, unit: "pct", tol: 0.05 },
+      peak_deficit_month: { value: "None" },
+      recommended_cistern_gal: { value: 185_000, unit: "gal", tol: 0 },
+      active_cistern_gal: { value: 185_000, unit: "gal", tol: 0 },
+      usable_storage_gal: { value: 157_250, unit: "gal", tol: 0.1 },
+      required_makeup_gpm: { value: 17.36, unit: "gpm", tol: 0.02 },
+      offset_target_pass: { value: true },
+      pass: { value: true },
+    },
+    source: {
+      kind: "hand",
+      steps: [
+        "Catchment factor: 80,000 sf × (7.48052 / 12) × 0.95 (standing-seam metal) × 0.90 = 42,638.964 gal/in",
+        "First-flush: 800 gal/event × 4 storms/mo = 3,200 gal/mo (38,400 gal/yr); net annual yield = 49.9 × 42,638.964 − 38,400 = 2,089,284.3 gal",
+        "Annual demand: 2,500 gpd × 30 d/mo × 12 = 900,000 gal cooling + 770,000 gal irrigation = 1,670,000 gal (peak Jul = 250,000 gal → 8-hr refill = 250,000 / 30 / 480 = 17.36 gpm)",
+        "Mass-curve summer drawdown May–Sep = 156,317.9 gal > 14-day drought reserve (64,054.8 gal); gross recommended = ceil(156,317.9 / 0.85, 5,000) = 185,000 gal (157,250 gal usable)",
+        "Auto-sized periodic year achieves 100% potable offset (0 gal makeup, 419,284.3 gal winter overflow, 79.93% capture efficiency) → PASS",
+      ],
+    },
+  },
+  {
+    calc: "plumbing.rainwater_harvesting",
+    version: "1.0.0",
+    label: "Arid Southwest / undersized cistern (15,000 sf asphalt roof, 50% offset target FAIL)",
+    inputs: {
+      catchment_area_sf: 15_000,
+      roof_surface: "asphalt_shingle",
+      filter_efficiency: 0.9,
+      first_flush_gal_per_1000sf: 10,
+      storm_events_per_month: [2, 2, 2, 1, 1, 0, 2, 3, 2, 1, 1, 2],
+      monthly_rainfall_in: [0.9, 0.8, 0.9, 0.2, 0.1, 0.0, 0.9, 1.0, 0.6, 0.5, 0.6, 0.8],
+      monthly_demand_gal: [12_000, 12_000, 14_000, 16_000, 18_000, 20_000, 20_000, 20_000, 18_000, 15_000, 13_000, 12_000],
+      cistern_capacity_gal: 2500,
+      target_potable_offset_pct: 50,
+    },
+    expect: {
+      runoff_coeff: { value: 0.85, unit: "ratio", tol: 1e-4 },
+      first_flush_gal: { value: 150, unit: "gal", tol: 0.1 },
+      annual_rainfall_in: { value: 7.3, unit: "in", tol: 0.01 },
+      annual_yield_gal: { value: 49_368.7, unit: "gal", tol: 1 },
+      annual_demand_gal: { value: 190_000, unit: "gal", tol: 0.1 },
+      annual_rainwater_used_gal: { value: 49_368.7, unit: "gal", tol: 1 },
+      annual_potable_makeup_gal: { value: 140_631.3, unit: "gal", tol: 1 },
+      annual_overflow_gal: { value: 0, unit: "gal", tol: 0.1 },
+      potable_offset_pct: { value: 25.98, unit: "pct", tol: 0.05 },
+      capture_efficiency_pct: { value: 100, unit: "pct", tol: 0.05 },
+      peak_deficit_month: { value: "Jun" },
+      recommended_cistern_gal: { value: 9000, unit: "gal", tol: 0 },
+      offset_target_pass: { value: false },
+      pass: { value: false },
+    },
+    source: {
+      kind: "hand",
+      steps: [
+        "Catchment factor: 15,000 sf × (7.48052 / 12) × 0.85 (asphalt) × 0.90 = 7,153.247 gal/in",
+        "First-flush: 150 gal/event × 19 storm events/yr = 2,850 gal/yr (Jun has 0 in rain, 0 storms); net annual yield = 7.3 × 7,153.247 − 2,850 = 49,368.7 gal",
+        "Annual demand = 190,000 gal exceeds monthly yield in every month → cistern drains to 0 gal every month, 0 gal overflow (100% capture), potable makeup = 140,631.3 gal (peak 20,000 gal in Jun)",
+        "Potable offset = 49,368.7 / 190,000 = 25.98% < 50% target → offset_target_pass: false, pass: false",
+      ],
+    },
+  },
+  {
+    calc: "plumbing.rainwater_harvesting",
+    version: "1.0.0",
+    edge: true,
+    label: "Green roof (C = 0.40) + high first-flush diversion (20 gal/1,000 sf) edge case (0 overflow, 100% capture)",
+    inputs: {
+      catchment_area_sf: 20_000,
+      roof_surface: "green_roof",
+      filter_efficiency: 0.85,
+      first_flush_gal_per_1000sf: 20,
+      storm_events_per_month: 5,
+      monthly_rainfall_in: [2.8, 2.4, 3.0, 2.5, 2.2, 1.8, 1.2, 1.4, 2.0, 2.6, 3.1, 2.9],
+      toilet_urinal_gpd: 1500,
+      operating_days_per_month: 22,
+      cistern_capacity_gal: 10_000,
+    },
+    expect: {
+      runoff_coeff: { value: 0.4, unit: "ratio", tol: 1e-4 },
+      first_flush_gal: { value: 400, unit: "gal", tol: 0.1 },
+      annual_rainfall_in: { value: 27.9, unit: "in", tol: 0.01 },
+      annual_gross_harvest_gal: { value: 118_267.0, unit: "gal", tol: 1 },
+      annual_first_flush_diverted_gal: { value: 24_000, unit: "gal", tol: 0.1 },
+      annual_yield_gal: { value: 94_267.0, unit: "gal", tol: 1 },
+      annual_demand_gal: { value: 396_000, unit: "gal", tol: 0.1 },
+      annual_rainwater_used_gal: { value: 94_267.0, unit: "gal", tol: 1 },
+      annual_potable_makeup_gal: { value: 301_733.0, unit: "gal", tol: 1 },
+      annual_overflow_gal: { value: 0, unit: "gal", tol: 0.1 },
+      potable_offset_pct: { value: 23.8, unit: "pct", tol: 0.05 },
+      capture_efficiency_pct: { value: 100, unit: "pct", tol: 0.05 },
+      peak_deficit_month: { value: "Jul" },
+      recommended_cistern_gal: { value: 18_000, unit: "gal", tol: 0 },
+      pass: { value: true },
+    },
+    source: {
+      kind: "hand",
+      steps: [
+        "Catchment factor: 20,000 sf × (7.48052 / 12) × 0.40 (green roof) × 0.85 (filter) = 4,238.961 gal/in",
+        "Gross annual harvest: 27.9 in × 4,238.961 = 118,267.0 gal; high first-flush: (20,000 / 1,000) × 20 = 400 gal/event × 5 storms/mo × 12 = 24,000 gal/yr",
+        "Net yield = 118,267.0 − 24,000 = 94,267.0 gal vs 396,000 gal/yr demand (33,000 gal/mo) → 0 gal overflow, 100% capture efficiency, 23.80% potable offset, peak deficit in Jul (29,913.2 gal)",
+      ],
+    },
+  },
+];

@@ -130,6 +130,7 @@ export type QuickProps = Partial<
     | 'hiddenCategories'
     | 'hiddenElementIds'
     | 'halftoneElementIds'
+    | 'fullInkElementIds'
     | 'showClearanceOutlines'
     | 'showClearanceLabels'
     | 'hideDeviceMarks'

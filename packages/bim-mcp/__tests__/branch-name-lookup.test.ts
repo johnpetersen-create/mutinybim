@@ -11,8 +11,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createBimToolServer, LOCAL_SCHEMAS } from "@permitzip/bim-mcp";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
-import { GLOBAL_LEVEL, partitionOf, type BranchRef, type ModelState } from "@permitzip/bim-kernel";
-import { AgentSession, type AgentSocketFactory } from "@permitzip/bim-sync";
+import { GLOBAL_LEVEL, partitionOf, type BranchRef } from "@permitzip/bim-kernel";
+import { AgentSession, type AgentSocketFactory, type WelcomeMessage } from "@permitzip/bim-sync";
 import { summaryBranches } from "../src/reads/tools";
 
 const MODEL_ID = "branch-name-lookup";
@@ -27,19 +27,26 @@ const onLevels: string[] = [];
 let models: LocalModelServer;
 let client: Client;
 
+/** Count both forms of welcome. A partial model still arrives over the wire. */
+function recordWelcome(url: string, message: WelcomeMessage) {
+  const line = new URL(url).searchParams.get("model")?.split("~")[1] ?? "main";
+  sent.push(`${line}${"interest" in message ? "" : " whole"}`);
+  if (line === "main") onLevels.push(...Object.values(message.model.elements).filter((el) => partitionOf(el).level !== GLOBAL_LEVEL).map((el) => el.id));
+}
+
 function counted(factory: AgentSocketFactory): AgentSocketFactory {
   return (url, handlers) => factory(url, {
     ...handlers,
     onMessage(data) {
-      const message: unknown = data.startsWith('{"type":"welcome"') ? JSON.parse(data) : null;
-      if (typeof message === "object" && message !== null) {
-        const line = new URL(url).searchParams.get("model")?.split("~")[1] ?? "main";
-        sent.push(`${line}${"interest" in message ? "" : " whole"}`);
-        const { elements } = (message as { model: ModelState }).model;
-        if (line === "main") onLevels.push(...Object.values(elements).filter((el) => partitionOf(el).level !== GLOBAL_LEVEL).map((el) => el.id));
-      }
+      if (data.startsWith('{"type":"welcome"')) recordWelcome(url, JSON.parse(data) as WelcomeMessage);
       handlers.onMessage(data);
     },
+    ...(handlers.onWelcome && {
+      onWelcome(message: WelcomeMessage) {
+        recordWelcome(url, message);
+        handlers.onWelcome?.(message);
+      },
+    }),
   });
 }
 

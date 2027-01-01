@@ -102,6 +102,8 @@ export interface GridEditIntent {
   readonly edits: readonly GridCellEdit[];
   /** Cells in the target range that were not editable, so the owner can say so. */
   readonly skipped: readonly { readonly rowKey: string; readonly columnId: string; readonly reason: string }[];
+  /** Pasted rows that ran past the last row, when there were any. They are in neither list. */
+  readonly rowsPastEnd?: number;
 }
 
 export interface GridCellRef {

@@ -59,6 +59,11 @@ it("a label that isn't a time is written as typed and never becomes a number", (
   expect(door["MutinyBIM_Parameters.arch.fire_rating"]).toBe("IFCLABEL B-label");
 });
 
+it("preserves declared NR wording on export without treating it as a duration", () => {
+  const { door } = write({}, { "arch.fire_rating": "NR" });
+  expect(door["Pset_DoorCommon.FireRating"]).toBe("IFCLABEL NR");
+});
+
 it("an element with no rating writes none", () => {
   const { wall, door } = write({}, { "arch.fire_rating": " " });
   expect(Object.keys({ ...wall, ...door }).filter((k) => k.endsWith(".FireRating"))).toEqual([]);

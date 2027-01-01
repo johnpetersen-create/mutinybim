@@ -1,3 +1,4 @@
+import { openingStationInWall } from "./hosting/rows";
 import { beamEndCutProblem } from "./elements/beam-prism";
 import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "./display-units";
 import { lineJoinRow } from "./joins/contract";
@@ -150,8 +151,7 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
         return;
       }
       if (host.kind !== "wall") return;
-      const half = el.width / 2;
-      if (el.offset < half || el.offset > wallLength(host) - half) {
+      if (openingStationInWall(el.offset, el.width, wallLength(host)) === null) {
         issues.push({
           code: "outside_host",
           message: `${el.mark} does not fit inside wall ${host.id} at that position`,

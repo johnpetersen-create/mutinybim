@@ -34,14 +34,44 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.exportDuctBlanks`](#mechanicalexportductblanks): Queues a saved duct cut list as one ZIP: a true-size DXF for each mark, `cut-list.csv`, `settings.txt`, and `no-blank.csv` when something couldn't be laid flat.
 - [`mechanical.fabricDuct`](#mechanicalfabricduct): Fabric (textile) duct airflow: the CFM and velocity of every outlet (orifices, nozzles, micro-perforation, porous cloth) and the static pressure along the duct, with friction and static regain, so the outlets add up to the inlet airflow.
 - [`mechanical.fabricDuctOutlets`](#mechanicalfabricductoutlets): The reverse of `mechanical.fabricDuct`: how many equal outlets of `outletDiameter`, or what size for `outletsPerRow`, pass the airflow at the static pressure available, with one row at each clock position in `clocks` (6 is straight down).
+- [`mechanical.ashrae901FanPower`](#mechanicalashrae901fanpower): Check HVAC fan system power limitation and PD credit allowance per ANSI/ASHRAE/IES Standard 90.1-2022 §6.5.3.1 (Tables 6.5.3.1-1 & 6.5.3.1-2) and IECC 2021 §C403.8.1 (Tables C403.8.1(1) & C403.8.1(2)) via `mech.ashrae901_fan_power`.
+- [`mechanical.ashrae901FanPowerBlock`](#mechanicalashrae901fanpowerblock): Build live calculation sheet block options (`{ template: "mech.ashrae901_fan_power", title, options }`) for `documents.placeCalcBlock`, automatically chunking `adjustments_json` and `fans_json` whenever longer than 400 characters.
 - [`mechanical.dwellingVentilation`](#mechanicaldwellingventilation): The continuous outdoor airflow for one dwelling unit by ASHRAE 62.2-2022 Section 4.1.1, before any credit: 0.03 cfm per ft² of floor plus 7.5 cfm for each bedroom plus one, or 0.15 L/s per m² and 3.5 L/s.
+- [`mechanical.ashrae621Vrp`](#mechanicalashrae621vrp): ASHRAE Standard 62.1-2022 Ventilation Rate Procedure (VRP) outdoor air calculator (`mech.ashrae621_vrp`) for single-zone (§6.2.3), 100% outdoor air (§6.2.4), and multi-zone recirculating (§6.2.5 and Normative Appendix A) systems.
+- [`mechanical.ashrae621VrpBlock`](#mechanicalashrae621vrpblock): Builds `{ template: "mech.ashrae621_vrp", options }` for placing a live ASHRAE 62.1-2022 VRP ventilation calculation table on a drawing sheet with `documents.placeCalcBlock`.
+- [`mechanical.coolingTowerSizing`](#mechanicalcoolingtowersizing): Sizes a cooling tower's thermal duty, condenser water circulation flow, water mass balance (evaporation, drift, blowdown, make-up water and Sch 40 pipe size), optional TDS chemistry limit, optional ASHRAE 90.1-2022 Table 6.8.1-7 fan gpm/hp efficiency, and optional cold-water basin draindown capacity via `mech.cooling_tower_sizing` (ASHRAE Ch. 40 / CTI STD-201).
+- [`mechanical.coolingTowerBlock`](#mechanicalcoolingtowerblock): Builds flat live calculation sheet block options (`template`, `title`, `options`) for `mech.cooling_tower_sizing` ready to pass to `documents.placeCalcBlock`.
+- [`mechanical.chillerPlantSizing`](#mechanicalchillerplantsizing): Sizes a commercial chiller plant per ASHRAE Handbook Ch. 43, computes AHRI 550/590 IPLV/NPLV (from direct kW/ton, direct EER, or 4-point 100/75/50/25% ratings), checks full-load and part-load compliance against ANSI/ASHRAE/IES 90.1-2022 Table 6.8.1-3 (Path A & Path B for air-cooled, water-cooled positive displacement, and water-cooled centrifugal packages), computes evaporator CHW flow with optional propylene glycol cp/sg correction, condenser heat rejection and CW flow, and peak electrical demand (kW, kVA, 3-phase amps).
+- [`mechanical.chillerPlantBlock`](#mechanicalchillerplantblock): Builds flat live calculation sheet block options (`template: "mech.chiller_plant"`, `title`, `options`) for ASHRAE Ch. 43 / 90.1-2022 commercial chiller plant sizing and compliance.
+- [`mechanical.boilerSizing`](#mechanicalboilersizing): Sizes a commercial heating boiler plant per ASHRAE Handbook—HVAC Systems and Equipment Ch. 32 and checks ASHRAE 90.1-2022 Table 6.8.1-6 minimum efficiency (`mech.boiler_sizing`).
+- [`mechanical.boilerSizingBlock`](#mechanicalboilersizingblock): Builds live calculation sheet block options (`template: "mech.boiler_sizing"`) for `documents.placeCalcBlock`, sharing the exact Zod schema and solver as `mechanical.boilerSizing` so script runs and sheet blocks stay identical.
+- [`mechanical.ervPsychrometricSizing`](#mechanicalervpsychrometricsizing): Size and check an Energy Recovery Ventilator (ERV/HRV) per ASHRAE Fundamentals Ch. 1, AHRI 1060, ASHRAE 90.1-2022 §6.5.6.1, and ASHRAE HVAC Systems & Equipment Ch. 26 (`mech.erv_psychrometric_sizing`).
+- [`mechanical.ervPsychrometricBlock`](#mechanicalervpsychrometricblock): Build a live `mech.erv_psychrometric_sizing` ERV/HRV psychrometric sizing calculation sheet block (`{ template, options }`) ready for `documents.placeCalcBlock`.
 - [`mechanical.dryerExhaustLength`](#mechanicaldryerexhaustlength): Checks one clothes dryer exhaust duct's developed length against the length your basis allows: the dryer maker's instructions, the adopted code or a power ventilator maker's instructions.
+- [`mechanical.cleanroomIso14644`](#mechanicalcleanroomiso14644): ISO 14644-1 / IEST-RP-CC012 / ASHRAE Applications Ch. 19 cleanroom air change rate (ACH), HEPA/ULPA fan filter unit (FFU) ceiling coverage and face velocity, door-crack pressurization exfiltration (`Q = 4005 × C_d × A_crack × sqrt(ΔP)` with `C_d = 0.65`, `2603.25 ≈ 2610`), outdoor makeup air and recirculation balance, ADA door-opening force differential advisories (`> 0.10 in. w.g.` / `< 0.02 in. w.g.`), and ideal mixed-flow ISO 14644-3 100:1 particle recovery time (`<= 20 min` benchmark) for ISO Classes 5, 6, 7, and 8.
+- [`mechanical.cleanroomIso14644Block`](#mechanicalcleanroomiso14644block): Builds a live ISO 14644-1 cleanroom ACH, HEPA/ULPA FFU ceiling coverage, and cascade pressurization calculation sheet block (`mech.cleanroom_iso14644`) for `documents.placeCalcBlock`.
 - [`mechanical.condensationRisk`](#mechanicalcondensationrisk): ISO 13788 / ASHRAE Handbook—Fundamentals Ch. 25 steady-state Glaser interstitial condensation, interior surface mold risk (`f_Rsi`, `φ_si >= 80%`), and dew-point profile across an ordered multi-layer wall or roof assembly (interior to exterior).
 - [`mechanical.condensationRiskBlock`](#mechanicalcondensationriskblock): Builds a live Glaser condensation & dew-point profile calculation sheet block (`mech.condensation_risk`) for `documents.placeCalcBlock`.
-- [`mechanical.plateHeatExchanger`](#mechanicalplateheatexchanger): AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing.
+- [`mechanical.plateHeatExchanger`](#mechanicalplateheatexchanger): AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing.
 - [`mechanical.plateHeatExchangerBlock`](#mechanicalplateheatexchangerblock): Builds a live AHRI 400 / ASHRAE Ch. 44 plate-and-frame heat exchanger sizing calculation sheet block payload (`{ template: "mech.plate_heat_exchanger", options }`) for `documents.placeCalcBlock`.
 - [`mechanical.dataCenterCooling`](#mechanicaldatacentercooling): Sizes data center cooling by both sensible load and airflow for N, N+1, N+2 or 2N.
 - [`mechanical.dataCenterCoolingBlock`](#mechanicaldatacentercoolingblock): Builds a live ASHRAE TC 9.9 / ASHRAE 90.4 data center cooling & PUE calculation sheet block (`mech.data_center_cooling`) for `documents.placeCalcBlock`.
+- [`mechanical.hydronicPumpHead`](#mechanicalhydronicpumphead): Sizes a closed-loop or open-loop hydronic index circuit and selects the pump head, motor power, and cavitation margin per ASHRAE Fundamentals Ch. 22 & Ch. 31, ASHRAE HVAC Systems and Equipment Ch. 13/44, and Crane Technical Paper No. 410.
+- [`mechanical.placeHydronicPumpHeadBlock`](#mechanicalplacehydronicpumpheadblock): Places a live `mech.hydronic_pump_head` calculation sheet block onto a drawing sheet at `at`, encoding the index-circuit fluid, segment schedule, pump TDH, WHP/BHP/kW, NEMA motor recommendation, and optional NPSHa cavitation check through the exact same ASHRAE / Crane TP-410 solver as `mechanical.hydronicPumpHead`.
+- [`mechanical.steamPipeSizing`](#mechanicalsteampipesizing): Sizes or checks saturated steam supply and optional condensate return piping (0–250 psig) per ASHRAE Handbook—Fundamentals Ch. 22 and ASME B36.10M Schedule 40/80 carbon steel (1/2" to 12") via `mech.steam_pipe_sizing`.
+- [`mechanical.steamPipeSizingBlock`](#mechanicalsteampipesizingblock): Builds flat live calculation sheet block options (`template`, `title`, `options`) for `mech.steam_pipe_sizing` to pass directly into `documents.placeCalcBlock`.
+- [`mechanical.hydronicGlycolDerating`](#mechanicalhydronicglycolderating): ASHRAE Fundamentals Ch. 31 & Systems Ch. 13/23 hydronic ethylene or propylene glycol analysis (0–60% vol or wt, 0–200°F): freeze vs burst protection against `min_ambient_f`, SG, cp, dynamic/kinematic viscosity, thermal conductivity, Prandtl number, glycol fluid factor `C_glycol = 500.4 * SG * cp`, flow multiplier, fixed-GPM coil capacity derate factor, Blasius hydraulic head correction, ANSI/HI viscosity pump efficiency and BHP penalty, optional cold-start viscosity check (`cold_start_temp_f`), and loop glycol charge (`system_volume_gal`, 55-gal drums).
+- [`mechanical.hydronicGlycolBlock`](#mechanicalhydronicglycolblock): Builds a live `mech.hydronic_glycol_derating` calculation sheet block spec (`{ template, options }`) for `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })` so the sheet displays live ASHRAE Ch. 31 / Ch. 13/23 glycol fluid properties, freeze/burst compliance, coil derating, hydraulic head correction, pump BHP penalty, and optional cold-start and loop charge summaries.
+- [`mechanical.chilledBeamSizing`](#mechanicalchilledbeamsizing): Sizes and checks an active or passive chilled beam zone per ASHRAE / REHVA Guidebook No. 5 (`mech.chilled_beam_sizing`): ASHRAE Ch. 1 room and DOAS psychrometrics at elevation (exact room dew point, humidity ratios, altitude-corrected sensible and latent air factors), DOAS latent load balance with steady-state resulting room dew point when latent load exceeds DOAS capacity, entering water condensation safety margin (EWT minus room dew point against `min_condensation_margin_f`, default 2.0 °F), sensible split between primary air and chilled-water coil, induced air balance and 60 °F discharge comfort check, hydronic chilled-water flow total and per beam (0.5–1.5 gpm advisory), auto-sized or verified beam count and utilization, and optional 4-pipe heating check.
+- [`mechanical.chilledBeamBlock`](#mechanicalchilledbeamblock): Validates ASHRAE / REHVA active or passive chilled beam sizing inputs and builds flat scalar calculation sheet block options (`template: "mech.chilled_beam_sizing"`, `title`, `options`) ready to pass into `documents.placeCalcBlock`.
+- [`mechanical.kitchenHoodExhaust`](#mechanicalkitchenhoodexhaust): Sizes commercial kitchen exhaust hoods, checks grease duct transport velocity (>= 500 fpm IMC §506.3.4 floor, 1,500–2,000 fpm ASHRAE Ch. 34 band, <= 2,200 fpm upper bound), recommends welded black-steel rectangular/round grease ducts, evaluates makeup air balance (80–90% MUA negative offset) and IMC §508.1.1 10 °F tempering compliance, computes winter heating MBH and summer sensible cooling tons, and flags ASHRAE 90.1-2022 §6.5.7.1 > 5,000 cfm DCKV triggers.
+- [`mechanical.kitchenHoodBlock`](#mechanicalkitchenhoodblock): Builds a live commercial kitchen hood exhaust, grease duct velocity, and makeup air calculation sheet block (`mech.kitchen_hood_exhaust`) for `documents.placeCalcBlock`.
+- [`mechanical.stairwellPressurization`](#mechanicalstairwellpressurization): NFPA 92-2024, IBC 2021 §909.20, and ASHRAE Handbook of Smoke Control Engineering stairwell pressurization calculator (`mech.stairwell_pressurization_nfpa92`).
+- [`mechanical.stairwellPressurizationBlock`](#mechanicalstairwellpressurizationblock): Builds a live NFPA 92-2024 / IBC 2021 §909.20 stairwell pressurization calculation sheet block (`mech.stairwell_pressurization_nfpa92`) for `documents.placeCalcBlock`.
+- [`mechanical.ashrae15RefrigerantRcl`](#mechanicalashrae15refrigerantrcl): ASHRAE Standard 15-2022 & ASHRAE Standard 34-2022 refrigerant safety calculator with a built-in library (R-410A, R-134a, R-407C, R-513A, R-514A, R-123, R-32, R-454B, R-1234ze(E), R-1233zd(E)) plus custom RCL/safety-group overrides.
+- [`mechanical.ashrae15RefrigerantRclBlock`](#mechanicalashrae15refrigerantrclblock): Builds a live ASHRAE 15 / 34 refrigerant concentration limit (RCL / EDVC) or chiller machinery room emergency exhaust calculation sheet block (`mech.ashrae15_refrigerant_rcl`) for `documents.placeCalcBlock`.
+- [`mechanical.labFumeHoodExhaust`](#mechanicallabfumehoodexhaust): ANSI/ASSP Z9.5, NFPA 45, ASHRAE Laboratory Design Guide (2nd Ed.), and IMC §510 laboratory chemical fume hood exhaust calculation.
+- [`mechanical.labFumeHoodExhaustBlock`](#mechanicallabfumehoodexhaustblock): Builds a live laboratory fume hood exhaust & rooftop stack plume calculation sheet block (`mech.lab_fume_hood_exhaust`) for `documents.placeCalcBlock`.
 - [`mechanical.ductAcoustics`](#mechanicalductacoustics): What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss.
 - [`mechanical.roomCrosstalk`](#mechanicalroomcrosstalk): How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz.
 - [`mechanical.outdoorAirDelivery`](#mechanicaloutdoorairdelivery): One modeled room on one site summer day, 08–17 solar time.
@@ -2293,6 +2323,272 @@ export default defineScript({
 
 </details>
 
+## mechanical.ashrae901FanPower
+
+Check HVAC fan system power limitation and PD credit allowance per ANSI/ASHRAE/IES Standard 90.1-2022 §6.5.3.1 (Tables 6.5.3.1-1 & 6.5.3.1-2) and IECC 2021 §C403.8.1 (Tables C403.8.1(1) & C403.8.1(2)) via `mech.ashrae901_fan_power`. Supports constant-volume (CV) and variable-volume (VAV) air systems under Option 1 (motor nameplate HP: 0.0011 CV / 0.0015 VAV per CFM_S) or Option 2 (fan system BHP: 0.00094 CV / 0.0013 VAV per CFM_S + PD credit adjustment A = sum(PD × CFM_D / 4131) for all 15 Table 6.5.3.1-2 credits and deductions including MERV 9–15, HEPA 2× clean PD, fully ducted return / lab high-plume +2.15, ERV (2.2×eff − 0.5), runaround loops, sound attenuation, and no-central-heating/cooling/electric-heat deductions). Computes per-fan shaft BHP = (CFM × SP)/(6356 × η_fan × η_drive), electrical input kW_e with NEMA MG 1 Premium motor defaults and VFD efficiency, specific fan power (W/CFM), utilization, margin, PASS/FAIL, and the <= 5 hp small-system threshold. Read-only.
+
+```ts
+ashrae901FanPower(ctx: ScriptContext, spec: Ashrae901FanPowerSpec): Ashrae901FanPowerResult
+```
+
+Topics: mechanical, hvac, fan power, fan power limitation, ASHRAE 90.1, ASHRAE 90.1-2022, 6.5.3.1, Table 6.5.3.1-1, Table 6.5.3.1-2, IECC 2021, C403.8.1, PD credit adjustment, Table 6.5.3.1-2 credits, BHP, brake horsepower, nameplate hp, MERV 13, HEPA, ERV, energy recovery, W/CFM, specific fan power, NEMA, AMCA 208, FEI, mech.ashrae901_fan_power, mechanical.ashrae901FanPower
+
+Search phrases: ASHRAE 90.1 fan power limit, fan power limitation PD credit allowance, IECC C403.8.1 allowable fan BHP, Table 6.5.3.1-2 MERV 13 ERV credit
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ANSI/ASHRAE/IES Standard 90.1-2022 §6.5.3.1 / IECC 2021 §C403.8.1 fan system
+ * power limitation and pressure drop allowance (`mech.ashrae901_fan_power`) via
+ * `mechanical.ashrae901FanPower` and `mechanical.ashrae901FanPowerBlock`, plus
+ * live calculation blocks placed on a new sheet.
+ *
+ * Run it: `npm run example -- ashrae901-fan-power`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "M-503", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("ASHRAE 90.1-2022 fan system power limitation on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run ASHRAE 90.1-2022 §6.5.3.1 / IECC 2021 §C403.8.1 fan system power limitation checks via mechanical.ashrae901FanPower for a VAV AHU (Option 2 BHP with MERV 13, fully ducted return, and 70% ERV) and a CV AHU (Option 1 Nameplate HP), then place live calculation blocks on a new sheet.",
+    });
+
+    const vavAhuSpec = {
+      system_name: "AHU-1",
+      standard: "ashrae_90_1_2022" as const,
+      system_type: "variable_volume" as const,
+      compliance_option: "option2_bhp" as const,
+      design_supply_cfm: 20_000,
+      pressure_drop_adjustments: [
+        { kind: "fully_ducted_return_or_exhaust" as const, cfm_d: 18_000 },
+        { kind: "particulate_filtration_merv13_15" as const },
+        { kind: "energy_recovery_device" as const, erv_effectiveness: 0.7, airstreams: 2 as const, cfm_d: 6_000 },
+      ],
+      fans: [
+        {
+          name: "SF-1",
+          role: "supply" as const,
+          airflow_cfm: 20_000,
+          total_static_pressure_inwg: 4.5,
+          fan_total_efficiency: 0.72,
+          drive_type: "direct" as const,
+          nameplate_hp: 25,
+          motor_efficiency: 0.936,
+          has_vfd: true,
+          vfd_efficiency: 0.97,
+        },
+        {
+          name: "RF-1",
+          role: "return" as const,
+          airflow_cfm: 18_000,
+          total_static_pressure_inwg: 1.8,
+          fan_total_efficiency: 0.68,
+          drive_type: "belt" as const,
+          nameplate_hp: 10,
+          motor_efficiency: 0.917,
+          has_vfd: true,
+          vfd_efficiency: 0.97,
+        },
+      ],
+    };
+
+    const vavCheck = mechanical.ashrae901FanPower(ctx, vavAhuSpec);
+    const refCount = ctx.calcs().find((c) => c.id === "mech.ashrae901_fan_power")?.references.count ?? 0;
+
+    ctx.report("AHU-1 VAV Option 2 BHP (ASHRAE 90.1-2022 §6.5.3.1)", {
+      status: vavCheck.status,
+      passes: vavCheck.passes,
+      base_allowable_bhp: vavCheck.detail.baseAllowableHp,
+      adjustment_a_bhp: vavCheck.detail.appliedAdjustmentABhp,
+      allowable_bhp: vavCheck.allowableHp,
+      actual_bhp: vavCheck.actualHp,
+      utilization: vavCheck.utilization,
+      margin_bhp: vavCheck.detail.marginHp,
+      total_kw_e: vavCheck.detail.totalElectricalKw,
+      w_per_cfm: vavCheck.detail.wPerCfm,
+      reference_cases: refCount,
+    });
+
+    const cvAhuSpec = {
+      system_name: "RTU-2",
+      standard: "iecc_2021" as const,
+      system_type: "constant_volume" as const,
+      compliance_option: "option1_nameplate_hp" as const,
+      design_supply_cfm: 12_000,
+      fans: [
+        { name: "SF-2", role: "supply" as const, airflow_cfm: 12_000, nameplate_hp: 10, bhp: 8.6, has_vfd: false },
+        { name: "EF-2", role: "exhaust" as const, airflow_cfm: 3_000, nameplate_hp: 3, bhp: 2.2, has_vfd: false },
+      ],
+    };
+
+    const cvCheck = mechanical.ashrae901FanPower(ctx, cvAhuSpec);
+    ctx.report("RTU-2 CV Option 1 Nameplate HP (IECC 2021 §C403.8.1)", {
+      status: cvCheck.status,
+      passes: cvCheck.passes,
+      allowable_hp: cvCheck.allowableHp,
+      actual_hp: cvCheck.actualHp,
+      utilization: cvCheck.utilization,
+      total_kw_e: cvCheck.detail.totalElectricalKw,
+      w_per_cfm: cvCheck.detail.wPerCfm,
+    });
+
+    const vavBlock = mechanical.ashrae901FanPowerBlock({ ...vavAhuSpec, mark: "AHU-1 (20,000 CFM VAV)" });
+    const cvBlock = mechanical.ashrae901FanPowerBlock({ ...cvAhuSpec, mark: "RTU-2 (12,000 CFM CV)" });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "ASHRAE 90.1 FAN POWER LIMITATION" });
+    documents.placeCalcBlock(ctx, sheet, vavBlock.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: vavBlock.title,
+      options: vavBlock.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, cvBlock.template, { x: units.mm(25), y: units.mm(230) }, {
+      title: cvBlock.title,
+      options: cvBlock.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.ashrae901FanPowerBlock
+
+Build live calculation sheet block options (`{ template: "mech.ashrae901_fan_power", title, options }`) for `documents.placeCalcBlock`, automatically chunking `adjustments_json` and `fans_json` whenever longer than 400 characters. Uses the same schema and solver as `mechanical.ashrae901FanPower` so printed sheet schedules and script outputs match.
+
+```ts
+ashrae901FanPowerBlock(spec: Ashrae901FanPowerBlockSpec): Ashrae901FanPowerBlockOptions
+```
+
+Topics: mechanical, hvac, fan power, fan power limitation, calc block, sheet block, ASHRAE 90.1, IECC 2021, 6.5.3.1, C403.8.1, mech.ashrae901_fan_power, mechanical.ashrae901FanPowerBlock, documents.placeCalcBlock
+
+Search phrases: place ASHRAE 90.1 fan power calc block on sheet, fan power schedule block
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ANSI/ASHRAE/IES Standard 90.1-2022 §6.5.3.1 / IECC 2021 §C403.8.1 fan system
+ * power limitation and pressure drop allowance (`mech.ashrae901_fan_power`) via
+ * `mechanical.ashrae901FanPower` and `mechanical.ashrae901FanPowerBlock`, plus
+ * live calculation blocks placed on a new sheet.
+ *
+ * Run it: `npm run example -- ashrae901-fan-power`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "M-503", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("ASHRAE 90.1-2022 fan system power limitation on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run ASHRAE 90.1-2022 §6.5.3.1 / IECC 2021 §C403.8.1 fan system power limitation checks via mechanical.ashrae901FanPower for a VAV AHU (Option 2 BHP with MERV 13, fully ducted return, and 70% ERV) and a CV AHU (Option 1 Nameplate HP), then place live calculation blocks on a new sheet.",
+    });
+
+    const vavAhuSpec = {
+      system_name: "AHU-1",
+      standard: "ashrae_90_1_2022" as const,
+      system_type: "variable_volume" as const,
+      compliance_option: "option2_bhp" as const,
+      design_supply_cfm: 20_000,
+      pressure_drop_adjustments: [
+        { kind: "fully_ducted_return_or_exhaust" as const, cfm_d: 18_000 },
+        { kind: "particulate_filtration_merv13_15" as const },
+        { kind: "energy_recovery_device" as const, erv_effectiveness: 0.7, airstreams: 2 as const, cfm_d: 6_000 },
+      ],
+      fans: [
+        {
+          name: "SF-1",
+          role: "supply" as const,
+          airflow_cfm: 20_000,
+          total_static_pressure_inwg: 4.5,
+          fan_total_efficiency: 0.72,
+          drive_type: "direct" as const,
+          nameplate_hp: 25,
+          motor_efficiency: 0.936,
+          has_vfd: true,
+          vfd_efficiency: 0.97,
+        },
+        {
+          name: "RF-1",
+          role: "return" as const,
+          airflow_cfm: 18_000,
+          total_static_pressure_inwg: 1.8,
+          fan_total_efficiency: 0.68,
+          drive_type: "belt" as const,
+          nameplate_hp: 10,
+          motor_efficiency: 0.917,
+          has_vfd: true,
+          vfd_efficiency: 0.97,
+        },
+      ],
+    };
+
+    const vavCheck = mechanical.ashrae901FanPower(ctx, vavAhuSpec);
+    const refCount = ctx.calcs().find((c) => c.id === "mech.ashrae901_fan_power")?.references.count ?? 0;
+
+    ctx.report("AHU-1 VAV Option 2 BHP (ASHRAE 90.1-2022 §6.5.3.1)", {
+      status: vavCheck.status,
+      passes: vavCheck.passes,
+      base_allowable_bhp: vavCheck.detail.baseAllowableHp,
+      adjustment_a_bhp: vavCheck.detail.appliedAdjustmentABhp,
+      allowable_bhp: vavCheck.allowableHp,
+      actual_bhp: vavCheck.actualHp,
+      utilization: vavCheck.utilization,
+      margin_bhp: vavCheck.detail.marginHp,
+      total_kw_e: vavCheck.detail.totalElectricalKw,
+      w_per_cfm: vavCheck.detail.wPerCfm,
+      reference_cases: refCount,
+    });
+
+    const cvAhuSpec = {
+      system_name: "RTU-2",
+      standard: "iecc_2021" as const,
+      system_type: "constant_volume" as const,
+      compliance_option: "option1_nameplate_hp" as const,
+      design_supply_cfm: 12_000,
+      fans: [
+        { name: "SF-2", role: "supply" as const, airflow_cfm: 12_000, nameplate_hp: 10, bhp: 8.6, has_vfd: false },
+        { name: "EF-2", role: "exhaust" as const, airflow_cfm: 3_000, nameplate_hp: 3, bhp: 2.2, has_vfd: false },
+      ],
+    };
+
+    const cvCheck = mechanical.ashrae901FanPower(ctx, cvAhuSpec);
+    ctx.report("RTU-2 CV Option 1 Nameplate HP (IECC 2021 §C403.8.1)", {
+      status: cvCheck.status,
+      passes: cvCheck.passes,
+      allowable_hp: cvCheck.allowableHp,
+      actual_hp: cvCheck.actualHp,
+      utilization: cvCheck.utilization,
+      total_kw_e: cvCheck.detail.totalElectricalKw,
+      w_per_cfm: cvCheck.detail.wPerCfm,
+    });
+
+    const vavBlock = mechanical.ashrae901FanPowerBlock({ ...vavAhuSpec, mark: "AHU-1 (20,000 CFM VAV)" });
+    const cvBlock = mechanical.ashrae901FanPowerBlock({ ...cvAhuSpec, mark: "RTU-2 (12,000 CFM CV)" });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "ASHRAE 90.1 FAN POWER LIMITATION" });
+    documents.placeCalcBlock(ctx, sheet, vavBlock.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: vavBlock.title,
+      options: vavBlock.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, cvBlock.template, { x: units.mm(25), y: units.mm(230) }, {
+      title: cvBlock.title,
+      options: cvBlock.options,
+    });
+  },
+});
+```
+
+</details>
+
 ## mechanical.dwellingVentilation
 
 The continuous outdoor airflow for one dwelling unit by ASHRAE 62.2-2022 Section 4.1.1, before any credit: 0.03 cfm per ft² of floor plus 7.5 cfm for each bedroom plus one, or 0.15 L/s per m² and 3.5 L/s. You give the bedrooms, 0 for a studio, which counts as 1. Give the floor area, or list the spaces that make up the dwelling: only full containment by a listed ancestor on the same level counts once. Separate floors add up, and ambiguous overlaps stop the calculation. Nothing is read from room names. More occupants than bedrooms + 1 raise it. On ok, run.values has airflow, floor_area, bedrooms_counted, people, area_airflow, people_airflow and result: `Calculated`, `Not calculated: inputs missing` or `Not calculated: not supported`. Infiltration and filtration credits, intermittent operation, energy recovery adjustments, the indoor air quality procedure and the existing building path aren't supported: naming one stops it with the reason. Kitchen and bathroom exhaust are separate. Not a compliance check. The rule was cross-checked with ASHRAE's published addenda and interpretations, not read in the 2022 text. For the code's space-by-space outdoor air, run `mech.ventilation_outdoor_air`. Edits nothing. Put `mech.dwelling_ventilation` in reads.calc, and `space`, `room` and `level` in reads.kinds to inspect the geometry.
@@ -2349,6 +2645,984 @@ export default defineScript({
     check("Bedrooms not given", { edition: "2022", unitSystem: "ip", spaces: [home] });
     check("Infiltration credit asked for", { ...twoBedroom, spaces: [home], adjustments: ["infiltration_credit"] });
     ctx.label("Apartment ventilation airflow");
+  },
+});
+```
+
+</details>
+
+## mechanical.ashrae621Vrp
+
+ASHRAE Standard 62.1-2022 Ventilation Rate Procedure (VRP) outdoor air calculator (`mech.ashrae621_vrp`) for single-zone (§6.2.3), 100% outdoor air (§6.2.4), and multi-zone recirculating (§6.2.5 and Normative Appendix A) systems. Supports 26 published Table 6-1 occupancy categories or explicit sourced customRates, Table 6-4 air distribution effectiveness Ez (or explicit ezOverride), occupant diversity D = Ps / sum(Pz), simplified Ev with Vpz >= 1.5 Voz, legacy Ev interpolation or Normative Appendix A Eq. A-2 exact Evz/Ev with critical zone identification, required outdoor air intake Vot, %OA, and optional designOaIntakeCfm PASS/FAIL check. Fail-closed on infeasible zones (Voz > Vpz), Ps > sum(Pz), or max(Zpz) > 0.55 under the legacy method. Edits nothing; put `mech.ashrae621_vrp` in reads.calc.
+
+```ts
+ashrae621Vrp(ctx: ScriptContext, spec: Ashrae621VrpSpec): RunResult
+```
+
+Topics: mechanical, hvac, ventilation, outdoor air, ASHRAE 62.1, VRP, ventilation rate procedure, Table 6-1, Table 6-4, Table 6-5, Appendix A, multi-zone, Vbz, Voz, Vou, Vot, Zpz, Ev, mech.ashrae621_vrp
+
+Search phrases: ASHRAE 62.1 ventilation rate procedure, calculate multi-zone outdoor air intake Vot and Ev
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.ashrae621_vrp"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.ashrae621Vrp(ctx, {
+      systemType: "multi_zone_recirculating",
+      systemLabel: "AHU-1",
+      evMethod: "appendix_a",
+      systemPopulation: 34,
+      designOaIntakeCfm: 650,
+      zones: [
+        { zoneId: "z1", name: "Open Office", occupancyCategory: "office_space", areaFt2: 4000, occupants: 20, primaryAirflowVpzCfm: 3200 },
+        { zoneId: "z2", name: "Conference", occupancyCategory: "conference_meeting", areaFt2: 500, occupants: 20, primaryAirflowVpzCfm: 400 },
+        { zoneId: "z3", name: "Corridor", occupancyCategory: "corridor", areaFt2: 1000, occupants: 0, primaryAirflowVpzCfm: 400 },
+      ],
+    });
+    if (!res.ok) throw new Error(res.reason);
+    ctx.report("ASHRAE 62.1 VRP", { values: res.run.values });
+  },
+});
+```
+
+</details>
+
+## mechanical.ashrae621VrpBlock
+
+Builds `{ template: "mech.ashrae621_vrp", options }` for placing a live ASHRAE 62.1-2022 VRP ventilation calculation table on a drawing sheet with `documents.placeCalcBlock`. Renders System Summary (Vou, Vps, Xs, critical zone, Ev, Vot, %OA, PASS/FAIL), Zone-by-Zone Schedule, and code citations using the same schema and solver as `mechanical.ashrae621Vrp`.
+
+```ts
+ashrae621VrpBlock(spec: Ashrae621VrpBlockSpec): Ashrae621VrpBlock
+```
+
+Topics: mechanical, hvac, ventilation, ASHRAE 62.1, VRP, calc block, live block, sheet, placeCalcBlock, ventilation schedule, mech.ashrae621_vrp
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sh = documents.sheet(ctx, { number: "M-601", name: "ASHRAE 62.1 VRP SCHEDULE" });
+    const blk = mechanical.ashrae621VrpBlock({
+      mark: "AHU-1",
+      systemType: "multi_zone_recirculating",
+      systemLabel: "AHU-1",
+      evMethod: "appendix_a",
+      systemPopulation: 34,
+      designOaIntakeCfm: 650,
+      zones: [
+        { zoneId: "z1", name: "Open Office", occupancyCategory: "office_space", areaFt2: 4000, occupants: 20, primaryAirflowVpzCfm: 3200 },
+        { zoneId: "z2", name: "Conference", occupancyCategory: "conference_meeting", areaFt2: 500, occupants: 20, primaryAirflowVpzCfm: 400 },
+      ],
+    });
+    documents.placeCalcBlock(ctx, sh, blk.template, { x: units.mm(25), y: units.mm(25) }, { title: "ASHRAE 62.1-2022 VRP", options: blk.options });
+  },
+});
+```
+
+</details>
+
+## mechanical.coolingTowerSizing
+
+Sizes a cooling tower's thermal duty, condenser water circulation flow, water mass balance (evaporation, drift, blowdown, make-up water and Sch 40 pipe size), optional TDS chemistry limit, optional ASHRAE 90.1-2022 Table 6.8.1-7 fan gpm/hp efficiency, and optional cold-water basin draindown capacity via `mech.cooling_tower_sizing` (ASHRAE Ch. 40 / CTI STD-201). Accepts either `chiller_tons` (+ optional `heat_rejection_btuh_per_ton`, default 15,000 Btu/h-ton) or direct `heat_rejection_btuh` / `heat_rejection_mbtuh`, plus `ewt_f`, `lwt_f`, `wet_bulb_f`, multi-cell `cells` and `redundancy` (`"none" | "n_plus_1"`). Read-only. Put `mech.cooling_tower_sizing` in reads.calc.
+
+```ts
+coolingTowerSizing(ctx: ScriptContext, spec: CoolingTowerSizingSpec): CoolingTowerSizingResult
+```
+
+Topics: mechanical, hvac, cooling tower, heat rejection, condenser water, cti, range, approach, wet bulb, evaporation, drift, blowdown, make-up water, makeup water, cycles of concentration, coc, tds, ashrae 90.1, fan power, gpm/hp, basin, draindown, mech.cooling_tower_sizing
+
+Search phrases: size a cooling tower, cooling tower make-up water and blowdown, cooling tower fan gpm per hp
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Handbook—HVAC Systems & Equipment Ch. 40 cooling tower thermal duty,
+ * circulation flow, water mass balance (evaporation, drift, blowdown, make-up
+ * water & pipe size), water chemistry TDS check, ASHRAE 90.1-2022 Table 6.8.1-7
+ * fan gpm/hp check, and cold-water basin draindown check
+ * (`mech.cooling_tower_sizing`) via `mechanical.coolingTowerSizing` and
+ * `mechanical.coolingTowerBlock`, placed as a live calculation block on a new
+ * sheet.
+ *
+ * Run it: `npm run example -- cooling-tower-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "M-490", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Cooling tower thermal duty, water balance & ASHRAE 90.1 fan check on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run ASHRAE Ch. 40 cooling tower thermal duty, water mass balance, TDS chemistry, ASHRAE 90.1 Table 6.8.1-7 fan efficiency, and basin draindown sizing via mechanical.coolingTowerSizing, and place live calculation blocks on a new mechanical sheet.",
+    });
+
+    const plantTower = {
+      chiller_tons: 500,
+      ewt_f: 95,
+      lwt_f: 85,
+      wet_bulb_f: 78,
+      cells: 2,
+      redundancy: "n_plus_1" as const,
+      evap_latent_fraction: 0.85,
+      drift_rate_pct: 0.005,
+      cycles_of_concentration: 5.0,
+      makeup_tds_ppm: 250,
+      max_basin_tds_ppm: 1500,
+      peak_hours_per_day: 10,
+      tower_type: "open_axial" as const,
+      fan_hp_total: 30,
+      piping_draindown_gal: 600,
+      basin_volume_gal: 2500,
+    };
+
+    const result = mechanical.coolingTowerSizing(ctx, plantTower);
+    const checked = ctx.calcs().find((c) => c.id === "mech.cooling_tower_sizing")?.references.count ?? 0;
+
+    ctx.report("Cooling tower sizing (CT-1, 500-ton 2-cell N+1)", {
+      passes: result.passes,
+      heat_rejection_btuh: result.detail.heatRejectionBtuh,
+      cti_nominal_tons: result.detail.ctiNominalTons,
+      range_f: result.detail.rangeF,
+      approach_f: result.detail.approachF,
+      effectiveness_pct: result.detail.effectivenessPct,
+      design_flow_gpm: result.detail.designFlowGpm,
+      installed_cells: result.detail.installedCells,
+      flow_per_cell_gpm: result.detail.flowPerCellGpm,
+      evaporation_gpm: result.detail.evaporationGpm,
+      drift_gpm: result.detail.driftGpm,
+      blowdown_gpm: result.detail.blowdownGpm,
+      makeup_gpm: result.detail.makeupGpm,
+      makeup_gpd: result.detail.makeupGpd,
+      recommended_makeup_pipe_in: result.detail.recommendedMakeupPipeIn,
+      fan_gpm_per_hp: result.detail.fanGpmPerHp,
+      fan_power_pass: result.detail.fanPowerPass,
+      water_chemistry_pass: result.detail.waterChemistryPass,
+      basin_pass: result.detail.basinPass,
+      reference_cases: checked,
+    });
+
+    const block = mechanical.coolingTowerBlock({ ...plantTower, mark: "CT-1 (500-Ton Plant)" });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "COOLING TOWER SIZING & WATER BALANCE" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: block.title,
+      options: block.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.coolingTowerBlock
+
+Builds flat live calculation sheet block options (`template`, `title`, `options`) for `mech.cooling_tower_sizing` ready to pass to `documents.placeCalcBlock`. Pure helper; edits nothing.
+
+```ts
+coolingTowerBlock(spec: CoolingTowerBlockSpec): CoolingTowerBlockOptions
+```
+
+Topics: mechanical, hvac, cooling tower, calc block, sheet block, mech.cooling_tower_sizing, documents.placeCalcBlock
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Handbook—HVAC Systems & Equipment Ch. 40 cooling tower thermal duty,
+ * circulation flow, water mass balance (evaporation, drift, blowdown, make-up
+ * water & pipe size), water chemistry TDS check, ASHRAE 90.1-2022 Table 6.8.1-7
+ * fan gpm/hp check, and cold-water basin draindown check
+ * (`mech.cooling_tower_sizing`) via `mechanical.coolingTowerSizing` and
+ * `mechanical.coolingTowerBlock`, placed as a live calculation block on a new
+ * sheet.
+ *
+ * Run it: `npm run example -- cooling-tower-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "M-490", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Cooling tower thermal duty, water balance & ASHRAE 90.1 fan check on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run ASHRAE Ch. 40 cooling tower thermal duty, water mass balance, TDS chemistry, ASHRAE 90.1 Table 6.8.1-7 fan efficiency, and basin draindown sizing via mechanical.coolingTowerSizing, and place live calculation blocks on a new mechanical sheet.",
+    });
+
+    const plantTower = {
+      chiller_tons: 500,
+      ewt_f: 95,
+      lwt_f: 85,
+      wet_bulb_f: 78,
+      cells: 2,
+      redundancy: "n_plus_1" as const,
+      evap_latent_fraction: 0.85,
+      drift_rate_pct: 0.005,
+      cycles_of_concentration: 5.0,
+      makeup_tds_ppm: 250,
+      max_basin_tds_ppm: 1500,
+      peak_hours_per_day: 10,
+      tower_type: "open_axial" as const,
+      fan_hp_total: 30,
+      piping_draindown_gal: 600,
+      basin_volume_gal: 2500,
+    };
+
+    const result = mechanical.coolingTowerSizing(ctx, plantTower);
+    const checked = ctx.calcs().find((c) => c.id === "mech.cooling_tower_sizing")?.references.count ?? 0;
+
+    ctx.report("Cooling tower sizing (CT-1, 500-ton 2-cell N+1)", {
+      passes: result.passes,
+      heat_rejection_btuh: result.detail.heatRejectionBtuh,
+      cti_nominal_tons: result.detail.ctiNominalTons,
+      range_f: result.detail.rangeF,
+      approach_f: result.detail.approachF,
+      effectiveness_pct: result.detail.effectivenessPct,
+      design_flow_gpm: result.detail.designFlowGpm,
+      installed_cells: result.detail.installedCells,
+      flow_per_cell_gpm: result.detail.flowPerCellGpm,
+      evaporation_gpm: result.detail.evaporationGpm,
+      drift_gpm: result.detail.driftGpm,
+      blowdown_gpm: result.detail.blowdownGpm,
+      makeup_gpm: result.detail.makeupGpm,
+      makeup_gpd: result.detail.makeupGpd,
+      recommended_makeup_pipe_in: result.detail.recommendedMakeupPipeIn,
+      fan_gpm_per_hp: result.detail.fanGpmPerHp,
+      fan_power_pass: result.detail.fanPowerPass,
+      water_chemistry_pass: result.detail.waterChemistryPass,
+      basin_pass: result.detail.basinPass,
+      reference_cases: checked,
+    });
+
+    const block = mechanical.coolingTowerBlock({ ...plantTower, mark: "CT-1 (500-Ton Plant)" });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "COOLING TOWER SIZING & WATER BALANCE" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: block.title,
+      options: block.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.chillerPlantSizing
+
+Sizes a commercial chiller plant per ASHRAE Handbook Ch. 43, computes AHRI 550/590 IPLV/NPLV (from direct kW/ton, direct EER, or 4-point 100/75/50/25% ratings), checks full-load and part-load compliance against ANSI/ASHRAE/IES 90.1-2022 Table 6.8.1-3 (Path A & Path B for air-cooled, water-cooled positive displacement, and water-cooled centrifugal packages), computes evaporator CHW flow with optional propylene glycol cp/sg correction, condenser heat rejection and CW flow, and peak electrical demand (kW, kVA, 3-phase amps). Read only.
+
+```ts
+chillerPlantSizing(ctx: ScriptContext, spec: ChillerPlantSizingSpec): ChillerPlantSizingResult
+```
+
+Topics: mechanical, hvac, chiller, chiller plant, chiller sizing, IPLV, NPLV, AHRI 550/590, ASHRAE 90.1-2022, Table 6.8.1-3, ASHRAE Ch. 43, centrifugal chiller, screw chiller, air-cooled chiller, chilled water, CHW gpm, condenser water, CW gpm, heat rejection, propylene glycol, redundancy, N+1, mech.chiller_plant
+
+Search phrases: size a commercial chiller plant, calculate chiller IPLV from 4 part load points, check chiller efficiency against ASHRAE 90.1 Table 6.8.1-3, chilled water and condenser water gpm per ton
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Ch. 43 / AHRI 550/590 / ASHRAE 90.1-2022 Table 6.8.1-3 commercial
+ * chiller plant sizing (`mech.chiller_plant`) via `mechanical.chillerPlantSizing`
+ * and `mechanical.chillerPlantBlock`, placing live calculation blocks on a
+ * mechanical schedule sheet (`M-506`).
+ *
+ * Run it: `npm run example -- chiller-plant-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "M-506", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Commercial chiller plant sizing & ASHRAE 90.1-2022 compliance");
+    ctx.note({
+      publicNote:
+        "Size a 1,000-ton N+1 water-cooled centrifugal chiller plant (Path B VSD 4-point IPLV) and a 300-ton 2x67% air-cooled chiller plant (Path A EER), check ASHRAE 90.1-2022 Table 6.8.1-3 compliance, compute CHW/CW hydronics and electrical demand, and place live calculation blocks on a mechanical sheet.",
+    });
+
+    const centralPlantSpec = {
+      design_cooling_tons: 1000,
+      diversity_factor: 1.0,
+      redundancy: "N+1" as const,
+      chiller_count: 3,
+      chiller_type: "water_cooled_centrifugal" as const,
+      compliance_path: "path_b" as const,
+      kw_per_ton_100: 0.56,
+      kw_per_ton_75: 0.44,
+      kw_per_ton_50: 0.34,
+      kw_per_ton_25: 0.28,
+      chw_supply_f: 44,
+      chw_return_f: 56,
+      glycol_pct: 0,
+      cw_entering_f: 85,
+      cw_leaving_f: 95,
+      power_factor: 0.92,
+      voltage_v: 480,
+    };
+
+    const airCooledSpec = {
+      design_cooling_tons: 300,
+      redundancy: "2x67%" as const,
+      chiller_type: "air_cooled_with_condenser" as const,
+      compliance_path: "path_a" as const,
+      full_load_eer: 10.4,
+      iplv_eer: 14.8,
+      chw_supply_f: 44,
+      chw_return_f: 54,
+      glycol_pct: 0,
+      ambient_db_f: 95,
+    };
+
+    const central = mechanical.chillerPlantSizing(ctx, centralPlantSpec);
+    const airCooled = mechanical.chillerPlantSizing(ctx, airCooledSpec);
+    const checked = ctx.calcs().find((c) => c.id === "mech.chiller_plant")?.references.count ?? 0;
+
+    ctx.report("Central Water-Cooled Centrifugal Plant (1,000 ton N+1, Path B)", {
+      passes: central.passes,
+      fl_kw_per_ton: central.detail.fullLoadKwPerTon,
+      iplv_kw_per_ton: central.detail.iplvKwPerTon,
+      limit_fl: central.detail.limit.flLimit,
+      limit_iplv: central.detail.limit.iplvLimit,
+      per_chiller_tons: central.detail.perChillerTons,
+      firm_tons: central.detail.firmCapacityTons,
+      peak_kw: central.detail.peakKw,
+      peak_kva: central.detail.peakKva,
+      peak_amps_3ph: central.detail.peakAmps3Ph,
+      plant_chw_gpm: central.detail.plantChwGpm,
+      plant_cw_gpm: central.detail.plantCwGpm,
+      reference_cases: checked,
+    });
+
+    ctx.report("Annex Air-Cooled Chiller Plant (300 ton 2x67%, Path A)", {
+      passes: airCooled.passes,
+      fl_eer: airCooled.detail.fullLoadEer,
+      iplv_eer: airCooled.detail.iplvEer,
+      per_chiller_tons: airCooled.detail.perChillerTons,
+      firm_tons: airCooled.detail.firmCapacityTons,
+      plant_chw_gpm: airCooled.detail.plantChwGpm,
+      plant_cw_gpm: airCooled.detail.plantCwGpm,
+    });
+
+    const centralBlock = mechanical.chillerPlantBlock({ ...centralPlantSpec, mark: "CH-1/2/3 Central Plant" });
+    const annexBlock = mechanical.chillerPlantBlock({ ...airCooledSpec, mark: "ACCH-1/2 Annex Plant" });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "CHILLER PLANT SIZING & 90.1-2022 COMPLIANCE" });
+
+    documents.placeCalcBlock(ctx, sheet, centralBlock.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: centralBlock.title,
+      options: centralBlock.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, annexBlock.template, { x: units.mm(25), y: units.mm(245) }, {
+      title: annexBlock.title,
+      options: annexBlock.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.chillerPlantBlock
+
+Builds flat live calculation sheet block options (`template: "mech.chiller_plant"`, `title`, `options`) for ASHRAE Ch. 43 / 90.1-2022 commercial chiller plant sizing and compliance. Pass directly to `documents.placeCalcBlock`. Pipe characters in `mark` or `title` are sanitized automatically.
+
+```ts
+chillerPlantBlock(spec: ChillerPlantBlockSpec): ChillerPlantBlockOptions
+```
+
+Topics: mechanical, hvac, chiller, chiller plant, calc block, sheet block, IPLV, ASHRAE 90.1-2022, mech.chiller_plant, documents.placeCalcBlock
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Ch. 43 / AHRI 550/590 / ASHRAE 90.1-2022 Table 6.8.1-3 commercial
+ * chiller plant sizing (`mech.chiller_plant`) via `mechanical.chillerPlantSizing`
+ * and `mechanical.chillerPlantBlock`, placing live calculation blocks on a
+ * mechanical schedule sheet (`M-506`).
+ *
+ * Run it: `npm run example -- chiller-plant-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "M-506", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Commercial chiller plant sizing & ASHRAE 90.1-2022 compliance");
+    ctx.note({
+      publicNote:
+        "Size a 1,000-ton N+1 water-cooled centrifugal chiller plant (Path B VSD 4-point IPLV) and a 300-ton 2x67% air-cooled chiller plant (Path A EER), check ASHRAE 90.1-2022 Table 6.8.1-3 compliance, compute CHW/CW hydronics and electrical demand, and place live calculation blocks on a mechanical sheet.",
+    });
+
+    const centralPlantSpec = {
+      design_cooling_tons: 1000,
+      diversity_factor: 1.0,
+      redundancy: "N+1" as const,
+      chiller_count: 3,
+      chiller_type: "water_cooled_centrifugal" as const,
+      compliance_path: "path_b" as const,
+      kw_per_ton_100: 0.56,
+      kw_per_ton_75: 0.44,
+      kw_per_ton_50: 0.34,
+      kw_per_ton_25: 0.28,
+      chw_supply_f: 44,
+      chw_return_f: 56,
+      glycol_pct: 0,
+      cw_entering_f: 85,
+      cw_leaving_f: 95,
+      power_factor: 0.92,
+      voltage_v: 480,
+    };
+
+    const airCooledSpec = {
+      design_cooling_tons: 300,
+      redundancy: "2x67%" as const,
+      chiller_type: "air_cooled_with_condenser" as const,
+      compliance_path: "path_a" as const,
+      full_load_eer: 10.4,
+      iplv_eer: 14.8,
+      chw_supply_f: 44,
+      chw_return_f: 54,
+      glycol_pct: 0,
+      ambient_db_f: 95,
+    };
+
+    const central = mechanical.chillerPlantSizing(ctx, centralPlantSpec);
+    const airCooled = mechanical.chillerPlantSizing(ctx, airCooledSpec);
+    const checked = ctx.calcs().find((c) => c.id === "mech.chiller_plant")?.references.count ?? 0;
+
+    ctx.report("Central Water-Cooled Centrifugal Plant (1,000 ton N+1, Path B)", {
+      passes: central.passes,
+      fl_kw_per_ton: central.detail.fullLoadKwPerTon,
+      iplv_kw_per_ton: central.detail.iplvKwPerTon,
+      limit_fl: central.detail.limit.flLimit,
+      limit_iplv: central.detail.limit.iplvLimit,
+      per_chiller_tons: central.detail.perChillerTons,
+      firm_tons: central.detail.firmCapacityTons,
+      peak_kw: central.detail.peakKw,
+      peak_kva: central.detail.peakKva,
+      peak_amps_3ph: central.detail.peakAmps3Ph,
+      plant_chw_gpm: central.detail.plantChwGpm,
+      plant_cw_gpm: central.detail.plantCwGpm,
+      reference_cases: checked,
+    });
+
+    ctx.report("Annex Air-Cooled Chiller Plant (300 ton 2x67%, Path A)", {
+      passes: airCooled.passes,
+      fl_eer: airCooled.detail.fullLoadEer,
+      iplv_eer: airCooled.detail.iplvEer,
+      per_chiller_tons: airCooled.detail.perChillerTons,
+      firm_tons: airCooled.detail.firmCapacityTons,
+      plant_chw_gpm: airCooled.detail.plantChwGpm,
+      plant_cw_gpm: airCooled.detail.plantCwGpm,
+    });
+
+    const centralBlock = mechanical.chillerPlantBlock({ ...centralPlantSpec, mark: "CH-1/2/3 Central Plant" });
+    const annexBlock = mechanical.chillerPlantBlock({ ...airCooledSpec, mark: "ACCH-1/2 Annex Plant" });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "CHILLER PLANT SIZING & 90.1-2022 COMPLIANCE" });
+
+    documents.placeCalcBlock(ctx, sheet, centralBlock.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: centralBlock.title,
+      options: centralBlock.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, annexBlock.template, { x: units.mm(25), y: units.mm(245) }, {
+      title: annexBlock.title,
+      options: annexBlock.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.boilerSizing
+
+Sizes a commercial heating boiler plant per ASHRAE Handbook—HVAC Systems and Equipment Ch. 32 and checks ASHRAE 90.1-2022 Table 6.8.1-6 minimum efficiency (`mech.boiler_sizing`). Computes net and gross output (piping/pickup, indirect DHW, snowmelt), N / N+1 / 2x67% / 3x50% / custom firm capacity, NFPA 54 / IFGC high-altitude derating (4%/1,000 ft above 2,000 ft, or 0 for altitude-compensated premix condensing boilers), condensing return-water dew-point risk (~130 °F), glycol-corrected hydronic flow (gpm) or steam rate (lb/h), fuel/electrical demand (gas CFH, No. 2 oil GPH, electric kW & 3-phase amps), boiler horsepower (BHP), condensate neutralizer rate, and part-load turndown / short-cycling risk. Edits nothing.
+
+```ts
+boilerSizing(ctx: ScriptContext, spec: BoilerSizingSpec): BoilerSizingCheckResult
+```
+
+Topics: mechanical, hvac, boiler, boiler sizing, boiler plant, heating boiler, condensing boiler, ASHRAE Ch. 32, ASHRAE 90.1, Table 6.8.1-6, altitude derating, NFPA 54, turndown, short cycling, firm capacity, hydronic, glycol, steam boiler, BHP, condensate neutralizer, mech.boiler_sizing
+
+Search phrases: size a heating boiler plant, boiler altitude derating and turndown, ASHRAE 90.1 boiler efficiency check
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Handbook—HVAC Systems and Equipment Ch. 32 & ASHRAE 90.1-2022
+ * Table 6.8.1-6 commercial heating boiler plant sizing (`mech.boiler_sizing`)
+ * via `mechanical.boilerSizing` and `mechanical.boilerSizingBlock`, plus live
+ * calculation blocks placed on a new mechanical calculation sheet.
+ *
+ * Demonstrates:
+ * 1. 1,200 MBH office 2x67% gas condensing HW plant at 160/120 °F (PASS).
+ * 2. 2,400 MBH hospital N+1 (3 boilers) at 5,280 ft Denver altitude with
+ *    4%/1,000 ft NFPA 54 / IFGC derating, 1.10 pickup, and 300 MBH DHW (PASS).
+ * 3. 800 MBH high-return-temp (150 °F > 130 °F dew point) condensing plant
+ *    with 30% glycol and part-load short-cycling warning.
+ *
+ * Run it: `npm run example -- boiler-plant-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "M-505", maxLength: 20 },
+  },
+  run(ctx, params) {
+    ctx.label("Commercial heating boiler plant sizing on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run ASHRAE Ch. 32 & 90.1-2022 Table 6.8.1-6 boiler plant sizing (2x67% condensing office plant, 5,280 ft Denver N+1 hospital plant, and high-return-temp condensing/short-cycling warning case) and place live calculation blocks on a new sheet.",
+    });
+
+    const officeInputs = {
+      design_load_mbh: 1200,
+      piping_pickup_factor: 1.0,
+      redundancy: "2x67%" as const,
+      boiler_type: "gas_condensing_hw" as const,
+      thermal_efficiency: 0.94,
+      supply_water_temp_f: 160,
+      return_water_temp_f: 120,
+      elevation_ft: 0,
+      turndown_ratio: 10,
+      min_building_load_mbh: 120,
+    };
+
+    const denverHospitalInputs = {
+      design_load_mbh: 2400,
+      piping_pickup_factor: 1.1,
+      dhw_indirect_load_mbh: 300,
+      redundancy: "N+1" as const,
+      boiler_count: 3,
+      boiler_type: "gas_non_condensing_hw" as const,
+      thermal_efficiency: 0.85,
+      supply_water_temp_f: 180,
+      return_water_temp_f: 150,
+      elevation_ft: 5280,
+      altitude_derate_pct_per_1000ft: 4,
+      turndown_ratio: 5,
+      min_building_load_mbh: 350,
+    };
+
+    const warningInputs = {
+      design_load_mbh: 800,
+      redundancy: "N+1" as const,
+      boiler_count: 2,
+      boiler_type: "gas_condensing_hw" as const,
+      thermal_efficiency: 0.92,
+      supply_water_temp_f: 170,
+      return_water_temp_f: 150,
+      glycol_pct: 30,
+      turndown_ratio: 5,
+      min_building_load_mbh: 100,
+    };
+
+    const office = mechanical.boilerSizing(ctx, officeInputs);
+    const denver = mechanical.boilerSizing(ctx, denverHospitalInputs);
+    const warning = mechanical.boilerSizing(ctx, warningInputs);
+    const refCount = ctx.calcs().find((c) => c.id === "mech.boiler_sizing")?.references.count ?? 0;
+
+    ctx.report("Office 2x67% gas condensing HW plant (1,200 MBH)", {
+      passes: office.passes,
+      efficiency_check: office.efficiencyCheck,
+      per_boiler_output_mbh: office.detail.perBoilerOutputMbh,
+      installed_capacity_mbh: office.detail.installedCapacityMbh,
+      firm_capacity_mbh: office.detail.firmCapacityMbh,
+      plant_gas_cfh: office.detail.plantGasCfh,
+      per_boiler_gpm: office.detail.perBoilerFlowGpm,
+      plant_condensate_gph: office.detail.plantCondensateGph,
+      plant_turndown: office.detail.plantEffectiveTurndown,
+      reference_cases: refCount,
+    });
+
+    ctx.report("Denver 5,280 ft hospital N+1 plant (2,400 MBH + 300 DHW)", {
+      passes: denver.passes,
+      gross_output_mbh: denver.detail.grossOutputMbh,
+      altitude_derate_factor: denver.detail.altitudeDerateFactor,
+      per_boiler_site_input_mbh: denver.detail.perBoilerSiteInputMbh,
+      per_boiler_sea_level_input_mbh: denver.detail.perBoilerSeaLevelInputMbh,
+      plant_sea_level_input_mbh: denver.detail.plantSeaLevelInputMbh,
+      per_boiler_gpm: denver.detail.perBoilerFlowGpm,
+    });
+
+    ctx.report("High return-temp condensing & short-cycling warning case", {
+      condensing_risk: warning.detail.condensingRisk,
+      short_cycling_risk: warning.detail.shortCyclingRisk,
+      per_boiler_gpm_30pct_glycol: warning.detail.perBoilerFlowGpm,
+      warnings: warning.calculation.ok
+        ? warning.calculation.run.issues.filter((i) => i.severity === "warning").map((i) => i.message)
+        : [],
+    });
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HEATING BOILER PLANT SIZING (ASHRAE CH. 32)" });
+    const officeBlock = mechanical.boilerSizingBlock({ ...officeInputs, mark: "Office 2x67% Condensing HW" });
+    const denverBlock = mechanical.boilerSizingBlock({ ...denverHospitalInputs, mark: "Denver Hospital N+1 (5,280 ft)" });
+
+    documents.placeCalcBlock(ctx, sheet, officeBlock.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: officeBlock.title,
+      options: officeBlock.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, denverBlock.template, { x: units.mm(240), y: units.mm(20) }, {
+      title: denverBlock.title,
+      options: denverBlock.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.boilerSizingBlock
+
+Builds live calculation sheet block options (`template: "mech.boiler_sizing"`) for `documents.placeCalcBlock`, sharing the exact Zod schema and solver as `mechanical.boilerSizing` so script runs and sheet blocks stay identical.
+
+```ts
+boilerSizingBlock(spec: BoilerSizingBlockSpec): BoilerSizingBlockOptions
+```
+
+Topics: mechanical, hvac, boiler, boiler sizing, boiler plant, calc block, sheet block, ASHRAE Ch. 32, ASHRAE 90.1, mech.boiler_sizing, documents.placeCalcBlock
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Handbook—HVAC Systems and Equipment Ch. 32 & ASHRAE 90.1-2022
+ * Table 6.8.1-6 commercial heating boiler plant sizing (`mech.boiler_sizing`)
+ * via `mechanical.boilerSizing` and `mechanical.boilerSizingBlock`, plus live
+ * calculation blocks placed on a new mechanical calculation sheet.
+ *
+ * Demonstrates:
+ * 1. 1,200 MBH office 2x67% gas condensing HW plant at 160/120 °F (PASS).
+ * 2. 2,400 MBH hospital N+1 (3 boilers) at 5,280 ft Denver altitude with
+ *    4%/1,000 ft NFPA 54 / IFGC derating, 1.10 pickup, and 300 MBH DHW (PASS).
+ * 3. 800 MBH high-return-temp (150 °F > 130 °F dew point) condensing plant
+ *    with 30% glycol and part-load short-cycling warning.
+ *
+ * Run it: `npm run example -- boiler-plant-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "M-505", maxLength: 20 },
+  },
+  run(ctx, params) {
+    ctx.label("Commercial heating boiler plant sizing on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run ASHRAE Ch. 32 & 90.1-2022 Table 6.8.1-6 boiler plant sizing (2x67% condensing office plant, 5,280 ft Denver N+1 hospital plant, and high-return-temp condensing/short-cycling warning case) and place live calculation blocks on a new sheet.",
+    });
+
+    const officeInputs = {
+      design_load_mbh: 1200,
+      piping_pickup_factor: 1.0,
+      redundancy: "2x67%" as const,
+      boiler_type: "gas_condensing_hw" as const,
+      thermal_efficiency: 0.94,
+      supply_water_temp_f: 160,
+      return_water_temp_f: 120,
+      elevation_ft: 0,
+      turndown_ratio: 10,
+      min_building_load_mbh: 120,
+    };
+
+    const denverHospitalInputs = {
+      design_load_mbh: 2400,
+      piping_pickup_factor: 1.1,
+      dhw_indirect_load_mbh: 300,
+      redundancy: "N+1" as const,
+      boiler_count: 3,
+      boiler_type: "gas_non_condensing_hw" as const,
+      thermal_efficiency: 0.85,
+      supply_water_temp_f: 180,
+      return_water_temp_f: 150,
+      elevation_ft: 5280,
+      altitude_derate_pct_per_1000ft: 4,
+      turndown_ratio: 5,
+      min_building_load_mbh: 350,
+    };
+
+    const warningInputs = {
+      design_load_mbh: 800,
+      redundancy: "N+1" as const,
+      boiler_count: 2,
+      boiler_type: "gas_condensing_hw" as const,
+      thermal_efficiency: 0.92,
+      supply_water_temp_f: 170,
+      return_water_temp_f: 150,
+      glycol_pct: 30,
+      turndown_ratio: 5,
+      min_building_load_mbh: 100,
+    };
+
+    const office = mechanical.boilerSizing(ctx, officeInputs);
+    const denver = mechanical.boilerSizing(ctx, denverHospitalInputs);
+    const warning = mechanical.boilerSizing(ctx, warningInputs);
+    const refCount = ctx.calcs().find((c) => c.id === "mech.boiler_sizing")?.references.count ?? 0;
+
+    ctx.report("Office 2x67% gas condensing HW plant (1,200 MBH)", {
+      passes: office.passes,
+      efficiency_check: office.efficiencyCheck,
+      per_boiler_output_mbh: office.detail.perBoilerOutputMbh,
+      installed_capacity_mbh: office.detail.installedCapacityMbh,
+      firm_capacity_mbh: office.detail.firmCapacityMbh,
+      plant_gas_cfh: office.detail.plantGasCfh,
+      per_boiler_gpm: office.detail.perBoilerFlowGpm,
+      plant_condensate_gph: office.detail.plantCondensateGph,
+      plant_turndown: office.detail.plantEffectiveTurndown,
+      reference_cases: refCount,
+    });
+
+    ctx.report("Denver 5,280 ft hospital N+1 plant (2,400 MBH + 300 DHW)", {
+      passes: denver.passes,
+      gross_output_mbh: denver.detail.grossOutputMbh,
+      altitude_derate_factor: denver.detail.altitudeDerateFactor,
+      per_boiler_site_input_mbh: denver.detail.perBoilerSiteInputMbh,
+      per_boiler_sea_level_input_mbh: denver.detail.perBoilerSeaLevelInputMbh,
+      plant_sea_level_input_mbh: denver.detail.plantSeaLevelInputMbh,
+      per_boiler_gpm: denver.detail.perBoilerFlowGpm,
+    });
+
+    ctx.report("High return-temp condensing & short-cycling warning case", {
+      condensing_risk: warning.detail.condensingRisk,
+      short_cycling_risk: warning.detail.shortCyclingRisk,
+      per_boiler_gpm_30pct_glycol: warning.detail.perBoilerFlowGpm,
+      warnings: warning.calculation.ok
+        ? warning.calculation.run.issues.filter((i) => i.severity === "warning").map((i) => i.message)
+        : [],
+    });
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HEATING BOILER PLANT SIZING (ASHRAE CH. 32)" });
+    const officeBlock = mechanical.boilerSizingBlock({ ...officeInputs, mark: "Office 2x67% Condensing HW" });
+    const denverBlock = mechanical.boilerSizingBlock({ ...denverHospitalInputs, mark: "Denver Hospital N+1 (5,280 ft)" });
+
+    documents.placeCalcBlock(ctx, sheet, officeBlock.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: officeBlock.title,
+      options: officeBlock.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, denverBlock.template, { x: units.mm(240), y: units.mm(20) }, {
+      title: denverBlock.title,
+      options: denverBlock.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.ervPsychrometricSizing
+
+Size and check an Energy Recovery Ventilator (ERV/HRV) per ASHRAE Fundamentals Ch. 1, AHRI 1060, ASHRAE 90.1-2022 §6.5.6.1, and ASHRAE HVAC Systems & Equipment Ch. 26 (`mech.erv_psychrometric_sizing`). Evaluates altitude-corrected moist-air psychrometrics, unbalanced flow capacity ratio (C_min/C_max), EATR and OACF across five device types (`enthalpy_wheel`, `enthalpy_core`, `sensible_plate`, `heat_pipe`, `runaround_loop`), single- or dual-season cooling and heating recovered MBH/tons and OA coil load reduction, ASHRAE 90.1-2022 Tables 6.5.6.1-1 (< 8,000 hrs/yr) and 6.5.6.1-2 (>= 8,000 hrs/yr) applicability and minimum ERR, winter exhaust frost threshold and OA preheat capacity, and core static airway resistance fan power penalty vs recovered thermal demand. Read-only. Put `mech.erv_psychrometric_sizing` in `reads.calc`.
+
+```ts
+ervPsychrometricSizing(ctx: ScriptContext, spec: ErvPsychrometricSizingSpec): ErvPsychrometricSizingResult
+```
+
+Topics: mechanical, hvac, erv, hrv, energy recovery, enthalpy wheel, enthalpy core, sensible plate, heat pipe, runaround loop, AHRI 1060, ASHRAE 90.1, 6.5.6.1, enthalpy recovery ratio, EATR, OACF, frost control, preheat, airway resistance, core static loss, psychrometrics, mech.erv_psychrometric_sizing
+
+Search phrases: size an ERV energy recovery ventilator, check ASHRAE 90.1 energy recovery effectiveness and frost preheat
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE 90.1-2022 §6.5.6.1 / AHRI 1060 ERV psychrometric sizing and live
+ * calculation sheet block on sheet M-507.
+ *
+ * Evaluates a 3,000 cfm 100% outdoor-air desiccant enthalpy wheel (ERV-1)
+ * under dual-season summer and winter design conditions in Climate Zone 4A,
+ * checks mandatory ASHRAE 90.1-2022 Table 6.5.6.1-1 applicability and minimum
+ * enthalpy recovery ratio, verifies winter exhaust frost threshold and preheat
+ * requirements, balances core static fan power penalty against recovered
+ * cooling capacity, and places a live calculation block on sheet M-507.
+ *
+ * Run it: `npm run example -- erv-psychrometric-sizing`.
+ */
+import { defineScript, documents, mechanical, units, type ErvPsychrometricSizingSpec } from "@permitzip/bim-script";
+
+const ERV_SPEC: ErvPsychrometricSizingSpec = {
+  mark: "ERV-1",
+  device_type: "enthalpy_wheel",
+  oa_cfm: 3000,
+  ea_cfm: 3000,
+  supply_cfm: 3000,
+  elevation_ft: 0,
+  sensible_effectiveness: 0.75,
+  latent_effectiveness: 0.7,
+  eatr_pct: 2,
+  oacf: 1.02,
+  climate_zone: "4A",
+  operating_hours_per_year: 3500,
+  cooling: { oa_db_f: 95, oa_wb_f: 75, ea_db_f: 75, ea_rh_pct: 50 },
+  heating: { oa_db_f: 10, oa_rh_pct: 70, ea_db_f: 70, ea_rh_pct: 35 },
+  oa_pd_inwg: 0.75,
+  ea_pd_inwg: 0.75,
+  fan_efficiency: 0.65,
+  motor_efficiency: 0.9,
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.erv_psychrometric_sizing"], kinds: ["sheet", "drawing_item"] },
+  parameters: {},
+  notes: {
+    publicNote: "Size ERV-1 across summer and winter design conditions and place its live ASHRAE 90.1 / AHRI 1060 calculation sheet block on M-507.",
+  },
+  run(ctx) {
+    const sized = mechanical.ervPsychrometricSizing(ctx, ERV_SPEC);
+    const block = mechanical.ervPsychrometricBlock(ERV_SPEC);
+
+    const sheet = documents.sheet(ctx, {
+      number: "M-507",
+      name: "ERV PSYCHROMETRIC SIZING & RECOVERY",
+      discipline: "mechanical",
+    });
+
+    documents.placeCalcBlock(
+      ctx,
+      sheet,
+      block.template,
+      { x: units.mm(25), y: units.mm(25) },
+      { options: block.options },
+    );
+
+    ctx.report("ERV-1 psychrometric sizing", {
+      sheet: "M-507",
+      status: sized.status,
+      coolingRecoveredTons: sized.detail.cooling ? Number(sized.detail.cooling.total_tons.toFixed(2)) : null,
+      coolingErrNetPct: sized.detail.cooling ? Number((sized.detail.cooling.err_net * 100).toFixed(1)) : null,
+      heatingRecoveredMbh: sized.detail.heating ? Number(sized.detail.heating.total_mbh.toFixed(2)) : null,
+      frostRisk: sized.detail.frost.frost_risk,
+      preheatMbh: Number(sized.detail.frost.preheat_mbh.toFixed(2)),
+      fanPenaltyKw: Number(sized.detail.fan_balance.fan_penalty_kw.toFixed(3)),
+      recoveryCop: Number(sized.detail.fan_balance.recovery_cop.toFixed(1)),
+      codeCompliance: sized.detail.code_check.status,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.ervPsychrometricBlock
+
+Build a live `mech.erv_psychrometric_sizing` ERV/HRV psychrometric sizing calculation sheet block (`{ template, options }`) ready for `documents.placeCalcBlock`. Validates device type, airflows, altitude, effectiveness, EATR/OACF, cooling and heating air states, climate zone, frost threshold, and core airway resistance upfront before placing on a mechanical sheet.
+
+```ts
+ervPsychrometricBlock(spec: ErvPsychrometricSizingSpec): ErvPsychrometricBlockResult
+```
+
+Topics: mechanical, hvac, erv, hrv, energy recovery, calc block, calculation sheet, ASHRAE 90.1, AHRI 1060, frost control, core static loss, mech.erv_psychrometric_sizing
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE 90.1-2022 §6.5.6.1 / AHRI 1060 ERV psychrometric sizing and live
+ * calculation sheet block on sheet M-507.
+ *
+ * Evaluates a 3,000 cfm 100% outdoor-air desiccant enthalpy wheel (ERV-1)
+ * under dual-season summer and winter design conditions in Climate Zone 4A,
+ * checks mandatory ASHRAE 90.1-2022 Table 6.5.6.1-1 applicability and minimum
+ * enthalpy recovery ratio, verifies winter exhaust frost threshold and preheat
+ * requirements, balances core static fan power penalty against recovered
+ * cooling capacity, and places a live calculation block on sheet M-507.
+ *
+ * Run it: `npm run example -- erv-psychrometric-sizing`.
+ */
+import { defineScript, documents, mechanical, units, type ErvPsychrometricSizingSpec } from "@permitzip/bim-script";
+
+const ERV_SPEC: ErvPsychrometricSizingSpec = {
+  mark: "ERV-1",
+  device_type: "enthalpy_wheel",
+  oa_cfm: 3000,
+  ea_cfm: 3000,
+  supply_cfm: 3000,
+  elevation_ft: 0,
+  sensible_effectiveness: 0.75,
+  latent_effectiveness: 0.7,
+  eatr_pct: 2,
+  oacf: 1.02,
+  climate_zone: "4A",
+  operating_hours_per_year: 3500,
+  cooling: { oa_db_f: 95, oa_wb_f: 75, ea_db_f: 75, ea_rh_pct: 50 },
+  heating: { oa_db_f: 10, oa_rh_pct: 70, ea_db_f: 70, ea_rh_pct: 35 },
+  oa_pd_inwg: 0.75,
+  ea_pd_inwg: 0.75,
+  fan_efficiency: 0.65,
+  motor_efficiency: 0.9,
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.erv_psychrometric_sizing"], kinds: ["sheet", "drawing_item"] },
+  parameters: {},
+  notes: {
+    publicNote: "Size ERV-1 across summer and winter design conditions and place its live ASHRAE 90.1 / AHRI 1060 calculation sheet block on M-507.",
+  },
+  run(ctx) {
+    const sized = mechanical.ervPsychrometricSizing(ctx, ERV_SPEC);
+    const block = mechanical.ervPsychrometricBlock(ERV_SPEC);
+
+    const sheet = documents.sheet(ctx, {
+      number: "M-507",
+      name: "ERV PSYCHROMETRIC SIZING & RECOVERY",
+      discipline: "mechanical",
+    });
+
+    documents.placeCalcBlock(
+      ctx,
+      sheet,
+      block.template,
+      { x: units.mm(25), y: units.mm(25) },
+      { options: block.options },
+    );
+
+    ctx.report("ERV-1 psychrometric sizing", {
+      sheet: "M-507",
+      status: sized.status,
+      coolingRecoveredTons: sized.detail.cooling ? Number(sized.detail.cooling.total_tons.toFixed(2)) : null,
+      coolingErrNetPct: sized.detail.cooling ? Number((sized.detail.cooling.err_net * 100).toFixed(1)) : null,
+      heatingRecoveredMbh: sized.detail.heating ? Number(sized.detail.heating.total_mbh.toFixed(2)) : null,
+      frostRisk: sized.detail.frost.frost_risk,
+      preheatMbh: Number(sized.detail.frost.preheat_mbh.toFixed(2)),
+      fanPenaltyKw: Number(sized.detail.fan_balance.fan_penalty_kw.toFixed(3)),
+      recoveryCop: Number(sized.detail.fan_balance.recovery_cop.toFixed(1)),
+      codeCompliance: sized.detail.code_check.status,
+    });
   },
 });
 ```
@@ -2429,6 +3703,84 @@ export default defineScript({
     // Nobody has said whether there is a transition duct.
     check("Transition duct not stated", { basis: maker, route });
     ctx.label("Dryer exhaust duct");
+  },
+});
+```
+
+</details>
+
+## mechanical.cleanroomIso14644
+
+ISO 14644-1 / IEST-RP-CC012 / ASHRAE Applications Ch. 19 cleanroom air change rate (ACH), HEPA/ULPA fan filter unit (FFU) ceiling coverage and face velocity, door-crack pressurization exfiltration (`Q = 4005 × C_d × A_crack × sqrt(ΔP)` with `C_d = 0.65`, `2603.25 ≈ 2610`), outdoor makeup air and recirculation balance, ADA door-opening force differential advisories (`> 0.10 in. w.g.` / `< 0.02 in. w.g.`), and ideal mixed-flow ISO 14644-3 100:1 particle recovery time (`<= 20 min` benchmark) for ISO Classes 5, 6, 7, and 8. Auto-sizes supply airflow, minimum FFU count, and makeup air, or checks `providedSupply`, `providedFfuCount`, and `providedMakeupAir` against ISO criteria. Edits nothing. Put `mech.cleanroom_iso14644` in reads.calc.
+
+```ts
+cleanroomIso14644(ctx: ScriptContext, spec: CleanroomIso14644Spec): RunResult
+```
+
+Topics: mechanical, cleanroom, iso 14644, iso 14644-1, iest-rp-cc012, ach, air changes, hepa, ulpa, ffu, fan filter unit, ceiling coverage, pressurization, cascade, pressure differential, exfiltration, door crack, makeup air, recirculation, particle recovery, unidirectional, mech.cleanroom_iso14644
+
+Search phrases: ISO 14644 cleanroom ACH HEPA FFU sizing, cleanroom cascade pressurization exfiltration makeup air, how many HEPA fan filter units for ISO 7 cleanroom, cleanroom 100:1 particle recovery time
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { calc: ["mech.cleanroom_iso14644"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.cleanroomIso14644(ctx, {
+      roomName: "ISO 7 Compounding Suite",
+      isoClass: 7,
+      floorArea: units.of("area", 1200, "ft2"),
+      ceilingHeight: units.ft(10),
+      processExhaust: units.of("flow_air", 500, "cfm"),
+      occupants: 4,
+      targetPressureDiff: units.of("pressure", 0.05, "in_wc"),
+      doorCount: 2,
+    });
+    if (res.ok) ctx.report("ISO 14644 cleanroom", res.run.values);
+  },
+});
+```
+
+</details>
+
+## mechanical.cleanroomIso14644Block
+
+Builds a live ISO 14644-1 cleanroom ACH, HEPA/ULPA FFU ceiling coverage, and cascade pressurization calculation sheet block (`mech.cleanroom_iso14644`) for `documents.placeCalcBlock`. Validates ISO class, geometry, differential pressure, and optional provided values upfront. Hand the returned `{ template, options }` to `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.
+
+```ts
+cleanroomIso14644Block(spec: CleanroomIso14644BlockSpec): CleanroomIso14644Block
+```
+
+Topics: mechanical, cleanroom, iso 14644, hepa, ffu, pressurization, cascade, pressure differential, calc block, live block, sheet, placeCalcBlock, mech.cleanroom_iso14644
+
+Search phrases: place cleanroom pressurization calc block on sheet, ISO 14644 cleanroom calculation sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-511", name: "CLEANROOM ISO 14644 PRESSURIZATION", discipline: "mechanical" });
+    const block = mechanical.cleanroomIso14644Block({
+      mark: "CR-701",
+      roomName: "ISO 7 Compounding Suite",
+      isoClass: 7,
+      floorArea: units.of("area", 1200, "ft2"),
+      ceilingHeight: units.ft(10),
+      processExhaust: 500,
+      occupants: 4,
+      targetPressureDiff: 0.05,
+      doorCount: 2,
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
   },
 });
 ```
@@ -2521,7 +3873,7 @@ export default defineScript({
 
 ## mechanical.plateHeatExchanger
 
-AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing. Supports waterside economizer (2–3 degF approach), hydronic isolation, district energy, domestic hot water, and custom loops with water, ethylene glycol, and propylene glycol (0–60% ASHRAE Fundamentals Ch. 31 cp/SG/viscosity derating). Solves exact energy balance, refuses Second-Law temperature crossovers, computes counterflow LMTD (with L'Hopital limit), epsilon-NTU effectiveness, clean vs fouled overall U-value, required thermal and total plate counts, port nozzle sizing (<= 15 fps), and chevron channel hydraulic head loss (<= 25 ft default). Read-only. Put `mech.plate_heat_exchanger` in `reads.calc`.
+AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing. Supports waterside economizer (2–3 degF cold-end approach), hydronic isolation, district energy, domestic hot water, and custom loops with water, ethylene glycol, and propylene glycol (0–60% ASHRAE Fundamentals Ch. 31 cp/SG/viscosity derating). Solves exact energy balance, refuses Second-Law temperature crossovers, computes counterflow LMTD (with L'Hopital limit), epsilon-NTU effectiveness, clean vs fouled overall U-value, required thermal and total plate counts, port nozzle sizing (<= 15 fps), and chevron channel hydraulic head loss (<= 25 ft default, not a code limit; set maxHeadLossFt for the project's own). Read-only. Put `mech.plate_heat_exchanger` in `reads.calc`.
 
 ```ts
 plateHeatExchanger(ctx: ScriptContext, spec: PlateHeatExchangerSpec): RunResult
@@ -2686,6 +4038,1326 @@ export default defineScript({
     });
     const blockId = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, { title: block.title, options: block.options });
     ctx.report("Data center calc block", { blockId, title: block.title });
+  },
+});
+```
+
+</details>
+
+## mechanical.hydronicPumpHead
+
+Sizes a closed-loop or open-loop hydronic index circuit and selects the pump head, motor power, and cavitation margin per ASHRAE Fundamentals Ch. 22 & Ch. 31, ASHRAE HVAC Systems and Equipment Ch. 13/44, and Crane Technical Paper No. 410. Supports water, propylene glycol, or ethylene glycol (0–50% wt) with temperature-interpolated density, specific gravity, viscosity, specific heat, and vapor pressure; ASME B36.10M / ASTM B88 / D1785 / F714 pipe inside diameters (`steel_sch40`, `copper_type_l`, `copper_type_k`, `pvc_sch80`, `hdpe_sdr11`); Colebrook-White Darcy friction (Swamee-Jain seed, laminar 64/Re below Re=2300); Crane TP-410 fitting K-factors and custom K entries; direct GPM or thermal load (`loadBtuh` + `deltaTF`); equipment pressure drops; open-loop static lift and explicit safety factor; WHP, BHP, motor input kW, next NEMA motor HP; and optional elevation-adjusted NPSHa vs NPSHr cavitation check. Put `mech.hydronic_pump_head` in reads.calc.
+
+```ts
+hydronicPumpHead(ctx: ScriptContext, spec: HydronicPumpHeadSpec): RunResult
+```
+
+Topics: mechanical, hvac, hydronic, hydronic pipe sizing, pump head, TDH, total dynamic head, Darcy-Weisbach, Colebrook-White, Crane TP-410, fitting K-factor, glycol, propylene glycol, ethylene glycol, chilled water, hot water, condenser water, BHP, WHP, pump horsepower, NEMA motor, NPSHa, NPSHr, cavitation, mech.hydronic_pump_head
+
+Search phrases: hydronic pump head calculation, size chilled water pipe and pump TDH, calculate glycol pump head BHP and NPSHa
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- hydronic-pump-head
+ * Sizes a closed-loop chilled water index circuit (ASHRAE Fundamentals Ch. 22 / Crane TP-410),
+ * compares 44 F water against 30% propylene glycol at 40 F, checks an elevation-derated open
+ * cooling-tower circuit for NPSHa cavitation margin, and places a live calculation block on a sheet.
+ */
+import { defineScript, documents, mechanical, units, type HydronicPumpHeadSpec } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Size a closed-loop chilled water index circuit and place a live hydronic pump head calculation block on a new sheet." },
+  reads: { levels: true, kinds: ["sheet"], calc: ["mech.hydronic_pump_head"] },
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "M-601", maxLength: 20 },
+  },
+  run(ctx, params) {
+    const chwSpec: HydronicPumpHeadSpec = {
+      mark: "CHWP-1 Index Circuit",
+      fluidType: "water",
+      glycolPct: 0,
+      tempF: 44,
+      pipeMaterial: "steel_sch40",
+      pumpEfficiency: 0.75,
+      motorEfficiency: 0.9,
+      safetyFactorPct: 10,
+      segments: [
+        {
+          id: "S1",
+          label: "Chiller plant supply & return main",
+          flowGpm: 120,
+          length: units.ft(160),
+          nominalSizeIn: 3,
+          fittings: [
+            { type: "elbow_90_lr", count: 4 },
+            { type: "gate_valve", count: 2 },
+            { type: "swing_check_valve", count: 1 },
+            { type: "y_strainer", count: 1 },
+          ],
+          equipmentDropFt: 14,
+          equipmentLabel: "Chiller evaporator",
+        },
+        {
+          id: "S2",
+          label: "AHU-1 index branch",
+          loadBtuh: 180_000,
+          deltaTF: 12,
+          length: units.ft(120),
+          nominalSizeIn: 2,
+          pipeMaterial: "copper_type_l",
+          fittings: [
+            { type: "tee_branch", count: 2 },
+            { type: "elbow_90_std", count: 4 },
+            { type: "ball_valve", count: 2 },
+            { type: "balancing_valve", count: 1 },
+          ],
+          equipmentDropFt: 18,
+          equipmentLabel: "AHU-1 cooling coil + control valve",
+        },
+      ],
+    };
+
+    const chw = mechanical.hydronicPumpHead(ctx, chwSpec);
+    if (!chw.ok) throw new Error(chw.reason);
+    const val = (run: typeof chw.run, key: string) => run.values.find((v) => v.key === key)?.value ?? null;
+    ctx.report("Closed-loop chilled water (44 F)", {
+      tdhCalcFt: val(chw.run, "tdh_calculated_ft"),
+      tdhDesignFt: val(chw.run, "tdh_design_ft"),
+      bhp: val(chw.run, "bhp"),
+      motorKw: val(chw.run, "motor_input_kw"),
+      nemaMotorHp: val(chw.run, "recommended_motor_hp"),
+      status: val(chw.run, "status"),
+    });
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HYDRONIC PUMP HEAD SCHEDULE" });
+    mechanical.placeHydronicPumpHeadBlock(ctx, sheet, { x: units.mm(25), y: units.mm(25) }, chwSpec, {
+      title: "HYDRONIC PUMP HEAD — CHWP-1 INDEX CIRCUIT",
+    });
+    ctx.label("Hydronic pump head calculation");
+  },
+});
+```
+
+</details>
+
+## mechanical.placeHydronicPumpHeadBlock
+
+Places a live `mech.hydronic_pump_head` calculation sheet block onto a drawing sheet at `at`, encoding the index-circuit fluid, segment schedule, pump TDH, WHP/BHP/kW, NEMA motor recommendation, and optional NPSHa cavitation check through the exact same ASHRAE / Crane TP-410 solver as `mechanical.hydronicPumpHead`.
+
+```ts
+placeHydronicPumpHeadBlock(ctx: ScriptContext, sheet: string, at: { readonly x: Measure; readonly y: Measure }, spec: HydronicPumpHeadSpec, options?: HydronicPumpHeadBlockOptions): string
+```
+
+Topics: mechanical, hvac, hydronic, pump head, calc block, calculation sheet, TDH, BHP, NPSHa, mech.hydronic_pump_head
+
+Search phrases: place hydronic pump head calculation block on sheet, hydronic pump schedule sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- hydronic-pump-head
+ * Sizes a closed-loop chilled water index circuit (ASHRAE Fundamentals Ch. 22 / Crane TP-410),
+ * compares 44 F water against 30% propylene glycol at 40 F, checks an elevation-derated open
+ * cooling-tower circuit for NPSHa cavitation margin, and places a live calculation block on a sheet.
+ */
+import { defineScript, documents, mechanical, units, type HydronicPumpHeadSpec } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Size a closed-loop chilled water index circuit and place a live hydronic pump head calculation block on a new sheet." },
+  reads: { levels: true, kinds: ["sheet"], calc: ["mech.hydronic_pump_head"] },
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "M-601", maxLength: 20 },
+  },
+  run(ctx, params) {
+    const chwSpec: HydronicPumpHeadSpec = {
+      mark: "CHWP-1 Index Circuit",
+      fluidType: "water",
+      glycolPct: 0,
+      tempF: 44,
+      pipeMaterial: "steel_sch40",
+      pumpEfficiency: 0.75,
+      motorEfficiency: 0.9,
+      safetyFactorPct: 10,
+      segments: [
+        {
+          id: "S1",
+          label: "Chiller plant supply & return main",
+          flowGpm: 120,
+          length: units.ft(160),
+          nominalSizeIn: 3,
+          fittings: [
+            { type: "elbow_90_lr", count: 4 },
+            { type: "gate_valve", count: 2 },
+            { type: "swing_check_valve", count: 1 },
+            { type: "y_strainer", count: 1 },
+          ],
+          equipmentDropFt: 14,
+          equipmentLabel: "Chiller evaporator",
+        },
+        {
+          id: "S2",
+          label: "AHU-1 index branch",
+          loadBtuh: 180_000,
+          deltaTF: 12,
+          length: units.ft(120),
+          nominalSizeIn: 2,
+          pipeMaterial: "copper_type_l",
+          fittings: [
+            { type: "tee_branch", count: 2 },
+            { type: "elbow_90_std", count: 4 },
+            { type: "ball_valve", count: 2 },
+            { type: "balancing_valve", count: 1 },
+          ],
+          equipmentDropFt: 18,
+          equipmentLabel: "AHU-1 cooling coil + control valve",
+        },
+      ],
+    };
+
+    const chw = mechanical.hydronicPumpHead(ctx, chwSpec);
+    if (!chw.ok) throw new Error(chw.reason);
+    const val = (run: typeof chw.run, key: string) => run.values.find((v) => v.key === key)?.value ?? null;
+    ctx.report("Closed-loop chilled water (44 F)", {
+      tdhCalcFt: val(chw.run, "tdh_calculated_ft"),
+      tdhDesignFt: val(chw.run, "tdh_design_ft"),
+      bhp: val(chw.run, "bhp"),
+      motorKw: val(chw.run, "motor_input_kw"),
+      nemaMotorHp: val(chw.run, "recommended_motor_hp"),
+      status: val(chw.run, "status"),
+    });
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HYDRONIC PUMP HEAD SCHEDULE" });
+    mechanical.placeHydronicPumpHeadBlock(ctx, sheet, { x: units.mm(25), y: units.mm(25) }, chwSpec, {
+      title: "HYDRONIC PUMP HEAD — CHWP-1 INDEX CIRCUIT",
+    });
+    ctx.label("Hydronic pump head calculation");
+  },
+});
+```
+
+</details>
+
+## mechanical.steamPipeSizing
+
+Sizes or checks saturated steam supply and optional condensate return piping (0–250 psig) per ASHRAE Handbook—Fundamentals Ch. 22 and ASME B36.10M Schedule 40/80 carbon steel (1/2" to 12") via `mech.steam_pipe_sizing`. Computes IAPWS-95 saturated steam properties (T_sat, v_g, h_f, h_fg, viscosity), Babcock/Unwin and Darcy–Weisbach (Colebrook–White) pressure drops, ASHRAE Table 16 velocity checks (including 2,000 fpm counterflow risers), adiabatic flash steam percentage and flow across steam traps, and dry/wet/vacuum gravity or Sch 80 pumped condensate return pipe sizing. Pass `steam_lb_hr` or `load_mbh`, omit `nominal_pipe_in` to auto-size or supply it to check. Read only.
+
+```ts
+steamPipeSizing(ctx: ScriptContext, spec: SteamPipeSizingSpec): SteamPipeSizingResult
+```
+
+Topics: mechanical, hvac, steam, steam pipe sizing, saturated steam, condensate return, flash steam, steam trap, Babcock, Unwin, ASHRAE Ch. 22, ASME B36.10M, counterflow riser, pumped condensate, dry gravity return, wet gravity return, mech.steam_pipe_sizing
+
+Search phrases: size a steam pipe, saturated steam pipe pressure drop, flash steam and condensate return sizing
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Handbook—Fundamentals Ch. 22 saturated steam supply and condensate
+ * return pipe sizing (`mech.steam_pipe_sizing`) via `mechanical.steamPipeSizing`
+ * and `mechanical.steamPipeSizingBlock`, placing live calculation blocks on a
+ * new mechanical calculation sheet.
+ *
+ * Demonstrates:
+ * 1. 15 psig low-pressure 2,500 lb/hr steam main auto-sizing (ASME B36.10M Sch 40).
+ * 2. 100 psig 8,000 lb/hr steam main with 5 psig dry-gravity Sch 80 condensate
+ *    return and adiabatic flash steam calculation.
+ * 3. 5 psig counterflow riser converted from 150 MBH thermal load under the
+ *    2,000 fpm ASHRAE Table 16 counterflow limit.
+ * 4. Undersized 2 in. Sch 40 check (FAIL) showing velocity and pressure-drop diagnostics.
+ *
+ * Run it: `npm run example -- steam-pipe-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "M-504", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Saturated steam & condensate pipe sizing on a new sheet");
+    ctx.note({
+      publicNote:
+        "Size saturated steam supply and condensate return piping per ASHRAE Ch. 22 and ASME B36.10M via mechanical.steamPipeSizing and place live calculation blocks on a new sheet.",
+    });
+
+    const lpMainSpec = {
+      inlet_psig: 15,
+      steam_lb_hr: 2500,
+      schedule: "sch40" as const,
+      service: "main" as const,
+      equiv_length_ft: 150,
+    };
+    const lpMain = mechanical.steamPipeSizing(ctx, lpMainSpec);
+
+    const hpMainReturnSpec = {
+      inlet_psig: 100,
+      steam_lb_hr: 8000,
+      schedule: "sch40" as const,
+      service: "main" as const,
+      equiv_length_ft: 300,
+      return_type: "dry_gravity" as const,
+      return_schedule: "sch80" as const,
+      trap_downstream_psig: 5,
+      return_dp_grade_psi_per_100ft: 0.125 as const,
+    };
+    const hpMainReturn = mechanical.steamPipeSizing(ctx, hpMainReturnSpec);
+
+    const counterflowRiser = mechanical.steamPipeSizing(ctx, {
+      inlet_psig: 5,
+      load_mbh: 150,
+      schedule: "sch40",
+      service: "riser_counterflow",
+      equiv_length_ft: 60,
+    });
+
+    const undersizedCheck = mechanical.steamPipeSizing(ctx, {
+      inlet_psig: 15,
+      steam_lb_hr: 2500,
+      schedule: "sch40",
+      service: "main",
+      nominal_pipe_in: 2,
+      equiv_length_ft: 200,
+    });
+
+    const checked = ctx.calcs().find((c) => c.id === "mech.steam_pipe_sizing")?.references.count ?? 0;
+
+    ctx.report("Saturated steam & condensate pipe sizing (ASHRAE Ch. 22)", {
+      lp_main: {
+        passes: lpMain.passes,
+        nominal_pipe_in: lpMain.nominalPipeIn,
+        velocity_fpm: Math.round(lpMain.detail.supply.velocityFpm),
+        dp_babcock_psi_per_100ft: Number(lpMain.detail.supply.dpBabcockPsiPer100Ft.toFixed(4)),
+        dp_darcy_psi_per_100ft: Number(lpMain.detail.supply.dpDarcyPsiPer100Ft.toFixed(4)),
+        outlet_psig: Number(lpMain.detail.supply.outletPsig.toFixed(3)),
+      },
+      hp_main_with_return: {
+        passes: hpMainReturn.passes,
+        supply_pipe_in: hpMainReturn.nominalPipeIn,
+        return_pipe_in: hpMainReturn.returnNominalPipeIn,
+        flash_steam_pct: hpMainReturn.detail.flash ? Number(hpMainReturn.detail.flash.flashFractionPct.toFixed(2)) : null,
+        flash_steam_cfm: hpMainReturn.detail.flash ? Number(hpMainReturn.detail.flash.flashSteamCfm.toFixed(1)) : null,
+      },
+      counterflow_riser: {
+        passes: counterflowRiser.passes,
+        steam_lb_hr: Number(counterflowRiser.detail.steamLbHr.toFixed(2)),
+        nominal_pipe_in: counterflowRiser.nominalPipeIn,
+        velocity_fpm: Math.round(counterflowRiser.detail.supply.velocityFpm),
+      },
+      undersized_check: {
+        passes: undersizedCheck.passes,
+        velocity_fpm: Math.round(undersizedCheck.detail.supply.velocityFpm),
+        outlet_psig: Number(undersizedCheck.detail.supply.outletPsig.toFixed(2)),
+      },
+      reference_cases: checked,
+    });
+
+    const lpBlock = mechanical.steamPipeSizingBlock({ ...lpMainSpec, mark: "LP-STM-1 (15 psig)" });
+    const hpBlock = mechanical.steamPipeSizingBlock({ ...hpMainReturnSpec, mark: "HP-STM-1 + SCR-1" });
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "STEAM & CONDENSATE PIPE SIZING (ASHRAE CH. 22)" });
+    documents.placeCalcBlock(ctx, sheet, lpBlock.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: lpBlock.title,
+      options: lpBlock.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, hpBlock.template, { x: units.mm(25), y: units.mm(185) }, {
+      title: hpBlock.title,
+      options: hpBlock.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.steamPipeSizingBlock
+
+Builds flat live calculation sheet block options (`template`, `title`, `options`) for `mech.steam_pipe_sizing` to pass directly into `documents.placeCalcBlock`. Uses the same ASHRAE Ch. 22 steam and condensate sizing inputs as `mechanical.steamPipeSizing`, plus optional `mark` and `title`. Pure helper.
+
+```ts
+steamPipeSizingBlock(spec: SteamPipeSizingBlockSpec): SteamPipeSizingBlockOptions
+```
+
+Topics: mechanical, hvac, steam, steam pipe sizing, condensate return, flash steam, calc block, sheet block, ASHRAE Ch. 22, mech.steam_pipe_sizing, documents.placeCalcBlock
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Handbook—Fundamentals Ch. 22 saturated steam supply and condensate
+ * return pipe sizing (`mech.steam_pipe_sizing`) via `mechanical.steamPipeSizing`
+ * and `mechanical.steamPipeSizingBlock`, placing live calculation blocks on a
+ * new mechanical calculation sheet.
+ *
+ * Demonstrates:
+ * 1. 15 psig low-pressure 2,500 lb/hr steam main auto-sizing (ASME B36.10M Sch 40).
+ * 2. 100 psig 8,000 lb/hr steam main with 5 psig dry-gravity Sch 80 condensate
+ *    return and adiabatic flash steam calculation.
+ * 3. 5 psig counterflow riser converted from 150 MBH thermal load under the
+ *    2,000 fpm ASHRAE Table 16 counterflow limit.
+ * 4. Undersized 2 in. Sch 40 check (FAIL) showing velocity and pressure-drop diagnostics.
+ *
+ * Run it: `npm run example -- steam-pipe-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "M-504", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Saturated steam & condensate pipe sizing on a new sheet");
+    ctx.note({
+      publicNote:
+        "Size saturated steam supply and condensate return piping per ASHRAE Ch. 22 and ASME B36.10M via mechanical.steamPipeSizing and place live calculation blocks on a new sheet.",
+    });
+
+    const lpMainSpec = {
+      inlet_psig: 15,
+      steam_lb_hr: 2500,
+      schedule: "sch40" as const,
+      service: "main" as const,
+      equiv_length_ft: 150,
+    };
+    const lpMain = mechanical.steamPipeSizing(ctx, lpMainSpec);
+
+    const hpMainReturnSpec = {
+      inlet_psig: 100,
+      steam_lb_hr: 8000,
+      schedule: "sch40" as const,
+      service: "main" as const,
+      equiv_length_ft: 300,
+      return_type: "dry_gravity" as const,
+      return_schedule: "sch80" as const,
+      trap_downstream_psig: 5,
+      return_dp_grade_psi_per_100ft: 0.125 as const,
+    };
+    const hpMainReturn = mechanical.steamPipeSizing(ctx, hpMainReturnSpec);
+
+    const counterflowRiser = mechanical.steamPipeSizing(ctx, {
+      inlet_psig: 5,
+      load_mbh: 150,
+      schedule: "sch40",
+      service: "riser_counterflow",
+      equiv_length_ft: 60,
+    });
+
+    const undersizedCheck = mechanical.steamPipeSizing(ctx, {
+      inlet_psig: 15,
+      steam_lb_hr: 2500,
+      schedule: "sch40",
+      service: "main",
+      nominal_pipe_in: 2,
+      equiv_length_ft: 200,
+    });
+
+    const checked = ctx.calcs().find((c) => c.id === "mech.steam_pipe_sizing")?.references.count ?? 0;
+
+    ctx.report("Saturated steam & condensate pipe sizing (ASHRAE Ch. 22)", {
+      lp_main: {
+        passes: lpMain.passes,
+        nominal_pipe_in: lpMain.nominalPipeIn,
+        velocity_fpm: Math.round(lpMain.detail.supply.velocityFpm),
+        dp_babcock_psi_per_100ft: Number(lpMain.detail.supply.dpBabcockPsiPer100Ft.toFixed(4)),
+        dp_darcy_psi_per_100ft: Number(lpMain.detail.supply.dpDarcyPsiPer100Ft.toFixed(4)),
+        outlet_psig: Number(lpMain.detail.supply.outletPsig.toFixed(3)),
+      },
+      hp_main_with_return: {
+        passes: hpMainReturn.passes,
+        supply_pipe_in: hpMainReturn.nominalPipeIn,
+        return_pipe_in: hpMainReturn.returnNominalPipeIn,
+        flash_steam_pct: hpMainReturn.detail.flash ? Number(hpMainReturn.detail.flash.flashFractionPct.toFixed(2)) : null,
+        flash_steam_cfm: hpMainReturn.detail.flash ? Number(hpMainReturn.detail.flash.flashSteamCfm.toFixed(1)) : null,
+      },
+      counterflow_riser: {
+        passes: counterflowRiser.passes,
+        steam_lb_hr: Number(counterflowRiser.detail.steamLbHr.toFixed(2)),
+        nominal_pipe_in: counterflowRiser.nominalPipeIn,
+        velocity_fpm: Math.round(counterflowRiser.detail.supply.velocityFpm),
+      },
+      undersized_check: {
+        passes: undersizedCheck.passes,
+        velocity_fpm: Math.round(undersizedCheck.detail.supply.velocityFpm),
+        outlet_psig: Number(undersizedCheck.detail.supply.outletPsig.toFixed(2)),
+      },
+      reference_cases: checked,
+    });
+
+    const lpBlock = mechanical.steamPipeSizingBlock({ ...lpMainSpec, mark: "LP-STM-1 (15 psig)" });
+    const hpBlock = mechanical.steamPipeSizingBlock({ ...hpMainReturnSpec, mark: "HP-STM-1 + SCR-1" });
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "STEAM & CONDENSATE PIPE SIZING (ASHRAE CH. 22)" });
+    documents.placeCalcBlock(ctx, sheet, lpBlock.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: lpBlock.title,
+      options: lpBlock.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, hpBlock.template, { x: units.mm(25), y: units.mm(185) }, {
+      title: hpBlock.title,
+      options: hpBlock.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.hydronicGlycolDerating
+
+ASHRAE Fundamentals Ch. 31 & Systems Ch. 13/23 hydronic ethylene or propylene glycol analysis (0–60% vol or wt, 0–200°F): freeze vs burst protection against `min_ambient_f`, SG, cp, dynamic/kinematic viscosity, thermal conductivity, Prandtl number, glycol fluid factor `C_glycol = 500.4 * SG * cp`, flow multiplier, fixed-GPM coil capacity derate factor, Blasius hydraulic head correction, ANSI/HI viscosity pump efficiency and BHP penalty, optional cold-start viscosity check (`cold_start_temp_f`), and loop glycol charge (`system_volume_gal`, 55-gal drums). Warns below 25% vol (inhibitor/biological risk) or above 55% vol. Read-only; edits nothing. Put `mech.hydronic_glycol_derating` in reads.calc.
+
+```ts
+hydronicGlycolDerating(ctx: ScriptContext, spec: HydronicGlycolDeratingSpec): HydronicGlycolDeratingResult
+```
+
+Topics: mechanical, hvac, hydronic, glycol, ethylene glycol, propylene glycol, freeze protection, burst protection, coil derating, coil capacity, hydraulic head, head correction, friction head, pump bhp, viscosity, snowmelt, chilled water, heating water, glycol charge, ASHRAE Ch 31, mech.hydronic_glycol_derating
+
+Search phrases: glycol coil derating and pump head correction, ethylene propylene glycol freeze burst protection, hydronic glycol flow and pump bhp multiplier
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Fundamentals Ch. 31 & Systems Ch. 13/23 hydronic glycol solution
+ * properties, freeze/burst protection, coil capacity derating, hydraulic head
+ * correction, and pump brake horsepower penalty (`mech.hydronic_glycol_derating`),
+ * with a live calculation block placed on sheet M-508.
+ *
+ * Run it: `npm run example -- hydronic-glycol-derating`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.hydronic_glycol_derating"] },
+  parameters: {
+    sheet: { type: "text", label: "Sheet number for the live glycol derating block", default: "M-508", maxLength: 20 },
+  },
+  run(ctx, params) {
+    ctx.label("ASHRAE hydronic glycol properties, coil derating & pump head/BHP on M-508");
+    ctx.note({
+      publicNote:
+        "Evaluate ASHRAE Ch. 31 / Ch. 13 & 23 hydronic glycol properties, freeze/burst protection, coil capacity derating, hydraulic head correction, pump BHP penalty, and loop glycol charge on synthetic reference loops, and place the live calculation block on sheet M-508.",
+    });
+
+    // Primary design loop: 30% vol propylene glycol chilled water loop (1200 MBH, 45°F, 12°F dT)
+    const chwSpec = {
+      mark: "CHW-1",
+      glycol_type: "propylene" as const,
+      concentration_pct: 30,
+      mean_fluid_temp_f: 45,
+      load_mbh: 1200,
+      delta_t_f: 12,
+      base_water_head_ft: 60,
+      pump_efficiency: 0.72,
+      min_ambient_f: 15,
+      system_volume_gal: 1100,
+      application: "chilled_water" as const,
+    };
+    const chw = mechanical.hydronicGlycolDerating(ctx, chwSpec);
+
+    // Secondary comparison: 50% vol propylene glycol snowmelt loop with 20°F cold-start viscosity check
+    const snowmelt = mechanical.hydronicGlycolDerating(ctx, {
+      mark: "SM-1",
+      glycol_type: "propylene",
+      concentration_pct: 50,
+      mean_fluid_temp_f: 90,
+      load_mbh: 600,
+      delta_t_f: 20,
+      base_water_head_ft: 55,
+      pump_efficiency: 0.72,
+      min_ambient_f: -10,
+      cold_start_temp_f: 20,
+      system_volume_gal: 440,
+      application: "snowmelt",
+    });
+
+    ctx.report("Hydronic glycol derating (CHW-1, 30% PG at 45 F)", {
+      status: chw.status,
+      freezePointF: chw.detail.freezePointF,
+      burstPointF: chw.detail.burstPointF,
+      cGlycol: Number(chw.detail.glycolFluidFactor.toFixed(2)),
+      gpmWater: Number(chw.detail.gpmWater.toFixed(2)),
+      gpmGlycol: Number(chw.detail.gpmGlycol.toFixed(2)),
+      flowRatio: Number(chw.detail.flowRatio.toFixed(4)),
+      coilCapacityFactor: Number(chw.detail.coilCapacityFactor.toFixed(4)),
+      headFactor: Number(chw.detail.headFactor.toFixed(4)),
+      glycolHeadFt: chw.detail.glycolHeadFt !== null ? Number(chw.detail.glycolHeadFt.toFixed(2)) : null,
+      bhpWater: chw.detail.bhpWater !== null ? Number(chw.detail.bhpWater.toFixed(3)) : null,
+      bhpGlycol: chw.detail.bhpGlycol !== null ? Number(chw.detail.bhpGlycol.toFixed(3)) : null,
+      bhpIncreasePct: Number(chw.detail.bhpIncreasePct.toFixed(1)),
+      pureGlycolGal: chw.detail.charge?.pureGlycolGal ?? null,
+      drums55Gal: chw.detail.charge?.drums55Gal ?? null,
+    });
+
+    ctx.report("Snowmelt cold-start comparison (SM-1, 50% PG at 90 F / 20 F start)", {
+      status: snowmelt.status,
+      operatingMuCp: Number(snowmelt.detail.muCp.toFixed(2)),
+      operatingBhpRatio: Number(snowmelt.detail.bhpRatio.toFixed(4)),
+      coldStartMuCp: snowmelt.detail.coldStart ? Number(snowmelt.detail.coldStart.muCp.toFixed(2)) : null,
+      coldStartHeadFactor: snowmelt.detail.coldStart ? Number(snowmelt.detail.coldStart.headFactor.toFixed(4)) : null,
+      coldStartBhpRatio: snowmelt.detail.coldStart ? Number(snowmelt.detail.coldStart.bhpRatio.toFixed(4)) : null,
+    });
+
+    const block = mechanical.hydronicGlycolBlock(chwSpec);
+    const sheetNumber = (params.sheet ?? "M-508").trim() || "M-508";
+    const sheet = documents.sheet(ctx, {
+      number: sheetNumber,
+      name: "HYDRONIC GLYCOL PROPERTIES & DERATING",
+    });
+    documents.placeCalcBlock(
+      ctx,
+      sheet,
+      block.template,
+      { x: units.mm(25), y: units.mm(20) },
+      {
+        title: "CHW-1 HYDRONIC GLYCOL PROPERTIES & DERATING (ASHRAE CH. 31 / 13 / 23)",
+        options: block.options,
+        textSize: units.mm(2.2),
+      },
+    );
+  },
+});
+```
+
+</details>
+
+## mechanical.hydronicGlycolBlock
+
+Builds a live `mech.hydronic_glycol_derating` calculation sheet block spec (`{ template, options }`) for `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })` so the sheet displays live ASHRAE Ch. 31 / Ch. 13/23 glycol fluid properties, freeze/burst compliance, coil derating, hydraulic head correction, pump BHP penalty, and optional cold-start and loop charge summaries.
+
+```ts
+hydronicGlycolBlock(spec: HydronicGlycolDeratingSpec): HydronicGlycolBlockResult
+```
+
+Topics: mechanical, hvac, hydronic, glycol, calculation block, sheet block, coil derating, hydraulic head, pump bhp, freeze protection, mech.hydronic_glycol_derating
+
+Search phrases: place hydronic glycol calculation block on a sheet
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE Fundamentals Ch. 31 & Systems Ch. 13/23 hydronic glycol solution
+ * properties, freeze/burst protection, coil capacity derating, hydraulic head
+ * correction, and pump brake horsepower penalty (`mech.hydronic_glycol_derating`),
+ * with a live calculation block placed on sheet M-508.
+ *
+ * Run it: `npm run example -- hydronic-glycol-derating`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.hydronic_glycol_derating"] },
+  parameters: {
+    sheet: { type: "text", label: "Sheet number for the live glycol derating block", default: "M-508", maxLength: 20 },
+  },
+  run(ctx, params) {
+    ctx.label("ASHRAE hydronic glycol properties, coil derating & pump head/BHP on M-508");
+    ctx.note({
+      publicNote:
+        "Evaluate ASHRAE Ch. 31 / Ch. 13 & 23 hydronic glycol properties, freeze/burst protection, coil capacity derating, hydraulic head correction, pump BHP penalty, and loop glycol charge on synthetic reference loops, and place the live calculation block on sheet M-508.",
+    });
+
+    // Primary design loop: 30% vol propylene glycol chilled water loop (1200 MBH, 45°F, 12°F dT)
+    const chwSpec = {
+      mark: "CHW-1",
+      glycol_type: "propylene" as const,
+      concentration_pct: 30,
+      mean_fluid_temp_f: 45,
+      load_mbh: 1200,
+      delta_t_f: 12,
+      base_water_head_ft: 60,
+      pump_efficiency: 0.72,
+      min_ambient_f: 15,
+      system_volume_gal: 1100,
+      application: "chilled_water" as const,
+    };
+    const chw = mechanical.hydronicGlycolDerating(ctx, chwSpec);
+
+    // Secondary comparison: 50% vol propylene glycol snowmelt loop with 20°F cold-start viscosity check
+    const snowmelt = mechanical.hydronicGlycolDerating(ctx, {
+      mark: "SM-1",
+      glycol_type: "propylene",
+      concentration_pct: 50,
+      mean_fluid_temp_f: 90,
+      load_mbh: 600,
+      delta_t_f: 20,
+      base_water_head_ft: 55,
+      pump_efficiency: 0.72,
+      min_ambient_f: -10,
+      cold_start_temp_f: 20,
+      system_volume_gal: 440,
+      application: "snowmelt",
+    });
+
+    ctx.report("Hydronic glycol derating (CHW-1, 30% PG at 45 F)", {
+      status: chw.status,
+      freezePointF: chw.detail.freezePointF,
+      burstPointF: chw.detail.burstPointF,
+      cGlycol: Number(chw.detail.glycolFluidFactor.toFixed(2)),
+      gpmWater: Number(chw.detail.gpmWater.toFixed(2)),
+      gpmGlycol: Number(chw.detail.gpmGlycol.toFixed(2)),
+      flowRatio: Number(chw.detail.flowRatio.toFixed(4)),
+      coilCapacityFactor: Number(chw.detail.coilCapacityFactor.toFixed(4)),
+      headFactor: Number(chw.detail.headFactor.toFixed(4)),
+      glycolHeadFt: chw.detail.glycolHeadFt !== null ? Number(chw.detail.glycolHeadFt.toFixed(2)) : null,
+      bhpWater: chw.detail.bhpWater !== null ? Number(chw.detail.bhpWater.toFixed(3)) : null,
+      bhpGlycol: chw.detail.bhpGlycol !== null ? Number(chw.detail.bhpGlycol.toFixed(3)) : null,
+      bhpIncreasePct: Number(chw.detail.bhpIncreasePct.toFixed(1)),
+      pureGlycolGal: chw.detail.charge?.pureGlycolGal ?? null,
+      drums55Gal: chw.detail.charge?.drums55Gal ?? null,
+    });
+
+    ctx.report("Snowmelt cold-start comparison (SM-1, 50% PG at 90 F / 20 F start)", {
+      status: snowmelt.status,
+      operatingMuCp: Number(snowmelt.detail.muCp.toFixed(2)),
+      operatingBhpRatio: Number(snowmelt.detail.bhpRatio.toFixed(4)),
+      coldStartMuCp: snowmelt.detail.coldStart ? Number(snowmelt.detail.coldStart.muCp.toFixed(2)) : null,
+      coldStartHeadFactor: snowmelt.detail.coldStart ? Number(snowmelt.detail.coldStart.headFactor.toFixed(4)) : null,
+      coldStartBhpRatio: snowmelt.detail.coldStart ? Number(snowmelt.detail.coldStart.bhpRatio.toFixed(4)) : null,
+    });
+
+    const block = mechanical.hydronicGlycolBlock(chwSpec);
+    const sheetNumber = (params.sheet ?? "M-508").trim() || "M-508";
+    const sheet = documents.sheet(ctx, {
+      number: sheetNumber,
+      name: "HYDRONIC GLYCOL PROPERTIES & DERATING",
+    });
+    documents.placeCalcBlock(
+      ctx,
+      sheet,
+      block.template,
+      { x: units.mm(25), y: units.mm(20) },
+      {
+        title: "CHW-1 HYDRONIC GLYCOL PROPERTIES & DERATING (ASHRAE CH. 31 / 13 / 23)",
+        options: block.options,
+        textSize: units.mm(2.2),
+      },
+    );
+  },
+});
+```
+
+</details>
+
+## mechanical.chilledBeamSizing
+
+Sizes and checks an active or passive chilled beam zone per ASHRAE / REHVA Guidebook No. 5 (`mech.chilled_beam_sizing`): ASHRAE Ch. 1 room and DOAS psychrometrics at elevation (exact room dew point, humidity ratios, altitude-corrected sensible and latent air factors), DOAS latent load balance with steady-state resulting room dew point when latent load exceeds DOAS capacity, entering water condensation safety margin (EWT minus room dew point against `min_condensation_margin_f`, default 2.0 °F), sensible split between primary air and chilled-water coil, induced air balance and 60 °F discharge comfort check, hydronic chilled-water flow total and per beam (0.5–1.5 gpm advisory), auto-sized or verified beam count and utilization, and optional 4-pipe heating check. Refuses unknown options upfront. Read-only.
+
+```ts
+chilledBeamSizing(ctx: ScriptContext, spec: ChilledBeamSizingSpec): ChilledBeamSizingResult
+```
+
+Topics: mechanical, hvac, chilled beam, active chilled beam, passive chilled beam, condensation, condensation margin, dew point, DOAS, latent balance, induction ratio, chilled water, hydronic coil, REHVA, mech.chilled_beam_sizing
+
+Search phrases: size active chilled beams, check chilled beam condensation risk, chilled beam dew point margin
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE / REHVA Guidebook No. 5 active and passive chilled beam cooling sizing,
+ * induced air balance, DOAS latent decoupling, and dew-point condensation safety
+ * margin (`mech.chilled_beam_sizing`) via `mechanical.chilledBeamSizing` and
+ * `mechanical.chilledBeamBlock`, placing a live calculation block on sheet M-509.
+ *
+ * Demonstrates:
+ * 1. Active chilled beam open-office zone (75 °F / 50% RH, 58 °F EWT, 4×8 ft beams, PASS)
+ * 2. Condensation failure when room humidity rises to 60% RH (60.3 °F DP > 58 °F EWT, FAIL)
+ * 3. Latent-capacity deficit where DOAS cannot handle 6,500 Btu/h latent load (resulting DP 62.3 °F, FAIL)
+ * 4. Passive chilled beam perimeter/lab zone (induction_ratio = 0, separate DOAS, 4×10 ft beams, PASS)
+ *
+ * Run it: `npm run example -- chilled-beam-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "M-509", maxLength: 20 },
+  },
+  run(ctx, params) {
+    ctx.label("Chilled beam condensation & sizing calculation on sheet M-509");
+    ctx.note({
+      publicNote:
+        "Run ASHRAE / REHVA Guidebook No. 5 active and passive chilled beam sizing via mechanical.chilledBeamSizing on synthetic office and lab cases, and place the live calculation block on sheet M-509.",
+    });
+
+    const officeSpec = {
+      mark: "ACB-1",
+      mode: "active" as const,
+      room_db_f: 75,
+      room_rh_pct: 50,
+      elevation_ft: 0,
+      space_sensible_btuh: 12_000,
+      space_latent_btuh: 2_400,
+      primary_air_cfm: 250,
+      primary_air_db_f: 55,
+      primary_air_dp_f: 46,
+      induction_ratio: 4.0,
+      nozzle_static_in_wg: 0.5,
+      ewt_f: 58,
+      water_delta_t_f: 4,
+      min_condensation_margin_f: 2.0,
+      beam_length_ft: 8,
+      beam_count: 4,
+    };
+
+    const activeOffice = mechanical.chilledBeamSizing(ctx, officeSpec);
+    const condensationFail = mechanical.chilledBeamSizing(ctx, {
+      ...officeSpec,
+      mark: "ACB-2",
+      room_rh_pct: 60,
+    });
+    const latentDeficit = mechanical.chilledBeamSizing(ctx, {
+      ...officeSpec,
+      mark: "ACB-3",
+      space_latent_btuh: 6_500,
+    });
+    const passiveLab = mechanical.chilledBeamSizing(ctx, {
+      mark: "PCB-1",
+      mode: "passive",
+      room_db_f: 75,
+      room_rh_pct: 50,
+      elevation_ft: 0,
+      space_sensible_btuh: 6_000,
+      space_latent_btuh: 1_200,
+      primary_air_cfm: 120,
+      primary_air_db_f: 60,
+      primary_air_dp_f: 48,
+      induction_ratio: 0,
+      ewt_f: 58,
+      water_delta_t_f: 4,
+      min_condensation_margin_f: 2.0,
+      beam_length_ft: 10,
+      beam_count: 4,
+    });
+
+    const refCount = ctx.calcs().find((c) => c.id === "mech.chilled_beam_sizing")?.references.count ?? 0;
+    ctx.report("Chilled beam sizing (ASHRAE / REHVA)", {
+      activeOffice: {
+        status: activeOffice.status,
+        roomDpF: Math.round(activeOffice.detail.roomDpF * 100) / 100,
+        condensationMarginF: Math.round(activeOffice.detail.condensationMarginF * 100) / 100,
+        qCoilReqBtuh: Math.round(activeOffice.detail.qCoilReqBtuh),
+        totalSupplyCfm: activeOffice.detail.totalSupplyCfm,
+        dischargeDbF: activeOffice.detail.dischargeDbF !== null ? Math.round(activeOffice.detail.dischargeDbF * 100) / 100 : null,
+        totalChwGpm: Math.round(activeOffice.detail.totalChwGpm * 1000) / 1000,
+        beamChwGpm: Math.round(activeOffice.detail.beamChwGpm * 1000) / 1000,
+        utilizationPct: activeOffice.detail.beamUtilizationPct !== null ? Math.round(activeOffice.detail.beamUtilizationPct * 100) / 100 : null,
+      },
+      condensationFail: {
+        status: condensationFail.status,
+        roomDpF: Math.round(condensationFail.detail.roomDpF * 100) / 100,
+        condensationRisk: condensationFail.detail.condensationRisk,
+        condensationMarginF: Math.round(condensationFail.detail.condensationMarginF * 100) / 100,
+      },
+      latentDeficit: {
+        status: latentDeficit.status,
+        latentBalancePass: latentDeficit.detail.latentBalancePass,
+        latentSurplusBtuh: Math.round(latentDeficit.detail.latentSurplusBtuh),
+        resultingRoomDpF: latentDeficit.detail.resultingRoomDpF !== null ? Math.round(latentDeficit.detail.resultingRoomDpF * 100) / 100 : null,
+        secondaryCondensationRisk: latentDeficit.detail.secondaryCondensationRisk,
+      },
+      passiveLab: {
+        status: passiveLab.status,
+        qCoilReqBtuh: Math.round(passiveLab.detail.qCoilReqBtuh),
+        requiredBeamCount: passiveLab.detail.requiredBeamCount,
+        dischargeDbF: passiveLab.detail.dischargeDbF !== null ? Math.round(passiveLab.detail.dischargeDbF * 100) / 100 : null,
+        totalChwGpm: Math.round(passiveLab.detail.totalChwGpm * 1000) / 1000,
+      },
+      reference_cases: refCount,
+    });
+
+    const block = mechanical.chilledBeamBlock(officeSpec);
+    const sheet = documents.sheet(ctx, { number: params.sheet || "M-509", name: "CHILLED BEAM SIZING (SYNTHETIC CASE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: block.title,
+      options: block.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.chilledBeamBlock
+
+Validates ASHRAE / REHVA active or passive chilled beam sizing inputs and builds flat scalar calculation sheet block options (`template: "mech.chilled_beam_sizing"`, `title`, `options`) ready to pass into `documents.placeCalcBlock`.
+
+```ts
+chilledBeamBlock(spec: ChilledBeamSizingSpec): ChilledBeamBlockResult
+```
+
+Topics: mechanical, hvac, chilled beam, active chilled beam, passive chilled beam, condensation margin, calc block, sheet block, mech.chilled_beam_sizing, documents.placeCalcBlock
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE / REHVA Guidebook No. 5 active and passive chilled beam cooling sizing,
+ * induced air balance, DOAS latent decoupling, and dew-point condensation safety
+ * margin (`mech.chilled_beam_sizing`) via `mechanical.chilledBeamSizing` and
+ * `mechanical.chilledBeamBlock`, placing a live calculation block on sheet M-509.
+ *
+ * Demonstrates:
+ * 1. Active chilled beam open-office zone (75 °F / 50% RH, 58 °F EWT, 4×8 ft beams, PASS)
+ * 2. Condensation failure when room humidity rises to 60% RH (60.3 °F DP > 58 °F EWT, FAIL)
+ * 3. Latent-capacity deficit where DOAS cannot handle 6,500 Btu/h latent load (resulting DP 62.3 °F, FAIL)
+ * 4. Passive chilled beam perimeter/lab zone (induction_ratio = 0, separate DOAS, 4×10 ft beams, PASS)
+ *
+ * Run it: `npm run example -- chilled-beam-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "M-509", maxLength: 20 },
+  },
+  run(ctx, params) {
+    ctx.label("Chilled beam condensation & sizing calculation on sheet M-509");
+    ctx.note({
+      publicNote:
+        "Run ASHRAE / REHVA Guidebook No. 5 active and passive chilled beam sizing via mechanical.chilledBeamSizing on synthetic office and lab cases, and place the live calculation block on sheet M-509.",
+    });
+
+    const officeSpec = {
+      mark: "ACB-1",
+      mode: "active" as const,
+      room_db_f: 75,
+      room_rh_pct: 50,
+      elevation_ft: 0,
+      space_sensible_btuh: 12_000,
+      space_latent_btuh: 2_400,
+      primary_air_cfm: 250,
+      primary_air_db_f: 55,
+      primary_air_dp_f: 46,
+      induction_ratio: 4.0,
+      nozzle_static_in_wg: 0.5,
+      ewt_f: 58,
+      water_delta_t_f: 4,
+      min_condensation_margin_f: 2.0,
+      beam_length_ft: 8,
+      beam_count: 4,
+    };
+
+    const activeOffice = mechanical.chilledBeamSizing(ctx, officeSpec);
+    const condensationFail = mechanical.chilledBeamSizing(ctx, {
+      ...officeSpec,
+      mark: "ACB-2",
+      room_rh_pct: 60,
+    });
+    const latentDeficit = mechanical.chilledBeamSizing(ctx, {
+      ...officeSpec,
+      mark: "ACB-3",
+      space_latent_btuh: 6_500,
+    });
+    const passiveLab = mechanical.chilledBeamSizing(ctx, {
+      mark: "PCB-1",
+      mode: "passive",
+      room_db_f: 75,
+      room_rh_pct: 50,
+      elevation_ft: 0,
+      space_sensible_btuh: 6_000,
+      space_latent_btuh: 1_200,
+      primary_air_cfm: 120,
+      primary_air_db_f: 60,
+      primary_air_dp_f: 48,
+      induction_ratio: 0,
+      ewt_f: 58,
+      water_delta_t_f: 4,
+      min_condensation_margin_f: 2.0,
+      beam_length_ft: 10,
+      beam_count: 4,
+    });
+
+    const refCount = ctx.calcs().find((c) => c.id === "mech.chilled_beam_sizing")?.references.count ?? 0;
+    ctx.report("Chilled beam sizing (ASHRAE / REHVA)", {
+      activeOffice: {
+        status: activeOffice.status,
+        roomDpF: Math.round(activeOffice.detail.roomDpF * 100) / 100,
+        condensationMarginF: Math.round(activeOffice.detail.condensationMarginF * 100) / 100,
+        qCoilReqBtuh: Math.round(activeOffice.detail.qCoilReqBtuh),
+        totalSupplyCfm: activeOffice.detail.totalSupplyCfm,
+        dischargeDbF: activeOffice.detail.dischargeDbF !== null ? Math.round(activeOffice.detail.dischargeDbF * 100) / 100 : null,
+        totalChwGpm: Math.round(activeOffice.detail.totalChwGpm * 1000) / 1000,
+        beamChwGpm: Math.round(activeOffice.detail.beamChwGpm * 1000) / 1000,
+        utilizationPct: activeOffice.detail.beamUtilizationPct !== null ? Math.round(activeOffice.detail.beamUtilizationPct * 100) / 100 : null,
+      },
+      condensationFail: {
+        status: condensationFail.status,
+        roomDpF: Math.round(condensationFail.detail.roomDpF * 100) / 100,
+        condensationRisk: condensationFail.detail.condensationRisk,
+        condensationMarginF: Math.round(condensationFail.detail.condensationMarginF * 100) / 100,
+      },
+      latentDeficit: {
+        status: latentDeficit.status,
+        latentBalancePass: latentDeficit.detail.latentBalancePass,
+        latentSurplusBtuh: Math.round(latentDeficit.detail.latentSurplusBtuh),
+        resultingRoomDpF: latentDeficit.detail.resultingRoomDpF !== null ? Math.round(latentDeficit.detail.resultingRoomDpF * 100) / 100 : null,
+        secondaryCondensationRisk: latentDeficit.detail.secondaryCondensationRisk,
+      },
+      passiveLab: {
+        status: passiveLab.status,
+        qCoilReqBtuh: Math.round(passiveLab.detail.qCoilReqBtuh),
+        requiredBeamCount: passiveLab.detail.requiredBeamCount,
+        dischargeDbF: passiveLab.detail.dischargeDbF !== null ? Math.round(passiveLab.detail.dischargeDbF * 100) / 100 : null,
+        totalChwGpm: Math.round(passiveLab.detail.totalChwGpm * 1000) / 1000,
+      },
+      reference_cases: refCount,
+    });
+
+    const block = mechanical.chilledBeamBlock(officeSpec);
+    const sheet = documents.sheet(ctx, { number: params.sheet || "M-509", name: "CHILLED BEAM SIZING (SYNTHETIC CASE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: block.title,
+      options: block.options,
+    });
+  },
+});
+```
+
+</details>
+
+## mechanical.kitchenHoodExhaust
+
+Sizes commercial kitchen exhaust hoods, checks grease duct transport velocity (>= 500 fpm IMC §506.3.4 floor, 1,500–2,000 fpm ASHRAE Ch. 34 band, <= 2,200 fpm upper bound), recommends welded black-steel rectangular/round grease ducts, evaluates makeup air balance (80–90% MUA negative offset) and IMC §508.1.1 10 °F tempering compliance, computes winter heating MBH and summer sensible cooling tons, and flags ASHRAE 90.1-2022 §6.5.7.1 > 5,000 cfm DCKV triggers. Runs `mech.kitchen_hood_exhaust`; edits nothing.
+
+```ts
+kitchenHoodExhaust(ctx: ScriptContext, spec: KitchenHoodExhaustSpec): RunResult
+```
+
+Topics: mechanical, kitchen hood, commercial kitchen, exhaust hood, type I hood, type II hood, grease duct, duct velocity, makeup air, MUA, tempering, IMC 506, IMC 507, IMC 507.12.1, Table 507.12.1, IMC 508, NFPA 96, ASHRAE 34, DCKV, ASHRAE 90.1, mech.kitchen_hood_exhaust
+
+Search phrases: commercial kitchen hood exhaust cfm IMC Table 507.12.1, grease duct minimum 500 fpm velocity NFPA 96, kitchen makeup air balance and tempering load, ASHRAE 90.1 kitchen exhaust DCKV 5000 cfm
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.kitchen_hood_exhaust"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.kitchenHoodExhaust(ctx, {
+      hoodName: "KH-1 Main Cookline",
+      hoodType: "type_i_wall_canopy",
+      dutyCategory: "medium_duty",
+      hoodLength: units.ft(12),
+      hoodDepth: units.ft(4.5),
+      providedDuctWidth: units.in(18),
+      providedDuctHeight: units.in(16),
+      makeupAirPct: 85,
+      kitchenSpaceTemp: 75,
+      muaSupplyTemp: 65,
+      outdoorWinterDb: 15,
+      outdoorSummerDb: 95,
+    });
+    if (res.ok) ctx.report("Kitchen hood", res.run.values);
+  },
+});
+```
+
+</details>
+
+## mechanical.kitchenHoodBlock
+
+Builds a live commercial kitchen hood exhaust, grease duct velocity, and makeup air calculation sheet block (`mech.kitchen_hood_exhaust`) for `documents.placeCalcBlock`. Validates hood geometry, duct dimensions, and MUA options upfront. Hand the returned `{ template, options }` to `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.
+
+```ts
+kitchenHoodBlock(spec: KitchenHoodBlockSpec): KitchenHoodBlock
+```
+
+Topics: mechanical, kitchen hood, grease duct, makeup air, IMC 507, NFPA 96, calc block, live block, sheet, placeCalcBlock, mech.kitchen_hood_exhaust
+
+Search phrases: place kitchen hood exhaust calc block on sheet, commercial kitchen hood calculation sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-510", name: "Kitchen Hood Exhaust & Makeup Air" });
+    const block = mechanical.kitchenHoodBlock({
+      mark: "KH-1",
+      hoodName: "KH-1 Main Cookline",
+      hoodType: "type_i_wall_canopy",
+      dutyCategory: "medium_duty",
+      hoodLength: units.ft(12),
+      hoodDepth: units.ft(4.5),
+      providedDuctWidth: units.in(18),
+      providedDuctHeight: units.in(16),
+      makeupAirPct: 85,
+      kitchenSpaceTemp: 75,
+      muaSupplyTemp: 65,
+      outdoorWinterDb: 15,
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+  },
+});
+```
+
+</details>
+
+## mechanical.stairwellPressurization
+
+NFPA 92-2024, IBC 2021 §909.20, and ASHRAE Handbook of Smoke Control Engineering stairwell pressurization calculator (`mech.stairwell_pressurization_nfpa92`). Computes maximum allowable pressure difference from door opening force (Eq. 4.4.2.2, `K = 5.20`, `0.35 in. w.g.` cap), winter/summer hydrostatic stack-effect pressure gradient across shaft height, integrated per-floor closed-door perimeter crack and shaft wall orifice leakage (`Q = 2610·A·√ΔP`, `C_d = 0.65`), open-door smoke-control airflow (default `200 fpm`) with ASHRAE 15% safety factor, achieved open-door air velocity, multiple-injection staging (> 100 ft or > 8 stories), and barometric relief damper free area when peak shaft ΔP exceeds ΔP_max. Defaults to `0.05 in. w.g.` min (sprinklered) or `0.10 in. w.g.` (unsprinklered) and `30 lbf` max door force. Edits nothing. Put `mech.stairwell_pressurization_nfpa92` in reads.calc.
+
+```ts
+stairwellPressurization(ctx: ScriptContext, spec: StairwellPressurizationSpec): RunResult
+```
+
+Topics: mechanical, hvac, smoke control, stairwell, stairwell pressurization, pressurization, nfpa 92, ibc 909.20, stack effect, door opening force, barometric relief damper, multiple injection, pressure difference, mech.stairwell_pressurization_nfpa92
+
+Search phrases: stairwell pressurization NFPA 92 airflow, stairwell stack effect and door opening force, barometric relief damper area for pressurized stair, IBC 909.20 smokeproof enclosure pressurization
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { calc: ["mech.stairwell_pressurization_nfpa92"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.stairwellPressurization(ctx, {
+      stairName: "Stair A (8-Story Office)",
+      stories: 8,
+      floorToFloor: units.ft(12),
+      sprinklered: true,
+      doorWidth: units.in(36),
+      doorHeight: units.in(84),
+      doorCloserForceLbf: 12,
+      wallLeakageClass: "average",
+      openDoorsCount: 1,
+      outdoorTemp: units.of("temperature", 15, "degF"),
+      indoorTemp: units.of("temperature", 70, "degF"),
+    });
+    if (res.ok) ctx.report("Stairwell pressurization", res.run.values);
+  },
+});
+```
+
+</details>
+
+## mechanical.stairwellPressurizationBlock
+
+Builds a live NFPA 92-2024 / IBC 2021 §909.20 stairwell pressurization calculation sheet block (`mech.stairwell_pressurization_nfpa92`) for `documents.placeCalcBlock`. Validates stairwell geometry, door hardware, climate, and fan inputs upfront and returns `{ template, options }` to pass to `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.
+
+```ts
+stairwellPressurizationBlock(spec: StairwellPressurizationBlockSpec): StairwellPressurizationBlock
+```
+
+Topics: mechanical, smoke control, stairwell, stairwell pressurization, nfpa 92, ibc 909.20, stack effect, door opening force, calc block, live block, sheet, placeCalcBlock, mech.stairwell_pressurization_nfpa92
+
+Search phrases: place NFPA 92 stairwell pressurization calc block on sheet, stairwell smoke control calculation sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-512", name: "Stairwell Pressurization", discipline: "mechanical" });
+    const block = mechanical.stairwellPressurizationBlock({
+      mark: "STAIR A",
+      stories: 8,
+      floorToFloor: units.ft(12),
+      sprinklered: true,
+      outdoorTemp: units.of("temperature", 15, "degF"),
+      indoorTemp: units.of("temperature", 70, "degF"),
+      openDoorsCount: 1,
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+  },
+});
+```
+
+</details>
+
+## mechanical.ashrae15RefrigerantRcl
+
+ASHRAE Standard 15-2022 & ASHRAE Standard 34-2022 refrigerant safety calculator with a built-in library (R-410A, R-134a, R-407C, R-513A, R-514A, R-123, R-32, R-454B, R-1234ze(E), R-1233zd(E)) plus custom RCL/safety-group overrides. In `occupied_space` mode (ASHRAE 15 §7.2 / §7.3 / §7.6), computes effective dispersal volume (room + connected spaces + eligible ducted plenum), institutional 50% RCL derating (§7.2.1), maximum allowable charge `M_max`, leaked concentration, utilization ratio, minimum required room volume `V_min`, and Group A2L EDVC + leak-detection/mitigation/shutoff advisories. In `machinery_room` mode (ASHRAE 15 §8.11.5), sizes emergency purge exhaust `Q = 100 * sqrt(G)`, continuous normal ventilation (`max(0.5 cfm/ft², 20 cfm/person)`), emergency ACH, makeup air intake louver free area (default 500 fpm), and Group A1/A2L/B1 leak-detector and Class I Div 2 electrical notes. Edits nothing. Put `mech.ashrae15_refrigerant_rcl` in reads.calc.
+
+```ts
+ashrae15RefrigerantRcl(ctx: ScriptContext, spec: Ashrae15RefrigerantRclSpec): RunResult
+```
+
+Topics: mechanical, hvac, refrigerant, ashrae 15, ashrae 34, rcl, edvc, vrf, a2l, r-410a, r-454b, r-32, r-514a, machinery room, emergency exhaust, chiller room, refrigerant concentration limit, leak detector, mech.ashrae15_refrigerant_rcl
+
+Search phrases: ASHRAE 15 refrigerant concentration limit RCL check, VRF refrigerant charge limit in occupied room, A2L R-454B EDVC mitigation check, chiller machinery room emergency exhaust ventilation 100 sqrt G
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { calc: ["mech.ashrae15_refrigerant_rcl"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.ashrae15RefrigerantRcl(ctx, {
+      application: "occupied_space",
+      spaceName: "Office 101",
+      systemName: "VRF-1",
+      refrigerant: "R-410A",
+      occupancyClass: "commercial",
+      totalChargeLb: 45,
+      roomArea: units.of("area", 200, "ft2"),
+      ceilingHeight: units.ft(10),
+    });
+    if (res.ok) ctx.report("ASHRAE 15 RCL", res.run.values);
+  },
+});
+```
+
+</details>
+
+## mechanical.ashrae15RefrigerantRclBlock
+
+Builds a live ASHRAE 15 / 34 refrigerant concentration limit (RCL / EDVC) or chiller machinery room emergency exhaust calculation sheet block (`mech.ashrae15_refrigerant_rcl`) for `documents.placeCalcBlock`. Validates inputs upfront and returns `{ template, options }` to hand directly to `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.
+
+```ts
+ashrae15RefrigerantRclBlock(spec: Ashrae15RefrigerantRclBlockSpec): Ashrae15RefrigerantRclBlock
+```
+
+Topics: mechanical, hvac, refrigerant, ashrae 15, ashrae 34, rcl, vrf, machinery room, emergency exhaust, calc block, live block, sheet, placeCalcBlock, mech.ashrae15_refrigerant_rcl
+
+Search phrases: place ASHRAE 15 refrigerant RCL calc block on sheet, machinery room emergency exhaust calculation sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-513", name: "ASHRAE 15 Refrigerant RCL" });
+    const block = mechanical.ashrae15RefrigerantRclBlock({
+      mark: "VRF-1",
+      application: "occupied_space",
+      spaceName: "Office 101",
+      refrigerant: "R-410A",
+      occupancyClass: "commercial",
+      totalChargeLb: 45,
+      roomArea: units.of("area", 200, "ft2"),
+      ceilingHeight: units.ft(10),
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+  },
+});
+```
+
+</details>
+
+## mechanical.labFumeHoodExhaust
+
+ANSI/ASSP Z9.5, NFPA 45, ASHRAE Laboratory Design Guide (2nd Ed.), and IMC §510 laboratory chemical fume hood exhaust calculation. Sizes single or multi-group fume hoods (`standard_vav`, `high_performance_low_flow`, `cav_bypass`, `walk_in`), checks face velocity (`60–120 fpm` band, `<= 150 fpm` turbulence limit) and `25 cfm/ft²` standby floor, applies VAV sash diversity, balances occupied/unoccupied room ACH and negative room pressurization makeup air offset (`negative_standard` -10%/-100 cfm, `negative_containment` -15%/-150 cfm, or `custom`) with optional winter heating MBH and summer cooling tons, checks hazardous exhaust header duct transport velocity (`>= 1,000 fpm`, target `1,500–2,000 fpm`), evaluates rooftop stack height (`>= 10 ft`), stack exit velocity (`>= 3,000 fpm` with optional high-plume bypass dilution air), Briggs momentum plume rise `Δh = 3·d_s·(V_e/U_wind)`, effective stack height `H_eff`, and exhaust fan BHP/motor HP with N+1 redundancy advisory. Edits nothing. Put `mech.lab_fume_hood_exhaust` in reads.calc.
+
+```ts
+labFumeHoodExhaust(ctx: ScriptContext, spec: LabFumeHoodExhaustSpec): RunResult
+```
+
+Topics: mechanical, laboratory, lab exhaust, fume hood, chemical fume hood, ANSI Z9.5, NFPA 45, ASHRAE lab design guide, IMC 510, face velocity, VAV sash diversity, negative room pressurization, makeup air offset, hazardous exhaust duct, rooftop exhaust stack, stack exit velocity, plume rise, Briggs plume rise, high-plume dilution fan, bypass dilution, exhaust fan BHP, mech.lab_fume_hood_exhaust
+
+Search phrases: laboratory fume hood exhaust ANSI Z9.5 NFPA 45, fume hood VAV sash diversity and makeup air offset, lab exhaust stack exit velocity 3000 fpm plume rise, chemical lab negative pressurization and ACH exhaust
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { calc: ["mech.lab_fume_hood_exhaust"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.labFumeHoodExhaust(ctx, {
+      mark: "LAB-1",
+      labName: "Research Chemistry VAV Lab",
+      hoodGroups: [
+        { hoodType: "high_performance_low_flow", hoodCount: 6, nominalWidthFt: 6, designSashHeightIn: 18, faceVelocityFpm: 80 },
+      ],
+      diversityFactor: 0.75,
+      labAreaSf: 2400,
+      ceilingHeightFt: 10,
+      minOccupiedAch: 6,
+      roomPressureMode: "negative_standard",
+      stackHeightAboveRoofFt: 12,
+      stackDiameterIn: 12.5,
+      heatingDeltaTF: 55,
+      coolingDeltaTF: 20,
+    });
+    ctx.report("Lab fume hood exhaust", res.ok ? res.run.values : res.reason);
+  },
+});
+```
+
+</details>
+
+## mechanical.labFumeHoodExhaustBlock
+
+Builds a live laboratory fume hood exhaust & rooftop stack plume calculation sheet block (`mech.lab_fume_hood_exhaust`) for `documents.placeCalcBlock`. Validates hood groups, room ACH, negative pressurization, duct, and stack options upfront and chunks `hood_groups_json` automatically when longer than one block option. Hand the returned `{ template, title, options }` to `documents.placeCalcBlock(ctx, sheet, block.template, at, { title: block.title, options: block.options })`.
+
+```ts
+labFumeHoodExhaustBlock(spec: LabFumeHoodExhaustBlockSpec): LabFumeHoodExhaustBlock
+```
+
+Topics: mechanical, laboratory, fume hood, lab exhaust, ANSI Z9.5, NFPA 45, stack plume, calc block, live block, sheet, placeCalcBlock, mech.lab_fume_hood_exhaust
+
+Search phrases: place lab fume hood exhaust calc block on sheet, laboratory exhaust stack calculation sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-505", name: "Lab Fume Hood Exhaust", discipline: "mechanical" });
+    const block = mechanical.labFumeHoodExhaustBlock({
+      mark: "LAB-1",
+      labName: "Research Chemistry VAV Lab",
+      hoodType: "high_performance_low_flow",
+      hoodCount: 6,
+      nominalWidthFt: 6,
+      faceVelocityFpm: 80,
+      diversityFactor: 0.75,
+      labAreaSf: 2400,
+      ceilingHeightFt: 10,
+      stackHeightAboveRoofFt: 12,
+      stackDiameterIn: 12.5,
+    });
+    const blockId = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(20), y: units.mm(20) }, { title: block.title, options: block.options });
+    ctx.report("Placed lab exhaust block", { sheet, blockId, template: block.template });
   },
 });
 ```

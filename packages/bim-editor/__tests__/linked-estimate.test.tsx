@@ -3,7 +3,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { commit, threeOffices } from '../../bim-kernel/__tests__/q7-fixtures'
+import { LinkedEstimateProvider } from '../src/editor/cost/LinkedEstimate'
 import { ConstructionCost } from '../src/editor/cost/ConstructionCost'
+import { estimateAccess } from '../src/editor/cost/use-private-estimate'
 import { ModelStore } from '../src/editor/model-store'
 
 type Request = Parameters<NonNullable<EditorDataHost['privateEstimate']>['read']>[0]
@@ -25,8 +27,12 @@ function sample(minor: number) {
     }],
   }
 }
-function ribbon(store: ModelStore, branch: string | null = 'main', user = 'reader') {
-  return <ConstructionCost key={user} projectId="test" store={store} room={null} branch={branch} />
+function ribbon(store: ModelStore, branch: string | null = 'main', user = 'reader', opening = false) {
+  return (
+    <LinkedEstimateProvider store={store} scope={user} branch={branch} opening={opening}>
+      <ConstructionCost key={user} projectId="test" store={store} room={null} />
+    </LinkedEstimateProvider>
+  )
 }
 const button = () => screen.getByRole('button', { name: /Construction cost/ })
 const refresh = () => act(async () => { fireEvent.focus(window) })
@@ -36,6 +42,72 @@ beforeEach(() => {
   jest.useFakeTimers()
 })
 afterEach(() => { jest.useRealTimers() })
+
+const liveCopy = {
+  status: 'live', canEdit: true, modelId: 'model', authorityModelId: 'model',
+  pageBranch: 'copy', connectedBranch: 'copy', preparingModel: false,
+} as const
+
+it('keeps the read through startup and sync progress, stopping on denial or disconnect', () => {
+  expect(estimateAccess({ ...liveCopy, status: 'connecting', authorityModelId: null, modelId: undefined, canEdit: false })).toBe('opening')
+  expect(estimateAccess({ ...liveCopy, status: 'catching_up', canEdit: false })).toBe('opening')
+  expect(estimateAccess({ ...liveCopy, problem: 'waiting', canEdit: false })).toBe('opening')
+  expect(estimateAccess({ ...liveCopy, problem: 'loading' })).toBe('opening')
+  expect(estimateAccess({ ...liveCopy, problem: 'no_access', status: 'connecting' })).toBe('off')
+  expect(estimateAccess({ ...liveCopy, problem: 'signed_out' })).toBe('off')
+  for (const status of ['offline', 'read_only', 'denied'] as const) {
+    expect(estimateAccess({ ...liveCopy, status, problem: 'loading' })).toBe('off')
+  }
+})
+
+it.each(['live', 'degraded'] as const)('only follows the matching editable model once %s', (status) => {
+  const copy = { ...liveCopy, status }
+  const arriving = { ...copy, preparingModel: true, canEdit: false, modelId: undefined }
+  expect(estimateAccess(arriving)).toBe('opening')
+  expect(estimateAccess({ ...arriving, connectedBranch: 'other' })).toBe('off')
+  expect(estimateAccess({ ...arriving, problem: 'no_access' })).toBe('off')
+  expect(estimateAccess(copy)).toBe('ready')
+  expect(estimateAccess({ ...copy, pageBranch: null, connectedBranch: null })).toBe('ready')
+  expect(estimateAccess({ ...copy, canEdit: false })).toBe('off')
+  expect(estimateAccess({ ...copy, authorityModelId: null })).toBe('off')
+  expect(estimateAccess({ ...copy, modelId: undefined })).toBe('off')
+  expect(estimateAccess({ ...copy, authorityModelId: 'next' })).toBe('off')
+  expect(estimateAccess({ ...copy, connectedBranch: null })).toBe('off')
+  expect(estimateAccess({ ...copy, pageBranch: 'other' })).toBe('off')
+  expect(estimateAccess({ ...copy, authorityModelId: 'next', modelId: 'next' })).toBe('ready')
+})
+
+it('overlaps the authorized read with startup but waits for the live copy before disclosing the book', async () => {
+  const store = new ModelStore()
+  store.publish(threeOffices(), null)
+  mockRead.mockResolvedValueOnce(answer({ revision: 'one', book: sample(300) }))
+  const ui = render(ribbon(store, null, 'reader', true))
+  expect(button()).toHaveTextContent('Loading estimate')
+  expect(mockRead).not.toHaveBeenCalled()
+  await act(async () => { ui.rerender(ribbon(store, 'copy', 'reader', true)) })
+  expect(mockRead).toHaveBeenCalledTimes(1)
+  expect(button()).toHaveAccessibleName(/Loading estimate/)
+  fireEvent.click(button())
+  expect(screen.queryByText(/Wall estimate/)).toBeNull()
+  expect(screen.queryByText(/225/)).toBeNull()
+  ui.rerender(ribbon(store, 'copy'))
+  expect(button()).toHaveTextContent('$225')
+  expect(mockRead).toHaveBeenCalledTimes(1)
+})
+
+it('distinguishes waiting for a book, waiting for quantities, and a confirmed empty book', async () => {
+  const store = new ModelStore()
+  const pending = Promise.withResolvers<ReturnType<typeof answer>>()
+  mockRead.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(answer({ revision: 'two', book: null }))
+  render(ribbon(store))
+  expect(button()).toHaveTextContent('Loading estimate')
+  await act(async () => { pending.resolve(answer({ revision: 'one', book: sample(300) })) })
+  expect(button()).toHaveTextContent('Loading estimate')
+  act(() => store.publish(threeOffices(), null))
+  expect(button()).toHaveTextContent('$225')
+  await refresh()
+  expect(button()).toHaveTextContent('Add estimate')
+})
 
 it('opens directly on the linked book, reads dated stages, updates on poll and respects an explicit allowance choice', async () => {
   const store = new ModelStore()
@@ -90,7 +162,7 @@ it('requires an explicit switch back to earlier allowances when a linked estimat
   fireEvent.change(pricing(), { target: { value: 'linked' } })
   expect(button().textContent).toBe('$375')
   await refresh()
-  expect(button().textContent).toBe('Add estimate')
+  expect(button().textContent).toBe('Check estimate')
   expect(screen.getByText(/Choose Trade allowances/)).toBeVisible()
   fireEvent.change(pricing(), { target: { value: '' } })
   expect(button().textContent).toBe('$42')
@@ -111,7 +183,7 @@ it('clears denied, malformed and removed books, and reads the authorized book ag
   await screen.findByRole('button', { name: /Construction cost · \$225/ })
   for (let i = 0; i < 3; i++) {
     await refresh()
-    expect(button().textContent).toBe('Add estimate')
+    expect(button().textContent).toBe(i < 2 ? 'Check estimate' : 'Add estimate')
     expect(document.body.textContent).not.toContain('private-source')
     if (i < 2) {
       await refresh()
@@ -166,7 +238,7 @@ it('drops a timed-out amount and stops polling when model editing becomes unavai
   await refresh()
   await act(async () => { jest.advanceTimersByTime(15000) })
   expect(mockRead.mock.calls[1]?.[0].signal.aborted).toBe(true)
-  expect(button().textContent).toBe('Add estimate')
+  expect(button().textContent).toBe('Check estimate')
   await act(async () => { jest.advanceTimersByTime(5000) })
   expect(mockRead.mock.calls[2]?.[0].revision).toBeUndefined()
   expect(button().textContent).toBe('$225')

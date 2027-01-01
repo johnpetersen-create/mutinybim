@@ -116,3 +116,9 @@ it("words a metric model's check in SI, and runs its own example", () => {
   expect(check?.wordsMetric).not.toMatch(/ in\.| lb/);
   expect(run(WOOD_CONNECTED_MEMBER_EXAMPLE).status).toBe("passes");
 });
+
+test("the same elevated temperature adjustment applies to connection and beam tension", () => {
+  const cool = capacity(one, "net_section");
+  const warm = capacity({ ...one, sustained_temperature_f: 120 }, "net_section");
+  expect(warm).toBeCloseTo(0.9 * cool, 5);
+});

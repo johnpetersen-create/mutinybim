@@ -7,7 +7,7 @@
  * an edit says what a full one does.
  */
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit, type LinkedModelIndex } from "@permitzip/bim-lint";
 import { building, defineScript, routes, runScript, sliceModel, structural, units, type FireBlockingSpec, type ScriptContext } from "@permitzip/bim-script";
 import { installFirstPartyAddOns } from "../src";
 
@@ -114,6 +114,58 @@ describe("services through fireblocked framing", () => {
     const wall = found(m).find((f) => f.elementIds.includes(id) && f.message.includes("plate"))!;
     expect(wall.message).toMatch(/top plate of a stud wall, rated 1 HR: it needs a listed penetration firestop, not fireblocking$/);
   });
+  it("reads a rating as hours, as part of an hour, or from the wall's type, and a note clears none of them", async () => {
+    let id = "";
+    const m = await run(house, (ctx) => { id = pipe(ctx, "a", 2.6); fire(ctx, { decisions: [{ at: `service:${id}`, do: "noted", note: "fire caulk", source: "test" }] }, ids.fb); });
+    const plate = (x: ModelState) => found(x, [SERVICES]).filter((f) => f.elementIds.includes(id) && f.message.includes("plate")).map((f) => /rated ([^:]+):/.exec(f.message)?.[1]);
+    const own = (values: object) => apply(m, [{ type: "set_element_values", elementIds: [ids.south!], values } as Command]);
+    expect(plate(m)).toEqual([]);
+    expect([{ "arch.fire_resistance": 1 }, { "arch.fire_resistance": 0.5 }, { "arch.fire_resistance": "0.5 HR" }, { "arch.fire_rating": "45 min" }].map((v) => plate(own(v)))).toEqual([["1 hour"], ["0.5 hour"], ["0.5 HR"], ["45 min"]]);
+    expect([{ "arch.fire_resistance": 0 }, { "arch.fire_resistance": "NR" }, { "arch.fire_resistance": "0 HR" }, { "arch.fire_rating": "non-rated" }].map((v) => plate(own(v)))).toEqual([[], [], [], []]);
+    const typed = apply(m, [
+      { type: "create_element_type", typeId: "wt-1h", name: "1 hour wall", forKinds: ["wall"], values: { "arch.fire_resistance": 1 } } as Command,
+      { type: "set_element_type", elementIds: [ids.south!], typeId: "wt-1h" } as Command,
+    ]);
+    expect(plate(typed)).toEqual(["1 hour"]);
+    expect(plate(own({ "arch.fire_resistance": "old entry", "arch.fire_rating": "2 hours" }))).toEqual(["2 hours"]);
+    const override = apply(typed, [{ type: "set_element_values", elementIds: [ids.south!], values: { "arch.fire_rating": "45 min" } } as Command]);
+    expect(plate(override)).toEqual(["1 hour"]);
+  });
+});
+
+describe("a linked file's pipe", () => {
+  const G = "7SvcPipe0000000000000L";
+  // 1-1/8 in. across, from 4 ft to 12 ft up the south wall. `boxed`: a file whose pipe is known only by the box round it.
+  const services = (boxed = false, modelId = "services-v1"): LinkedModelIndex => {
+    const mm = (feet: number) => feet * 304.8, x = mm(2.6), r = 14.2875;
+    return { linkId: "services", modelId, label: "Services", discipline: "mep", storeys: [], elements: [{
+      globalId: G, name: "Water main", ifcClass: "IFCPIPESEGMENT", kind: "mep", storey: null, box: [x - r, -r, mm(4), x + r, r, mm(12)],
+      ...(boxed ? {} : { straight: { from: [x, 0, mm(4)], to: [x, 0, mm(12)], shape: "round", widthMm: 2 * r, heightMm: 2 * r } }),
+    }] };
+  };
+  const linkedFound = (m: ModelState, linked = services(), include_linked = true) => { const e = new LintEngine(); e.build(m, [linked]); return e.check({ config: { ...config, include_linked } }).filter((f) => f.rule === SERVICES); };
+  const note = (place: string) => (ctx: ScriptContext) => { fire(ctx, { decisions: [{ at: `service:${place}`, do: "noted", note: "fire caulk", source: "test" }] }, ids.fb); };
+
+  it("is reported like our own, by the file's name for it, and only where linked files are checked", async () => {
+    const all = linkedFound(house);
+    expect(all.map((f) => /top plate|framed floor/.exec(f.message)?.[0]).sort()).toEqual(["framed floor", "top plate"]);
+    expect(all.every((f) => f.message.startsWith("Water main (linked) passes through") && f.linked?.[0]?.globalId === G && !f.elementIds.includes(G))).toBe(true);
+    expect(new Set(all.map((f) => f.id)).size).toBe(2);
+    expect(linkedFound(house, services(), false)).toEqual([]);
+    expect(linkedFound(house, services(true)).every((f) => f.message.includes("(read by its box)"))).toBe(true);
+  });
+  it("a note settles it, and still does when the file is issued again", async () => {
+    expect(linkedFound(house)[0]?.fix?.hint).toContain(`service:linked:services/${G}`);
+    const noted = await run(house, note(`linked:services/${G}`));
+    expect([linkedFound(noted).length, linkedFound(noted, services(false, "services-v2")).length]).toEqual([0, 0]);
+    expect(linkedFound(await run(house, note("linked:services/another")))).toHaveLength(2);
+  });
+  it("in a rated wall a note doesn't, nor a listing that can't be compared with what the pipe is made of", async () => {
+    const rated = apply(await run(house, note(`linked:services/${G}`)), [{ type: "set_element_values", elementIds: [ids.south!], values: { "arch.fire_resistance": "1 HR" } } as Command]);
+    expect(linkedFound(rated).map((f) => f.message)).toEqual([expect.stringMatching(/rated 1 HR: it needs a listed penetration firestop/)]);
+    const listed = { id: "F1", kind: "penetration" as const, covers: [`linked:services/${G}`], design: "TEST 001", document: "test listing", standard: "UL 1479" as const, hours: 1, permits: { host: "wall" as const, constructions: ["2x6 studs, gypsum board"], penetrant: { what: "copper pipe", maxIn: 2, materials: ["copper"] }, annularIn: { min: 0, max: 0.5 }, insulationIn: { min: 0, max: 0 }, sleeve: "either" as const }, built: { construction: "2x6 studs, gypsum board" }, builtAnnularIn: 0.25, limits: "test limits", matched: { text: "compared", source: "test" }, source: "test" };
+    expect(linkedFound(await run(rated, (ctx) => { fire(ctx, { assemblies: [listed] }, ids.fb); })).filter((f) => f.message.includes("plate")).map((f) => f.message)).toEqual([expect.stringMatching(/F1 doesn't settle it/)]);
+  });
 });
 
 describe("services through the lining under a stair, a rated wall and a chimney's clearance", () => {
@@ -169,6 +221,8 @@ describe("services through the lining under a stair, a rated wall and a chimney'
     const listed = { id: "F1", kind: "penetration" as const, covers: [id], design: "TEST 001", document: "test listing", standard: "UL 1479" as const, hours: 1, permits: { host: "wall" as "wall" | "floor", constructions: ["wood joists"], penetrant: { what: "copper pipe", maxIn: 2, materials: ["copper"] }, annularIn: { min: 0, max: 0.5 }, insulationIn: { min: 0, max: 0 }, sleeve: "either" as const }, built: { construction: "wood joists" }, builtAnnularIn: 0.25, limits: "test limits", matched: { text: "compared", source: "test" }, source: "test" };
     expect(await floor({ assemblies: [listed] })).toEqual([expect.stringMatching(/listed for a wall, not a floor/)]);
     expect(await floor({ assemblies: [{ ...listed, permits: { ...listed.permits, host: "floor" } }] })).toEqual([]);
+    // One listing for the pipe in walls, and its own for this floor.
+    expect(await floor({ assemblies: [listed, { ...listed, id: "F2", covers: [`${id}@${slab.id}`], permits: { ...listed.permits, host: "floor" } }] })).toEqual([]);
   });
   it("asks about a duct or pipe inside a chimney's clearance", async () => {
     let id = "";
@@ -177,6 +231,10 @@ describe("services through the lining under a stair, a rated wall and a chimney'
     const near = async (clear: number) => found(await run(m, (ctx) => { fire(ctx, chimney(clear), ids.fb); }), [SERVICES]).filter((f) => f.elementIds.includes(id)).map((f) => f.message);
     expect(await near(1)).toEqual([]);
     expect(await near(4)).toEqual([expect.stringMatching(/stands inside the clearance round chimney CH/)]);
+    // How its opening is sealed doesn't answer that. A note at the clearance itself does.
+    const noted = async (at: string) => found(await run(m, (ctx) => { fire(ctx, { ...chimney(4), decisions: [{ at, do: "noted", note: "as stated", source: "test" }] }, ids.fb); }), [SERVICES]).filter((f) => f.elementIds.includes(id));
+    expect(await noted(`service:${id}`)).toHaveLength(1);
+    expect(await noted(`service:${id}@chimney:CH/clearance`)).toEqual([]);
   });
 });
 

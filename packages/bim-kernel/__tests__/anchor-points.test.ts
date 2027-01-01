@@ -60,6 +60,22 @@ function support(id: string, typeId: string, at: { x: number; y: number }, extra
 const trapezeType = type("trapeze", [{ kind: "box", center: [0, 0, 0], size: [900, 41, 41] }, rod(-400), rod(400), rod(400)]);
 const hangerType = type("clevis", [{ kind: "box", center: [0, 0, 0], size: [80, 80, 40] }]);
 
+const seg = (id: string, x1: number, x2: number, y: number, extra: Record<string, unknown> = {}): BimElement => ({
+  ...part("Level 1"),
+  id: asElementId(id),
+  kind: "run_segment",
+  domain: "pipe",
+  systemId: asElementId("sys-1"),
+  levelId: asElementId("L1"),
+  start: { x: x1, y, z: 2800 },
+  end: { x: x2, y, z: 2800 },
+  size: { shape: "pipe", nominalMm: 100, material: "copper" },
+  links: {},
+  branches: [],
+  flow: 0,
+  ...extra,
+} as unknown as BimElement);
+
 describe("support anchor points", () => {
   it("keeps the chosen review distance on a live sheet after reload", () => {
     const model = frame([hangerType, support("h1", "clevis", { x: 200, y: 3000 })]);
@@ -304,20 +320,6 @@ describe("support anchor points", () => {
   });
 
   it("measures support spacing along carried runs, flags overMaxSpacing against caller limits, and refuses non-positive limits", () => {
-    const seg = (id: string, x1: number, x2: number, y: number): BimElement => ({
-      ...part("Level 1"),
-      id: asElementId(id),
-      kind: "run_segment",
-      domain: "pipe",
-      systemId: asElementId("sys-1"),
-      levelId: asElementId("L1"),
-      start: { x: x1, y, z: 2800 },
-      end: { x: x2, y, z: 2800 },
-      size: { shape: "pipe", nominalMm: 100, material: "copper" },
-      links: {},
-      branches: [],
-      flow: 0,
-    } as unknown as BimElement);
     const m = frame([
       hangerType,
       seg("run-a", 1000, 9000, 2000), // 8000 mm long
@@ -374,5 +376,61 @@ describe("support anchor points", () => {
     expect(() => supportAnchorPoints(m, { maxSpacingMm: Number.NaN })).toThrow(RangeError);
     expect(() => supportAnchorPoints(m, { maxEndDistanceMm: 0 })).toThrow(RangeError);
     expect(() => supportAnchorPoints(m, { maxSpacingByRunMm: { "run-a": -50 } })).toThrow(RangeError);
+  });
+
+  describe("runs with no supports", () => {
+    const onRun = (id: string, run: string, x: number, extra: Record<string, unknown> = {}) =>
+      support(id, "clevis", { x, y: 2000 }, { supportedRunId: asElementId(run), ...extra });
+    const carried = [hangerType, seg("run-a", 1000, 9000, 2000), onRun("h1", "run-a", 3000), onRun("h2", "run-a", 7000)];
+
+    it("counts them as not checked under a limit, with no new findings, and says nothing without one", () => {
+      const m = frame([...carried, seg("bare-short", 0, 500, 3000), seg("bare-long", 0, 9000, 4000), seg("bare-duct", 0, 6000, 6000, { domain: "duct" })]);
+      for (const limit of [{ maxSpacingMm: 5000 }, { maxEndDistanceMm: 2500 }, { maxSpacingMm: 5000, maxEndDistanceMm: 2500 }]) {
+        const read = supportAnchorPoints(m, limit);
+        expect(read.runsNotChecked).toEqual({ count: 3, runIds: ["bare-long", "bare-duct", "bare-short"] });
+        expect(read.runSpacing.map((r) => [r.segmentId, r.overMaxSpacing])).toEqual([["run-a", []]]);
+      }
+      expect(supportAnchorPoints(m)).not.toHaveProperty("runsNotChecked");
+      expect(supportAnchorPoints(m, { maxSpacingByRunMm: { "run-a": 5000 } })).not.toHaveProperty("runsNotChecked");
+    });
+
+    it("stays quiet when every run is carried, also by a support this read leaves out", () => {
+      expect(supportAnchorPoints(frame(carried), { maxSpacingMm: 5000 }).runsNotChecked).toEqual({ count: 0, runIds: [] });
+      const other = frame([...carried, seg("run-c", 0, 8000, 2000), onRun("h9", "run-c", 4000, { levelId: asElementId("L2"), offsetMm: 0 })]);
+      expect(supportAnchorPoints(other, { maxSpacingMm: 5000, supportIds: ["h1"] }).runsNotChecked).toEqual({ count: 0, runIds: [] });
+      expect(supportAnchorPoints(other, { maxSpacingMm: 5000, levelIds: ["L1"] }).runsNotChecked).toEqual({ count: 0, runIds: [] });
+    });
+
+    it("names ten at most, longest first, on the levels asked for, and doesn't count a planned hanger as a support", () => {
+      const many = Array.from({ length: 14 }, (_, i) => seg(`bare-${String(i).padStart(2, "0")}`, 0, 1000 + 100 * i, 3000));
+      const upstairs = seg("up", 0, 9000, 3000, { levelId: asElementId("L2") });
+      const m = frame([...carried, ...many, upstairs]);
+      const level1 = supportAnchorPoints(m, { maxSpacingMm: 5000, levelIds: ["L1"] }).runsNotChecked;
+      expect(level1?.count).toBe(14);
+      expect(level1?.runIds).toEqual(["13", "12", "11", "10", "09", "08", "07", "06", "05", "04"].map((n) => `bare-${n}`));
+      expect(supportAnchorPoints(m, { maxSpacingMm: 5000 }).runsNotChecked).toMatchObject({ count: 15, runIds: expect.arrayContaining(["up"]) });
+      const planned = frame([hangerType, seg("run-p", 0, 6000, 2000), onRun("hp", "run-p", 3000, { planned: { reason: "not placed" } })]);
+      expect(supportAnchorPoints(planned, { maxSpacingMm: 5000 }).runsNotChecked).toEqual({ count: 1, runIds: ["run-p"] });
+    });
+
+    it("keeps full findings for a run the caller names, and checks its ends", () => {
+      const m = frame([...carried, seg("named", 0, 4000, 3000), seg("other", 0, 4000, 4000)]);
+      const read = (maxEndDistanceMm: number | undefined, spacing: number) => {
+        const set = supportAnchorPoints(m, { maxSpacingMm: 5000, maxSpacingByRunMm: { named: spacing }, ...(maxEndDistanceMm !== undefined ? { maxEndDistanceMm } : {}) });
+        expect(set.runsNotChecked).toEqual({ count: 1, runIds: ["other"] });
+        return set.runSpacing.find((r) => r.segmentId === "named")?.overMaxSpacing.map((f) => [f.kind, f.supportIds, f.distanceMm, f.limitMm]);
+      };
+      expect(read(600, 5000)).toEqual([["no_supports", [], 4000, 600]]);
+      expect(read(600, 3000)).toEqual([["no_supports", [], 4000, 3000], ["no_supports", [], 4000, 600]]);
+      expect(read(undefined, 3000)).toEqual([["no_supports", [], 4000, 3000]]);
+      expect(read(4000, 4000)).toEqual([]);
+      // run-a has hangers that this read leaves out, so nothing new is claimed about its ends.
+      const partial = supportAnchorPoints(m, { supportIds: [], maxSpacingByRunMm: { "run-a": 9000 }, maxEndDistanceMm: 600 });
+      expect(partial.runSpacing.find((r) => r.segmentId === "run-a")?.overMaxSpacing).toEqual([]);
+      // A short named limit without a global end-distance limit must also
+      // distinguish omitted supports from a genuinely unsupported run.
+      const filtered = supportAnchorPoints(m, { supportIds: [], maxSpacingByRunMm: { "run-a": 1000 } });
+      expect(filtered.runSpacing[0]).toMatchObject({ segmentId: "run-a", supportsFilteredOut: true, overMaxSpacing: [] });
+    });
   });
 });

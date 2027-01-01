@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readQuestionRecord, writtenQuestionAnswer } from "../questions/records";
 import { canonicalJson } from "../canonical";
 import { directTouchedIdsOf, finish, guard, refuse, withReportingSettings, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { TrackedReader } from "../model";
@@ -135,6 +136,8 @@ export const graphCommandSchemas = [
       /** Chosen by the sender so a retried request makes the same record. */
       determinationId: id,
       subject: subjectInput,
+      /** When copying an answer verbatim, recheck the reviewed question at commit time. */
+      fromAnswer: z.object({ questionId: id, version: z.number().int().nonnegative() }).strict().optional(),
       /** What was decided ("occupancy", "hazard", "occupant_load", a pack's key). */
       key: words(120),
       ...decision,
@@ -347,6 +350,15 @@ function recordDetermination(model: ModelState, c: Extract<GraphCommand, { type:
   const e = begin(model);
   const rid = asElementId(c.determinationId);
   if (existing(e, rid)) refuse("already_exists", `${c.determinationId} already exists; choose a new id for the determination`, [rid]);
+  if (c.fromAnswer) {
+    const sourceId = asElementId(c.fromAnswer.questionId);
+    const source = e.reader.find(sourceId);
+    const q = readQuestionRecord(source);
+    if (!source || ("deleted" in source && source.deleted) || !q.ok || q.value.version !== c.fromAnswer.version
+      || writtenQuestionAnswer(q.value) !== c.value) {
+      refuse("invalid_value", "The question or its answer has changed. Review the current answer before recording a decision.", [sourceId]);
+    }
+  }
   const subject = subjectOf(e, c.subject);
   const where = subject.id ? nameOf(existing(e, asElementId(subject.id)), subject.id) : "the model";
   guardDecisionThatOverrides(model, subject, c.key, c.reasoning, where);

@@ -86,6 +86,7 @@ import { loadRunSchema, solved } from './load-run-answer'
 import { ventilationEngine } from './pack'
 import type { RailSectionProps } from '../contributions/types'
 import { VelocityPlaybackPanel } from './VelocityPlaybackPanel'
+import { RoomFieldPanel } from './RoomFieldPanel'
 
 const LazyScenarioComparePanel = lazy(() =>
   import('./ScenarioComparePanel').then((m) => ({ default: m.ScenarioComparePanel })),
@@ -97,7 +98,7 @@ const LazyPerformanceLibraryPanel = lazy(() =>
   import('./PerformanceLibraryPanel').then((m) => ({ default: m.PerformanceLibraryPanel })),
 )
 
-export interface ThermalLoadsPanelProps extends Pick<RailSectionProps, 'viewRequest' | 'vectorViewer' | 'scalarViewer' | 'onOpenModel3d'> {
+export interface ThermalLoadsPanelProps extends Pick<RailSectionProps, 'viewRequest' | 'fieldModelId' | 'vectorViewer' | 'scalarViewer' | 'onOpenModel3d'> {
   /** Null while the model is loading. */
   readonly model: ModelState | null
   readonly error?: string | null
@@ -1207,6 +1208,7 @@ export function buildThermalLoadCommands(model: ModelState, snapshot: ThermalPan
  * preview + external solver hook), coil check, and ASHRAE 62.1 multi-zone Ev.
  */
 export function ThermalLoadsPanel({
+  fieldModelId,
   vectorViewer,
   scalarViewer,
   onOpenModel3d,
@@ -1582,7 +1584,9 @@ export function ThermalLoadsPanel({
         </p>
       ) : null}
 
-      <VelocityPlaybackPanel key={viewRequest?.nonce} model={model} initialPlanId={viewRequest?.viewId} vectorViewer={vectorViewer} onOpenModel3d={onOpenModel3d} />
+      <RoomFieldPanel rooms={snapshot.spaces} fieldModelId={fieldModelId} key={viewRequest?.nonce} model={model} vectorViewer={vectorViewer} onOpenModel3d={onOpenModel3d}>
+        <VelocityPlaybackPanel model={model} initialPlanId={viewRequest?.viewId} vectorViewer={vectorViewer} onOpenModel3d={onOpenModel3d} />
+      </RoomFieldPanel>
       <Tabs defaultValue="loads" className="flex flex-col gap-3">
         <TabsList className="grid h-auto w-full grid-cols-4 [&>button]:h-full [&>button]:min-w-0 [&>button]:whitespace-normal [&>button]:px-0.5" aria-label="Thermal analysis views">
           <TabsTrigger value="loads" className="text-xs" data-testid="thermal-tab-loads">

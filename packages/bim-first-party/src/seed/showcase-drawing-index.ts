@@ -49,7 +49,7 @@ export function showcaseDrawingIndex(): readonly Command[] {
       type: "create_text_note",
       itemId: "note-g063-drawing-index",
       ownerId: SHEET,
-      at: { x: 34, y: 205 },
+      at: { x: 34, y: 215 },
       width: 130,
       textSize: 2.4,
       paragraphs: [

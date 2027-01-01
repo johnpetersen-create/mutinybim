@@ -34,7 +34,8 @@ test("creation uses receipts and only the owner can grant or remove organization
     expect(await org.change(owner.id, { action: "accept", id })).toBe(true);
     const status = { action: "status" } as const;
     const account = await run(owner, "new", status, false, live);
-    expect(account.organizations).toEqual([{ id: team, name: "Team", role: "member", grant: "none", canRepresent: false }]);
+    expect(account.organizations).toEqual([{ id: team, name: "Team", role: "member", grant: "none", canRepresent: false,
+      primaryOwnerId: colleague.id, primaryOwner: "Partner" }]);
     await expect(run(owner, "new", request, false, live)).resolves.toMatchObject({ ready: false, company: "Team", grant: "view" });
     await expect(run(owner, "new", request, true, revoked)).rejects.toThrow("Disconnected");
     expect(await db.creationByKey(owner.id, request.requestId)).toBeNull();

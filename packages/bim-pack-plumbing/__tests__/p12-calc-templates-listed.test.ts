@@ -26,7 +26,18 @@ describe("p12-calc-templates-listed", () => {
       ["plumbing.expansion_tank", "Expansion tank", ["part"]],
       ["plumbing.hot_water_loop", "Hot water loop", ["part"]],
       ["plumbing.fire_hydraulics", "NFPA 13 fire sprinkler hydraulics", undefined],
+      ["plumbing.expansion_tank_sizing", "Thermal expansion tank sizing (IPC 607.3 / ASHRAE Ch. 13)", undefined],
+      ["plumbing.water_heater_sizing", "Water heater & storage sizing", undefined],
+      ["plumbing.booster_pump_sizing", "Domestic water booster pump sizing (ASPE / IPC)", undefined],
+      ["plumbing.fire_pump_nfpa20", "NFPA 20 fire pump sizing", undefined],
+      ["plumbing.medgas_pipe_sizing", "Medical gas & vacuum pipe sizing", undefined],
+      ["plumbing.rainwater_harvesting", "Rainwater harvesting cistern & water balance", undefined],
+      ["plumbing.prv_water_hammer", "PRV Station & Water Hammer", undefined],
+      ["plumbing.dhw_recirculation_loop", "DHW recirculation loop (ASPE / ASHRAE 90.1)", undefined],
+      ["plumbing.sump_ejector_pump", "IPC §712 sump & sewage ejector sizing", undefined],
+      ["plumbing.oil_interceptor", "Sand and oil interceptor sizing", undefined],
       ["plumbing.acid_neutralization", "IPC 803.2 acid waste neutralization", undefined],
+      ["plumbing.compressed_air_receiver", "Compressed air receiver & header sizing (ASPE / CAGI)", undefined],
     ]);
     expect(calcSheetRowProblems(PLUMBING_CALC_SHEET_TEMPLATES)).toEqual([]);
   });

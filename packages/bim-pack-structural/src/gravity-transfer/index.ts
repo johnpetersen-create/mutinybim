@@ -4,5 +4,6 @@ export { GRAVITY_TRANSFER_CATEGORY, GRAVITY_TRANSFER_CLASS, gravityTransferParam
 export { FLOOR_ZONE_MM, gravityTransferOf, gravityTransferPlacement, gravityTransferSets, type GravityTransferRead, type TransferLoad, type TransferPath, type TransferReaderFinding, type VerifiedEdge } from "./transfer-from-model";
 export { GRAVITY_TRANSFER_CLASH_RULE_ID, GRAVITY_TRANSFER_PATH_RULE_ID, GRAVITY_TRANSFER_REVIEW_RULE_ID } from "./transfer-checks";
 export { PATH_CASE, pathMemberGeometry, pathMemberKeys, type BeamPathGeometry, type ColumnGeometry, type PathMemberGeometry } from "./path-members";
+export { patternedSupports, type PatternedSupport } from "./transfer-patterns";
 export { GRAVITY_TRANSFER_PLAN_GRAPHICS } from "./transfer-views";
 export { GRAVITY_TRANSFER_BLOCK_DEPENDENCY, GRAVITY_TRANSFER_SHEET, GRAVITY_TRANSFER_SHEET_ID, gravityTransferReportSections, gravityTransferSheetSpec } from "./transfer-sheet";

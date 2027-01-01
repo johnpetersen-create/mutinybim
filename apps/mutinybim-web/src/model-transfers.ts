@@ -89,7 +89,7 @@ export function transferResult(value: unknown): TransferResult {
 
 export function occupiedSlots(db: DatabaseSync, owner: string): number {
   const row = db.prepare(`SELECT (SELECT count(*) FROM models WHERE owner_id = ?)
-    + (SELECT count(*) FROM model_creations WHERE owner_id = ? AND state = 'reserved') AS used`).get(owner, owner);
+    + (SELECT count(*) FROM model_creations WHERE COALESCE(company_custodian, owner_id) = ? AND state = 'reserved') AS used`).get(owner, owner);
   if (typeof row?.used !== "number") throw new Error("Missing account model count");
   return row.used;
 }
@@ -114,7 +114,8 @@ export function sqliteTransfers(db: DatabaseSync, write: <T>(f: () => T) => T): 
     },
     async offer(id, modelId, sender, recipient, retained) {
       return write(() => {
-        const model = db.prepare("SELECT name FROM models WHERE id = ? AND owner_id = ?").get(modelId, sender);
+        const model = db.prepare(`SELECT name FROM models WHERE id = ? AND owner_id = ?
+          AND NOT EXISTS (SELECT 1 FROM company_models WHERE model_id=models.id)`).get(modelId, sender);
         if (typeof model?.name !== "string") return "unavailable";
         const share = db.prepare("SELECT grant_id FROM model_shares WHERE model_id = ? AND user_id = ?").get(modelId, recipient);
         if (typeof share?.grant_id !== "string" || sender === recipient) return "ineligible";

@@ -7,7 +7,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, defineScript, runScript, sliceModel, structural, units, type FrameRoofSpec, type ScriptContext, type SlopedMemberDesignInfo } from "@permitzip/bim-script";
-import { roofFramingOf, slopedMemberGeometryOf, woodDesignRecords, woodDesignSheetSpec, woodDesignState } from "../src";
+import { rafterTieGeometryOf, roofFramingOf, slopedMemberGeometryOf, woodDesignRecords, woodDesignSheetSpec, woodDesignState } from "../src";
 
 installFirstPartyAddOns();
 const FEATURES: string[] = [ELEMENTS_CREATE_FEATURE, ELEMENTS_CORE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, "kinds:addon_shapes", "parts:unit_codes", "pack:tools", "calcs:run", "graph:determinations", "graph:revise"];
@@ -90,6 +90,23 @@ describe("a tied rafter pair", () => {
     expect(recordsOf(raised)[0]!.state).toMatchObject({ stale: true });
     const recoded = await run(model, (ctx) => code(ctx, "asce7", "ASCE 7", "2016", "det-asce7-16"));
     expect(recordsOf(recoded)[0]!.state).toMatchObject({ stale: true });
+  });
+  it("uses collars on matching pairs of the same ridge only", async () => {
+    const m = await roofModel("gable", { collarTies: { size: "2x4", belowRidge: inch(18), every: 3 } });
+    const read = roofFramingOf(m.elements, m.elements.RFF!)!;
+    const collar = read.members.find((x) => x.role === "collar_tie" && x.pair)!;
+    const pair = collar.pair!;
+    const others = read.members.filter((x) => x.role !== "collar_tie");
+    const tie = others.find((x) => x.role === "rafter_tie" && x.pair?.rafters.every((k) => !pair.rafters.includes(k)))!;
+    const height = (...pairs: (typeof pair)[]) => {
+      const g = rafterTieGeometryOf({ ...read, members: [...others, ...pairs.map((p) => ({ ...collar, pair: p }))] }, tie.key);
+      if ("refused" in g) throw new Error(g.refused);
+      return g.collar_above_plate_in;
+    };
+    expect(height(pair)).toBeGreaterThan(40);
+    expect(height({ ...pair, ridgeKey: "other ridge" })).toBeUndefined();
+    expect(height({ ...pair, runsMm: [pair.runsMm[0] + 200, pair.runsMm[1]] })).toBeUndefined();
+    expect(height(pair, { ...pair, tieAbovePlateMm: pair.tieAbovePlateMm + 25 })).toBeUndefined();
   });
   it("carries the collar tie over the pair, and refuses what the framing gives", async () => {
     const m = await roofModel("gable", { collarTies: { size: "2x4", belowRidge: inch(18), every: 3 } });

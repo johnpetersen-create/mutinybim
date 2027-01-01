@@ -751,7 +751,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         const along = d.x * ux + d.y * uy;
         const across = d.x * nx + d.y * ny;
         const requested = el.offset + along;
-        const nextOffset = movedOpeningOffset(el, p.working, requested, len);
+        const nextOffset = movedOpeningOffset(el, p.working, requested, len, len);
         const nextPos = roundVec(openingPosition(host, nextOffset, el));
         const flipSide = Math.abs(across) > host.thickness * 1.1 && Math.abs(across) > Math.abs(along) * 1.5;
         const currentSide = el.values?.["host.side"] === -1 ? -1 : 1;
@@ -1299,15 +1299,16 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   // The same for a view that greys it by id (`halftoneElementIds`).
   const removedFrom = (ids: readonly string[] | undefined) => ids?.some((id) => plan.removed.has(id as ElementId)) === true;
   for (const view of elementsOfKind(model.elements, "view")) {
-    if (plan.removed.has(view.id) || (!removedFrom(view.props?.hiddenElementIds) && !removedFrom(view.props?.halftoneElementIds) && !removedFrom(view.props?.hatchedElementIds))) continue;
+    if (plan.removed.has(view.id) || (!removedFrom(view.props?.hiddenElementIds) && !removedFrom(view.props?.halftoneElementIds) && !removedFrom(view.props?.fullInkElementIds) && !removedFrom(view.props?.hatchedElementIds))) continue;
     const current = working[view.id];
     if (current?.kind !== "view") continue;
     reader.get(view.id);
-    const { hiddenElementIds: hidden, halftoneElementIds: greyed, hatchedElementIds: hatched, ...props } = current.props ?? {};
+    const { hiddenElementIds: hidden, halftoneElementIds: greyed, fullInkElementIds: inked, hatchedElementIds: hatched, ...props } = current.props ?? {};
     const keptHidden = (hidden ?? []).filter((id) => !plan.removed.has(id as ElementId));
     const keptGreyed = (greyed ?? []).filter((id) => !plan.removed.has(id as ElementId));
+    const keptInked = (inked ?? []).filter((id) => !plan.removed.has(id as ElementId));
     const keptHatched = (hatched ?? []).filter((id) => !plan.removed.has(id as ElementId));
-    working[view.id] = { ...current, props: { ...props, ...(keptHidden.length > 0 ? { hiddenElementIds: keptHidden } : {}), ...(keptGreyed.length > 0 ? { halftoneElementIds: keptGreyed } : {}), ...(keptHatched.length > 0 ? { hatchedElementIds: keptHatched } : {}) } };
+    working[view.id] = { ...current, props: { ...props, ...(keptHidden.length > 0 ? { hiddenElementIds: keptHidden } : {}), ...(keptGreyed.length > 0 ? { halftoneElementIds: keptGreyed } : {}), ...(keptInked.length > 0 ? { fullInkElementIds: keptInked } : {}), ...(keptHatched.length > 0 ? { hatchedElementIds: keptHatched } : {}) } };
     viewsUnhidden.push(view.id);
   }
   // Runs: cut links to what stays; cascade caps the run ends it leaves open. Trunks stay whole when a branch goes.

@@ -305,6 +305,37 @@ export async function detectEnergyPlusBinary(
   }
 }
 
+// The CLI may exit zero after a severe warmup error. Its phase, final and
+// console summaries overlap, so use the highest reported count, never the sum.
+// Only EnergyPlus diagnostic lines count. Keep console output out of responses.
+function simulationDiagnostic(
+  parsed: ParsedEnergyPlusErrLog, errText: string | undefined, endText: string | undefined, output: ExecFileResult | undefined,
+): string | undefined {
+  if (parsed.fatalErrors[0]) return parsed.fatalErrors[0];
+  let severe = parsed.severeErrors.length;
+  let terminated = false;
+  const summary = /^[ *\t]*(?:Program terminated:[ \t]*)?EnergyPlus (Completed Successfully|Terminated|(?:Warmup|Sizing) Error Summary)\b([^\r\n]*)/gim;
+  for (const log of [errText, endText, output?.stdout, output?.stderr]) {
+    if (!log) continue;
+    for (const match of log.matchAll(summary)) {
+      if (match[1]?.toLowerCase() === "terminated") terminated = true;
+      const count = match[2]?.match(/\b(\d+)[ \t]+Severe Errors?\b/i);
+      if (count) severe = Math.max(severe, Number(count[1]));
+    }
+    let details = 0;
+    for (const match of log.matchAll(/^[ \t]*\*\*[ \t]*(Fatal|Severe)[ \t]*\*\*/gim)) {
+      if (match[1]?.toLowerCase() === "fatal") terminated = true;
+      else details++;
+    }
+    severe = Math.max(severe, details);
+  }
+  if (severe) {
+    const detail = parsed.severeErrors[0] ?? "Check eplusout.err and eplusout.end before using these results.";
+    return `EnergyPlus reported ${severe} severe error${severe === 1 ? "" : "s"}. ${detail}`;
+  }
+  return terminated ? "EnergyPlus terminated. Check eplusout.err and eplusout.end before using these results." : undefined;
+}
+
 async function readOptionalUtf8(filePath: string): Promise<string | undefined> {
   try {
     return await readFile(filePath, "utf8");
@@ -509,8 +540,9 @@ export async function runEnergyPlusEpJson(
     args.push("--output-directory", workDir, "--output-prefix", "eplus", epJsonPath);
 
     let execFailure: { readonly code: ThermalWorkerErrorCode; readonly exitCode?: number; readonly message: string } | null = null;
+    let output: ExecFileResult | undefined;
     try {
-      await execFileFn(binary, args, {
+      output = await execFileFn(binary, args, {
         cwd: workDir,
         timeout: effectiveTimeoutMs,
         maxBuffer: DEFAULT_MAX_BUFFER_BYTES,
@@ -520,7 +552,10 @@ export async function runEnergyPlusEpJson(
       execFailure = classifyExecFailure(err, opts?.signal);
     }
 
-    const errText = await readOptionalUtf8(join(workDir, "eplusout.err"));
+    const [errText, endText] = await Promise.all([
+      readOptionalUtf8(join(workDir, "eplusout.err")),
+      readOptionalUtf8(join(workDir, "eplusout.end")),
+    ]);
     const parsedErr = errText ? parseEnergyPlusErrLog(errText) : { warnings: [], severeErrors: [], fatalErrors: [] };
 
     const rawJsonText =
@@ -544,8 +579,8 @@ export async function runEnergyPlusEpJson(
 
     const engineVersion = detectedVersion ?? parsedErr.programVersion ?? "26.1.0";
 
-    if (execFailure || parsedErr.fatalErrors.length > 0) {
-      const fatalMsg = parsedErr.fatalErrors[0] ?? parsedErr.severeErrors[0];
+    const fatalMsg = simulationDiagnostic(parsedErr, errText, endText, output);
+    if (execFailure || fatalMsg) {
       const error = fatalMsg
         ? execFailure
           ? `${fatalMsg} (${execFailure.message})`
@@ -555,15 +590,16 @@ export async function runEnergyPlusEpJson(
         ok: false,
         status: "failed",
         engine: "energyplus_native",
+        // HTTP clients may only display the first 500 characters of a failure.
+        code: execFailure?.code ?? "simulation_failed",
+        error,
         engineVersion,
         ...(summaryJson !== undefined ? { summaryJson } : {}),
         ...(tabularCsv !== undefined ? { tabularCsv } : {}),
         ...(errText !== undefined ? { errText } : {}),
         durationMs: elapsed(),
         warnings,
-        exitCode: execFailure?.exitCode ?? 1,
-        code: execFailure?.code ?? "simulation_failed",
-        error,
+        exitCode: execFailure ? execFailure.exitCode ?? 1 : 0,
       };
     }
 

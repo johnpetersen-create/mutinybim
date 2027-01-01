@@ -55,6 +55,8 @@ export const ANCHOR_EMBEDMENT_PARAM = "anchor_embedment";
 const ANCHOR_TYPE_KEYS = [ANCHOR_TYPE_PARAM, "anchorType"] as const;
 const ANCHOR_EMBEDMENT_KEYS = [ANCHOR_EMBEDMENT_PARAM, "anchor_embedment_mm", "embedment_mm", "embedment"] as const;
 const SPACING_TOL_MM = 0.5;
+/** How many unchecked runs `runsNotChecked` names; the count covers them all. */
+const RUNS_NOT_CHECKED_NAMED = 10;
 
 /** Why a hole needs a second look before drilling. */
 export type AnchorFlag = "on_beam" | "near_beam" | "slab_edge" | "opening" | "over_embedment";
@@ -166,6 +168,8 @@ export interface RunSpacingFinding {
 export interface RunSupportSpacing {
   readonly segmentId: string;
   readonly segmentLengthMm: number;
+  /** All placed supports on this named run were outside the filter. Its spacing could not be checked. */
+  readonly supportsFilteredOut?: true;
   readonly supportCount: number;
   /** Supports projected along the segment, ordered from start to end. */
   readonly supports: readonly RunSupportStation[];
@@ -183,6 +187,13 @@ export interface RunSupportSpacing {
   readonly overMaxSpacing: readonly RunSpacingFinding[];
 }
 
+/** Straight runs a spacing or end-distance limit couldn't be tested on, because no placed part declares that it carries them. */
+export interface RunsNotChecked {
+  readonly count: number;
+  /** Up to ten of their segment ids, longest run first. */
+  readonly runIds: readonly string[];
+}
+
 export interface AnchorPointSet {
   readonly points: readonly AnchorPoint[];
   readonly unhosted: readonly UnhostedAnchor[];
@@ -195,6 +206,11 @@ export interface AnchorPointSet {
   readonly minSlabCoverMm: number;
   /** Support spacing summary along each carried straight `run_segment`. */
   readonly runSpacing: readonly RunSupportSpacing[];
+  /**
+   * With `maxSpacingMm` or `maxEndDistanceMm` set: the runs on the levels read that have no support anywhere in the
+   * model and aren't named in `maxSpacingByRunMm`. Not checked, so neither passed nor failed. Absent with no such limit.
+   */
+  readonly runsNotChecked?: RunsNotChecked;
 }
 
 interface BeamLine {
@@ -260,6 +276,34 @@ function validatePositive(value: number | undefined, name: string): number | und
   return value === undefined ? undefined : requirePositive(value, name);
 }
 
+/** Runs a placed support carries, also one outside a read's levels or supportIds: its run does have a hanger. */
+function carriedRunIds(model: ModelState): ReadonlySet<string> {
+  const carried = new Set<string>();
+  for (const part of elementsOfKind(model.elements, "part")) {
+    if (isLiveElement(part) && part.planned === undefined && part.supportedRunId !== undefined) carried.add(part.supportedRunId);
+  }
+  return carried;
+}
+
+/** The straight runs in scope that nothing hangs, apart from those the caller named, which get findings of their own. */
+function findRunsNotChecked(model: ModelState, levels: ReadonlySet<string> | null, carried: ReadonlySet<string>, named: ReadonlySet<string>): RunsNotChecked {
+  // Keep the count exact without copying and sorting every unsupported
+  // segment on large projects. The report only names the longest ten.
+  let count = 0;
+  const bare: { readonly id: string; readonly len: number }[] = [];
+  for (const seg of elementsOfKind(model.elements, "run_segment")) {
+    if (!isLiveElement(seg) || carried.has(seg.id) || named.has(seg.id) || (levels && !levels.has(seg.levelId))) continue;
+    const len = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y, seg.end.z - seg.start.z);
+    if (!(len > 1e-6)) continue;
+    count++;
+    const i = bare.findIndex((x) => len > x.len || (len === x.len && seg.id < x.id));
+    if (i < 0 && bare.length === RUNS_NOT_CHECKED_NAMED) continue;
+    bare.splice(i < 0 ? bare.length : i, 0, { id: seg.id, len });
+    if (bare.length > RUNS_NOT_CHECKED_NAMED) bare.pop();
+  }
+  return { count, runIds: bare.map((r) => r.id) };
+}
+
 function computeRunSpacing(
   model: ModelState,
   placedSupports: readonly PartInstance[],
@@ -267,6 +311,7 @@ function computeRunSpacing(
   maxSpacingMm: number | undefined,
   maxSpacingByRunMm: Readonly<Record<string, number>> | undefined,
   maxEndDistanceMm: number | undefined,
+  carried: ReadonlySet<string>,
 ): RunSupportSpacing[] {
   const bySegment = new Map<string, PartInstance[]>();
   for (const part of placedSupports) {
@@ -330,13 +375,24 @@ function computeRunSpacing(
     const effMaxEnd = maxEndDistanceMm ?? effMaxSpacing;
     const overMaxSpacing: RunSpacingFinding[] = [];
     if (!first || !last) {
-      if (effMaxSpacing !== undefined && len > effMaxSpacing + SPACING_TOL_MM) {
+      if (!carried.has(segmentId) && effMaxSpacing !== undefined && len > effMaxSpacing + SPACING_TOL_MM) {
         overMaxSpacing.push({
           kind: "no_supports",
           supportIds: [],
           distanceMm: segmentLengthMm,
           limitMm: effMaxSpacing,
           message: `${segmentId} (${lengthText(segmentLengthMm, units)}) has no declared supports, exceeding max spacing ${lengthText(effMaxSpacing, units)}.`,
+        });
+      }
+      // Without its own limit the end distance is the spacing limit, which the finding above already covers.
+      // A run whose supports this read left out can't be judged on where they are.
+      if (maxEndDistanceMm !== undefined && !carried.has(segmentId) && len > maxEndDistanceMm + SPACING_TOL_MM) {
+        overMaxSpacing.push({
+          kind: "no_supports",
+          supportIds: [],
+          distanceMm: segmentLengthMm,
+          limitMm: maxEndDistanceMm,
+          message: `${segmentId} (${lengthText(segmentLengthMm, units)}) has no declared supports, so none is within the max end distance ${lengthText(maxEndDistanceMm, units)} of its ends.`,
         });
       }
     } else {
@@ -378,6 +434,7 @@ function computeRunSpacing(
       segmentId,
       segmentLengthMm,
       supportCount: stations.length,
+      ...(stations.length === 0 && carried.has(segmentId) ? { supportsFilteredOut: true } : {}),
       supports: stations,
       gaps,
       maxGapMm,
@@ -627,6 +684,14 @@ export function supportAnchorPoints(model: ModelState, options: AnchorPointOptio
       });
     });
   }
-  const runSpacing = computeRunSpacing(model, placedSupports, levels, maxSpacingMm, maxSpacingByRunMm, maxEndDistanceMm);
-  return { points, unhosted, skipped, siteDefined: model.elements[SITE_ID]?.kind === "site", edgeZoneMm, beamZoneMm, minSlabCoverMm, runSpacing };
+  const limited = maxSpacingMm !== undefined || maxEndDistanceMm !== undefined;
+  const carried = limited || (maxSpacingByRunMm && (levels || options.supportIds)) ? carriedRunIds(model) : new Set<string>();
+  const runSpacing = computeRunSpacing(model, placedSupports, levels, maxSpacingMm, maxSpacingByRunMm, maxEndDistanceMm, carried);
+  const runsNotChecked = limited
+    ? findRunsNotChecked(model, levels, carried, new Set(Object.keys(maxSpacingByRunMm ?? {})))
+    : undefined;
+  return {
+    points, unhosted, skipped, siteDefined: model.elements[SITE_ID]?.kind === "site", edgeZoneMm, beamZoneMm, minSlabCoverMm, runSpacing,
+    ...(runsNotChecked ? { runsNotChecked } : {}),
+  };
 }

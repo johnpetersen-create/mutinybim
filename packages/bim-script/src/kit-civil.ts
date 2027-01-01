@@ -38,6 +38,7 @@ import {
 } from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, onWorkingIfAny, sliceOf, withWorkingEdits } from "./working";
+import { placeSoilBoring, readDiggsBorings, reviseSoilBoring, type DiggsBoringsReport, type ReadDiggsSpec, type ReviseSoilBoringSpec, type SoilBoringSpec } from "./kit-soil-borings";
 import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpec } from "./kit-pools";
 import { pointsBesideRoad, type RoadPoints, type RoadPointsSpec } from "./kit-road-points";
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec, joinRoads, type JunctionSpec, type RoadJunctionReport, type RoadNetwork } from "./kit-roads";
@@ -2778,6 +2779,29 @@ export const civil = {
    */
   pool(ctx: ScriptContext, spec: PoolSpec): string {
     return layPool(ctx, spec);
+  },
+
+  /**
+   * Places a soil boring as it was logged: layers, samples, every water reading and its collar's datum. Sections draw it at
+   * its real place and read its cover from the proposed ground. Needs the `@permitzip/bim-pack-geotech` add-on on the model.
+   * Returns the boring's id.
+   */
+  soilBoring(ctx: ScriptContext, spec: SoilBoringSpec): string {
+    return placeSoilBoring(ctx, spec);
+  },
+
+  /** Replaces the whole log of a soil boring, which keeps its place. Needs the `@permitzip/bim-pack-geotech` add-on on the model. */
+  reviseSoilBoring(ctx: ScriptContext, spec: ReviseSoilBoringSpec): void {
+    reviseSoilBoring(ctx, spec);
+  },
+
+  /**
+   * Reads the boreholes in the text of a DIGGS file, each as a log for `civil.soilBoring` or with what stops it. Units and
+   * datums stay as written, and `notes` and `notRead` say what was left out. Edits nothing. Needs the
+   * `@permitzip/bim-pack-geotech` add-on on the model.
+   */
+  readDiggs(ctx: ScriptContext, spec: ReadDiggsSpec): DiggsBoringsReport {
+    return readDiggsBorings(ctx, spec);
   },
 
   /** A pool's depths, water, inside faces, steps, coping and deck, and what is missing. Edits nothing. */

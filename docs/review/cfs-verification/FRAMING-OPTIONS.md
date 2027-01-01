@@ -153,9 +153,9 @@ model each time they print.
 
 ## Not done
 
-- One wall, floor or roof at a time. Sets chosen together, and the same stud sizes through a
-  building, are for Phase 6 to evaluate (CFS-P5-11). Reactions are reported before and after, and
-  what is underneath isn't checked. The lightest floor can need a heavier wall.
+- One wall, floor or roof at a time here. Reactions are reported before and after, and what is
+  underneath isn't checked: the lightest floor can need a heavier wall.
+  [Sets on one gravity path can be chosen together](BUILDING-FRAMING.md).
 - Loads are taken as stated. A floor's load per area includes whatever was allowed for
   the framing's own weight, and isn't lowered for lighter framing.
 - A claim is somebody's word. The program checks that it covers the choice, not that

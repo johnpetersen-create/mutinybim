@@ -5,7 +5,7 @@ import { fmt, passes, ratio, round, type CalcIssue, type CalcStep, type CalcValu
 import { measure, say } from "../calc-words";
 import { ndsCiter, type NdsEdition } from "../wood-design/nds-cite";
 import { ndsBasisSchema, ndsRuleFor } from "../wood-design/nds-edition";
-import { adjustedValues, memberGlulamSchema, memberSourceLine, sectionOf, serviceProblems, serviceShape } from "../wood-member/member-material";
+import { adjustedValues, memberGlulamSchema, memberSourceLine, sectionOf, serviceProblems, serviceShape, tensionServiceProblems, wetTensionFactor } from "../wood-member/member-material";
 import { sawnValueSetSchema, sclValueSetSchema } from "../wood-design/wood-materials";
 import type { LoadCombination } from "../wood-member/load-combinations";
 import { refusedOutput } from "./connection-calc";
@@ -36,7 +36,7 @@ const tension = z.strictObject({
   /** Reference Ft as its source gives it for this size, its size or volume factor included. */
   ft_psi: z.number(needed("the reference Ft for this size, its size or volume factor included")).finite().positive().max(5_000),
   ft_source: words("the source of Ft"),
-  cm_ft: z.number().finite().positive().max(1).optional(),
+  cm_ft: wetTensionFactor,
   /** The hole, not the fastener: a bolt hole is larger than its bolt. */
   hole_in: inches("the hole's diameter", 3),
   /** Fasteners in each row along the grain, from one edge to the other. */
@@ -92,8 +92,7 @@ export const woodConnectedMemberInputSchema = z.strictObject({
   for (const p of serviceProblems(v, v.values.family, ["cm_fv"])) bad([p.path], p.message);
   const t = v.tension;
   if (t) {
-    if (v.wet_service && t.cm_ft === undefined) bad(["tension", "cm_ft"], "Wet service needs the CM on Ft from the source of the design values (1.0 when it gives no reduction)");
-    if (!v.wet_service && t.cm_ft !== undefined) bad(["tension", "cm_ft"], "Set wet_service to true to use a wet service factor");
+    for (const problem of tensionServiceProblems({ ...t, wet_service: v.wet_service })) bad(["tension", problem.path], problem.message);
     if (Math.max(...t.rows) > 1 && t.spacing_in_row_in === undefined) bad(["tension", "spacing_in_row_in"], "State the spacing between fasteners in a row");
     if (t.rows.length > 1 && t.row_spacing_in === undefined) bad(["tension", "row_spacing_in"], "State the spacing between rows");
     if (t.row_spacing_in !== undefined && t.row_spacing_in <= t.hole_in) bad(["tension", "row_spacing_in"], "The rows' holes run into each other");
@@ -123,8 +122,6 @@ export interface ConnectedMemberResult {
   readonly open: readonly string[];
 }
 
-/** NDS Tables N1 and N2 for tension: KF 2.70 and phi 0.80, as struct.wood_beam_column uses. */
-const LRFD_FT = 2.7 * 0.8;
 /** Glulam shear at connections and notches, 5.3.10. */
 const CVR = 0.72;
 
@@ -150,7 +147,7 @@ export function woodConnectedMember(i: WoodConnectedMemberParsed, edition: NdsEd
   const t = i.tension;
   if (t) {
     const [thick, across] = t.through === "thickness" ? [section.breadthIn, section.depthIn] : [section.depthIn, section.breadthIn];
-    const ft = (f: number) => t.ft_psi * f * (i.method === "LRFD" ? LRFD_FT : 1) * (t.cm_ft ?? 1) * (adj.factors.ctStrength ?? 1) * (adj.factors.ci ?? 1);
+    const ft = (f: number) => adj.ft(comb(f), t.ft_psi, t.cm_ft);
     const n = t.rows.length;
     const gap = t.row_spacing_in ?? 0;
     // One hole from every row: right for rows in line, and on the safe side where they are staggered (3.1.2.2).

@@ -74,6 +74,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.roadReport`](#civilroadreport): A road's strips from far left to far right, each with its length along its own middle, plan area and volume (null with no depth), and the height of every edge at the stations you ask for. problems lists strips that aren't drawn, gaps, overlaps, a profile that stops short, and materials or depths nobody gave.
 - [`civil.roadPoints`](#civilroadpoints): Where to put a sign, a light or a tree beside a road, or the end of a sight triangle.
 - [`civil.pool`](#civilpool): Lay out a pool: a rectangle or a freeform outline with rounded corners, water depths along a line (level, sloped and deep stretches), steps, benches and ledges standing off its straight sides, an interior finish, a coping and a deck.
+- [`civil.soilBoring`](#civilsoilboring): Place a soil boring as it was logged and return its id (requires the @permitzip/bim-pack-geotech opt-in add-on).
+- [`civil.reviseSoilBoring`](#civilrevisesoilboring): Correct a soil boring's log (requires the @permitzip/bim-pack-geotech opt-in add-on).
+- [`civil.readDiggs`](#civilreaddiggs): Read the boreholes in the text of a DIGGS file (requires the @permitzip/bim-pack-geotech opt-in add-on).
 - [`civil.poolReport`](#civilpoolreport): A pool's water area and volume, perimeter, least and greatest depth, elevations, floor slopes, inside faces (floor on the slope, walls to the underside of the coping, tops and faces of steps, each once), each part's area, volume and material, and the height of every step down. problems lists parts someone deleted and materials nobody gave.
 - [`civil.roadGround`](#civilroadground): A road against a grading surface: at each station the road's finished height, the ground, the cut and fill areas and how far each side slope runs, and the cut and fill volumes in all.
 - [`civil.gradeRoad`](#civilgraderoad): Make a proposed grading surface from a road: the underside of its layers, or its finished top, with side slopes out to the ground you name.
@@ -2733,6 +2736,121 @@ export default defineScript({
     documents.place(ctx, sheet, section, { x: mm(97), y: mm(150) });
     // Live: changing the pool redraws the table.
     documents.placeCalcBlock(ctx, sheet, "civil.pool_quantities", { x: mm(182), y: mm(20) }, { subjectId: pool, title: "GARDEN POOL QUANTITIES" });
+  },
+});
+```
+
+</details>
+
+## civil.soilBoring
+
+Place a soil boring as it was logged and return its id (requires the @permitzip/bim-pack-geotech opt-in add-on). Give layers, samples and every water reading by depth in the log's own unit, and the collar elevation with its datum. A stretch nobody logged stays a gap, and nothing is drawn between holes. Sections draw it at its real place with its offset from the cut. Read geotech.borings for contacts, elevations and cover under the proposed ground.
+
+```ts
+soilBoring(ctx: ScriptContext, spec: SoilBoringSpec): string
+```
+
+Topics: soil boring, borehole, geotechnical, boring log, soil layers, groundwater, water level, test boring, subsurface
+
+Search phrases: add a soil boring, draw boring logs on a section, enter a borehole log, depth to groundwater
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.soilBoring(ctx, { level: "L1", at: { x: units.ft(10), y: units.ft(20) }, log: { name: "B-1", tiltDeg: 0, collar: { elevation: 100, unit: "ft", datum: "project" }, depthUnit: "ft", totalDepth: 20, layers: [{ top: 0, bottom: 8, description: "Made ground" }, { top: 8, bottom: 20, description: "Dense sand", code: "SP" }], samples: [], water: [{ depth: 12, date: "2026-03-02", method: "Open hole" }], stopped: { reason: "target_depth" }, source: { document: "Synthetic log B-1" } } });
+  },
+});
+```
+
+</details>
+
+## civil.reviseSoilBoring
+
+Correct a soil boring's log (requires the @permitzip/bim-pack-geotech opt-in add-on). Give the whole log: it takes the place of the old one, and the boring keeps its place.
+
+```ts
+reviseSoilBoring(ctx: ScriptContext, spec: ReviseSoilBoringSpec): void
+```
+
+Topics: soil boring, borehole, geotechnical, boring log, soil layers, groundwater, water level, test boring, subsurface
+
+Search phrases: correct a boring log, change a soil layer depth
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const boring = civil.soilBoring(ctx, { level: "L1", at: { x: units.ft(10), y: units.ft(20) }, log: { name: "B-1", tiltDeg: 0, collar: { elevation: 100, unit: "ft", datum: "project" }, depthUnit: "ft", totalDepth: 20, layers: [{ top: 0, bottom: 8, description: "Made ground" }, { top: 8, bottom: 20, description: "Dense sand", code: "SP" }], samples: [], water: [{ depth: 12, date: "2026-03-02", method: "Open hole" }], stopped: { reason: "target_depth" }, source: { document: "Synthetic log B-1" } } });
+    civil.reviseSoilBoring(ctx, { boring, log: { name: "B-1", tiltDeg: 0, collar: { elevation: 100, unit: "ft", datum: "project" }, depthUnit: "ft", totalDepth: 20, layers: [{ top: 0, bottom: 9, description: "Made ground" }, { top: 9, bottom: 20, description: "Dense sand", code: "SP" }], samples: [], water: [{ depth: 12, date: "2026-03-02", method: "Open hole" }], stopped: { reason: "target_depth" }, source: { document: "Synthetic log B-1" } } });
+  },
+});
+```
+
+</details>
+
+## civil.readDiggs
+
+Read the boreholes in the text of a DIGGS file (requires the @permitzip/bim-pack-geotech opt-in add-on). Each comes back as a log for civil.soilBoring, or with log null and the problems that stop it. Units and datums stay as written, and notes and notRead give the line of whatever was left out: show them before saving. You give each boring's place in the model, because the file's coordinates aren't converted. holes settles by borehole id what the file leaves open: the collar, that a hole is vertical, or which set of layers to use. Edits nothing. An inline script holds 200,000 characters, so cut a larger file down to the boreholes you need.
+
+```ts
+readDiggs(ctx: ScriptContext, spec: ReadDiggsSpec): DiggsBoringsReport
+```
+
+Topics: DIGGS, soil boring, borehole, geotechnical, boring log, XML, import, subsurface
+
+Search phrases: import borings from a DIGGS file, read a DIGGS XML file, import borehole logs
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run on a model that pins @permitzip/bim-pack-geotech (MUTINYBIM_OPT_IN_ADDONS=@permitzip/bim-pack-geotech).
+// Reads a made-up DIGGS file with two boreholes. One gives its collar in no datum, so the script states it.
+import { civil, defineScript, units } from "@permitzip/bim-script";
+
+/** A synthetic borehole, down to `bottom` feet. Paste a real file's text in place of `DIGGS`. */
+const hole = (id: string, crs: string, x: number, bottom: number) => `
+<samplingFeature><Borehole gml:id="${id}"><gml:name>${id}</gml:name>
+<referencePoint><PointLocation><gml:pos srsName="${crs}">${x} 80 12</gml:pos></PointLocation></referencePoint>
+<centerLine><LinearExtent gml:id="${id}-line"><gml:posList srsName="${crs}">${x} 80 12 ${x} 80 ${12 - bottom}</gml:posList></LinearExtent></centerLine>
+<linearReferencing><LinearSpatialReferenceSystem gml:id="${id}-depths"><glr:linearElement xlink:href="#${id}-line"/><glr:lrm><glr:LinearReferencingMethod><glr:type>absolute</glr:type><glr:units>ft</glr:units></glr:LinearReferencingMethod></glr:lrm></LinearSpatialReferenceSystem></linearReferencing>
+<totalMeasuredDepth uom="ft">${bottom}</totalMeasuredDepth></Borehole></samplingFeature>
+<observation><LithologySystem gml:id="${id}-soil"><samplingFeatureRef xlink:href="#${id}"/>${[[0, 6, "Loose silty sand"], [6, bottom, "Stiff clay"]].map(([from, to, words]) => `
+<lithologyObservation><LithologyObservation><location><LinearExtent><gml:posList srsName="#${id}-depths">${from} ${to}</gml:posList></LinearExtent></location><primaryLithology><Lithology><lithDescription>${words}</lithDescription></Lithology></primaryLithology></LithologyObservation></lithologyObservation>`).join("")}
+</LithologySystem></observation>`;
+const DIGGS = `<Diggs xmlns="http://diggsml.org/schemas/2.6" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:glr="http://www.opengis.net/gml/3.3/lr" xmlns:xlink="http://www.w3.org/1999/xlink">
+${hole("D-1", "urn:diggs:def:crs:DIGGS:0.1:26917_8228", 120, 20)}${hole("D-2", "site grid", 160, 25)}
+</Diggs>`;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0];
+    if (!level) throw new Error("This example needs a level.");
+    ctx.note({ publicNote: "Read two borings from a DIGGS file and place them." });
+    const file = civil.readDiggs(ctx, { diggs: DIGGS, fileName: "made-up.xml", holes: { "D-2": { collar: { elevation: 12, unit: "ft", datum: "NAVD88" } } } });
+    // The file's coordinates aren't converted, so each hole's place in the model is given here.
+    const places = new Map([["D-1", { x: units.m(6), y: units.m(-220) }], ["D-2", { x: units.m(18), y: units.m(-220) }]]);
+    for (const { id, log } of file.borings) {
+      const at = places.get(id);
+      if (log && at) civil.soilBoring(ctx, { level: level.name, at, log });
+    }
+    ctx.report("Borings in the file", file.borings.map((b) => ({ name: b.name, placed: b.log !== null && places.has(b.id), problems: b.problems })));
+    ctx.report("Notes", file.notes.slice(0, 40));
+    ctx.report("Not read", file.notRead.slice(0, 40).map((n) => ({ element: n.element, line: n.lines[0], times: n.lines.length })));
   },
 });
 ```

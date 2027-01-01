@@ -188,6 +188,27 @@ function cleanLabel(rawLabel: string): string {
   return rawLabel;
 }
 
+function mayContainLink(raw: string): boolean {
+  return raw.includes(":") || raw.includes("|") || raw.includes("](");
+}
+
+/**
+ * Can a plain schedule column print this value verbatim on every host?
+ * A resolver can turn even "Label|slug" into just "Label". Intercept the
+ * lookup without calling a host or manufacturing a target for the slug.
+ */
+export function isLiteralScheduleCell(raw: string): boolean {
+  if (!mayContainLink(raw)) return true;
+  let lookedUp = false;
+  const shown = formatScheduleCell(raw, {
+    resolveDocumentUrl: () => {
+      lookedUp = true;
+      return null;
+    },
+  });
+  return !lookedUp && !shown.href && shown.text === raw;
+}
+
 /**
  * Parse a schedule cell carrying a URL (`https://...`, `[Label](https://...)`,
  * `Label|https://...`) or logical document ref (`doc:<id>`, `cut-sheet:<slug>`,
@@ -196,7 +217,7 @@ function cleanLabel(rawLabel: string): string {
  */
 export function parseScheduleCellLink(raw: string, opts?: ScheduleCellLinkOptions): ParsedScheduleCellLink | null {
   const cutSheetCol = opts?.isCutSheetCol ?? isCutSheetColumn(opts?.columnKey, opts?.heading);
-  if (!cutSheetCol && !raw.includes(":") && !raw.includes("|") && !raw.includes("](")) return null;
+  if (!cutSheetCol && !mayContainLink(raw)) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
@@ -247,7 +268,7 @@ export function parseScheduleCellLink(raw: string, opts?: ScheduleCellLinkOption
  */
 export function formatScheduleCell(raw: string, opts?: ScheduleCellLinkOptions): FormattedScheduleCell {
   const cutSheetCol = opts?.isCutSheetCol ?? isCutSheetColumn(opts?.columnKey, opts?.heading);
-  if (!cutSheetCol && !raw.includes(":") && !raw.includes("|") && !raw.includes("](")) {
+  if (!cutSheetCol && !mayContainLink(raw)) {
     return { text: raw };
   }
   const link = parseScheduleCellLink(raw, opts);

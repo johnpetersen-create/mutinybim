@@ -128,7 +128,11 @@ function drafts(f: UnitFacts, names: ReadonlySet<string>, exhaust: number, limit
     },
     f.reheat !== null && {
       key: "dehumidification", title: f.reheat === "hot_gas" ? "Hot gas reheat" : f.reheat === "electric" ? "Electric reheat" : "Reheat", group: AIR, roles: ["reheat"],
-      text: [`With {zrh.tag} at {rhsp.setpoint} and fan proof, request dehumidification with ${f.reheat === "hot_gas" ? "hot gas " : f.reheat === "electric" ? "electric " : ""}reheat ({dry.tag}).`, `Release at {rhrel.setpoint}, on a bad reading${heats ? ", on a heating call" : ""}${twoStage ? ", in stage 2 cooling" : ""}${f.economizer ? ", or in free cooling" : ""}.`],
+      text: [
+        `With {zrh.tag} at {rhsp.setpoint} and fan proof, request dehumidification with ${f.reheat === "hot_gas" ? "hot gas " : f.reheat === "electric" ? "electric " : ""}reheat ({dry.tag}).`, `Release at {rhrel.setpoint}, on a bad reading${heats ? ", on a heating call" : ""}${twoStage ? ", in stage 2 cooling" : ""}${f.economizer ? ", or in free cooling" : ""}.`,
+        names.has("urhsp") && "When unoccupied, start the fan on a humidity call at {urhsp.setpoint}. Prove airflow before drying. Use the occupied humidity differential for release.",
+        names.has("dryoatmin") && "Lock out drying below {dryoatmin.setpoint} outdoors.",
+      ],
     },
     f.relief === "barometric" && {
       key: "barometric_relief", title: "Barometric relief", group: AIR, roles: ["relief"],
@@ -168,14 +172,18 @@ function drafts(f: UnitFacts, names: ReadonlySet<string>, exhaust: number, limit
 
 const joined = (text: Draft["text"]): string => text.filter((t): t is string => typeof t === "string" && t !== "").join(" ").replace(/ \./g, ".");
 
-export function starterSequenceOf(elements: Elements, unitId: string): StarterSequence | null {
+const dryingSettings = ["urhsp", "dryoatmin"] as const;
+
+export function starterSequenceOf(elements: Elements, unitId: string, requested: readonly string[] = []): StarterSequence | null {
   const facts = unitFactsOf(elements, unitId);
   if (!facts || facts.sections.length === 0) return null;
   const points = unitPointsOf(elements, unitId);
   const found = unitNames(facts, points);
   // A unit that says it has an economizer runs with the limits of its operating model, so its text prints those.
   const limitsInModel = unitOperatingModel(elements, unitId)?.economizer.present === true;
-  const steps = drafts(facts, new Set(Object.keys(found)), points.exhaust.length, limitsInModel).map((d, i): StarterStep => {
+  const drying = facts.reheat === null ? [] : dryingSettings.filter((n) => !found[n]);
+  const names = new Set([...Object.keys(found), ...drying.filter((n) => requested.includes(n))]);
+  const steps = drafts(facts, names, points.exhaust.length, limitsInModel).map((d, i): StarterStep => {
     const text = joined(d.text);
     return {
       key: d.key, title: d.title, group: d.group, order: (i + 1) * 10, text, uses: namesIn(text),
@@ -192,7 +200,7 @@ export function starterSequenceOf(elements: Elements, unitId: string): StarterSe
     unitId, mark: facts.mark, steps,
     settings: [...absent.filter(isSetting), ...(open.length === 2 ? open.slice(0, 1) : [])].map(named),
     // With neither limit stated the dry bulb is asked for. The other is there to give.
-    optional: (open.length === 2 ? open.slice(1) : open).map(named),
+    optional: [...(open.length === 2 ? open.slice(1) : open), ...drying.filter((n) => !names.has(n))].map(named),
     refs: { [UNIT_REF]: unitId, ...Object.fromEntries(used.flatMap((n) => (found[n] ? [[n, found[n].point.id as string]] : []))) },
     missing: absent.filter((n) => !isSetting(n)),
   };

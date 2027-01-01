@@ -21,6 +21,8 @@ export type UnitControlId =
   | "cooling.minimum_off"
   | "space.humidity_setpoint"
   | "space.humidity_release"
+  | "space.unoccupied_humidity_setpoint"
+  | "dehumidification.outdoor_low_limit"
   | "economizer.high_limit"
   | "economizer.high_limit_enthalpy"
   | "economizer.compressor_delay"
@@ -50,6 +52,8 @@ const FIXED: readonly UnitControlDef[] = [
   time("cooling.minimum_off", "Compressor minimum off"),
   def("space.humidity_setpoint", "Dehumidification on", "ratio", "%", 0, 100),
   def("space.humidity_release", "Dehumidification off", "ratio", "%", 0, 100),
+  def("space.unoccupied_humidity_setpoint", "Unoccupied dehumidification on", "ratio", "%", 0, 100),
+  def("dehumidification.outdoor_low_limit", "Minimum outdoor temperature for drying", "temperature", "degF", -100, 140),
   def("economizer.high_limit", "Economizer high limit, dry bulb", "temperature", "degF", 0, 100),
   def("economizer.high_limit_enthalpy", "Economizer high limit, enthalpy", "specific_enthalpy", "Btu/lb", 0, 60),
   time("economizer.compressor_delay", "Free cooling before compressors"),

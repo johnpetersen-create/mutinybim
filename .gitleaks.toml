@@ -54,6 +54,12 @@ regexes = [
   '''^stage1_wet_deflection_in$''',
   '''^suction_pressure_150_psi$''',
   '''^suction_velocity_150_fps$''',
+  # IEEE 1584-2018 arc-flash incident energy calc output field keys (cal/cm² and J/cm² units, not credentials).
+  '''^(nominal_|reduced_)?incident_energy_(cal|j)_cm2$''',
+  # IEEE C57.110 transformer derating calc sheet step key, not a credential.
+  '''^c57_derating$''',
+  # NFPA 780 calc result keys containing digits.
+  '''^(equivalent_collection_area_km2|chapter4_compliant)$''',
 ]
 paths = [
   # A WebAuthn assertion recorded from a throwaway test authenticator (public test data).

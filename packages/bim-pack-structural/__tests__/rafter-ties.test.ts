@@ -43,7 +43,7 @@ it("C: unequal runs give one tie force from either side", () => {
 });
 it("C reversed: an unequal pair has the same 512 lb pull under uniform uplift", () => {
   for (const runs_ft of [[8, 16], [16, 8]] as const) {
-    const input = { ...RAFTER_TIES_EXAMPLE, runs_ft, ridge_above_plate_in: 60, rafter_spacing_in: 12, down_psf: [40, 40], net_uplift_psf: 40, collar_every: 1, collar_connection_source: "Sample strap", collar_connection_capacity_lb: 550 } as const;
+    const input = { ...RAFTER_TIES_EXAMPLE, runs_ft, ridge_above_plate_in: 60, rafter_spacing_in: 12, down_psf: [40, 40], net_uplift_psf: 40, collar_every: 1, collar_above_plate_in: 60, collar_connection_source: "Sample strap", collar_connection_capacity_lb: 550 } as const;
     expect(forces(input).ridgePullLb).toBeCloseTo(512, 3);
     expect(value(runRafterTies(input), "status")).toBe("passes");
     expect(value(runRafterTies({ ...input, collar_connection_capacity_lb: 511 }), "status")).toBe("fails");
@@ -51,7 +51,7 @@ it("C reversed: an unequal pair has the same 512 lb pull under uniform uplift", 
 });
 it("E: the same runs equal give the 576 lb the square of the run does; a raised tie under uplift is left open", () => {
   // 12 and 12 ft, 60 in. rise, 40 plf: 40 x 12 x 12 / (2 x 5) = 576 lb, where 8 and 16 ft give 512 lb.
-  const plate = { ...RAFTER_TIES_EXAMPLE, runs_ft: [12, 12], ridge_above_plate_in: 60, rafter_spacing_in: 12, down_psf: [40, 40], net_uplift_psf: 40, collar_every: 1, collar_connection_source: "Sample strap", collar_connection_capacity_lb: 600 } as const;
+  const plate = { ...RAFTER_TIES_EXAMPLE, runs_ft: [12, 12], ridge_above_plate_in: 60, rafter_spacing_in: 12, down_psf: [40, 40], net_uplift_psf: 40, collar_every: 1, collar_above_plate_in: 60, collar_connection_source: "Sample strap", collar_connection_capacity_lb: 600 } as const;
   expect(forces(plate).ridgePullLb).toBeCloseTo(576, 3);
   expect(forces({ ...plate, collar_every: 2 }).ridgePullLb).toBeCloseTo(1152, 3);
   // Raised 20 in. on 8 and 16 ft runs: moments about a seat give H (60 - 20) / 12 = 40 x 8 x 16 / 2, so 768 lb, not the
@@ -81,8 +81,37 @@ it("E: the same runs equal give the 576 lb the square of the run does; a raised 
   const { net_uplift_psf: _u, ...down } = raised;
   expect(value(runRafterTies(down), "status")).not.toBe("incomplete");
 });
+it("F: a collar tie below the ridge pulls harder than a strap over it, by the heights", () => {
+  // 20 psf at 16 in. = 26.667 plf. Moments about a tie at the plate: 26.667 x 12 x 12 / 2 = 1,920 lb-ft.
+  // A strap at 72 in. takes 1,920 / 6 = 320 lb, and a collar tie at 48 in. 1,920 / 4 = 480 lb.
+  const up = { ...RAFTER_TIES_EXAMPLE, net_uplift_psf: 20, collar_every: 1, collar_connection_capacity_lb: 350, collar_connection_source: "Sample" } as const;
+  expect(value(runRafterTies({ ...up, collar_above_plate_in: 72 }), "ridge_pull_lb")).toBe(320);
+  expect(value(runRafterTies({ ...up, collar_above_plate_in: 72 }), "status")).toBe("passes");
+  expect(value(runRafterTies({ ...up, collar_above_plate_in: 48 }), "ridge_pull_lb")).toBe(480);
+  expect(value(runRafterTies({ ...up, collar_above_plate_in: 48 }), "status")).toBe("fails");
+  // With its height unsaid there is no answer, and no pull given as if there were.
+  expect(value(runRafterTies(up), "status")).toBe("incomplete");
+  expect(value(runRafterTies(up), "ridge_pull_lb")).toBeUndefined();
+  expect(runRafterTies(up).issues.map((i) => i.message).join()).toMatch(/state collar_above_plate_in/);
+  for (const collar_above_plate_in of [73, 24]) expect(value(runRafterTies({ ...up, tie_above_plate_in: 24, collar_above_plate_in }), "status")).toBe("incomplete");
+});
+it("does not make up a spacing or height in either the script values or the detailed readback", () => {
+  const up = { ...RAFTER_TIES_EXAMPLE, net_uplift_psf: 20 };
+  for (const data of [{}, { collar_above_plate_in: 48 }, { collar_every: 2 }]) {
+    const out = runRafterTies({ ...up, ...data });
+    expect(value(out, "status")).toBe("incomplete");
+    expect(value(out, "ridge_pull_lb")).toBeUndefined();
+    expect(out.detail?.ridgePullLb).toBeNull();
+  }
+  const raised = runRafterTies({ ...up, tie_above_plate_in: 12, collar_every: 1 });
+  expect(raised.detail?.raisedUpliftPairLb).toBeNull();
+  expect(value(raised, "conditional_ridge_pull_lb")).toBeUndefined();
+  expect(value(raised, "conditional_tie_compression_lb")).toBeUndefined();
+  expect(raised.issues.map((i) => i.message).join()).toMatch(/384 lb per pair/);
+  expect(value(runRafterTies({ ...up, net_uplift_psf: 0 }), "status")).toBe("passes");
+});
 it("D: uplift pulls at the ridge, by each collar tie", () => {
-  expect(forces({ ...A, net_uplift_psf: 12, collar_every: 3 }).ridgePullLb).toBeCloseTo(576, 3);
+  expect(forces({ ...A, net_uplift_psf: 12, collar_every: 3, collar_above_plate_in: 72 }).ridgePullLb).toBeCloseTo(576, 3);
 });
 it("passes, fails, or stays incomplete with the reason, and never gives a utilisation it hasn't got", () => {
   expect(value(runRafterTies(RAFTER_TIES_EXAMPLE), "status")).toBe("passes");

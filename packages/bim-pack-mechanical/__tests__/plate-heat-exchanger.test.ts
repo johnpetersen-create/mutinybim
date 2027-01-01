@@ -2,8 +2,8 @@
 /**
  * @jest-environment node
  *
- * Unit tests for `mech.plate_heat_exchanger` (AHRI 400 / ASHRAE Ch. 44 /
- * ASHRAE 90.1 §6.5.1.2) thermal sizing engine, fluid property correlations,
+ * Unit tests for `mech.plate_heat_exchanger` (AHRI 400 / ASHRAE Ch. 44)
+ * thermal sizing engine, fluid property correlations,
  * Second-Law crossover guards, LMTD / epsilon-NTU mathematical identities,
  * compliance flags, and live `CALC_SHEET_POINT` block rendering.
  */
@@ -17,6 +17,7 @@ import {
   PLATE_HEAT_EXCHANGER_SHEET_ID,
   PLATE_HEAT_EXCHANGER_VERSION,
   fluidPropertiesAt,
+  plateHeatExchangerCalc,
   plateHeatExchangerInputSchema,
   plateHeatExchangerSheetOptions,
   plateHeatExchangerSheetSpec,
@@ -36,7 +37,7 @@ const EMPTY_MODEL: ModelState = {
 };
 
 describe("mech.plate_heat_exchanger (AHRI 400 / ASHRAE Ch. 44)", () => {
-  it("registers in builtinCalcRegistry at pinned version 1.0.0", () => {
+  it("registers in builtinCalcRegistry at its pinned version", () => {
     const meta = registry.list().find((c) => c.id === PLATE_HEAT_EXCHANGER_CALC_ID);
     expect(meta).toBeDefined();
     expect(meta?.version).toBe(PLATE_HEAT_EXCHANGER_VERSION);
@@ -201,6 +202,100 @@ describe("mech.plate_heat_exchanger (AHRI 400 / ASHRAE Ch. 44)", () => {
     expect(d.compliance.approachOk).toBe(false);
     expect(d.compliance.nozzleVelocityOk).toBe(false);
     expect(d.compliance.overallPass).toBe(false);
+  });
+
+  describe("which end the approach limit is tested at", () => {
+    const solve = (inputs: Record<string, unknown>) => solvePlateHeatExchanger(plateHeatExchangerInputSchema.parse({ duty_tons: 500, ...inputs }));
+    const temps = (hotIn: number, hotOut: number, coldIn: number, coldOut: number) => ({
+      hot_entering_temp_f: hotIn,
+      hot_leaving_temp_f: hotOut,
+      cold_entering_temp_f: coldIn,
+      cold_leaving_temp_f: coldOut,
+    });
+    const economizer = (hotIn: number, hotOut: number, coldIn: number, coldOut: number, more: Record<string, unknown> = {}) =>
+      solve({ application: "waterside_economizer", ...temps(hotIn, hotOut, coldIn, coldOut), ...more });
+    const approachIssues = (out: ReturnType<typeof solve>) => out.issues.filter((i) => /approach/i.test(i.message)).map((i) => i.message);
+
+    it("fails an economizer whose cold end is 8 degF apart, however close its hot end is", () => {
+      const out = economizer(60, 50, 42, 58);
+      expect(out.detail.thermal).toMatchObject({ terminalDtHotEndF: 2, terminalDtColdEndF: 8, closestApproachF: 2, limitedApproachEnd: "cold_end", limitedApproachF: 8 });
+      expect(out.detail.compliance).toMatchObject({ minApproachOk: true, maxApproachOk: false, approachOk: false, overallPass: false });
+      expect(approachIssues(out)).toEqual([
+        "Cold-end approach (chilled water leaving at 50.0 °F minus tower water entering at 42.0 °F = 8.00 °F) exceeds maximum allowable approach (3.0 °F) for waterside_economizer.",
+      ]);
+    });
+
+    it("passes an economizer whose cold end is close, with an even or a wide hot end", () => {
+      for (const out of [economizer(56, 44, 42, 54), economizer(60, 45, 42, 52), economizer(60, 44.5, 42, 52)]) {
+        expect(out.detail.compliance).toMatchObject({ approachOk: true, overallPass: true });
+        expect(approachIssues(out)).toEqual([]);
+      }
+    });
+
+    it("tests the cold end when the leaving temperature is solved from the flow, and against a stated limit", () => {
+      const solved = solve({ application: "waterside_economizer", hot_entering_temp_f: 60, hot_gpm: 1200, cold_entering_temp_f: 42, cold_leaving_temp_f: 58 });
+      expect(solved.detail.hot.leavingTempF).toBeCloseTo(50, 1);
+      expect(solved.detail.compliance.approachOk).toBe(false);
+      expect(economizer(60, 50, 42, 58, { max_approach_f: 8 }).detail.compliance.approachOk).toBe(true);
+      expect(economizer(60, 50, 42, 58, { max_approach_f: 7.9 }).detail.compliance.approachOk).toBe(false);
+    });
+
+    it("keeps the 1 degF minimum on whichever end is closer, and reports both problems at once", () => {
+      const tightHotEnd = economizer(56, 44, 42, 55.5);
+      expect(tightHotEnd.detail.compliance).toMatchObject({ minApproachOk: false, maxApproachOk: true, approachOk: false });
+      expect(approachIssues(tightHotEnd)).toHaveLength(1);
+      expect(economizer(56, 42.5, 42, 54).detail.compliance).toMatchObject({ minApproachOk: false, maxApproachOk: true, approachOk: false });
+      const both = economizer(60, 50, 42, 59.5);
+      expect(both.detail.compliance).toMatchObject({ minApproachOk: false, maxApproachOk: false });
+      expect(approachIssues(both)).toHaveLength(2);
+    });
+
+    it("still tests the closest end for every other application, and only against a stated limit", () => {
+      for (const application of ["hydronic_isolation", "district_energy", "domestic_hot_water", "custom"]) {
+        const unlimited = solve({ application, ...temps(60, 50, 42, 58) });
+        expect(unlimited.detail.thermal).toMatchObject({ limitedApproachEnd: "closest_end", limitedApproachF: 2, maxApproachF: null });
+        expect(unlimited.detail.compliance.approachOk).toBe(true);
+        expect(solve({ application, ...temps(60, 50, 42, 58), max_approach_f: 3 }).detail.compliance.approachOk).toBe(true);
+        const over = solve({ application, ...temps(60, 50, 42, 55), max_approach_f: 3 });
+        expect(over.detail.compliance.approachOk).toBe(false);
+        expect(approachIssues(over)).toEqual([`Closest approach temperature (5.00 °F) exceeds maximum allowable approach (3.0 °F) for ${application}.`]);
+      }
+    });
+
+    it("shows the cold end and its limit on the sheet, and doesn't cite ASHRAE 90.1 for it", () => {
+      const sheet = (inputs: Record<string, unknown>) => {
+        const spec = plateHeatExchangerSheetSpec({ options: { duty_tons: 500, ...inputs } }, EMPTY_MODEL);
+        if ("refused" in spec) throw new Error(spec.refused);
+        const row = spec.sections?.flatMap((s) => s.rows).find((r) => r[0] === "Approach Temperature");
+        return { row, inputs: new Map(spec.inputs.map((i) => [i.key, i.basis])), text: JSON.stringify(spec) };
+      };
+      const wide = sheet({ application: "waterside_economizer", ...temps(60, 50, 42, 58) });
+      expect(wide.row).toEqual(["Approach Temperature", "FAIL", "Cold end 8 degF vs <= 3 degF limit; closest end 2 degF (>= 1 degF min)"]);
+      expect(wide.inputs.get("closest_approach_f")).toBe("Minimum practical >= 1 degF (PASS)");
+      expect(wide.inputs.get("cold_end_approach_f")).toBe("Limit <= 3 degF (FAIL)");
+      const other = sheet({ application: "custom", ...temps(60, 50, 42, 58), max_approach_f: 3 });
+      expect(other.row).toEqual(["Approach Temperature", "PASS", "Closest approach 2 degF vs <= 3 degF limit"]);
+      expect(other.inputs.get("closest_approach_f")).toBe("Limit <= 3 degF (PASS)");
+      expect(other.inputs.has("cold_end_approach_f")).toBe(false);
+
+      const out = economizer(60, 50, 42, 58);
+      const approach = [...out.values.filter((v) => v.key.includes("approach")), ...out.issues.filter((i) => /approach/i.test(i.message))];
+      expect(approach).toHaveLength(3);
+      for (const item of approach) for (const c of item.cite ?? []) expect(c.code).not.toContain("90.1");
+    });
+  });
+
+  it("keeps 25 ft as a default head loss limit the caller can change, and cites no code clause for it", () => {
+    const inputs = { application: "waterside_economizer", duty_tons: 500, hot_entering_temp_f: 56, hot_leaving_temp_f: 44, cold_entering_temp_f: 42, cold_leaving_temp_f: 54 };
+    const solve = (more: Record<string, unknown> = {}) => solvePlateHeatExchanger(plateHeatExchangerInputSchema.parse({ ...inputs, ...more }));
+    expect(solve().detail.limits.maxHeadLossFt).toBe(25);
+    const loss = solve().detail.hot.totalHeadLossFt;
+    expect(solve({ max_head_loss_ft: loss * 2 }).detail.compliance.headLossOk).toBe(true);
+    const over = solve({ max_head_loss_ft: loss / 2 });
+    expect(over.detail.compliance.headLossOk).toBe(false);
+    expect(over.issues.some((i) => /hydraulic head loss/.test(i.message))).toBe(true);
+    const sheet = plateHeatExchangerSheetSpec({ options: inputs }, EMPTY_MODEL);
+    for (const text of [JSON.stringify(over), JSON.stringify(sheet), plateHeatExchangerCalc.info.summary]) expect(text).not.toContain("90.1");
   });
 
   it("renders a clean pipe-free live CALC_SHEET_POINT block matching calc outputs", () => {

@@ -9,7 +9,8 @@
  *    follows the angled edge and the joists are cut to it.
  * 2. Frame the walls (structural.frameWall) with their details.
  * 3. Carry the loads (structural.gravityTransfer) with an upper wall near the
- *    free end. What lifts at the back of the joists is reported.
+ *    free end. What lifts at the back of the joists is reported, and so is what
+ *    bears harder there with live load left off the overhang.
  * 4. Ask for what can't be framed, and read why: a backspan longer than the
  *    floor has, and a plate joint over the window.
  *
@@ -85,6 +86,8 @@ export default defineScript({
     ctx.report("3. Gravity path", {
       lifts: loads.findings.filter((f) => f.code === "end-lifts").map((f) => f.message),
       residual: Math.round(units.in_(loads.equilibrium.residual.dead, "lbf")),
+      // Live load on the floor but not on the overhang: what the back of the joists then carries.
+      heaviest: loads.patterned.map((p) => `${p.label}: ${Math.round(units.in_(p.heaviest.floorLive, "lbf"))} lb live`),
       other: loads.findings.filter((f) => f.code !== "end-lifts").map((f) => `${f.severity}: ${f.message}`),
     });
 

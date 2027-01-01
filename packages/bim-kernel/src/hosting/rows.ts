@@ -230,12 +230,26 @@ export function openingHolesOverlap(left: ReturnType<typeof openingHoleSpan>, ri
 }
 
 /**
+ * How far a jamb worked out to lie on its wall's end can miss it, mm. Wall ends are stored rounded, so a turned wall is
+ * never quite the length it was drawn. Past this, an opening runs beyond its wall.
+ */
+export const JAMB_AT_END_MM = 0.5;
+
+/** An opening's place along a wall `len` long, with a jamb that misses an end by rounding brought onto it. Null when it runs past an end. */
+export function openingStationInWall(offset: number, width: number, len: number): number | null {
+  if (offset - width / 2 < -JAMB_AT_END_MM || offset + width / 2 > len + JAMB_AT_END_MM) return null;
+  // As wide as the wall, give or take rounding: over its middle.
+  if (width >= len) return len / 2;
+  return Math.min(len - width / 2, Math.max(width / 2, offset));
+}
+
+/**
  * Why the hole around an opening doesn't fit its wall, or null: it can't run past either end of the wall or below
  * the wall's base. `len` is the wall's length.
  */
 export function openingHoleProblem(what: string, hole: { readonly a: number; readonly b: number; readonly lo: number }, len: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string | null {
   // Within 0.5 mm: a hole the file lines up with the wall's end comes in to the nearest 0.1 mm.
-  if (hole.a < -0.5 || hole.b > len + 0.5) return `The hole around the ${what} would run past the end of its wall (${lengthText(len, units)} long); move it along the wall or make the hole smaller`;
+  if (hole.a < -JAMB_AT_END_MM || hole.b > len + JAMB_AT_END_MM) return `The hole around the ${what} would run past the end of its wall (${lengthText(len, units)} long); move it along the wall or make the hole smaller`;
   if (hole.lo < -0.5) return `The hole around the ${what} would reach below the bottom of its wall; lower its reach below, or raise the sill`;
   return null;
 }

@@ -69,8 +69,8 @@ async function signUpOwner(email: string, name: string): Promise<string> {
   return cookie;
 }
 
-async function makeModel(cookie: string, name: string): Promise<string> {
-  const response = await post("/models", { name, start: "blank" }, cookie);
+async function makeModel(cookie: string, name: string, audience?: string): Promise<string> {
+  const response = await post("/models", { name, start: "blank", ...(audience && { audience }) }, cookie);
   const id = response.headers.get("location")?.match(/^\/m\/([a-z0-9-]+)/)?.[1];
   if (!id) throw new Error(`making ${name} answered ${response.status}`);
   return id;
@@ -894,7 +894,7 @@ describe("organization membership and model access", () => {
     const org = (cookie: string, form: Record<string, string>) => post("/organizations", form, cookie);
     expect((await org(owner, { action: "create", name: "Studio" })).status).toBe(303);
     const team = (await db.organizations.read(ownerId)).groups[0]!.id;
-    expect(await (await get("/models", owner)).text()).toContain(`edit:${team}`);
+    expect(await (await get("/models", owner)).text()).toContain(`company:${team}`);
     expect((await org(cam, { action: "invite", team, emails: "outsider@example.test" })).status).toBe(409);
     expect((await org(owner, { action: "invite", team, emails: "bea@example.test, broken" })).status).toBe(400);
     expect((await org(owner, { action: "invite", team, emails: "Bea@example.test, bea@example.test\ncam@example.test" })).status).toBe(303);
@@ -926,7 +926,7 @@ describe("organization membership and model access", () => {
     expect((await post(`/models/${id}/share`, personal, bea)).status).toBe(200);
     const [pending] = await db.invitations.inbox(personal.email);
     expect(pending).toMatchObject({ model_id: id, invited_by: beaId, role: "edit" });
-    const privateId = await makeModel(bea, "Personal");
+    const privateId = await makeModel(bea, "Personal", "personal");
     expect(await db.accessTo(ownerId, privateId)).toBeNull();
     const route = `/models/${privateId}/organizations`;
     const share = { team, grant: "view", previous: "" };
@@ -1028,7 +1028,7 @@ describe("organization membership and model access", () => {
     expect(await org(cam, { ...fields(beaId), action: "remove" })).toBe(409);
     expect(await org(cam, { action: "invite", team, emails: "test@example.test" })).toBe(303);
     expect((await roster(camId)).pending).toHaveLength(1);
-    const model = await makeModel(owner, "Plan");
+    const model = await makeModel(owner, "Plan", "personal");
     const route = `/models/${model}/organizations`;
     const delegate = { team, action: "delegate", previous: "view" };
     expect((await post(route, delegate, owner)).status).toBe(409);

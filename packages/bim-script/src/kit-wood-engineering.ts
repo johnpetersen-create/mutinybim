@@ -18,7 +18,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
  * size and length, the cuts through it and the NDS edition.
  */
 export interface WoodEngineeringSpec {
-  /** cut_section, fastener_group, truss_analysis or truss_fabrication. */
+  /** cut_section, fastener_group, member_splice, truss_analysis or truss_fabrication. */
   readonly kind: EngineeringKind;
   readonly name: string;
   /** cut_section: the framing set and the member's key in it. */
@@ -113,7 +113,7 @@ export const woodEngineering = {
   /** Every saved check in the model. */
   woodEngineerings(ctx: ScriptContext): WoodEngineeringInfo[] { return woodEngineeringRecords(elementsOf(ctx)).map((el) => info(ctx, el)); },
   /** Export a saved truss fabrication handoff after checking its current inputs and external records. */
-  trussFabricationSchedule(ctx: ScriptContext, id: string): { readonly cuts: string; readonly plates: string; readonly drawingSvg: string } | { readonly refused: string } {
+  trussFabricationSchedule(ctx: ScriptContext, id: string): { readonly cuts: string; readonly plates: string; readonly bracing: string; readonly drawingSvg: string } | { readonly refused: string } {
     const el = elementsOf(ctx)[id];
     const r = el ? woodEngineeringOf(elementsOf(ctx), el, unitsOf(ctx)) : null;
     if (!r?.record || r.record.kind !== "truss_fabrication") return { refused: "Choose a saved truss fabrication handoff." };

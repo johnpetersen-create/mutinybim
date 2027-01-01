@@ -39,3 +39,109 @@ RUN_ENERGYPLUS=1 python3 -B -m unittest test_energyplus_exchange.py
 ```
 
 For a connector with discharge and velocity evidence, see [turbulent jet validation](jet-profile.md).
+
+## Map placed terminals from the model
+
+An agent can run the `room-terminals` example or call
+`thermal.roomTerminals(ctx, {spaceId})` with a complete read. The result
+lists model and connector IDs, surface IDs, roles, nominal plate bounds,
+neck flow in m³/s and any outstanding issues. The coordinates are measured
+from the room minimum along the face. Read X then Y for floor or ceiling,
+Y then Z on X walls and X then Z on Y walls. The mapping looks up the
+selected space on its own level. An exhaust-only room can show an accurate
+mapping even though the balanced solver must refuse it.
+
+To request a study, resolve every issue and set both `withTerminals: true`
+and `withModelTerminals: true` in `thermal.planRoomExchange`. The agent
+cannot specify the final clear opening, positions, flows, or approval.
+The host independently identifies the terminals from the protected model
+each time it checks the case. On the host, replace the manual `terminals`
+list with `modelTerminals` in the current case. Supply one entry per
+terminal. For example, a synthetic room uses
+
+```json
+{
+  "modelTerminals": [
+    {"id":"S","clearSizeM":[0.25,0.25],"temperatureK":293},
+    {"id":"R","clearSizeM":[0.25,0.25]},
+    {"id":"E","clearSizeM":[0.25,0.25]}
+  ]
+}
+```
+
+The operator confirms a centered effective rectangle in metres along
+the two ordered face axes, and inlet temperature in kelvin for supply
+only. Verify the free area against independent product data. The drawn
+plate establishes location and an upper bound on the rectangle. Its
+gross area and duct neck diameter do not establish discharge area.
+The live system, when enabled, replaces the nominal operating point
+as described in [live HVAC](live-hvac.md).
+
+The generic 24-inch supply diffuser, 24-inch return grille and 12-inch
+exhaust grille support default ceiling, `on_side` wall and `turned_over`
+floor mounting. Cut-sheet, scripted and imported Revit terminals need a
+verified rectangular plate centered at the local origin, one duct neck
+facing local +Z behind the plate and an identifiable supply, return or
+exhaust service. A bounding box or external mesh alone is insufficient.
+The plate must face into the room and fit wholly on a solid surface with
+axis-aligned edges after mounting and rotation. Check all
+terminals on the active level against the model before approval. Verify
+there are no missing devices on links or other levels. Point terminals
+lack a plate. Oblique edges, overlapping faces, competing room ownership,
+nonpositive or unbalanced flows and incompatible clear areas prevent
+review. Use the manual case for other geometries only after checking the
+actual terminal details. For a polygonal room or internal obstructions,
+review the [fitted grid](thermal-foam.md) and use terminals on the outer
+planes. Both graded meshes fit every
+edge exactly. If the cuts do not fit, adjust the cell size within the
+budget and review the new request. A changed mapping or case withdraws
+approval.
+
+### Worked check
+
+See `model-terminals.test.mjs`. The second-floor room starts at
+(10, −3, 3.5) m. A diffuser centered at (10.745, −1.505) m has a
+609.6 mm plate, whose lower X edge is 0.4402 m from the room minimum.
+Its 250 mm clear width puts the port edge at 0.620 m. From the exact
+international foot of 0.3048 m, 20 cfm equals 20 × 0.3048³ / 60 m³/s.
+At the model density of 1.2 kg/m³, one second of that supply is 0.011327 kg
+entering the room. The 12 cfm return and 8 cfm exhaust remove the same
+mass together. The native test reads the integrated mass at all three
+OpenFOAM patches and compares each separately.
+
+## Read HVAC from the active model
+
+Use `withModelHVAC` in [room review](room-review.md) to build the complete
+binding. The terminal read reports identifiers and source fields for each
+input. Verified `mechanical.clear_width` and `mechanical.clear_depth` are in
+local millimetres. An authored `mechanical.effective_area` in m² yields a
+reviewable equivalent square. Nominal plate and neck sizes alone do not
+establish free area. Supply `mechanical.supply_temperature` in °C on the
+terminal takes precedence over upstream equipment, allowing for reheat.
+A 14 °C discharge gives 287.15 K. Use the documented equipment values
+through the normal parameter review when model data is incomplete.
+
+For [detailed air loops](live-hvac.md#detailed-air-loops-from-the-bim-model),
+review each handler intake, VAV limits and branch design shares. Operating
+flows and temperatures come from native nodes at each interval.
+
+For ideal loads, a project room rate takes precedence over
+an equipment outdoor fraction. For a handler supplying 20% outside air
+and a 20 cfm branch, the outdoor share is 4 cfm. Applying the whole
+handler intake to each terminal would overcount it. The host checks the
+intake again and refuses a request that would silently drop it.
+
+For model HVAC the agent treats the requested cell width as a maximum.
+It reserves core grid lines at each clear opening edge. On each axis,
+split the core at those edges and sum the rounded-up ratios of span length
+to maximum width. When that sum exceeds the available cells, try the next
+finer count and repeat within the existing budget. The plan shows the
+selected spacing and the operator rechecks both grids. Scheduled door
+and window bands can require additional refinement on the host.
+
+A geometrically valid grid can still fail the Courant or heat balance
+checks. For example, in the test room a 20 cfm supply through a 250 mm
+square has a face velocity of about 0.151 m/s. At 1,000 steps per minute,
+the air travels about 9 mm per step at this velocity. This can exceed a
+near-wall cell width. Treat any rejected trial as a diagnostic only.
+Do not change project flow or free area to obtain a passing result.

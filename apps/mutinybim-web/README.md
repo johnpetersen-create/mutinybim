@@ -717,7 +717,8 @@ Each organization has its own settings. Owners always have full organization acc
 On hosted PostgreSQL, a database operator can designate another owner by
 adding an existing membership to `organization_co_owners` using the exact
 `team_id` and `user_id`. Both owners can configure roles and appoint admins.
-The primary owner remains the contact shown on invitations. This does not
+Either confirmed owner can set the primary owner shown on invitations
+under **Organizations → Organization owners**. Choosing a primary owner does not
 transfer models, change model access, or duplicate the membership. Only a
 database operator can revoke that designation. Deleting the matching row
 restores the underlying role and individual permissions. Removing a membership
@@ -1021,6 +1022,18 @@ If filing fails, check **All files** before retrying. Apply the migration
 `20261231000000_upload_folders.sql` to enable folders. Older databases still
 show the flat list.
 
+In the editor, expand **Files** under **Drawings** or search for a file by
+name. Open a PDF up to 32 MiB by clicking it, dragging it onto the tab strip
+or canvas, or following `/m/<model>?pdf=<upload-id>`. Other files download.
+Use the folder controls or drag to move files and folders. Dropping a local
+file into a folder uploads it with that folder's audience. Root uploads are
+shared with all readers. Moving a file preserves its audience and ID.
+
+PDF markups live on the current branch. In a model script, use
+`markups.listPdf(ctx, { assetRef: id })` to find the same review questions
+by upload ID. Use `markups.addPdf`, `markups.updatePdf` and `markups.removePdf`
+to edit them. Match the content digest and page before overlaying a region.
+
 To organize uploaded files, call `bim_script_reference({topic:"upload-folders"})`.
 The hosted script lists the same uploads and folders as **Files**. Run it
 on Main, since the result applies to all branches.
@@ -1270,7 +1283,12 @@ runner's slice, output and time budgets also apply. Use the editor for larger
 drawings. Upload and download work for every supported file type.
 
 Trusted automation can import `modelFiles` from `@permitzip/bim-script/model-files`.
-Call `modelFiles(origin, modelId, token)` with the scoped file grant, then
+Call `modelFiles(origin, modelId, token).tree(0)` for the same catalog the
+editor uses. Follow `nextPage` until null. Each folder and file has a
+`parentId` (null at the root). Files have a `canOpenPdf` flag. File grants
+can read the catalog. Folder edits use the hosted script above.
+
+The same client also offers
 `list(page)`, `metadata(id)`, `upload(name, blob)` or `download(id)`. The last
 returns a streaming Response. Run this code on the client. The sealed script
 receives only the parsed drawing and its reference. Keep credentials, storage
@@ -2083,6 +2101,59 @@ Use the browser's Files page for larger PDFs. File extension and header/trailer
 checks do not certify that a PDF is safe or that its contents are correct.
 
 ## Hosted model creation and sharing
+
+**Company model rollout.** Apply the company models, company personal shares,
+company partner offers, company model recovery and company owner settings
+migrations in timestamp order before deploying
+the web server. They leave existing model ownership and grants untouched.
+SQLite installs the tables on open. The original account in `teams.owner_id`
+holds the company’s storage and model slots. Changing the primary owner
+updates the directory and invitations without moving those resources. A company binding keeps the creator’s attribution and protects
+the company edit grant. Owners and admins manage shares from Organizations
+or Share. Membership alone never authorizes an independent copy.
+
+With one company, New model selects it automatically. With several, choose
+the owner. Choose Personal for private work. To move an existing personal
+model, its owner grants company edit access and selects **Move to** on Share.
+Resolve pending invitations, transfers, delegated access, direct grants to
+the custodian and fork rights first. Independent copies and models with
+fork history stay separate. Package imports and forks retain their existing
+ownership rules.
+
+**Legacy company recovery.** Under Organizations, open **Company recovery**
+or go to Share on an eligible project. Record the basis for company ownership.
+By default, a second owner reviews it in My models and can approve or decline
+within seven days. The requester can cancel. One signer must be the owner
+who holds the company’s model slots.
+Approval preserves the model ID, history and existing shares. The creator
+keeps member access and attribution. Company owners and admins control access.
+Verify the contractual basis before requesting or approving a transfer.
+The audit retains the reason, actor IDs and timestamps even after deletion.
+
+Recovery applies only to projects created before 2027-01-01 03:43:27 UTC
+with a creation receipt and uninterrupted original edit grant to one company.
+The creator and participating owners must have continuous memberships predating the
+project and confirmed addresses on the same work domain. Common personal
+mail providers are excluded. The co-owner designation must already exist
+when the request starts. Prior transfers, fork records, incompatible grants,
+pending invitations or a full company quota can prevent recovery. Later
+shares and privately created projects still require the individual owner.
+
+**Direct recovery.** An operator can enroll a verified company by adding
+its team ID to `organization_owner_recovery_access`. Existing organizations
+start unenrolled. After enrollment, a confirmed owner can enable **Allow
+one eligible owner** under **Organizations → Organization owners**. An owner
+can revert to two-owner review. Admins and delegated managers cannot change
+these settings. Removing enrollment disables direct recovery and invalidates
+previous previews. Settings changes do not transfer projects.
+
+For enrolled companies with the setting enabled, **Share → Company recovery**
+offers a direct transfer with a recorded reason. Either eligible owner can act.
+The eligibility checks above still apply. Direct recovery excludes models
+held by another organization owner, previous declines and other owners’
+pending requests. If the acting owner already requested review, confirmation
+withdraws that exact request and records a separate direct transfer in one
+transaction. Audit records distinguish direct transfers from reviewed ones.
 
 The [model-access guide](../../docs/CONNECT-AN-AGENT.md#create-a-hosted-model-and-manage-company-access) covers creating a model from an empty account, checking company grants and removing a share. The hosted script uses the same creation receipts, quota and organization transactions as My models. It requires a confirmed account and personal approval of each change. The sealed script runner only prepares arguments.
 

@@ -266,6 +266,12 @@ test("plain-text briefs and editor-only audience are enforced across browser HTT
 
   const root = `/api/models/${modelId}/uploads`;
 
+  const viewerTree = await (await get(root + "?tree=1", viewer)).json();
+  expect(viewerTree).toMatchObject({ files: [{ id: controlId, canOpenPdf: true, parentId: null }], nextPage: null });
+  expect(await (await get(root + "?tree=1", editor)).json()).toMatchObject({ files: [
+    { id: briefId, canOpenPdf: false }, { id: restrictedPdfId, canOpenPdf: true }, { id: controlId, canOpenPdf: true },
+  ] });
+
   // 2. Plain-text brief headers: download-only attachment + nosniff on GET, HEAD, and Range (even without ?download).
   for (const method of ["GET", "HEAD"] as const) {
     const res = await fetch(`${base}${root}/${briefId}`, { method, headers: { cookie: editor } });
@@ -351,6 +357,7 @@ test("plain-text briefs and editor-only audience are enforced across browser HTT
   // 5. Scoped CLI file client (`modelFiles` with real `cli:files:<model>` bearer grants).
   const editorCli = modelFiles(base, modelId, await mintCliFileToken(editor, modelId));
   const viewerCli = modelFiles(base, modelId, await mintCliFileToken(viewer, modelId));
+  expect(await viewerCli.tree()).toEqual(viewerTree);
   expect((await editorCli.list(0)).files.map(f => f.id)).toEqual([briefId, restrictedPdfId, controlId]);
   expect(await editorCli.metadata(briefId)).toMatchObject({ id: briefId, category: "brief", audience: "editors" });
   expect(await (await editorCli.download(briefId)).text()).toBe(briefText);
@@ -489,6 +496,11 @@ test("Files scopes folders by the current grant and refuses unauthorized or stal
   const viewer = await signUp("viewer@example.com", "Viewer");
   const modelId = await makeModel(owner, "Documents");
   await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId, email: "viewer@example.com", role: "view" });
+  const tree = `/api/models/${modelId}/uploads?tree=1`;
+  expect(await (await get(tree, viewer)).json()).toMatchObject({ folders: [shared], canEdit: false });
+  expect(await (await get(tree, owner)).json()).toMatchObject({ folders: [shared, privateSet], canEdit: true });
+  const cli = modelFiles(base, modelId, await mintCliFileToken(owner, modelId));
+  expect(await cli.tree()).toMatchObject({ folders: [shared, privateSet], canEdit: false });
   const url = `/models/${modelId}/files`;
   const html = await (await get(url, viewer)).text();
   expect(html).toContain(shared.name);

@@ -1039,7 +1039,7 @@ test("hosted upload folders filter reads and approve each shared Files change ag
     expect(visible).toMatchObject({ canEdit: false, nextPage: 1, folders: [{ id: plans }] });
     expect(visible.files).toHaveLength(100);
     expect(JSON.stringify(visible)).not.toMatch(/Internal|Confidential|backend/i);
-    expect(await run({ page: 1 }, reader)).toMatchObject({ nextPage: null, files: [{ name: "Plan100.pdf" }] });
+    expect(await run({ page: 1 }, reader)).toMatchObject({ nextPage: null, files: [{ name: "Plan100.pdf", canOpenPdf: true, parentId: null }] });
     expect(await run({ folderId: restricted }, reader)).toMatchObject({ status: "refused" });
     const create = { action: "create", name: "Drawings", parentId: "root", audience: "all" };
     expect(await run(create, reader)).toMatchObject({ status: "refused" });
@@ -1167,12 +1167,18 @@ test("hosted PDF upload stores the checked bytes once, only after explicit appro
     expect(await call(tool, args)).toMatchObject({ status: "refused" });
     expect(reserved).toBe("");
     accept = true;
-    const chunks = { name: "sample.pdf", totalBytes: String(original.length) };
+    const chunks = { name: "sample.pdf", totalBytes: String(original.length), expectedDigest: digest };
     const receiving = await call("bim_run_script", { ...target, values: { ...chunks, part0: values.part0 } });
     expect(receiving).toMatchObject({ status: "receiving", offset: "300" });
     const rest: Record<string, string> = { ...chunks, upload: receiving.upload, offset: receiving.offset };
     encoded.slice(400).match(/.{1,400}/g)?.forEach((part, index) => { rest["part" + index] = part; });
-    const next = (await call("bim_run_script", { ...target, values: rest })).apply_with.args;
+    // A client may open a new transport between any two chunks.
+    const continuation = await connect(access);
+    const finish = async () => {
+      try { return await call("bim_run_script", { ...target, values: rest }, continuation); }
+      finally { await continuation.close(); }
+    };
+    const next = (await finish()).apply_with.args;
     expect(next.values.digest).toBe(digest);
     // Some clients start a fresh MCP transport for every call. Only the original grant may finish a preview.
     const unrelated = jest.fn(() => "accept" as const);

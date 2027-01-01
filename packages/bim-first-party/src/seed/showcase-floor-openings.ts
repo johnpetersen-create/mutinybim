@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { OPENING_SILL_KEY, type Command } from "@permitzip/bim-kernel";
 import {
-  beamPocketValue, fixtureBackingValue, FLOOR_FRAMING_CATEGORY, FLOOR_FRAMING_CLASS, FLOOR_FRAMING_SHEET_ID, floorSettingValues, FRAMING_KEYS, plateSpliceValue, WALL_FRAMING_CATEGORY, WALL_FRAMING_CLASS,
+  beamPocketValue, fixtureBackingValue, FLOOR_FRAMING_CATEGORY, FLOOR_FRAMING_CLASS, FLOOR_FRAMING_SHEET_ID, floorSettingValues, FRAMING_KEYS, GRAVITY_TRANSFER_CATEGORY, GRAVITY_TRANSFER_CLASS, GRAVITY_TRANSFER_SHEET_ID, plateSpliceValue, transferSettingValues, WALL_FRAMING_CATEGORY, WALL_FRAMING_CLASS,
 } from "@permitzip/bim-pack-structural";
 
 /**
  * S-628: a wood floor that isn't a plain rectangle (a stair opening, joists cantilevered over an exterior wall, an
  * angled edge), and the walls under it with their corner, tee, plate splice, backing and beam pocket stated. The same
- * house as the example residential-floor-openings, which also carries its loads. Every value is invented; far from
- * the campus and hidden elsewhere.
+ * house as the example residential-floor-openings. Its gravity path, to footings under the bearing walls, lists what
+ * bears harder with live load left off the overhang. Every value is invented; far from the campus and hidden elsewhere.
  */
 const FT = 304.8;
 const IN = 25.4;
@@ -25,6 +25,7 @@ export const FLOOR_OPENINGS_IDS = {
   floor: "s628-floor", floorFraming: "s628-floor-framing", window: "s628-w1",
   walls: { west: "s628-west", east: "s628-east", south: "s628-south", north: "s628-north", partition: "s628-partition" },
   framing: { west: "s628-f-west", east: "s628-f-east", south: "s628-f-south", north: "s628-f-north", partition: "s628-f-partition" },
+  footings: { west: "s628-ft-west", east: "s628-ft-east" }, transfer: "s628-transfer",
   plan: "view-s628-plan", wallPlan: "view-s628-walls", elevation: "view-s628-east", threeD: "view-s628-3d",
 } as const;
 const ids = FLOOR_OPENINGS_IDS;
@@ -42,6 +43,15 @@ export function floorOpeningsValues(backspanFt = 6): Record<string, string | num
   if ("refused" in r) throw new Error(`S-628: ${r.refused}`);
   return r.values;
 }
+
+const transferValues = (): Record<string, string | number | null> => {
+  const r = transferSettingValues({
+    framing: [ids.floorFraming],
+    floorLoads: { dead: { psf: 10, source: "Synthetic dead load" }, floor_live: { psf: 40, source: "Synthetic residential live load" } },
+  });
+  if ("refused" in r) throw new Error(`S-628: ${r.refused}`);
+  return r.values;
+};
 
 export function showcaseFloorOpenings(): readonly Command[] {
   const w = ids.walls;
@@ -90,8 +100,16 @@ export function showcaseFloorOpenings(): readonly Command[] {
       placement: { kind: "point", position: at(114, 6), rotationDeg: 0 }, size: { widthMm: Math.round(19 * FT), depthMm: Math.round(12 * FT) },
       values: Object.fromEntries(Object.entries(floorOpeningsValues()).filter(([, v]) => v !== null)),
     } as Command,
+    ...(["west", "east"] as const).map((side): Command => ({
+      type: "create_element", elementId: ids.footings[side], levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad",
+      placement: { kind: "point", position: at(sides[side].from[0], 6) }, size: { widthMm: Math.round(20 * IN), depthMm: 13 * FT }, values: { "struct.footing_thickness_mm": 10 * IN, mark: side === "west" ? "F-W" : "F-E" },
+    } as Command)),
+    {
+      type: "create_element", elementId: ids.transfer, levelId: "L1", kind: "component", category: GRAVITY_TRANSFER_CATEGORY, classId: GRAVITY_TRANSFER_CLASS,
+      placement: { kind: "point", position: at(-12, -1), rotationDeg: 0 }, size: { widthMm: 300, depthMm: 300 }, values: Object.fromEntries(Object.entries(transferValues()).filter(([, v]) => v !== null)),
+    } as Command,
     { type: "create_group", groupId: FLOOR_OPENINGS_GROUP, name: "S-628 Floor Openings and Wall Details", description: "A synthetic cantilevered floor with a stair opening and an angled edge, and the detailed walls under it; shown only on S-628.", defaultVisibility: "hide" },
-    { type: "assign_elements_to_group", groupId: FLOOR_OPENINGS_GROUP, ids: [ids.floor, ids.floorFraming, ids.window, ...Object.values(w), ...Object.values(ids.framing)] },
+    { type: "assign_elements_to_group", groupId: FLOOR_OPENINGS_GROUP, ids: [ids.floor, ids.floorFraming, ids.window, ids.transfer, ...Object.values(ids.footings), ...Object.values(w), ...Object.values(ids.framing)] },
     { type: "create_view", viewId: ids.plan, name: "Cantilevered Floor Framing Plan", viewType: "floor_plan", crop: { min: at(-24, -2), max: at(252, 14) }, props: { ...show, level: "Level 2", scale: 24, detailLevel: "fine" } } as Command,
     { type: "create_view", viewId: ids.wallPlan, name: "Wall Framing Below", viewType: "floor_plan", crop: { min: at(-24, -2), max: at(252, 14) }, props: { ...show, level: "Level 1", scale: 32, detailLevel: "fine" } } as Command,
     {
@@ -106,10 +124,11 @@ export function showcaseFloorOpenings(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-s628-east", sheetId, viewId: ids.elevation, center: { x: 400, y: 340 } },
     { type: "place_viewport", viewportId: "vp-s628-3d", sheetId, viewId: ids.threeD, center: { x: 150, y: 495 } },
     { type: "add_field_block", itemId: "calc-s628-floor", sheetId, at: { x: 560, y: 24 }, textSize: 1.6, block: { template: "Floor framing schedule", subjectId: ids.floorFraming, title: "FLOOR FRAMING SCHEDULE AND CUT LIST (LAYOUT, NOT A DESIGN)", calc: { template: FLOOR_FRAMING_SHEET_ID, options: {} } } } as Command,
+    { type: "add_field_block", itemId: "calc-s628-path", sheetId, at: { x: 560, y: 330 }, textSize: 1.4, block: { template: "Gravity load path schedule", subjectId: ids.transfer, title: "GRAVITY LOAD PATH, WITH LIVE LOAD LEFT OFF THE OVERHANG (NOT A DESIGN)", calc: { template: GRAVITY_TRANSFER_SHEET_ID, options: { memberRows: 0 } } } } as Command,
     {
-      type: "create_text_note", itemId: "note-s628-basis", ownerId: sheetId, at: { x: 330, y: 450 }, width: 400, textSize: 2.2,
+      type: "create_text_note", itemId: "note-s628-basis", ownerId: sheetId, at: { x: 330, y: 450 }, width: 215, textSize: 2.2,
       paragraphs: [{ runs: [{ text: "WHAT IS STATED AND WHAT FOLLOWS FROM IT", bold: true }] }, ...[
-        "1. THE JOISTS RUN OVER THE EAST WALL TO A FREE END. THE WALL AND THE 6 FT BACKSPAN ARE STATED; A BACKSPAN THE TAIL JOISTS BEHIND THE STAIR DON'T HAVE IS REFUSED. THE GRAVITY PATH CARRIES WHAT LANDS PAST THE WALL AND REPORTS WHAT LIFTS BEHIND IT.",
+        "1. THE JOISTS RUN OVER THE EAST WALL TO A FREE END. THE WALL AND THE 6 FT BACKSPAN ARE STATED; A BACKSPAN THE TAIL JOISTS BEHIND THE STAIR DON'T HAVE IS REFUSED. THE GRAVITY PATH CARRIES WHAT LANDS PAST THE WALL AND REPORTS WHAT LIFTS BEHIND IT. THE WEST WALL CARRIES MORE WITH LIVE LOAD LEFT OFF THE OVERHANG: ITS STUDS AND FOOTING ARE DESIGNED FROM THAT.",
         "2. THE RIM FOLLOWS THE ANGLED EDGE AND THE JOISTS ARE CUT TO IT. S-647 HAS A CURVED EDGE AND A SLOPED FLOOR.",
         "3. THE EAST WALL: A CALIFORNIA CORNER, A FLAT STUD BEHIND THE PARTITION, A PLATE JOINT 4 FT FROM THE NEAREST OTHER, AND 2x8 BACKING FOR A GRAB BAR. THE SOUTH WALL HAS A BEAM POCKET ON THREE STUDS.",
         "4. NOTHING HERE IS SIZED OR CHECKED FOR STRENGTH. SYNTHETIC. NOT FOR CONSTRUCTION.",

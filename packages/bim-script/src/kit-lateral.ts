@@ -64,6 +64,8 @@ export interface LateralSystemInfo {
   readonly chords: readonly { readonly from: string; readonly case: string; readonly tension: Measure; readonly compression: Measure; readonly vertical: LateralVertical; readonly to: string }[];
   readonly collectors: readonly { readonly line: string; readonly case: string; readonly force: Measure | null }[];
   readonly diaphragms: readonly { readonly id: string; readonly case: string; readonly chord: Measure; readonly at: Measure; readonly span: string }[];
+  /** Where each diaphragm's shear over its depth is greatest, away from openings: `at` is y for load in x, x for load in y. */
+  readonly sections: readonly { readonly id: string; readonly case: string; readonly direction: "x" | "y"; readonly unitShear: Measure; readonly depth: Measure; readonly at: Measure }[];
   readonly torsion: readonly { readonly diaphragm: string; readonly case: string; readonly rigidityX: Measure | null; readonly rigidityY: Measure | null }[];
   /** Each footing's reaction in a case, all its chords at once: shear and vertical (compression positive, factored dead load plus lateral) as the case is stated, the vertical with the case reversed, and the envelope. */
   readonly foundations: readonly { readonly id: string; readonly case: string; readonly shearX: Measure; readonly shearY: Measure; readonly vertical: LateralVertical; readonly uplift: Measure; readonly compression: Measure; readonly from: readonly string[] }[];
@@ -114,6 +116,7 @@ function info(call: string, elements: Readonly<Record<string, BimElement>>, el: 
     chords: r.chords.map((c) => ({ from: c.from, case: c.caseId, tension: force(c.tension), compression: force(c.compression), vertical: { ...bothWays(c.vertical), dead: force(c.vertical.dead) }, to: c.to.kind === "missing" ? `nothing: ${c.to.why}` : `${c.to.kind} ${c.to.id}` })),
     collectors: r.lineResults.map((x) => ({ line: x.lineId, case: x.caseId, force: x.collector ? force(x.collector.force) : null })),
     diaphragms: r.spans.map((s) => ({ id: s.diaphragmId, case: s.caseId, chord: force(s.chord), at: measure("length", s.at, "mm"), span: `${s.from ?? "edge"} to ${s.to ?? "edge"}` })),
+    sections: r.sections.map((s) => ({ id: s.diaphragmId, case: s.caseId, direction: s.dir, unitShear: measure("line_load", Math.round(s.unitShear * 1000 * 10) / 10, "N/m"), depth: length(s.depth), at: length(s.at) })),
     torsion: r.torsion.map((t) => ({ diaphragm: t.diaphragmId, case: t.caseId, rigidityX: t.rigidity?.x != null ? length(t.rigidity.x) : null, rigidityY: t.rigidity?.y != null ? length(t.rigidity.y) : null })),
     foundations: r.foundations.map((f) => ({ id: f.id, case: f.caseId, shearX: force(f.shearX), shearY: force(f.shearY), vertical: { ...bothWays(f.vertical), dead: force(f.vertical.dead) }, uplift: force(f.uplift), compression: force(f.compression), from: f.from })),
     equilibrium: r.equilibrium.map((e) => ({ case: e.caseId, applied: force(e.applied), atFoundations: force(e.atFoundations), unresolved: force(e.unresolved), residual: force(e.residual), across: force(e.across), vertical: { dead: force(e.vertical.dead), atFoundations: bothWays(e.vertical.atFoundations), unresolved: bothWays(e.vertical.unresolved), residual: bothWays(e.vertical.residual) } })),

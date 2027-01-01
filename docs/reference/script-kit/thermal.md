@@ -17,17 +17,19 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`thermal.compareMeasured`](#thermalcomparemeasured): Measured energy against predicted, month by month and per fuel, read-only. `predicted` is a named run's monthly results per fuel with its weather file and year (`"typical"` for a typical-year file), or `"model_estimate"` for the model's analytical annual estimate (reads the whole model).
 - [`thermal.compileEpJson`](#thermalcompileepjson): For a direct DX heat-pump DOAS use hvacMode auto and hvacOptions.doasControls keyed by part id.
 - [`thermal.planInterzoneExchange`](#thermalplaninterzoneexchange): Plan multi-zone CFD for two to four separated rooms.
+- [`thermal.proposeRoomStudy`](#thermalproposeroomstudy): Propose an in-app CFD run for one saved BIM room.
 - [`thermal.planRoomExchange`](#thermalplanroomexchange): Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request.
-- [`thermal.roomMesh`](#thermalroommesh): Build a bounded OpenFOAM blockMeshDict for a closed axis-aligned rectangular space from its analytical shell.
+- [`thermal.roomMesh`](#thermalroommesh): Inspect a room CFD mesh with angled walls, L-shaped footprints, furniture and internal obstructions.
 - [`thermal.returnPlenum`](#thermalreturnplenum): Draws an unconditioned ceiling space above rooms on one level.
 - [`thermal.mapRoomBoundaries`](#thermalmaproomboundaries): Read a single EnergyPlus ESO timestep for named supply nodes and inside faces.
 - [`thermal.roomGainSchedule`](#thermalroomgainschedule): Sets when rooms' people, lights and equipment run on a cooling design day and in a weather-file run, for the load calculation and the EnergyPlus export alike.
 - [`thermal.motorHeatBalance`](#thermalmotorheatbalance): Route shaft work and casing losses to named destinations at a stated operating point.
 - [`thermal.rackHeatBalance`](#thermalrackheatbalance): Balance the heat of a refrigeration rack at a stated operating point.
 - [`thermal.exportEpJson`](#thermalexportepjson): Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: "epjson"`) for the whole model or a single level.
+- [`thermal.roomTerminals`](#thermalroomterminals): Map placed diffusers, grilles and supported imported terminals to ceiling, wall and floor CFD boundaries.
 - [`thermal.diffuserJets`](#thermaldiffuserjets): Resolve a live supply connector and split its flow into local jet vectors from a documented manufacturer profile.
 - [`thermal.runEnergyPlus`](#thermalrunenergyplus): Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones.
-- [`thermal.unitOperatingModel`](#thermalunitoperatingmodel): Read how a packaged unit runs, worked out once from the unit's data, its sequence of operation and the run. `modes` has fan only, each cooling stage, subcooling and hot gas reheat, and each heating stage, with supply airflow, least outdoor airflow and capacity (the published table's curves, one rating, or missing). `controls` has the thermostat differentials, stage delays, compressor minimum run and off times, humidity on and off, economizer limits and night setpoints that apply to the unit.
+- [`thermal.unitOperatingModel`](#thermalunitoperatingmodel): Read how a packaged unit runs, worked out once from the unit's data, its sequence of operation and the run. `modes` has fan only, each cooling stage, subcooling and hot gas reheat, and each heating stage, with supply airflow, least outdoor airflow and capacity (the published table's curves, one rating, or missing).
 - [`thermal.checkCfdMeshes`](#thermalcheckcfdmeshes): Compare two or three successively finer runs of one case.
 - [`thermal.importVelocityFrames`](#thermalimportvelocityframes): Import external XYZ velocities for read-only playback in Thermal & loads.
 - [`thermal.hoodTracerBalance`](#thermalhoodtracerbalance): Balance measured gross tracer release, hood capture, spill and storage in one control volume.
@@ -971,7 +973,7 @@ export default defineScript({
 
 ## thermal.compareMeasured
 
-Measured energy against predicted, month by month and per fuel, read-only. `predicted` is a named run's monthly results per fuel with its weather file and year (`"typical"` for a typical-year file), or `"model_estimate"` for the model's analytical annual estimate (reads the whole model). Reads inline `measured` series and/or versioned `mechanical.measured_energy` records (`recordIds` or `includeStored: true`, with inline per-month overrides). Optional opt-in `weatherNormalization` applies the degree-day ratio method using caller-supplied monthly HDD/CDD, base temperature, source, and per-fuel baseload/heating/cooling splits (never guessing weather data or dividing by zero), reporting BOTH raw and weather-normalized monthly/annual values alongside the exact formula and assumptions. Also reports per-meter (`byMeter`) and per-`mep_system` (`bySystem`) breakdowns, flagging multi-system (`sharedMeters`) and `unlinkedMeters` honestly without inventing splits. A month with no reading, no source or a negative reading is in `skippedMonths` with the reason, never read as zero.
+Measured energy against predicted, month by month and per fuel, read-only. `predicted` is a named run's monthly results per fuel with its weather file and year (`"typical"` for a typical-year file), or `"model_estimate"` for the model's analytical annual estimate (reads the whole model). Reads inline `measured` series and/or versioned `mechanical.measured_energy` records (`recordIds` or `includeStored: true`, with inline per-month overrides). Optional opt-in `weatherNormalization` applies the degree-day ratio method using caller-supplied monthly HDD/CDD, base temperature, source, and per-fuel baseload/heating/cooling splits (never guessing weather data or dividing by zero), reporting BOTH raw and weather-normalized monthly/annual values alongside the exact formula and assumptions. Also reports per-meter (`byMeter`) and per-`mep_system` (`bySystem`) breakdowns, flagging multi-system (`sharedMeters`) and `unlinkedMeters` honestly without inventing splits. A meter's or system's `normalizedMeasuredKwh` total is null unless every month with a reading was adjusted; `monthsNormalized` counts the months that were. A month with no reading, no source or a negative reading is in `skippedMonths` with the reason, never read as zero.
 
 ```ts
 compareMeasured(ctx: ScriptContext, spec: CompareMeasuredSpec): MeasuredEnergyComparison
@@ -1234,17 +1236,59 @@ export default defineScript({
 
 </details>
 
+## thermal.proposeRoomStudy
+
+Propose an in-app CFD run for one saved BIM room. Choose start and intervals for 1–48 consecutive minutes. Request withTurbulence, withHumidity or withSolar for detailed HVAC. Review zone humidity, glazing assumptions and estimated turbulence separately from spatial temperature and velocity. Share editorFragment on the current model link. Opening the link selects the room in Thermal and Loads. The operator checks the selected zone and air step limits before execution. Review measured Courant numbers, mesh and time sensitivity and mean air differences before deciding whether to publish. Numerical qualification alone does not establish design accuracy.
+
+```ts
+proposeRoomStudy(ctx: ScriptContext, spec: RoomStudySpec): RoomStudyProposal
+```
+
+Topics: turbulent room airflow, RANS CFD, longer CFD simulation, room study duration, CFD humidity, room dew point, solar heat gain CFD, solar room study, midday airflow, 48 minute CFD, run CFD in Mutiny, in-app CFD, start room simulation, launch room CFD, review a CFD run, approve room simulation, room CFD approval, run EnergyPlus in editor, room study link, publish CFD results, fine mesh CFD, room solver checks, CFD qualification, CFD convergence, review mesh sensitivity, check CFD stability
+
+Search phrases: turbulent room airflow, RANS CFD, longer CFD simulation, room study duration, CFD humidity, room dew point, solar heat gain CFD, solar room study, midday airflow, 48 minute CFD, run CFD in Mutiny, in-app CFD, start room simulation, launch room CFD, review a CFD run, approve room simulation, room CFD approval, run EnergyPlus in editor, room study link, publish CFD results, fine mesh CFD, room solver checks, CFD qualification, CFD convergence, review mesh sensitivity, check CFD stability
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, thermal } from "@permitzip/bim-script";
+
+// Append the returned fragment to the active copy's editor address.
+// Check the selected room on shared air loops. Review mesh and time sensitivity before release.
+// Only a human operator in the editor can approve a run and publish a field.
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    spaceId: { type: "text", label: "Space ID", default: "sp-217" },
+    start: { type: "number", label: "First minute of the day (zero based)", default: 0 },
+    intervals: { type: "number", label: "Consecutive minutes, 1–48", default: 2 },
+    withTurbulence: { type: "boolean", label: "Model turbulent airflow", default: false },
+    withHumidity: { type: "boolean", label: "Measure zone humidity and dew point", default: false },
+    withSolar: { type: "boolean", label: "Include solar gains and closed glazing", default: false },
+  },
+  run(ctx, { spaceId, start, intervals, withTurbulence, withHumidity, withSolar }) {
+    ctx.report("Review the room study in Thermal and Loads", thermal.proposeRoomStudy(ctx, {
+      spaceId, start, intervals, withTurbulence, withHumidity, withSolar,
+    }));
+  },
+});
+```
+
+</details>
+
 ## thermal.planRoomExchange
 
-Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. Use withLiveJets with terminals for variable-flow diffuser studies. Set withOutdoorAir with terminals for a live outdoor-air system.
+Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Combine withOpenings and withAirLoops under model HVAC for simultaneous doors, windows and native VAV operation. The operator reviews travel, pressure and free area on the shared clock. For angled or obstructed rooms, check both jambs, the clear width along each wall and the connected air volume. Set adaptiveTimeStep to allow bounded Courant-based air step refinement while preserving the zone clock. It defaults on for BIM HVAC. Set withAirLoops with model HVAC for live air handlers and VAV reheat. Multi-terminal systems with equipment links and VAV paths select this automatically. Set withModelHVAC to derive the case from the active model and review mapped HVAC values. Use withTerminals for a separately prepared host case. Add withModelTerminals to derive the ports from placed terminals. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. Use withLiveJets with terminals for variable-flow diffuser studies. Request playbackFrames per interval for a reviewed 3D CFD overlay in Thermal and Loads or a project-specific temperature and velocity section. After operator release, open Room CFD in 3D for the temperature cloud on transparent geometry. Set withOpenings to study pressure-driven windows and doors with passive, prescribed or live mixed-air ventilation. With playbackFrames, review modeled opening motion and gaps. The temperature cloud animates doors and windows from operator-approved travel. Set withOutdoorAir with terminals for a live outdoor-air system.
 
 ```ts
 planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan
 ```
 
-Topics: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, coupled room simulation, wall heat flux, CFD heat transfer, convection replacement, transient room CFD, room coupling, supply return exhaust, active air terminals, ventilated room CFD, occupied zone samples, seat temperature and velocity, live HVAC coupling, turbulent diffuser jets, mean radiant temperature, operative temperature, radiant exposure, longwave room radiation, variable flow diffuser, live turbulent jets, dynamic HVAC jets, diffuser operating points, outdoor air coupling, OA inlet, mixed supply air, outdoor air fraction, relief airflow, OA coupling, fresh air intake, outdoor air CFD
+Topics: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, coupled room simulation, wall heat flux, CFD heat transfer, convection replacement, transient room CFD, room coupling, adaptive time step, adaptive CFD, Courant number, CFL limit, OpenFOAM timestep, solver stability, automatic substeps, BIM HVAC extraction, model driven HVAC, automatic HVAC simulation, supply return exhaust, active air terminals, ventilated room CFD, occupied zone samples, seat temperature and velocity, live HVAC coupling, turbulent diffuser jets, mean radiant temperature, operative temperature, radiant exposure, longwave room radiation, variable flow diffuser, live turbulent jets, dynamic HVAC jets, diffuser operating points, 3D CFD, CFD in the model, 3D airflow overlay, room CFD in 3D, 3D CFD results, show solved velocity, view room field, temperature arrows, temperature cloud, temperature distribution, transparent room CFD, dynamic CFD rendering, CFD animation, room airflow playback, temperature contours, airflow particles, CFD playback, project specific CFD, thermal section, airflow animation, dynamic openings, animate doors, animate windows, opening motion, window travel, window opening schedule, door opening schedule, cross ventilation, wind driven ventilation, buoyancy driven airflow, window and door CFD, natural ventilation CFD, outdoor air coupling, OA inlet, mixed supply air, outdoor air fraction, relief airflow, OA coupling, fresh air intake, outdoor air CFD, mixed mode CFD, VAV with open windows, door and window airflow, simultaneous openings, air handler and windows, operable doors HVAC, natural and mechanical ventilation, window pressure schedule, VAV opening loads, mixed ventilation study, angled window airflow, diagonal wall openings, irregular room ventilation, door across a recess, fitted opening study, VAV in angled room, diagonal window CFD, window in sloping plan, obstructed room airflow, polygonal room with doors
 
-Search phrases: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, coupled room simulation, wall heat flux, CFD heat transfer, convection replacement, transient room CFD, room coupling, supply return exhaust, active air terminals, ventilated room CFD, occupied zone samples, seat temperature and velocity, live HVAC coupling, turbulent diffuser jets, mean radiant temperature, operative temperature, radiant exposure, longwave room radiation, variable flow diffuser, live turbulent jets, dynamic HVAC jets, diffuser operating points, outdoor air coupling, OA inlet, mixed supply air, outdoor air fraction, relief airflow, OA coupling, fresh air intake, outdoor air CFD
+Search phrases: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, coupled room simulation, wall heat flux, CFD heat transfer, convection replacement, transient room CFD, room coupling, adaptive time step, adaptive CFD, Courant number, CFL limit, OpenFOAM timestep, solver stability, automatic substeps, BIM HVAC extraction, model driven HVAC, automatic HVAC simulation, supply return exhaust, active air terminals, ventilated room CFD, occupied zone samples, seat temperature and velocity, live HVAC coupling, turbulent diffuser jets, mean radiant temperature, operative temperature, radiant exposure, longwave room radiation, variable flow diffuser, live turbulent jets, dynamic HVAC jets, diffuser operating points, 3D CFD, CFD in the model, 3D airflow overlay, room CFD in 3D, 3D CFD results, show solved velocity, view room field, temperature arrows, temperature cloud, temperature distribution, transparent room CFD, dynamic CFD rendering, CFD animation, room airflow playback, temperature contours, airflow particles, CFD playback, project specific CFD, thermal section, airflow animation, dynamic openings, animate doors, animate windows, opening motion, window travel, window opening schedule, door opening schedule, cross ventilation, wind driven ventilation, buoyancy driven airflow, window and door CFD, natural ventilation CFD, outdoor air coupling, OA inlet, mixed supply air, outdoor air fraction, relief airflow, OA coupling, fresh air intake, outdoor air CFD, mixed mode CFD, VAV with open windows, door and window airflow, simultaneous openings, air handler and windows, operable doors HVAC, natural and mechanical ventilation, window pressure schedule, VAV opening loads, mixed ventilation study, angled window airflow, diagonal wall openings, irregular room ventilation, door across a recess, fitted opening study, VAV in angled room, diagonal window CFD, window in sloping plan, obstructed room airflow, polygonal room with doors
 
 <details><summary>Example script</summary>
 
@@ -1253,29 +1297,48 @@ Search phrases: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, co
 import { defineScript, thermal } from "@permitzip/bim-script";
 
 // The operator verifies occupied sample locations in the trusted case before either solver runs.
-// The default case label is illustrative. Supply a trusted case ID for the active project.
+// Model HVAC uses the active space as a case label unless a design day is selected.
 export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {
     spaceId: { type: "text", label: "Space ID", default: "sp-217" },
+    withTurbulence: { type: "boolean", label: "Review detailed turbulent flow", default: false },
+    withHumidity: { type: "boolean", label: "Review zone moisture and dew point", default: false },
+    withSolar: { type: "boolean", label: "Review solar effects and closed glazing", default: false },
     withRadiation: { type: "boolean", label: "Review radiant and operative temperatures", default: false },
     withOutdoorAir: { type: "boolean", label: "Review outdoor air mixed into the live supply", default: false },
+    withOpenings: { type: "boolean", label: "Review doors and windows together, including angled walls with modeled air loops", default: false },
+    playbackFrames: { type: "number", label: "CFD playback frames per interval (0 disables)", default: 0 },
     withLiveJets: { type: "boolean", label: "Request variable-flow jets with terminals", default: false },
+    withAirLoops: { type: "boolean", label: "Request modeled air loops including outdoor air and VAV reheat", default: false },
+    withModelHVAC: { type: "boolean", label: "Derive HVAC and the energy case from the saved model", default: false },
+    withModelTerminals: { type: "boolean", label: "Map terminals from the model", default: false },
     withTerminals: { type: "boolean", label: "Use the approved case's air terminals", default: false },
     caseId: { type: "text", label: "Host thermal case ID", default: "example-only" },
     maxCellM: { type: "number", label: "Maximum cell width (m)", default: 0.5 },
     start: { type: "number", label: "First zone interval (zero based)", default: 0 },
     intervals: { type: "number", label: "Intervals", default: 2 },
+    timeControl: {
+      type: "choice", label: "Air time steps", default: "default",
+      choices: [
+        { value: "default", label: "Adaptive for BIM HVAC" },
+        { value: "adaptive", label: "Allow bounded refinement" },
+        { value: "fixed", label: "Fixed step count" },
+      ],
+    },
     substeps: { type: "number", label: "Air steps per interval", default: 600 },
   },
-  run(ctx, { spaceId, caseId, maxCellM, start, intervals, substeps, withOutdoorAir, withLiveJets, withRadiation, withTerminals }) {
+  run(ctx, { withTurbulence, withHumidity, withSolar, spaceId, caseId, maxCellM, start, intervals, substeps, timeControl, withOutdoorAir, withOpenings, playbackFrames, withLiveJets, withRadiation, withAirLoops, withModelHVAC, withModelTerminals, withTerminals }) {
     if (!ctx.model.find(spaceId)) {
-      ctx.report("Input", "Select a sealed rectangular space in the active model and supply its host thermal case ID.");
+      ctx.report("Input", "Select a space with vertical walls in the active model to review its thermal case.");
       return;
     }
     ctx.report("Review the exchange before running", thermal.planRoomExchange(ctx, {
-      spaceId, caseId, maxCellM, start, intervals, substeps, withOutdoorAir, withLiveJets, withRadiation, withTerminals,
+      withTurbulence, withHumidity, withSolar, spaceId, caseId: (withModelHVAC || withAirLoops) && caseId === "example-only" ? spaceId : caseId, maxCellM, start, intervals, substeps, withOpenings,
+      ...(timeControl !== "default" && { adaptiveTimeStep: timeControl === "adaptive" }),
+      ...(playbackFrames !== 0 && { playbackFrames }), withLiveJets, withRadiation,
+      ...(withModelHVAC || withAirLoops ? { withModelHVAC: true, ...(withAirLoops && { withAirLoops }), ...(withOutdoorAir && { withOutdoorAir }) } : { withOutdoorAir, withModelTerminals, withTerminals }),
     }));
   },
 });
@@ -1285,15 +1348,15 @@ export default defineScript({
 
 ## thermal.roomMesh
 
-Build a bounded OpenFOAM blockMeshDict for a closed axis-aligned rectangular space from its analytical shell. Use whole-face patches for a benchmark only. Refuse unsupported geometry and excessive cell counts.
+Inspect a room CFD mesh with angled walls, L-shaped footprints, furniture and internal obstructions. Review local metre coordinates and element IDs. Only unobstructed boxes provide a benchmark blockMeshDict.
 
 ```ts
 roomMesh(ctx: ScriptContext, spec: RoomMeshSpec): RoomMeshResult
 ```
 
-Topics: room mesh, blockMesh, CFD domain
+Topics: room mesh, blockMesh, CFD domain, irregular room, L-shaped room, furniture CFD, internal obstructions, air volume, room solids, obstructed airflow, concave room CFD, room footprint, angled room, diagonal walls, trapezoid CFD, skewed room, non orthogonal room, angled wall heat, clipped CFD cells, polygonal room, diagonal footprint, oblique room mesh
 
-Search phrases: room mesh, blockMesh, CFD domain
+Search phrases: room mesh, blockMesh, CFD domain, irregular room, L-shaped room, furniture CFD, internal obstructions, air volume, room solids, obstructed airflow, concave room CFD, room footprint, angled room, diagonal walls, trapezoid CFD, skewed room, non orthogonal room, angled wall heat, clipped CFD cells, polygonal room, diagonal footprint, oblique room mesh
 
 <details><summary>Example script</summary>
 
@@ -1305,14 +1368,14 @@ import { defineScript, thermal } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { all: true },
-  parameters: {},
-  run(ctx) {
-    if (!ctx.model.find("sp-217")) {
-      ctx.report("Input", "Select a sealed rectangular space or open Showcase and use sp-217.");
+  parameters: { spaceId: { type: "text", label: "Space ID", default: "sp-217" } },
+  run(ctx, { spaceId }) {
+    if (!ctx.model.find(spaceId)) {
+      ctx.report("Input", "Select a sealed space with vertical walls or open Showcase and use sp-217.");
       return;
     }
-    ctx.report("Rectangular domain preflight", thermal.roomMesh(ctx, {
-      spaceId: "sp-217", maxCellM: 0.25, maxCells: 120000,
+    ctx.report("Review wall vertices, air volume and obstruction IDs", thermal.roomMesh(ctx, {
+      spaceId, maxCellM: 0.25, maxCells: 120000,
     }));
   },
 });
@@ -1627,6 +1690,41 @@ export default defineScript({
 
 </details>
 
+## thermal.roomTerminals
+
+Map placed diffusers, grilles and supported imported terminals to ceiling, wall and floor CFD boundaries. Trace AHU and VAV links to each outlet and return. Check nominal plate bounds in local metres and neck airflow in m³/s. Resolve all issues before requesting withTerminals and withModelTerminals in planRoomExchange. Read hvac for the equipment, flow and temperature sources. Resolve missing inputs before requesting withModelHVAC. A person reviews the derived case before dispatch.
+
+```ts
+roomTerminals(ctx: ScriptContext, spec: RoomTerminalsSpec): RoomTerminalsResult
+```
+
+Topics: multi-terminal CFD, live air loops, VAV box CFD, air handler connections, return paths, multiple diffusers, sidewall diffuser, floor register CFD, imported terminal, AHU mapping, BIM terminal mapping, automatic HVAC inputs, air handler data, HVAC input sources, terminal free area, room terminals, map air terminals, terminal boundary conditions, diffuser location, CFD terminal mapping, return grille airflow, exhaust grille location, supply diffuser CFD, terminal faces, ceiling terminal mapping, automatic terminal mapping
+
+Search phrases: multi-terminal CFD, live air loops, VAV box CFD, air handler connections, return paths, multiple diffusers, sidewall diffuser, floor register CFD, imported terminal, AHU mapping, BIM terminal mapping, automatic HVAC inputs, air handler data, HVAC input sources, terminal free area, room terminals, map air terminals, terminal boundary conditions, diffuser location, CFD terminal mapping, return grille airflow, exhaust grille location, supply diffuser CFD, terminal faces, ceiling terminal mapping, automatic terminal mapping
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, thermal } from "@permitzip/bim-script";
+
+// The Showcase example exposes unsupported contacts. Review them before assigning a boundary.
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { spaceId: { type: "text", label: "Space ID", default: "sp-104" } },
+  run(ctx, { spaceId }) {
+    if (ctx.model.find(spaceId)?.kind !== "space") {
+      ctx.report("Input", "Select the room containing the ceiling terminals.");
+      return;
+    }
+    ctx.report("Check AHUs, VAVs, terminal faces, flow balance and effective openings", thermal.roomTerminals(ctx, { spaceId }));
+  },
+});
+```
+
+</details>
+
 ## thermal.diffuserJets
 
 Resolve a live supply connector and split its flow into local jet vectors from a documented manufacturer profile. Refuse conflicting schedules, mismatched types and extrapolation. Review local axes before use.
@@ -1700,7 +1798,7 @@ export default defineScript({
 
 ## thermal.unitOperatingModel
 
-Read how a packaged unit runs, worked out once from the unit's data, its sequence of operation and the run. `modes` has fan only, each cooling stage, subcooling and hot gas reheat, and each heating stage, with supply airflow, least outdoor airflow and capacity (the published table's curves, one rating, or missing). `controls` has the thermostat differentials, stage delays, compressor minimum run and off times, humidity on and off, economizer limits and night setpoints that apply to the unit. Each value says its `source`: unit, sequence, run or assumed. A value nobody states is null and is in `gaps` with how to set it; nothing is guessed. `conflicts` lists settings the unit and its sequence disagree on; the unit's data is used. `cautions` names settings that together let the unit do something worth knowing, such as free cooling on damp air when the economizer has a dry bulb limit alone. The EnergyPlus export reads the same model, and adds the heating a unit gets only through its connections, such as an outdoor unit or hot water piping. A view with the diagram kind `mechanical.unit_operation` and the unit as its root prints it on a sheet. Use `reads: { all: true }`.
+Read how a packaged unit runs, worked out once from the unit's data, its sequence of operation and the run. `modes` has fan only, each cooling stage, subcooling and hot gas reheat, and each heating stage, with supply airflow, least outdoor airflow and capacity (the published table's curves, one rating, or missing). Heating modes use `heating_supply_cfm` when stated, otherwise rated supply. `heating_outdoor_cfm` sets the outdoor portion separately. `controls` has the thermostat differentials, stage delays, compressor minimum run and off times, humidity on and off, economizer limits and night setpoints that apply to the unit. Each value says its `source`: unit, sequence, run or assumed. A value nobody states is null and is in `gaps` with how to set it; nothing is guessed. `conflicts` lists settings the unit and its sequence disagree on; the unit's data is used. `cautions` names settings that together let the unit do something worth knowing, such as free cooling on damp air when the economizer has a dry bulb limit alone. The EnergyPlus export reads the same model, and adds the heating a unit gets only through its connections, such as an outdoor unit or hot water piping. A view with the diagram kind `mechanical.unit_operation` and the unit as its root prints it on a sheet. Use `reads: { all: true }`.
 
 ```ts
 unitOperatingModel(ctx: ScriptContext, unit: string | { id: string }, run?: { indoorRelativeHumidity?: number }): UnitOperatingModel
@@ -1708,7 +1806,7 @@ unitOperatingModel(ctx: ScriptContext, unit: string | { id: string }, run?: { in
 
 Topics: thermal, energyplus, operating model, operating modes, control settings, rooftop unit, packaged unit, two-stage, stages, stage-up delay, minimum run time, minimum off time, thermostat differential, dead band, humidity setpoint, dehumidification, hot gas reheat, subcooling, economizer high limit, night setback, fan only, sequence of operation, missing settings, BA-206
 
-Search phrases: what modes does the rooftop unit have, what is missing from the unit's controls, economizer opens on humid outdoor air, compressor minimum on and off time, does the unit agree with its sequence, stage 2 delay, which settings does the energy model use
+Search phrases: heating supply cfm, how much air does the fan supply in heating, what modes does the rooftop unit have, what is missing from the unit's controls, economizer opens on humid outdoor air, compressor minimum on and off time, does the unit agree with its sequence, stage 2 delay, which settings does the energy model use
 
 <details><summary>Example script</summary>
 
@@ -1724,7 +1822,9 @@ Search phrases: what modes does the rooftop unit have, what is missing from the 
  *
  * Demonstrates:
  * - each mode with its supply airflow, outdoor airflow and capacity. This unit
- *   states another outdoor airflow for heating (`heatingOutdoorAirCfm`);
+ *   takes 340 cfm of outdoor air on the fan alone and first stage, 300 cfm
+ *   on second stage and 375 cfm while heating, independent of CO2 reset.
+ *   Heating supplies 1,800 cfm in total, high cooling supplies 1,900 cfm.
  * - each setting with its source: the unit, its sequence, the run, or a stated
  *   assumption;
  * - `gaps`: the compressor's minimum off time is left out on purpose, so it is
@@ -1764,7 +1864,7 @@ function rooftopUnit(ctx: ScriptContext): string {
   unit.box({ length: inch(90), width: inch(54), height: inch(42) });
   unit.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
   unit.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
-  unit.hvacRatings({ heating: "electric_resistance", coolingBtuh: 57_000, heatingBtuh: 51_200, airflowCfm: 1900, outdoorAirCfm: 300, heatingOutdoorAirCfm: 375, seer2: 14 });
+  unit.hvacRatings({ heating: "electric_resistance", coolingBtuh: 57_000, heatingBtuh: 51_200, airflowCfm: 1900, heatingAirflowCfm: 1800, outdoorAirCfm: 300, lowFanOutdoorAirCfm: 340, heatingOutdoorAirCfm: 375, seer2: 14 });
   unit.coolingCapacityTables({
     basis: "gross",
     source: "Synthetic table SYN-EXAMPLE, not a manufacturer's data",
@@ -2368,7 +2468,7 @@ export default defineScript({
 
 ## thermal.stagedRunResult
 
-Read how a packaged unit ran in whole stages, from an EnergyPlus run with `hvacMode: "auto"`, `stagedUnits: [mark or id]` and `writeback: true`. The run follows the unit's operating model (`thermal.unitOperatingModel`): each compressor stage is on or off at its own airflow, with minimum run and off times and the stage-up delay; free cooling comes before compressors; a humid room gets subcooling on a cooling call and hot gas reheat without one, and a unit whose subcooling table starts at stage 2 runs both stages for it; outdoor air stays at its stated minimum. Capacity is read from the published tables, so sensible can be below zero. Each design day has `values` (hours in each mode as `hours_<mode>`, starts per hour, the shortest run and off time, supply air, outdoor air against the need, hours held at a table's edge), `rooms` (least and most temperature and humidity, hours above the humidity setpoint, unmet hours) and `hours` (minutes in each mode). Room values are over the whole day, with the hours the unit is off. The same names with `occupied_` in front, such as `occupied_hours_above_humidity_setpoint`, are over the hours the unit's own operating schedule runs it, and `values.hours_occupied` counts those hours. A unit with no schedule is occupied all day, so both match. `summary.stagedUnits` has the same: `rooms[].occupied` beside each whole-day value. A missing differential, minimum time, stage delay, humidity release or economizer limit refuses the run and is named; other gaps and what the simulation leaves out are in `notes`. A room's furniture and finishes slow its swings, and compressor starts depend on them most: `roomCapacitance` states how much heat and moisture a room holds, as multiples of its air's. Left out, a staged run assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and `notes` say so with the source. Compare two values before relying on starts. Takes a unit with published tables and electric or gas heat, on design days. In one-minute steps a small building takes under a second a day, a large one a few seconds, and the results grow about 0.4 MB a day, so a longer run is refused. Not with `ventilation`. A screening check: compare it with the manufacturer's selection or the unit's trend data.
+Read how a packaged unit ran in whole stages, from an EnergyPlus run with `hvacMode: "auto"`, `stagedUnits: [mark or id]` and `writeback: true`. The run follows the unit's operating model (`thermal.unitOperatingModel`): each compressor stage is on or off at its own airflow, with minimum run and off times and the stage-up delay; free cooling has priority by default. For staged runs set the unit parameter `dehumidification_priority` to `humidity` to hold minimum outdoor air during eligible drying calls, or `economizer` for the default. Off schedule the damper closes. Drying stays off unless `urhsp` sets a night RH target, with the occupied setpoint-to-release difference. `dryoatmin` independently sets the outdoor temperature in °F below which drying stops at all hours. Supply these optional values via `sequence.addStarter` or use unit parameters `unoccupied_dehumidification_setpoint_rh_pct` and `dehumidification_outdoor_low_limit_f`. Read `summary.stagedUnits.units[].dehumidificationPriority` for units with both subcooling and free cooling. A humid room gets subcooling on a cooling call and hot gas reheat without one, and a unit whose subcooling table starts at stage 2 runs both stages for it; outdoor air stays at its stated minimum. Capacity is read from the published tables, so sensible can be below zero. Each design day has `values` (hours in each mode as `hours_<mode>`, starts per hour, the shortest run and off time, supply air, outdoor air against the need, hours held at a table's edge), `rooms` (least and most temperature and humidity, hours above the humidity setpoint, unmet hours) and `hours` (minutes in each mode). Room values are over the whole day, with the hours the unit is off. The same names with `occupied_` in front, such as `occupied_hours_above_humidity_setpoint`, are over the hours the unit's own operating schedule runs it, and `values.hours_occupied` counts those hours. A unit with no schedule is occupied all day, so both match. `summary.stagedUnits` has the same: `rooms[].occupied` beside each whole-day value. A missing differential, minimum time, stage delay, humidity release or economizer limit refuses the run and is named; other gaps and what the simulation leaves out are in `notes`. A room's furniture and finishes slow its swings, and compressor starts depend on them most: `roomCapacitance` states how much heat and moisture a room holds, as multiples of its air's. Left out, a staged run assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and `notes` say so with the source. Compare two values before relying on starts. Takes a unit with published tables and electric or gas heat, on design days. In one-minute steps a small building takes under a second a day, a large one a few seconds, and the results grow about 0.4 MB a day, so a longer run is refused. Not with `ventilation`. A screening check: compare it with the manufacturer's selection or the unit's trend data.
 
 ```ts
 stagedRunResult(ctx: ScriptContext, unit: string | { id: string }): SavedStagedRun
@@ -2376,7 +2476,7 @@ stagedRunResult(ctx: ScriptContext, unit: string | { id: string }): SavedStagedR
 
 Topics: thermal, energyplus, staged run, compressor stages, minimum run time, minimum off time, short cycling, starts per hour, hot gas reheat, subcooling, dehumidification, economizer, part load, unmet hours, stagedUnits, roomCapacitance, zone capacitance multiplier, occupied hours, operating schedule, hours above humidity setpoint, runEnergyPlus
 
-Search phrases: does the unit hold humidity while people are there, room humidity in occupied hours, run a rooftop unit in whole stages, does the compressor short cycle, hours in reheat, simulate the unit's controls, part load humidity with a two stage unit, room heat and moisture capacity, furniture in the energy model
+Search phrases: overnight dehumidification, unoccupied humidity, urhsp, dryoatmin, dehumidification_priority, humidity priority, economizer priority, drying before free cooling, does the unit hold humidity while people are there, room humidity in occupied hours, run a rooftop unit in whole stages, does the compressor short cycle, hours in reheat, simulate the unit's controls, part load humidity with a two stage unit, room heat and moisture capacity, furniture in the energy model
 
 <details><summary>Example script</summary>
 
@@ -2391,7 +2491,8 @@ Search phrases: does the unit hold humidity while people are there, room humidit
  *
  * - each compressor stage is on or off, at its own airflow, and stays on and
  *   off for its minimum times;
- * - free cooling comes first, and the compressors wait for it;
+ * - free cooling comes first by default. Select `drying_first` to hold the damper
+ *   at minimum on a drying call and restart the free cooling delay on release.
  * - on a cooling call in a humid room the unit runs subcooling. With no cooling
  *   call it dries the room in hot gas reheat, which adds heat. A unit that
  *   publishes subcooling only at stage 2 runs both compressors for it: give
@@ -2418,8 +2519,11 @@ Search phrases: does the unit hold humidity while people are there, room humidit
  * it most, so this script asks for a second run with more in the rooms.
  *
  * Set `unit_starts` and `unit_stops` to give the unit operating hours. Outside
- * them it runs only on its night setpoints and doesn't dry. A room's humidity
- * rises then, and the whole-day hours above the setpoint count that. The
+ * them the damper closes. To model drying on recirculated air, try
+ * unit_starts: 7, unit_stops: 18, overnight_drying: true. This example
+ * starts drying at 65% RH overnight, releases five points lower and locks
+ * drying out below 40°F outdoors at all hours. Without these two settings
+ * it stops drying after hours and applies no outdoor lockout. The
  * occupied values cover only the hours the unit's own schedule runs it, so read
  * those to see whether it holds the rooms. With no schedule (0 to 24, the
  * default) both are the same.
@@ -2459,6 +2563,8 @@ export default defineScript({
   notes: { publicNote: "A meeting room, an office and an exhausted restroom on one two-stage rooftop unit with reheat, compiled to run in whole stages in EnergyPlus." },
   reads: { all: true },
   parameters: {
+    overnight_drying: { type: "boolean", label: "Dry at 65% RH after hours and lock out drying below 40°F outdoors", default: false },
+    drying_first: { type: "boolean", label: "Give drying priority over free cooling", default: false },
     humidity_setpoint: { type: "number", label: "Room humidity that starts reheat, %", default: 55 },
     enthalpy_limit: { type: "number", label: "Outdoor enthalpy free cooling stops above, Btu/lb", default: 28 },
     minimum_on: { type: "number", label: "Least time a compressor runs, s", default: 240 },
@@ -2468,7 +2574,7 @@ export default defineScript({
     unit_starts: { type: "number", integer: true, label: "Hour the unit starts (0 and 24: it has no schedule)", default: 0, min: 0, max: 23 },
     unit_stops: { type: "number", integer: true, label: "Hour the unit stops", default: 24, min: 1, max: 24 },
   },
-  run(ctx, { humidity_setpoint, enthalpy_limit, minimum_on, minimum_off, room_heat, room_moisture, unit_starts, unit_stops }) {
+  run(ctx, { overnight_drying, drying_first, humidity_setpoint, enthalpy_limit, minimum_on, minimum_off, room_heat, room_moisture, unit_starts, unit_stops }) {
     if (unit_starts >= unit_stops) throw new Error("The unit must start before it stops. For a unit with no schedule use 0 and 24.");
     // A model with no weather yet gets a made-up site; one with its own keeps it.
     if (thermal.compileEpJson(ctx, { includeEpJson: false }).summary.defaultDesignDays) {
@@ -2497,6 +2603,7 @@ export default defineScript({
     rtu.box({ length: inch(90), width: inch(54), height: inch(42) });
     rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
     rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+    rtu.param("dehumidification_priority", { label: "First call served", value: drying_first ? "humidity" : "economizer" });
     rtu.hvacRatings({ heating: "electric_resistance", coolingBtuh: 57_000, heatingBtuh: 51_200, airflowCfm: 1900, outdoorAirCfm: 320, seer2: 14 });
     rtu.coolingCapacityTables({
       basis: "gross",
@@ -2528,7 +2635,7 @@ export default defineScript({
 
     // 3. Its sequence of operation: every time and differential the run needs.
     controls.addPoints(ctx, { device: unit, points: controls.starterPoints(ctx, unit) });
-    sequence.addStarter(ctx, unit, { setpoints: { uhsp: "62", ucsp: "84", hdif: "1", cdif: "1", cs2t: "300", cs2d: "2", con: String(minimum_on), coff: String(minimum_off), rhsp: String(humidity_setpoint), rhrel: String(humidity_setpoint - 5), edly: "300", ehh: String(enthalpy_limit) } });
+    sequence.addStarter(ctx, unit, { setpoints: { uhsp: "62", ucsp: "84", hdif: "1", cdif: "1", cs2t: "300", cs2d: "2", con: String(minimum_on), coff: String(minimum_off), rhsp: String(humidity_setpoint), rhrel: String(humidity_setpoint - 5), ...(overnight_drying ? { urhsp: "65", dryoatmin: "40" } : {}), edly: "300", ehh: String(enthalpy_limit) } });
     ctx.report("Free cooling", sequence.review(ctx, unit).steps.find((s) => s.starter === "economizer")?.text);
 
     // 4. The energy model in whole stages. It throws, and says what is missing, if a setting isn't stated.
@@ -2541,6 +2648,7 @@ export default defineScript({
     const { summary, warnings } = thermal.compileEpJson(ctx, { hvacMode: "auto", stagedUnits, roomCapacitance, includeEpJson: false });
     const [staged] = summary.stagedUnits?.units ?? [];
     if (!summary.valid || !staged) throw new Error(`RTU-S1 isn't staged in the energy model: ${JSON.stringify(summary.validationErrors)}`);
+    if (staged.dehumidificationPriority) ctx.report("First call served", staged.dehumidificationPriority);
     ctx.report("Settings used", staged.controls.map((c) => ({ setting: c.label, value: c.text, from: c.from })));
     const held = summary.roomCapacitance;
     if (held) ctx.report("Heat and moisture rooms hold, times their air's", [{ room: "Every other room", heat: held.heat.multiple, moisture: held.moisture.multiple, from: held.heat.from }, ...held.rooms.map((r) => ({ room: r.label, heat: r.heat.multiple, moisture: r.moisture.multiple, from: r.heat.from }))]);
@@ -2595,7 +2703,8 @@ Search phrases: chart hours in each mode, draw how the unit ran over the day
  *
  * - each compressor stage is on or off, at its own airflow, and stays on and
  *   off for its minimum times;
- * - free cooling comes first, and the compressors wait for it;
+ * - free cooling comes first by default. Select `drying_first` to hold the damper
+ *   at minimum on a drying call and restart the free cooling delay on release.
  * - on a cooling call in a humid room the unit runs subcooling. With no cooling
  *   call it dries the room in hot gas reheat, which adds heat. A unit that
  *   publishes subcooling only at stage 2 runs both compressors for it: give
@@ -2622,8 +2731,11 @@ Search phrases: chart hours in each mode, draw how the unit ran over the day
  * it most, so this script asks for a second run with more in the rooms.
  *
  * Set `unit_starts` and `unit_stops` to give the unit operating hours. Outside
- * them it runs only on its night setpoints and doesn't dry. A room's humidity
- * rises then, and the whole-day hours above the setpoint count that. The
+ * them the damper closes. To model drying on recirculated air, try
+ * unit_starts: 7, unit_stops: 18, overnight_drying: true. This example
+ * starts drying at 65% RH overnight, releases five points lower and locks
+ * drying out below 40°F outdoors at all hours. Without these two settings
+ * it stops drying after hours and applies no outdoor lockout. The
  * occupied values cover only the hours the unit's own schedule runs it, so read
  * those to see whether it holds the rooms. With no schedule (0 to 24, the
  * default) both are the same.
@@ -2663,6 +2775,8 @@ export default defineScript({
   notes: { publicNote: "A meeting room, an office and an exhausted restroom on one two-stage rooftop unit with reheat, compiled to run in whole stages in EnergyPlus." },
   reads: { all: true },
   parameters: {
+    overnight_drying: { type: "boolean", label: "Dry at 65% RH after hours and lock out drying below 40°F outdoors", default: false },
+    drying_first: { type: "boolean", label: "Give drying priority over free cooling", default: false },
     humidity_setpoint: { type: "number", label: "Room humidity that starts reheat, %", default: 55 },
     enthalpy_limit: { type: "number", label: "Outdoor enthalpy free cooling stops above, Btu/lb", default: 28 },
     minimum_on: { type: "number", label: "Least time a compressor runs, s", default: 240 },
@@ -2672,7 +2786,7 @@ export default defineScript({
     unit_starts: { type: "number", integer: true, label: "Hour the unit starts (0 and 24: it has no schedule)", default: 0, min: 0, max: 23 },
     unit_stops: { type: "number", integer: true, label: "Hour the unit stops", default: 24, min: 1, max: 24 },
   },
-  run(ctx, { humidity_setpoint, enthalpy_limit, minimum_on, minimum_off, room_heat, room_moisture, unit_starts, unit_stops }) {
+  run(ctx, { overnight_drying, drying_first, humidity_setpoint, enthalpy_limit, minimum_on, minimum_off, room_heat, room_moisture, unit_starts, unit_stops }) {
     if (unit_starts >= unit_stops) throw new Error("The unit must start before it stops. For a unit with no schedule use 0 and 24.");
     // A model with no weather yet gets a made-up site; one with its own keeps it.
     if (thermal.compileEpJson(ctx, { includeEpJson: false }).summary.defaultDesignDays) {
@@ -2701,6 +2815,7 @@ export default defineScript({
     rtu.box({ length: inch(90), width: inch(54), height: inch(42) });
     rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
     rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+    rtu.param("dehumidification_priority", { label: "First call served", value: drying_first ? "humidity" : "economizer" });
     rtu.hvacRatings({ heating: "electric_resistance", coolingBtuh: 57_000, heatingBtuh: 51_200, airflowCfm: 1900, outdoorAirCfm: 320, seer2: 14 });
     rtu.coolingCapacityTables({
       basis: "gross",
@@ -2732,7 +2847,7 @@ export default defineScript({
 
     // 3. Its sequence of operation: every time and differential the run needs.
     controls.addPoints(ctx, { device: unit, points: controls.starterPoints(ctx, unit) });
-    sequence.addStarter(ctx, unit, { setpoints: { uhsp: "62", ucsp: "84", hdif: "1", cdif: "1", cs2t: "300", cs2d: "2", con: String(minimum_on), coff: String(minimum_off), rhsp: String(humidity_setpoint), rhrel: String(humidity_setpoint - 5), edly: "300", ehh: String(enthalpy_limit) } });
+    sequence.addStarter(ctx, unit, { setpoints: { uhsp: "62", ucsp: "84", hdif: "1", cdif: "1", cs2t: "300", cs2d: "2", con: String(minimum_on), coff: String(minimum_off), rhsp: String(humidity_setpoint), rhrel: String(humidity_setpoint - 5), ...(overnight_drying ? { urhsp: "65", dryoatmin: "40" } : {}), edly: "300", ehh: String(enthalpy_limit) } });
     ctx.report("Free cooling", sequence.review(ctx, unit).steps.find((s) => s.starter === "economizer")?.text);
 
     // 4. The energy model in whole stages. It throws, and says what is missing, if a setting isn't stated.
@@ -2745,6 +2860,7 @@ export default defineScript({
     const { summary, warnings } = thermal.compileEpJson(ctx, { hvacMode: "auto", stagedUnits, roomCapacitance, includeEpJson: false });
     const [staged] = summary.stagedUnits?.units ?? [];
     if (!summary.valid || !staged) throw new Error(`RTU-S1 isn't staged in the energy model: ${JSON.stringify(summary.validationErrors)}`);
+    if (staged.dehumidificationPriority) ctx.report("First call served", staged.dehumidificationPriority);
     ctx.report("Settings used", staged.controls.map((c) => ({ setting: c.label, value: c.text, from: c.from })));
     const held = summary.roomCapacitance;
     if (held) ctx.report("Heat and moisture rooms hold, times their air's", [{ room: "Every other room", heat: held.heat.multiple, moisture: held.moisture.multiple, from: held.heat.from }, ...held.rooms.map((r) => ({ room: r.label, heat: r.heat.multiple, moisture: r.moisture.multiple, from: r.heat.from }))]);

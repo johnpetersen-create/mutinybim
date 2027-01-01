@@ -1,5 +1,6 @@
 // An organization is one reusable roster. Existing team shares remain the
 // single source of model permissions for the editor, files and assistants.
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { ShareRole } from "./db";
@@ -11,6 +12,9 @@ const directory = z.looseObject({
     id: z.string(), name: z.string(), owner: z.string(), size: z.number(),
     // A pre-migration hosted server omits delegation. Keep existing controls
     // usable during an upgrade without offering any new authority.
+    primaryOwner: z.string().optional(), primaryOwnerId: z.string().nullable().optional(),
+    ownerRecovery: z.boolean().optional(), ownerRecoveryAvailable: z.boolean().optional(),
+    settingsVersion: z.uuid().nullable().optional(), owners: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
     ...authority.shape, grant: access.nullable(), delegation: z.string().nullable().optional(),
   })),
   owned: z.array(z.looseObject({ model: z.string(), name: z.string() })),
@@ -29,7 +33,7 @@ const directory = z.looseObject({
 });
 export type Directory = z.infer<typeof directory>;
 export type Organization = Directory["groups"][number];
-export type Audience = { organization_id: string; organization_role: ShareRole };
+export type Audience = { organization_id: string; organization_role: ShareRole; company_owned?: boolean };
 export type OrganizationChange =
   | { action: "create"; team: string; name: string }
   | { action: "invite"; team: string; invitations: { id: string; email: string }[] }
@@ -44,6 +48,7 @@ export type OrganizationChange =
 
 export interface Organizations {
   read(actor: string, model?: string, roster?: boolean): Promise<Directory>;
+  setOwnerSettings(actor: string, team: string, primary: string, recovery: boolean, previous: string): Promise<boolean>;
   change(actor: string, change: OrganizationChange): Promise<boolean>;
 }
 
@@ -54,11 +59,33 @@ export function hostedOrganizations(rpc: (fn: string, args: Record<string, unkno
       if (!result.success) throw new Error("Invalid organization list from web_organizations");
       return result.data;
     },
+    async setOwnerSettings(actor, team, primary, recovery, previous) {
+      return await rpc("web_set_owner_settings", { p_actor: actor, p_team: team, p_primary: primary,
+        p_recovery: recovery, p_previous: previous }) === true;
+    },
     async change(actor, change) {
       return await rpc("web_change_organization", { p_actor: actor, p_change: change }) === true;
     },
   };
 }
+
+// Owner designation controls the contact on invitations. Existing company
+// models and reservations always use the actual storage custodian.
+const baseline = "00000000-0000-4000-8000-000000000000";
+const rotate = `lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2)
+  || '-8' || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))`;
+const resetPolicy = ["organization_co_owners", "organization_owner_recovery_access"].flatMap(table =>
+  ["UPDATE", "DELETE"].map(action => `
+  CREATE TRIGGER IF NOT EXISTS reset_policy_${table}_${action} AFTER ${action} ON ${table} BEGIN
+    INSERT INTO organization_owner_settings(team_id,primary_owner_id,owner_recovery,version)
+      SELECT id,owner_id,0,${rotate} FROM teams WHERE id=OLD.team_id
+      ON CONFLICT(team_id) DO UPDATE SET version=excluded.version, owner_recovery=0,
+        primary_owner_id=CASE WHEN primary_owner_id=${table === "organization_co_owners" ? "OLD.user_id" : "NULL"}
+          THEN excluded.primary_owner_id ELSE primary_owner_id END;
+    INSERT INTO organization_owner_events(version,team_id,primary_owner_id,owner_recovery,source)
+      SELECT version,team_id,primary_owner_id,owner_recovery,'revocation' FROM organization_owner_settings
+      WHERE team_id=OLD.team_id AND changes()=1;
+  END;`)).join("\n");
 
 export const ORGANIZATION_SCHEMA = `
 CREATE TABLE IF NOT EXISTS organization_invitations (
@@ -70,9 +97,44 @@ CREATE TABLE IF NOT EXISTS organization_invitations (
   UNIQUE(team_id, email)
 );
 CREATE INDEX IF NOT EXISTS organization_inbox ON organization_invitations(email, expires_at);
+-- Operator-assigned, attached to one continuous membership. The ordinary
+-- member and permission editors cannot add, remove or demote these owners.
+CREATE TABLE IF NOT EXISTS organization_co_owners (
+  team_id TEXT NOT NULL, user_id TEXT NOT NULL,
+  granted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY(team_id,user_id),
+  FOREIGN KEY(team_id,user_id) REFERENCES team_members(team_id,user_id) ON DELETE CASCADE
+);
 CREATE VIEW IF NOT EXISTS organization_roster AS
   SELECT id AS team_id, owner_id AS user_id, 'owner' AS role, created_at FROM teams
-  UNION ALL SELECT team_id, user_id, role, created_at FROM team_members;
+  UNION ALL SELECT m.team_id, m.user_id, CASE WHEN c.user_id IS NULL THEN m.role ELSE 'owner' END, m.created_at
+    FROM team_members m LEFT JOIN organization_co_owners c USING(team_id,user_id);
+CREATE TABLE IF NOT EXISTS organization_owner_recovery_access (
+  team_id TEXT PRIMARY KEY NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  enrolled_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE IF NOT EXISTS organization_owner_settings (
+  team_id TEXT PRIMARY KEY NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  primary_owner_id TEXT NOT NULL, owner_recovery INTEGER NOT NULL CHECK(owner_recovery IN (0,1)),
+  version TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS organization_owner_events (
+  version TEXT PRIMARY KEY NOT NULL, team_id TEXT NOT NULL, primary_owner_id TEXT NOT NULL,
+  owner_recovery INTEGER NOT NULL, actor_id TEXT, source TEXT NOT NULL CHECK(source IN ('owner','revocation')),
+  recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  CHECK ((source='owner')=(actor_id IS NOT NULL))
+);
+CREATE VIEW IF NOT EXISTS confirmed_organization_owners AS
+  SELECT r.team_id,r.user_id,u.display_name FROM organization_roster r JOIN users u ON u.id=r.user_id
+  WHERE r.role='owner' AND u.email_confirmed_at IS NOT NULL;
+CREATE VIEW IF NOT EXISTS organization_owner_policy AS
+  SELECT t.id AS team_id, COALESCE(c.user_id,t.owner_id) AS primary_owner_id, a.team_id IS NOT NULL AS available,
+    (a.team_id IS NOT NULL AND c.user_id IS NOT NULL AND s.owner_recovery=1) AS enabled,
+    COALESCE(s.version,'${baseline}') AS version
+  FROM teams t LEFT JOIN organization_owner_settings s ON s.team_id=t.id
+  LEFT JOIN organization_owner_recovery_access a ON a.team_id=t.id
+  LEFT JOIN confirmed_organization_owners c ON c.team_id=t.id AND c.user_id=s.primary_owner_id;
+${resetPolicy}
 CREATE TABLE IF NOT EXISTS organization_permissions (
   team_id TEXT NOT NULL, user_id TEXT NOT NULL,
   permission TEXT NOT NULL CHECK (permission IN ('admin','invite','remove','share')),
@@ -125,17 +187,28 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
           WHERE m.id = ? AND m.owner_id = ?),
         visible AS (SELECT team_id FROM mine UNION SELECT team_id FROM shared)
         SELECT t.id, t.name, u.display_name AS owner, r.role, COALESCE(r.rights,'') AS rights, settings.policy, s.role AS grant, s.delegation,
+        CASE WHEN r.role IS NOT NULL THEN p.primary_owner_id END AS primaryOwnerId,
+        CASE WHEN me.user_id IS NOT NULL THEN p.version END AS settingsVersion,
+        (me.user_id IS NOT NULL AND p.enabled) AS ownerRecovery,
+        (me.user_id IS NOT NULL AND p.available) AS ownerRecoveryAvailable,
+        CASE WHEN me.user_id IS NOT NULL THEN (SELECT json_group_array(json_object('id',c.user_id,'name',c.display_name)
+          ORDER BY c.display_name,c.user_id) FROM confirmed_organization_owners c WHERE c.team_id=t.id) END AS owners,
         (SELECT count(*) FROM team_members WHERE team_id = t.id) + 1 AS size
-        FROM visible v JOIN teams t ON t.id = v.team_id JOIN users u ON u.id = t.owner_id
+        FROM visible v JOIN teams t ON t.id = v.team_id
+        JOIN organization_owner_policy p ON p.team_id=t.id JOIN users u ON u.id=p.primary_owner_id
+        LEFT JOIN confirmed_organization_owners me ON me.team_id=t.id AND me.user_id=?
         LEFT JOIN mine r ON r.team_id = t.id LEFT JOIN shared s ON s.team_id = t.id
         LEFT JOIN organization_role_settings settings ON settings.team_id = r.team_id
-        ORDER BY t.name, t.id`).all(actor, model ?? null, actor);
-      const groups = rows.map(row => ({ ...row, id: row.id, policy: readPolicy(row.policy) }));
+        ORDER BY t.name, t.id`).all(actor, model ?? null, actor, actor);
+      const groups = rows.map(row => ({ ...row, id: row.id, policy: readPolicy(row.policy),
+        primaryOwner: row.owner, ownerRecovery: row.ownerRecovery === 1, ownerRecoveryAvailable: row.ownerRecoveryAvailable === 1,
+        owners: typeof row.owners === "string" ? JSON.parse(row.owners) as unknown : [] }));
       const owned = !model && !roster ? db.prepare(`SELECT m.id AS model, t.name FROM models m
         JOIN team_shares s ON s.model_id = m.id JOIN teams t ON t.id = s.team_id
         WHERE m.owner_id = ? ORDER BY t.name`).all(actor) : [];
       const inbox = db.prepare(`SELECT i.id, t.name, o.display_name AS owner FROM organization_invitations i
-        JOIN teams t ON t.id = i.team_id JOIN users o ON o.id = t.owner_id
+        JOIN teams t ON t.id = i.team_id JOIN organization_owner_policy p ON p.team_id=t.id
+        JOIN users o ON o.id = p.primary_owner_id
         JOIN users u ON i.email = lower(u.email) WHERE u.id = ? AND u.email_confirmed_at IS NOT NULL AND i.expires_at > ?`).all(actor, now);
       const members = roster ? db.prepare(`SELECT r.team_id AS team, r.user_id AS id, u.display_name AS name,
         r.role, r.rights, r.created_at AS since FROM organization_roster me JOIN organization_authority r ON me.team_id = r.team_id
@@ -150,6 +223,23 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
         WHERE d.team_id IN (SELECT value FROM json_each(?)) AND m.is_template=0 ORDER BY m.name`)
         .all(JSON.stringify(allowed("share"))) : [];
       return directory.parse({ groups, owned, inbox, members, pending, delegated });
+    },
+    async setOwnerSettings(actor, team, primary, recovery, previous) {
+      return write(() => {
+        const current = db.prepare(`SELECT p.* FROM organization_owner_policy p
+          JOIN confirmed_organization_owners me ON me.team_id=p.team_id AND me.user_id=?
+          JOIN confirmed_organization_owners target ON target.team_id=p.team_id AND target.user_id=?
+          WHERE p.team_id=? AND p.version=?`).get(actor, primary, team, previous);
+        if (!current || (recovery && !current.available) ||
+            (current.primary_owner_id === primary && !!current.enabled === recovery)) return false;
+        const version = randomUUID();
+        db.prepare(`INSERT INTO organization_owner_settings(team_id,primary_owner_id,owner_recovery,version)
+          VALUES(?,?,?,?) ON CONFLICT(team_id) DO UPDATE SET primary_owner_id=excluded.primary_owner_id,
+          owner_recovery=excluded.owner_recovery,version=excluded.version`).run(team, primary, Number(recovery), version);
+        db.prepare(`INSERT INTO organization_owner_events(version,team_id,primary_owner_id,owner_recovery,actor_id,source)
+          VALUES(?,?,?,?,?,'owner')`).run(version, team, primary, Number(recovery), actor);
+        return true;
+      });
     },
     async change(actor, c) {
       return write(() => {
@@ -176,7 +266,7 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
         const mine = position(actor, c.team);
         if ("model" in c) {
           const model = db.prepare("SELECT owner_id FROM models WHERE id = ? AND is_template = 0").get(c.model);
-          if (!model) return false;
+          if (!model || db.prepare("SELECT 1 FROM company_models WHERE model_id=? AND team_id=?").get(c.model, c.team)) return false;
           const current = db.prepare(`SELECT role, d.id FROM team_shares LEFT JOIN organization_delegations d USING(model_id,team_id)
             WHERE model_id = ? AND team_id = ?`).get(c.model, c.team);
           if ((current?.role ?? null) !== c.previous) return false;
@@ -228,6 +318,9 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
           db.prepare(`DELETE FROM organization_delegations WHERE team_id = ? AND model_id IN
             (SELECT id FROM models WHERE owner_id = ?)`).run(c.team, c.person);
           if (!db.prepare("DELETE FROM team_members WHERE team_id = ? AND user_id = ? AND created_at = ?").run(c.team, c.person, c.since).changes) return false;
+          // A new invitation, even in the same millisecond, is a new membership.
+          db.prepare(`UPDATE model_creations SET state='abandoned' WHERE owner_id=? AND organization_id=?
+            AND company_custodian IS NOT NULL AND state='reserved'`).run(c.person, c.team);
           db.prepare(`DELETE FROM organization_invitations WHERE team_id = ? AND (invited_by = ?
             OR email = (SELECT lower(email) FROM users WHERE id = ?))`).run(c.team, c.person, c.person);
           return true;

@@ -166,7 +166,10 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
         {canStage === false && <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
           <span>Preview only.</span>
           {!data?.handoff && <span>Compare to check for a retained copy of this revision.</span>}
-          {data?.handoff?.action === 'requestPermission' && <span>Ask the owner to allow a fork of r{data.revision} on your personal share. Then preview again.</span>}
+          {data?.handoff?.action === 'requestPermission' && <>
+            <Button asChild size="sm" variant="outline"><a href={'/models/' + encodeURIComponent(source) + '/share'} target="_blank" rel="noopener noreferrer">Check or request fork permission</a></Button>
+            <span>Use your personal share for r{data.revision}. After approval, preview again.</span>
+          </>}
           {data?.handoff?.action === 'compareLatest' && <span>No retained copy of r{data.revision}. Reset and compare the latest Main to check fork access.</span>}
           {data?.handoff?.action === 'unavailable' && <span>Could not verify fork access. Check My models and try again.</span>}
           {data?.handoff?.action === 'fork' && <>

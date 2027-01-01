@@ -112,23 +112,33 @@ export const hunterDemandCalc = defineCalc({
 
 const loss = z.number().min(0).max(200);
 
+const pressureSupply = z.object({
+  kind: z.enum(["design_minimum", "flow_test"]).describe("design_minimum: a basis-of-design pressure in lieu of flow test data. flow_test: residual pressure at design flow, or hydrant flow-test curve (static_psi, residual_psi, test_gpm, elevation_ft)."),
+  psi: z.number().positive().max(300).optional(),
+  static_psi: z.number().positive().max(300).optional().describe("Hydrant/service flow test static pressure at 0 gpm (psi)."),
+  residual_psi: z.number().min(0).max(300).optional().describe("Hydrant/service flow test residual pressure at test_gpm (psi)."),
+  test_gpm: z.number().positive().max(100_000).optional().describe("Flow rate measured during the hydrant/service flow test (gpm)."),
+  elevation_ft: z.number().min(-1_000).max(20_000).optional().describe("Elevation of the test gauge / hydrant above project datum (ft)."),
+  service_elevation_ft: z.number().min(-1_000).max(20_000).optional().describe("Elevation of the service entry / root above project datum (ft)."),
+  safety_margin_psi: z.number().min(0).max(100).optional().describe("Optional safety margin deducted from flow-test supply pressure (psi)."),
+}).strict();
+
+function hydrantCurve(s: z.infer<typeof pressureSupply>) {
+  if (s.kind !== "flow_test" || s.static_psi === undefined || s.residual_psi === undefined || s.test_gpm === undefined) return undefined;
+  return {
+    staticPsi: s.static_psi,
+    residualPsi: s.residual_psi,
+    testGpm: s.test_gpm,
+    ...(s.elevation_ft !== undefined ? { elevationFt: s.elevation_ft } : {}),
+    ...(s.safety_margin_psi !== undefined ? { safetyMarginPsi: s.safety_margin_psi } : {}),
+  };
+}
+
 const pressureInput = z
   .object({
-    supply: z
-      .object({
-        kind: z.enum(["design_minimum", "flow_test"]).describe("design_minimum: a basis-of-design pressure in lieu of flow test data. flow_test: residual pressure at design flow, or hydrant flow-test curve (static_psi, residual_psi, test_gpm, elevation_ft)."),
-        psi: z.number().positive().max(300).optional(),
-        static_psi: z.number().positive().max(300).optional().describe("Hydrant/service flow test static pressure at 0 gpm (psi)."),
-        residual_psi: z.number().min(0).max(300).optional().describe("Hydrant/service flow test residual pressure at test_gpm (psi)."),
-        test_gpm: z.number().positive().max(100_000).optional().describe("Flow rate measured during the hydrant/service flow test (gpm)."),
-        elevation_ft: z.number().min(-1_000).max(20_000).optional().describe("Elevation of the test gauge / hydrant above project datum (ft)."),
-        service_elevation_ft: z.number().min(-1_000).max(20_000).optional().describe("Elevation of the service entry / root above project datum (ft)."),
-        safety_margin_psi: z.number().min(0).max(100).optional().describe("Optional safety margin deducted from flow-test supply pressure (psi)."),
-      })
-      .strict()
-      .refine((s) => s.psi !== undefined || (s.kind === "flow_test" && s.static_psi !== undefined && s.residual_psi !== undefined && s.test_gpm !== undefined), {
-        message: "Give supply.psi, or for kind='flow_test' give static_psi, residual_psi and test_gpm.",
-      }),
+    supply: pressureSupply.refine((s) => s.psi !== undefined || hydrantCurve(s) !== undefined, {
+      message: "Give supply.psi, or for kind='flow_test' give static_psi, residual_psi and test_gpm.",
+    }),
     meter_loss_psi: loss.optional(),
     backflow_loss_psi: loss.optional(),
     backflow_device: z.string().trim().min(1).max(60).optional().describe("RPZ, DCVA, …"),
@@ -141,16 +151,20 @@ const pressureInput = z
     critical_fixture_psi: z.number().min(0).max(200).optional().describe("Or the pressure it needs directly (a manufacturer's figure)."),
     developed_length_ft: z.number().positive().max(100_000).optional().describe("Developed length to the critical fixture; gives the allowable friction per 100 ft."),
     total_wsfu: z.number().min(0).optional(),
-    design_gpm: z.number().min(0).optional(),
+    design_gpm: z.number().min(0).optional().describe("Service demand in gpm. Required for a hydrant curve. Use 0 for static pressure."),
   })
-  .strict();
+  .strict()
+  .refine((input) => input.design_gpm !== undefined || !hydrantCurve(input.supply), {
+    path: ["design_gpm"],
+    message: "Give design_gpm to evaluate the hydrant curve at the service demand.",
+  });
 
 export const pressureReportCalc = defineCalc({
   id: "plumbing.pressure_report",
-  version: "1.0.0",
+  version: "1.0.1",
   domain: "plumbing",
   title: "Domestic water pressure loss report",
-  summary: "Starts at the design minimum (or flow test / hydrant N^1.85 curve) pressure and deducts meter, backflow preventer, tap, PRV, static head (height × 0.433) and the highest fixture pressure from Table 604.3, giving the pressure left to overcome pipe friction (and the allowable loss per 100 ft when the developed length is given).",
+  summary: "Starts at the design minimum, the stated residual pressure or the hydrant curve pressure at design_gpm, then deducts meter, backflow preventer, tap, PRV, static head (height × 0.433) and the highest fixture pressure from Table 604.3, giving the pressure left to overcome pipe friction (and the allowable loss per 100 ft when the developed length is given).",
   codeFamily: "ipc",
   needsModel: false,
   input: pressureInput,
@@ -162,33 +176,19 @@ export const pressureReportCalc = defineCalc({
     const issues: CalcIssue[] = [];
     const lines: Array<{ key: string; label: string; psi: number; cite: Citation[] }> = [];
     const supplyCite = input.supply.kind === "design_minimum" ? methodCite("Basis of design", "minimum design pressure in lieu of flow test data") : methodCite("Hydrant flow test", "available supply pressure from flow-test data (N^1.85 curve)");
-    const hasFlowTestCurve =
-      input.supply.kind === "flow_test" &&
-      input.supply.static_psi !== undefined &&
-      input.supply.residual_psi !== undefined &&
-      input.supply.test_gpm !== undefined;
-    const flowTestEval = hasFlowTestCurve
-      ? flowTestSupplyPsi(
-          {
-            staticPsi: input.supply.static_psi as number,
-            residualPsi: input.supply.residual_psi as number,
-            testGpm: input.supply.test_gpm as number,
-            ...(input.supply.elevation_ft !== undefined ? { elevationFt: input.supply.elevation_ft } : {}),
-            ...(input.supply.safety_margin_psi !== undefined ? { safetyMarginPsi: input.supply.safety_margin_psi } : {}),
-          },
-          input.design_gpm ?? 0,
-          input.supply.service_elevation_ft,
-        )
+    const curve = hydrantCurve(input.supply);
+    const flowTestEval = curve && input.design_gpm !== undefined
+      ? flowTestSupplyPsi(curve, input.design_gpm, input.supply.service_elevation_ft)
       : null;
     const supplyPsi = flowTestEval ? round(flowTestEval.availableAtDesignPsi, 2) : (input.supply.psi as number);
     if (flowTestEval) {
       steps.push({
         label: "Supply",
-        detail: `${flowTestEval.staticPsi} psi static, ${flowTestEval.residualPsi} psi @ ${flowTestEval.testGpm} gpm → ${supplyPsi} psi available at ${input.design_gpm ?? 0} gpm${flowTestEval.elevationAdjustPsi !== 0 ? ` (${flowTestEval.elevationAdjustPsi > 0 ? "+" : ""}${flowTestEval.elevationAdjustPsi} psi elevation adj)` : ""}`,
+        detail: `${flowTestEval.staticPsi} psi static, ${flowTestEval.residualPsi} psi @ ${flowTestEval.testGpm} gpm → ${supplyPsi} psi available at ${input.design_gpm} gpm${flowTestEval.elevationAdjustPsi !== 0 ? ` (${flowTestEval.elevationAdjustPsi > 0 ? "+" : ""}${flowTestEval.elevationAdjustPsi} psi elevation adj)` : ""}`,
         cite: [supplyCite],
       });
       if (flowTestEval.extrapolated) {
-        issues.push({ severity: "warning", message: `Design flow (${input.design_gpm ?? 0} gpm) exceeds flow-test rate (${flowTestEval.testGpm} gpm); supply pressure is extrapolated on the N^1.85 curve.`, cite: [supplyCite] });
+        issues.push({ severity: "warning", message: `Design flow (${input.design_gpm} gpm) exceeds flow-test rate (${flowTestEval.testGpm} gpm); supply pressure is extrapolated on the N^1.85 curve.`, cite: [supplyCite] });
       }
     } else {
       steps.push({ label: "Supply", detail: `${supplyPsi} psi ${input.supply.kind === "design_minimum" ? "minimum design pressure (basis of design in lieu of flow test data)" : "residual pressure from the flow test"}`, cite: [supplyCite] });

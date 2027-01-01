@@ -70,6 +70,8 @@ const addedLoad = z.strictObject({
   plf: z.number().finite().positive().max(100_000).optional(), from_mm: along.optional(), to_mm: along.optional(),
   lb: z.number().finite().positive().max(10_000_000).optional(), at_mm: along.optional(),
   x_mm: z.number().finite().optional(), y_mm: z.number().finite().optional(),
+  /** On a dead line load along a steel wall that states its own weight: this is something else, such as brick on its face. */
+  not_own_weight: z.literal(true).optional(),
   source: z.string().trim().min(3).max(LOAD_SOURCE_MAX),
 }).superRefine((v, ctx) => {
   const bad = (message: string) => ctx.addIssue({ code: "custom", message });
@@ -79,6 +81,7 @@ const addedLoad = z.strictObject({
   if (v.lb !== undefined && v.at_mm === undefined && v.x_mm === undefined) bad("a point load needs at_mm");
   if (v.lb !== undefined && (v.from_mm !== undefined || v.to_mm !== undefined)) bad("a point load has no from_mm or to_mm");
   if (v.plf !== undefined && v.at_mm !== undefined) bad("a line load has no at_mm");
+  if (v.not_own_weight && (v.case !== "dead" || v.plf === undefined)) bad("not_own_weight is for a dead line load along a wall");
   if (v.from_mm !== undefined && v.to_mm !== undefined && v.to_mm <= v.from_mm) bad("to_mm is past from_mm");
 });
 export type StatedAddedLoad = z.infer<typeof addedLoad>;

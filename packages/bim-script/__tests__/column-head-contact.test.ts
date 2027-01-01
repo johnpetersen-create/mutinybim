@@ -173,9 +173,15 @@ describe("explicit column head contact (#984)", () => {
     m.ok({ type: "update_level", levelId: "L2", elevationMm: 1200 });
     // These edges turn in the same direction but form a star, not a convex ring.
     const outline = [{ x: 0, y: -500 }, { x: 300, y: 400 }, { x: -500, y: -100 }, { x: 500, y: -100 }, { x: -300, y: 400 }];
-    m.ok({ type: "create_element", kind, elementId: "rafter", placement: { kind: "area", outline }, size: { thicknessMm: 200 },
+    // A crossed floor can't be drawn any more, but one saved before that still opens.
+    const drawn = kind === "slab" ? [{ x: -500, y: -500 }, { x: 500, y: -500 }, { x: 0, y: 400 }] : outline;
+    m.ok({ type: "create_element", kind, elementId: "rafter", placement: { kind: "area", outline: drawn }, size: { thicknessMm: 200 },
       ...(kind === "slab" ? { levelId: "L2" } : { levelId: "L1",
         values: { "architecture.base_offset_mm": 1000, "architecture.roof_form": "flat" } }) });
+    const saved = m.head.elements.rafter;
+    if (saved?.kind === "slab" && saved.placement?.kind === "area") {
+      m.head = { ...m.head, elements: { ...m.head.elements, rafter: { ...saved, outline, placement: { ...saved.placement, outline } } } };
+    }
     m.ok(mark);
     expect(inspect(m.head)).toMatchObject([{ subject: "joint/unknown" }]);
   });

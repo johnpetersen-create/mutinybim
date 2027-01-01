@@ -197,8 +197,9 @@ describe("cases without an overhang do not move", () => {
     const lines = [xLine("A", 1000), xLine("B", 9000), yLine("C", 1000), yLine("D", 9000)];
     const load: Partial<StoryCaseInput> = { stated: null, points: [{ dir: "x", position: 0, force: KN, from: "beam" }] };
     const rigid = flexible(0, 10_000, lines, { ...load, distribution: "rigid" });
-    // A cut 0.5 m from the edge sees only the applied 1 kN. No reaction acts before 1 m.
-    expect(rigid.M(500) / KNM).toBeCloseTo(0.5, 9);
+    // A cut 0.5 m from the edge sees the applied 1 kN, 0.5 kN·m, and no x line: the first is at 1 m. C and D run past it:
+    // the load is 5 m off centre, so each takes 5·4/(4·4²) = 0.3125 kN, a couple of 2.5 kN·m over 10 m, 0.125 of it here.
+    expect(rigid.M(500) / KNM).toBeCloseTo(0.5 - 0.125, 9);
     expect(flexible(0, 10_000, lines, load).M(500)).toBe(0);
   });
 

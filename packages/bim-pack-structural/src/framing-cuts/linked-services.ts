@@ -53,14 +53,17 @@ function linkedSection(body: LinkedStraightBody): Pick<Run, "size" | "widthAxis"
 }
 
 /** A linked run as one of ours, for the readers that take ours; null when its section is turned a way a run here can't be. It is in no model, and stands at project zero. */
-export function linkedRun(id: string, body: LinkedStraightBody): Run | null {
-  return runWithSection(id, body, linkedSection(body));
+export function linkedRun(id: string, body: LinkedStraightBody, ifcClass: string): Run | null {
+  return runWithSection(id, body, linkedSection(body), ifcClass);
 }
-function runWithSection(id: string, body: LinkedStraightBody, section: ReturnType<typeof linkedSection>): Run | null {
+const PIPE_CLASS = "IFCPIPESEGMENT";
+/** IFC2X3's one class for pipes, ducts and conduits alike. */
+const ANY_RUN_CLASS = "IFCFLOWSEGMENT";
+function runWithSection(id: string, body: LinkedStraightBody, section: ReturnType<typeof linkedSection>, ifcClass: string): Run | null {
   const point = ([x, y, z]: readonly [number, number, number]) => ({ x, y, z });
   const [start, end] = [point(body.from), point(body.to)];
   return section && {
-    id: asElementId(id), version: 1, authoredRev: {}, kind: "run_segment", domain: "duct", systemId: asElementId(id), levelId: asElementId("linked"),
+    id: asElementId(id), version: 1, authoredRev: {}, kind: "run_segment", domain: ifcClass.toUpperCase() === PIPE_CLASS ? "pipe" : "duct", systemId: asElementId(id), levelId: asElementId("linked"),
     start, end, ...section, links: {}, branches: [], flow: 0,
   } as Run;
 }
@@ -123,7 +126,7 @@ export function linkedServiceContactsOf(elements: Elements, hostIds: readonly st
       const ref: LinkedServiceRef = { modelId: source.modelId, globalId: el.globalId, name: el.name || el.ifcClass, ifcClass: el.ifcClass };
       let id = `linked:${source.modelId}:${i}:${el.globalId}`;
       while (elements[id] || runs.has(id)) id += ":";
-      const run = el.straight && section ? runWithSection(id, el.straight, section) : null;
+      const run = el.straight && section ? runWithSection(id, el.straight, section, el.ifcClass) : null;
       if (run) { runs.set(run.id, { ref, run }); return; }
       const why = service === "run" ? "only the box round it could be read, and that box reaches this member or its required clearance" : `a linked ${service === "fitting" ? "fitting" : "unit"} is read by the box round it, and that box reaches this member or its required clearance`;
       for (const h of hosts) {
@@ -141,6 +144,19 @@ export function linkedServiceContactsOf(elements: Elements, hostIds: readonly st
     const read = serviceContactsOf(elements, hosts.map((h) => h.id), units, { ...options, services: [...runs.values()].map((r) => r.run) });
     for (const n of read.notChecked) notChecked.add(n);
     for (const { serviceId, systemId: _own, ...c } of read.contacts) { const hit = runs.get(serviceId); if (hit) contacts.push({ ...c, linked: hit.ref, service: "run" }); }
+  }
+  // Count each linked run once even if it crosses many studs. Two records
+  // sharing a GlobalId are still two runs, and neither proves a pipe class.
+  const ambiguous = new Map<string, Set<LinkedServiceRef>>();
+  for (const { linked, service } of contacts) {
+    if (service !== "run" || linked.ifcClass.toUpperCase() !== ANY_RUN_CLASS) continue;
+    const found = ambiguous.get(linked.modelId);
+    if (found) found.add(linked);
+    else ambiguous.set(linked.modelId, new Set([linked]));
+  }
+  for (const l of links) {
+    const plain = ambiguous.get(l.modelId);
+    if (plain?.size) notChecked.add(`${l.label}: ${plain.size} of its runs that meet the framing are typed IfcFlowSegment, which doesn't say pipe, duct or conduit, so whether they need shield plates (P2603.2.1) isn't judged`);
   }
   for (const l of links) if (l.services > l.measured) notChecked.add(`${l.label}: ${l.services - l.measured} of its ${l.services} services are known only by the box round them`);
   const rank = (c: ServiceContact["class"]) => CONTACT_ORDER.indexOf(c), key = (c: LinkedServiceContact) => `${c.linked.modelId}|${c.linked.globalId}|${c.hostId}|${c.member}`;

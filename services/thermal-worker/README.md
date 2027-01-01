@@ -61,12 +61,18 @@ The file is left out, with a warning, when it is larger than `THERMAL_WORKER_MAX
 
 | Status | Meaning |
 | --- | --- |
-| `200` | Simulation completed and produced `eplustbl.json` and/or `eplustbl.csv`. |
+| `200` | Simulation completed without severe or fatal errors and produced `eplustbl.json` and/or `eplustbl.csv`. |
 | `400` | Invalid JSON body, missing `epJson` object or weather-file run without EPW data. |
 | `401` | Missing or invalid Bearer token (when `THERMAL_WORKER_API_KEY` or `THERMAL_WORKER_REQUIRE_AUTH=true` is configured). |
 | `413` | Request body exceeded the 10 MB limit. |
-| `500` | Simulation exited non-zero, timed out, or failed to emit tabular output. |
+| `500` | Simulation reported severe or fatal errors, exited non-zero, timed out, or failed to emit tabular output. |
 | `503` | Native `energyplus` binary is unavailable or the dynamic authentication key provider failed under `THERMAL_WORKER_REQUIRE_AUTH=true`. |
+
+EnergyPlus can print `Completed Successfully` and exit with code zero after a
+severe warmup error. The worker checks `eplusout.err`, `eplusout.end` and
+standard output and error for solver diagnostics. A severe error or fatal termination returns
+`simulation_failed`. The response keeps the exit code, warnings and available
+tables for diagnosis. Use only a successful result for load writeback.
 
 ### Authentication & Rotation (CNSA 2.0)
 

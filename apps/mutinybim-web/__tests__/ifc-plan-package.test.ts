@@ -1,14 +1,23 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { readIfcFile } from "@permitzip/bim-ifc";
 import { cutInput } from "../src/ifc-plan-input";
 import { placement } from "../src/ifc-references";
-import { packagePlanWorker } from "../src/ifc-plan-package";
+import { linkedReaderLaunch, packageLinkedReader, packagePlanWorker } from "../src/ifc-plan-package";
+import { webChildProcessReader } from "../src/ifc-proposals";
+
+// Lets one test point the server at a reader packaged in its own folder.
+jest.mock("../src/ifc-plan-package", () => {
+  const real = jest.requireActual<typeof import("../src/ifc-plan-package")>("../src/ifc-plan-package");
+  return { ...real, linkedReaderLaunch: jest.fn(real.linkedReaderLaunch) };
+});
 
 test("the packaged plan worker cuts a rotated IFC without a TS loader, shared cache or host credentials", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ifc-worker-"));
@@ -58,3 +67,28 @@ test("the plan worker accepts host placements and rejects incomplete matrices", 
   expect(cutInput.safeParse({ ...input, placement: matrix?.slice(1) }).success).toBe(false);
   expect(cutInput.safeParse({ ...input, placement: matrix?.map(row => row.slice(1)) }).success).toBe(false);
 });
+
+test("a proposal reads the file with the packaged reader, without tsx, and still checks the file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ifc-reader-"));
+  try {
+    expect(linkedReaderLaunch(dir)).toEqual({ worker: expect.stringMatching(/linked-read\.ts$/), loader: ["--import", "tsx"] });
+    const file = await packageLinkedReader(dir);
+    await expect(packageLinkedReader(dir)).rejects.toMatchObject({ code: "EEXIST" });
+    const packaged = linkedReaderLaunch(dir);
+    expect(packaged).toEqual({ worker: file, loader: [] });
+    jest.mocked(linkedReaderLaunch).mockClear().mockReturnValue(packaged);
+
+    const bytes = await readFile(new URL("../../../scripts/bim/services.ifc", import.meta.url));
+    const ifcPath = join(dir, "services.ifc");
+    await writeFile(ifcPath, bytes);
+    const read = { sourceId: "services", label: "Services", disciplines: ["mechanical", "plumbing"], collectObjectEvidence: true };
+    const run = (expectedSha256: string) => webChildProcessReader({ ifcPath, expectedSha256, read }).result;
+    const source = readIfcFile(bytes.toString("utf8"), `sha384:${createHash("sha384").update(bytes).digest("hex")}`, read);
+    expect(source.products.length).toBeGreaterThan(0);
+    expect(await run(createHash("sha256").update(bytes).digest("hex"))).toEqual(source);
+    await expect(run("0".repeat(64))).rejects.toThrow(/no longer matches/);
+    expect(linkedReaderLaunch).toHaveBeenCalledTimes(2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);

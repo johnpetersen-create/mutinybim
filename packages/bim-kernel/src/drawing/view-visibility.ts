@@ -17,7 +17,7 @@ import { classesOnOtherLevels, classOnLevels } from "../registry/class-plan-grap
 import { elementKindTable } from "../registry/element-kind-point";
 import { isBuildingStoryLevel, isRoofDatumLevel } from "../routing/levels-across";
 import { carriesRiser } from "../routing/run-direction";
-import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
+import { classesHiddenAboveCut, elementClass, elementLook, elementLookBeforeInk, fullInkById, halftoneById } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
 import { lookTone } from "../categories/resolve";
 import { componentBaseMm, componentHeightMm, keepsOwnHeight } from "../elements/component-box";
@@ -35,9 +35,9 @@ const STATUS_CONTEXT_KINDS: ReadonlySet<string> = new Set([
 /** Wrap a base display resolver with `ctx.installStatusFilter` visibility/halftone rules (#2291). */
 function withInstallStatusDisplay(
   model: Pick<ModelState, "elements">,
-  ctx: DisplayContext | null,
-  base: DisplayResolver | null,
-): DisplayResolver | null {
+  ctx: DisplayContext,
+  base: DisplayResolver,
+): DisplayResolver {
   const filter = ctx?.installStatusFilter && isPlannedDate(ctx.installStatusFilter.on) ? ctx.installStatusFilter : null;
   const hasVisibility =
     filter !== null &&
@@ -58,7 +58,7 @@ function withInstallStatusDisplay(
     return own;
   };
   const resolveEl = (el: BimElement): ElementDisplay => {
-    const own = base ? base(el) : SHOWN;
+    const own = base(el);
     if (!own.visible) return own;
     if (el.kind === "tag") {
       const target = model.elements[el.targetId];
@@ -76,11 +76,13 @@ function withInstallStatusDisplay(
   return resolveEl;
 }
 
+function savedDisplay(model: Pick<ModelState, "elements" | "connections">, ctx: DisplayContext): DisplayResolver {
+  return displayResolver(model, ctx, (base) => withInstallStatusDisplay(model, ctx, base));
+}
+
 /** The view's group, phase, and saved installed-status display for each element. */
 export function organizationDisplay(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): DisplayResolver {
-  const ctx = displayContextOf(view);
-  const base = displayResolver(model, ctx);
-  return withInstallStatusDisplay(model, ctx, base) ?? base;
+  return savedDisplay(model, displayContextOf(view));
 }
 
 /** The view discipline's default tone for an element; shared by printed and live 3D views. `elements` holds the element's type, which can say whose it is. */
@@ -106,7 +108,7 @@ const HIDDEN: ElementDisplay = Object.freeze({ ...SHOWN, visible: false });
  * read them through.
  */
 export function viewElementDisplay(model: Pick<ModelState, "elements" | "connections">, ctx: DisplayContext | null, view: Pick<ViewElement, "props"> | null): (el: BimElement, elements?: ModelState["elements"]) => ElementDisplay {
-  const organized = withInstallStatusDisplay(model, ctx, ctx ? displayResolver(model, ctx) : null);
+  const organized = ctx ? savedDisplay(model, ctx) : null;
   return (el, elements = model.elements) => {
     const own = organized ? organized(el) : SHOWN;
     if (!own.visible || !view) return own;
@@ -116,6 +118,42 @@ export function viewElementDisplay(model: Pick<ModelState, "elements" | "connect
     if (own.halftone || lookTone(look, disciplineTone(elements, view, el)) !== "halftone") return own;
     return own.dashed ? DASHED_HALFTONE : HALFTONE;
   };
+}
+
+/**
+ * What gives an element its tone in a view: a list naming it, its group or
+ * phase, its category, or the view's discipline. "default" is ink nothing
+ * asked for.
+ */
+export type ElementInkRule = "full_ink" | "halftone_elements" | "group_or_phase" | "install_status" | "category" | "discipline" | "default";
+
+export interface ElementInk {
+  /** Null: the view hides the element, so it has no tone. */
+  readonly tone: "ink" | "halftone" | null;
+  readonly rule: ElementInkRule | "hidden";
+}
+
+/**
+ * Why a view draws an element in ink or grey, in the order the rules win. It
+ * reads the view's own rules, so it doesn't report what a plan's height range
+ * leaves out or a ceiling plan greys for being below the ceiling.
+ */
+export function elementInkIn(model: ModelState, view: ViewElement, el: BimElement): ElementInk {
+  const shown = { ...view, props: resolveViewProps(model.elements, view).props };
+  const ctx = displayContextOf(shown);
+  const display = savedDisplay(model, ctx)(el);
+  const look = elementLook(model, shown, el);
+  if (!display.visible || !look.visible) return { tone: null, rule: "hidden" };
+  const props = shown.props;
+  if (fullInkById(props, el.id)) return { tone: "ink", rule: "full_ink" };
+  if (halftoneById(props, el.id)) return { tone: "halftone", rule: "halftone_elements" };
+  if (display.halftone) {
+    const fromStatus = ctx.installStatusFilter && !displayResolver(model, ctx)(el).halftone;
+    return { tone: "halftone", rule: fromStatus ? "install_status" : "group_or_phase" };
+  }
+  const { halftone } = look;
+  if (halftone !== null) return { tone: halftone ? "halftone" : "ink", rule: "category" };
+  return disciplineTone(model.elements, shown, el) === "halftone" ? { tone: "halftone", rule: "discipline" } : { tone: "ink", rule: "default" };
 }
 
 /** What stands in the view's phase, for the joins and cuts it draws. */
@@ -145,7 +183,7 @@ export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: Bi
 
 function screenedRun(elements: ModelState["elements"], view: Pick<ViewElement, "props">, el: BimElement): boolean {
   if (!view.props?.categoryOverrides) return false;
-  const look = elementLook({ elements }, view, el);
+  const look = elementLookBeforeInk({ elements }, view, el);
   return look.visible && look.halftone === true;
 }
 

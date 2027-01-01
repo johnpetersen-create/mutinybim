@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { CfsWallDemand } from "./cfs-takedown";
 import type { FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { sectionFor, selectedProduct } from "./cfs-catalog";
 import { braceStiffness, uniformBraceForce, WALL_BRACE_SHARE } from "./cfs-bracing";
@@ -8,7 +9,7 @@ import { framingEdition, underEdition, type CfsEditions } from "./cfs-edition";
 import { cfsGross } from "./cfs-section";
 import type { CfsWallMember, CfsWallRole } from "./cfs-wall-members";
 import type { CfsWallDesign, CfsWallSettings } from "./cfs-wall-settings";
-import { clearOfJacks, designCfsSystems, type CfsAssembledHeader, type CfsPanel } from "./cfs-wall-systems";
+import { designCfsSystems, headerPoint, statedJackLb, type CfsAssembledHeader, type CfsPanel } from "./cfs-wall-systems";
 
 /**
  * What of a steel wall is checked, and what isn't. Every member the wall frames
@@ -81,10 +82,10 @@ const ITEMS: Readonly<Record<CfsSeparateItem, readonly [label: string, open: str
 const UPRIGHTS: readonly CfsWallRole[] = ["stud", "end_stud", "corner_stud", "tee_backing", "king_stud"];
 const NAMES: Partial<Record<CfsWallRole, string>> = { stud: "Common studs", end_stud: "End studs", corner_stud: "Corner studs", tee_backing: "Tee backing studs" };
 
-interface Loaded { readonly m: CfsWallMember; readonly u: number; readonly tributaryMm: number; readonly axialLb: number; readonly plf: number }
+interface Loaded { readonly m: CfsWallMember; readonly u: number; readonly tributaryMm: number; readonly axialLb: number; readonly plf: number; /** The combination its axial load is the worst of, where a gravity path gives it. */ readonly by?: string }
 
 /** The wall each full-height stud holds. Kings hold their half of the opening, shared between them. */
-function loadUprights(members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], d: CfsWallDesign, pitchMm: number): Loaded[] {
+export function loadUprights(members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], d: CfsWallDesign, pitchMm: number, demand: CfsWallDemand | null): Loaded[] {
   const mid = (m: CfsWallMember) => (m.u0 + m.u1) / 2;
   const all = members.filter((m) => UPRIGHTS.includes(m.role)).sort((a, b) => mid(a) - mid(b));
   const lo = Math.min(...all.map((m) => m.u0));
@@ -107,8 +108,11 @@ function loadUprights(members: readonly CfsWallMember[], openings: readonly Fram
     const tributaryMm = (right - left) / group.length;
     const outward = !o ? 0 : m.key.includes("-king-l") ? mid(all[first] ?? m) - left : right - mid(all[last] ?? m);
     const overheadMm = inward === null ? tributaryMm : inward + outward;
+    const plf = (d.transversePsf * tributaryMm) / FT;
+    // A path gives each stud its own. Loads stated for one member come on top of it.
+    if (demand) { const own = demand.members[m.key]; return { m, u, tributaryMm, axialLb: own?.downLb ?? 0, plf, ...(own?.by ? { by: own.by } : {}) }; }
     // The stated axial load is a common stud's. One that holds more wall than that carries more.
-    return { m, u, tributaryMm, axialLb: d.studAxialLb * Math.max(1, overheadMm / pitchMm), plf: (d.transversePsf * tributaryMm) / FT };
+    return { m, u, tributaryMm, axialLb: d.studAxialLb * Math.max(1, overheadMm / pitchMm), plf };
   });
 }
 
@@ -134,8 +138,30 @@ function longestGap(z0: number, z1: number, rows: readonly number[]): number {
   return at.reduce((worst, z, i) => Math.max(worst, z - (at[i - 1] ?? z)), 0);
 }
 
+/** Whether all of a path's load on the wall is in its checks, and passes the floor from a wall over it. */
+function pathRow(d: CfsWallDesign, s: CfsWallSettings, demand: CfsWallDemand | null, unread: string | null): CfsDesignRow {
+  const base = { target: `Loads from path ${d.takedown?.path ?? ""}`, designation: "-", members: [], result: null, unbracedMm: null };
+  if (!demand) return { ...base, checks: [], status: "not_checked", why: unread ?? "" };
+  // The same load stated by hand as well would be counted twice, or hide what the path brings.
+  const twice = [
+    ...(d.studAxialLb > 0 ? ["studAxialLb"] : []), ...(Object.keys(d.headerPlf).length ? ["headerPlf"] : []), ...(Object.keys(d.headerServicePlf).length ? ["headerServicePlf"] : []),
+    ...(s.systems?.landing ? ["systems.landing"] : []), ...(s.systems?.uplift?.studLb ? ["systems.uplift.studLb"] : []), ...(s.systems?.uplift?.headerPlf ? ["systems.uplift.headerPlf"] : []),
+  ];
+  const checks: CfsCheck[] = [];
+  const over = demand.throughFloor;
+  const stated = d.takedown?.throughFloor;
+  const add = (key: string, label: string, lb: number, capacity: number | undefined, missing: string) => checks.push(stated && capacity !== undefined
+    ? { key, label, status: lb <= capacity ? "ok" : "over", demand: lb, capacity, unit: "lbf", ratio: lb / capacity, clause: "-", how: `as stated by ${stated.source}` }
+    : { key, label, status: "not_checked", demand: lb, capacity: null, unit: "lbf", ratio: null, clause: "-", how: missing });
+  if (over && over.downLb > 0) add("through_floor", "One stud's load through the floor from the wall over it", over.downLb, stated?.availableLb, `${Math.round(over.downLb).toLocaleString("en-US")} lb. State what blocking or stiffeners carry it through (takedown.throughFloor)`);
+  if (over && over.upLb > 0) add("tie_floor", "One stud's uplift through the floor to the wall over it", over.upLb, stated?.upliftLb, `${Math.round(over.upLb).toLocaleString("en-US")} lb. State the tie (takedown.throughFloor.upliftLb)`);
+  const failed = checks.filter((c) => c.status === "over");
+  const open = [...(twice.length ? [`${twice.join(", ")} ${twice.length > 1 ? "are" : "is"} stated as well as taken from the path: leave ${twice.length > 1 ? "them" : "it"} out`] : []), ...demand.open, ...checks.filter((c) => c.status === "not_checked").map((c) => `${c.label}: ${c.how}`)];
+  return { ...base, checks, status: failed.length ? "over" : open.length ? "not_checked" : "ok", why: failed.length ? failed.map((c) => `${c.label.toLowerCase()} at ${(c.ratio ?? 0).toFixed(2)}`).join(", ") : open.length ? open.join(". ") : `all of its load is in the checks: ${demand.said}. Dead load in it: this wall's own weight, once, what stands on it, and the floors and roofs as stated, taken to have their framing's weight in them${d.takedown?.leastDead ? `. Against uplift, ${Math.round(d.takedown.leastDead.fraction * 100)}% of the dead load over it and none of its own, as stated by ${d.takedown.leastDead.source}` : ""}` };
+}
+
 export function designCfsWall(
-  s: CfsWallSettings, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], rowsMm: readonly number[], codeReason: string | null, seismicReason: string | null, size: { readonly lengthMm: number; readonly heightMm: number; readonly editions: CfsEditions },
+  s: CfsWallSettings, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], rowsMm: readonly number[], codeReason: string | null, seismicReason: string | null, size: { readonly lengthMm: number; readonly heightMm: number; readonly editions: CfsEditions; /** What a gravity path brings it, where its design takes its loads from one. */ readonly demand?: CfsWallDemand | { readonly refused: string } | null },
 ): CfsWallDesignRead {
   const d = s.design;
   const l = s.layout;
@@ -154,12 +180,16 @@ export function designCfsWall(
   }
 
   const s240 = framingEdition(size.editions);
+  const path = d.takedown ? size.demand ?? { refused: "its gravity path was not read" } : null;
+  const demand = path && !("refused" in path) ? path : null;
+  const unread = path && "refused" in path ? path.refused : null;
   const strength = (designation: string) => { const p = selectedProduct(s.products, designation); return { fyKsi: p?.fyKsi ?? d.fyKsi, fuKsi: p?.fuKsi ?? d.fuKsi, ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}), materialSource: p ? productSource(p) : d.materialSource }; };
   const rows: CfsDesignRow[] = [];
   const row = (target: string, designation: string, keys: readonly string[], unbracedMm: number | null, input: Omit<CfsMemberParsed, "designation" | "fyKsi" | "fuKsi" | "materialSource" | "dimensions"> | string): void => {
     const base = { target, designation, members: keys, unbracedMm };
     const open = (why: string) => void rows.push({ ...base, result: null, checks: [], status: "not_checked", why });
     if (codeReason) return open(codeReason);
+    if (unread) return open(unread);
     if (typeof input === "string") return open(input);
     const r = checkCfsMember({ ...input, ...strength(designation), designation });
     if ("refused" in r) return open(r.refused);
@@ -190,7 +220,7 @@ export function designCfsWall(
   const service = (psf: number | undefined, tributaryMm: number) => (psf !== undefined && d.spanOver ? { service: { uniformPlf: (psf * tributaryMm) / FT, spanOver: d.spanOver, source: d.loadSource } } : {});
 
   // Bracing: what each counted piece must hold, against what the engineer states it can.
-  const loaded = loadUprights(members, openings, d, l.spacingMm);
+  const loaded = loadUprights(members, openings, d, l.spacingMm, demand);
   const stud = sectionFor(s.products, l.stud);
   const pieces = bracePieces(members, rowsMm);
   const held = new Map<string, number[]>();
@@ -221,7 +251,7 @@ export function designCfsWall(
         held.set(x.m.key, heights);
         const lbIn = longestGap(x.m.z0, x.m.z1, heights) / IN;
         const load = d.members[x.m.key];
-        const axial = Math.max(0, load?.axialLb ?? x.axialLb);
+        const axial = Math.max(0, demand ? x.axialLb + (load?.axialLb ?? 0) : load?.axialLb ?? x.axialLb);
         const plf = load?.uniformPlf ?? x.plf;
         // S100 C2.3, the stiffness that makes a point a brace.
         const stiffness = braceStiffness(axial, n, lbIn, d.method);
@@ -266,7 +296,7 @@ export function designCfsWall(
   const source = (m: CfsWallMember) => (held.get(m.key)?.length ? `bridging: ${bracing?.source ?? ""}`.slice(0, 200) : "none counted: the whole member");
   const braces = (m: CfsWallMember) => ({ lyIn: unbraced(m) / IN, ltIn: unbraced(m) / IN, bracingSource: source(m) });
 
-  const systems = designCfsSystems({ settings: s, design: d, members, openings, ...size, uprights: loaded, unbracedMm: unbraced, codeReason, seismicReason });
+  const systems = designCfsSystems({ settings: s, design: d, members, openings, ...size, demand, uprights: loaded, unbracedMm: unbraced, codeReason, seismicReason });
   // Worked out here beats said to be elsewhere: the numbers are this wall's own.
   items.forEach((x, k) => { const where = systems.worked.get(x.item); if (where) items[k] = { ...x, status: "worked_out", why: where }; });
 
@@ -277,57 +307,78 @@ export function designCfsWall(
     if (!m || !["stud", "end_stud", "corner_stud", "tee_backing", "king_stud", "jack_stud", "cripple"].includes(m.role)) continue;
     alone.add(key);
     row(`${key}, its own loads`, m.designation, [key], unbraced(m), slipOpen ?? {
-      ...common, ...braces(m), lengthFt: m.lengthMm / FT, axialLb: load.axialLb, uniformPlf: load.uniformPlf, momentLbFt: load.momentLbFt ?? 0, loadSource: load.source, ...holeIn(m), ...ends(m.role === "king_stud" ? "opening_lips" : "interior"),
+      ...common, ...braces(m), lengthFt: m.lengthMm / FT, axialLb: load.axialLb + (demand?.members[key]?.downLb ?? 0), uniformPlf: load.uniformPlf, momentLbFt: load.momentLbFt ?? 0, loadSource: load.source, ...holeIn(m), ...ends(m.role === "king_stud" ? "opening_lips" : "interior"),
       ...(load.netAreaIn2 ? { netAreaIn2: load.netAreaIn2 } : {}), ...(load.servicePlf !== undefined && d.spanOver ? { service: { uniformPlf: load.servicePlf, spanOver: d.spanOver, source: load.source } } : {}),
     });
   }
 
+  const said = (by: string | undefined) => (demand && by ? { combination: `${by}, with ${d.combination}`.slice(0, 200), loadSource: demand.said } : {});
+  const unbeaten = (list: readonly Loaded[]): Loaded[] => {
+    const out: Loaded[] = [];
+    for (const x of [...list].sort((a, b) => b.axialLb - a.axialLb || b.tributaryMm - a.tributaryMm)) if (!out.some((y) => y.tributaryMm >= x.tributaryMm - 0.5)) out.push(x);
+    return out;
+  };
+  /** Of the last rows, all of one group, leave the worst: one over its strength, then one not fully checked, then the highest ratio. */
+  const keepWorst = (count: number) => {
+    if (count < 2) return;
+    const [rank, mine] = [{ over: 2, not_checked: 1, ok: 0 } as const, rows.splice(-count)];
+    const ratio = (r: CfsDesignRow) => Math.max(0, ...r.checks.map((c) => c.ratio ?? 0));
+    const [first] = mine.sort((a, b) => rank[b.status] - rank[a.status] || ratio(b) - ratio(a));
+    if (first) rows.push(first);
+  };
   const uprightRows = (target: string, group: readonly Loaded[], place: "interior" | "opening_lips") => {
     const byLength = new Map<number, Loaded[]>();
     for (const x of group) if (!alone.has(x.m.key)) { const k = Math.round(unbraced(x.m)); byLength.set(k, [...(byLength.get(k) ?? []), x]); }
     [...byLength].sort((a, b) => b[1].length - a[1].length || a[0] - b[0]).forEach(([length, list], i) => {
-      const [worst] = [...list].sort((a, b) => b.tributaryMm - a.tributaryMm);
-      if (!worst) return;
-      const punched = list.find((x) => x.m.punchoutsMm?.length)?.m ?? worst.m;
-      row(i ? `${target}, ${Math.round(length / IN)} in unbraced` : target, worst.m.designation, list.map((x) => x.m.key), length, slipOpen ?? {
-        ...common, ...braces(worst.m), lengthFt: worst.m.lengthMm / FT, axialLb: worst.axialLb, uniformPlf: worst.plf, ...holeIn(punched), ...ends(place), ...service(d.servicePsf, worst.tributaryMm),
-      });
+      const [widest] = [...list].sort((a, b) => b.tributaryMm - a.tributaryMm);
+      if (!widest) return;
+      const punched = list.find((x) => x.m.punchoutsMm?.length)?.m ?? widest.m;
+      // With each stud's own load, the one with the most load and the one with the most wall can differ. Any that no other beats in both is checked, and the row is the worst.
+      const worst = demand ? unbeaten(list) : [widest];
+      worst.forEach((x) => row(i ? `${target}, ${Math.round(length / IN)} in unbraced` : target, x.m.designation, list.map((y) => y.m.key), length, slipOpen ?? {
+        ...common, ...said(x.by), ...braces(x.m), lengthFt: x.m.lengthMm / FT, axialLb: x.axialLb, uniformPlf: x.plf, ...holeIn(punched), ...ends(place), ...service(d.servicePsf, x.tributaryMm),
+      }));
+      keepWorst(worst.length);
     });
   };
   for (const role of ["stud", "end_stud", "corner_stud", "tee_backing"] as const) uprightRows(NAMES[role] ?? role, loaded.filter((x) => x.m.role === role), "interior");
 
+  const heaviest = (list: readonly CfsWallMember[]) => list.reduce((big, m) => { const x = demand?.members[m.key]; return x && x.downLb > big.lb ? { lb: x.downLb, by: x.by } : big; }, { lb: 0, by: "" });
   for (const o of openings) {
     const mine = (role: CfsWallRole) => members.filter((m) => m.openingId === o.id && m.role === role);
     const [header] = mine("header");
     if (!header) continue;
     const name = o.mark || o.id;
-    const plf = d.headerPlf[o.id] ?? d.headerPlf["*"];
-    const served = d.headerServicePlf[o.id] ?? d.headerServicePlf["*"];
+    const brought = demand?.headers[o.id];
+    const plf = demand ? brought?.plf ?? 0 : d.headerPlf[o.id] ?? d.headerPlf["*"];
+    const served = demand ? brought?.servicePlf || undefined : d.headerServicePlf[o.id] ?? d.headerServicePlf["*"];
+    const pressing = headerPoint(demand, o, header, mine("cripple"), plf, l.spacingMm, stud.ok ? stud.shape.flangeIn : null);
     const spanFt = header.lengthMm / FT;
-    const none = "State the load along the wall over this opening.";
+    const none = demand ? "The gravity path brings it no load." : "State the load along the wall over this opening.";
     const cripples = mine("cripple").filter((m) => !alone.has(m.key));
     const [over, under] = [cripples.filter((m) => m.key.includes("-cripple-t")), cripples.filter((m) => m.key.includes("-cripple-b"))];
-    if (!systems.headers.has(o.id)) row(`Header at ${name}`, header.designation, mine("header").map((m) => m.key), header.lengthMm, plf === undefined ? none : {
-      ...common, count: 2, lengthFt: spanFt, lyIn: header.lengthMm / IN, ltIn: header.lengthMm / IN, bracingSource: "none counted: each half on its own over the whole length", uniformPlf: plf,
-      end: { kind: "bearing", lengthIn: (header.lengthMm - o.widthMm) / 2 / IN }, ...(over.length && plf > 0 && stud.ok ? { concentrated: { loadLb: (plf * l.spacingMm) / FT, lengthIn: stud.shape.flangeIn, clearIn: clearOfJacks(header, mine("cripple").filter((m) => m.key.includes("-cripple-t")), o.widthMm) } } : {}),
+    if (!systems.headers.has(o.id)) row(`Header at ${name}`, header.designation, mine("header").map((m) => m.key), header.lengthMm, plf === undefined || (demand && !plf) ? none : {
+      ...common, ...said(brought?.by), count: 2, lengthFt: spanFt, lyIn: header.lengthMm / IN, ltIn: header.lengthMm / IN, bracingSource: "none counted: each half on its own over the whole length", uniformPlf: plf,
+      end: { kind: "bearing", lengthIn: (header.lengthMm - o.widthMm) / 2 / IN }, ...(pressing ? { concentrated: pressing } : {}),
       ...(served !== undefined && d.spanOver ? { service: { uniformPlf: served, spanOver: d.spanOver, source: d.loadSource } } : {}),
     });
     const all = mine("jack_stud");
     const jacks = all.filter((m) => !alone.has(m.key));
-    if (jacks[0]) row(`Jacks at ${name}`, jacks[0].designation, jacks.map((m) => m.key), jacks[0].lengthMm, plf === undefined ? none : {
-      ...common, ...braces(jacks[0]), lengthFt: jacks[0].lengthMm / FT, axialLb: (plf * spanFt) / all.length, ...holeIn(jacks[0]), ...(seated("interior") ? { end: seated("interior") } : {}),
+    if (jacks[0]) row(`Jacks at ${name}`, jacks[0].designation, jacks.map((m) => m.key), jacks[0].lengthMm, plf === undefined || (demand && !plf) ? none : {
+      ...common, ...said(heaviest(jacks).by), ...braces(jacks[0]), lengthFt: jacks[0].lengthMm / FT, axialLb: demand ? heaviest(jacks).lb : statedJackLb(plf, header.lengthMm, all.length) ?? 0, ...holeIn(jacks[0]), ...(seated("interior") ? { end: seated("interior") } : {}),
     });
     uprightRows(`Kings at ${name}`, loaded.filter((x) => x.m.role === "king_stud" && x.m.openingId === o.id), "opening_lips");
     const short = (target: string, list: readonly CfsWallMember[], axialLb: number, top: boolean) => {
       const [m] = [...list].sort((a, b) => b.lengthMm - a.lengthMm);
       if (m) row(target, m.designation, list.map((x) => x.key), m.lengthMm, (top ? slipOpen : null) ?? {
-        ...common, ...braces(m), lengthFt: m.lengthMm / FT, axialLb, uniformPlf: (d.transversePsf * l.spacingMm) / FT, ...holeIn(m), ...(top ? ends("interior") : seated("interior") ? { end: seated("interior") } : {}), ...service(d.servicePsf, l.spacingMm),
+        ...common, ...(axialLb > 0 ? said(heaviest(list).by) : {}), ...braces(m), lengthFt: m.lengthMm / FT, axialLb, uniformPlf: (d.transversePsf * l.spacingMm) / FT, ...holeIn(m), ...(top ? ends("interior") : seated("interior") ? { end: seated("interior") } : {}), ...service(d.servicePsf, l.spacingMm),
       });
     };
-    short(`Cripples over ${name}`, over, d.studAxialLb, true);
+    short(`Cripples over ${name}`, over, demand ? heaviest(over).lb : d.studAxialLb, true);
     short(`Cripples under ${name}`, under, 0, false);
   }
 
+  if (d.takedown && !codeReason) rows.push(pathRow(d, s, demand, unread));
   rows.push(...systems.rows.map((r): CfsDesignRow => ({ ...r, result: null, unbracedMm: null })));
 
   const inRow = new Map(rows.flatMap((r) => r.members.map((k): [string, string] => [k, r.target])));

@@ -1,7 +1,8 @@
 export * from "./contracts";
 export * from "./ports";
 export { applyRowPatch } from "./apply-patch";
-export { buildGridModel, cellKey, intentToEdits, lockedReasonFor, rowSetToCsv, VARIES_TEXT, type CellOverlay, type GridModel } from "./rowset-grid";
+export { readAllRows } from "./all-rows";
+export { buildGridModel, cellKey, intentToEdits, lockedReasonFor, rowSetToCsv, rowSetsToCsv, VARIES_TEXT, type CellOverlay, type GridModel } from "./rowset-grid";
 export { columnDisplayOf, createScheduleUnits, type ColumnDisplay, type ScheduleUnits } from "./units";
 export { ScheduleGrid, type BuilderSection, type ScheduleGridProps } from "./ScheduleGrid";
 export { ScheduleColumnsSheet, type ScheduleColumnsSheetProps } from "./ScheduleColumnsSheet";

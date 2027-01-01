@@ -60,7 +60,7 @@ const climb = (slope: number) => Math.hypot(1, slope);
 const wholeText = (s: LateralSegment): string => (s.whole?.method === "perforated" ? `; perforated wall, demand V/(Co ${s.whole.co.toFixed(2)} x sum of b ${(s.whole.sumBMm / FT).toFixed(2)} ft) (Eq. 4.3-9)` : s.whole ? `; force transfer around openings, demand at ${s.whole.governs}` : "");
 const most = (xs: readonly number[]) => xs.reduce((m, x) => Math.max(m, x), 0);
 
-export function sdpwsDesign(input: Pick<LateralSystemRead, "id" | "settings" | "cases" | "diaphragms" | "lines" | "segments" | "demands" | "lineResults" | "spans" | "openings"> & {
+export function sdpwsDesign(input: Pick<LateralSystemRead, "id" | "settings" | "cases" | "diaphragms" | "lines" | "segments" | "demands" | "lineResults" | "spans" | "sections" | "openings"> & {
   /** Null when comparing is allowed; else why every check here is refused. */
   readonly refusal: string | null;
   /** The same for the checks SDPWS makes, when its Code of Record is not confirmed for an implemented edition. */
@@ -192,7 +192,7 @@ export function sdpwsDesign(input: Pick<LateralSystemRead, "id" | "settings" | "
       for (const kind of ["wind", "seismic"] as const) {
         const rs = input.lineResults.filter((r) => own.some((l) => l.id === r.lineId && l.dir === dir) && kindOf(r.caseId) === kind && cases.find((c) => c.id === r.caseId)?.dir === dir);
         if (!rs.length) continue;
-        const v = most(rs.map((r) => r.diaphragmShear)) / PLF_N_PER_MM;
+        const v = most([...rs.map((r) => r.diaphragmShear), ...input.sections.filter((s) => s.diaphragmId === d.id && s.dir === dir && kindOf(s.caseId) === kind).map((s) => s.unitShear)]) / PLF_N_PER_MM;
         const cap = diaphragmCapacity(spec, { basis: basis ?? "asd", kind, dir });
         if (!cap.ok) find({ code: "sdpws-incomplete", severity: "warning", ids: [input.id, d.id], message: `Diaphragm ${d.id} is not checked for load in ${dir}: ${cap.why}.` });
         push({ what: "diaphragm", subject: `${d.id} (${dir})`, elementId: d.id, kind, demand: v, capacity: cap.ok ? cap.plf : null, unit: "plf", source: `SDPWS-2021; vn: ${spec.nominal[dir]?.source ?? "not stated"}`, how: cap.ok ? cap.how : null }, cap.ok ? unfit ?? undefined : cap.why);

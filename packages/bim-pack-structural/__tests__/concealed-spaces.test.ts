@@ -56,6 +56,9 @@ describe("the geometry", () => {
   const again = (a: ListedAssembly): ListedAssembly => stampComparisons([{ ...a, matched: { text: "compared again", source: "test" } }])[0]!;
   it("reads hours only as they are written, and takes a listing only where it fits", () => {
     expect(["1 HR", "2-hour", "0.5 h", "rated"].map(ratingHours)).toEqual([1, 2, 0.5, null]);
+    expect(["wall: 1-1/2 hour", "wall 2", "not 2 hr", "-1 hour", "1 h partition"].map(ratingHours)).toEqual([1.5, null, null, null, 1]);
+    expect(["1h or 2h", "0 hours", "1-2 hours", "45 min rated floor"].map(ratingHours)).toEqual([null, null, null, 0.75]);
+    expect(["1/2 HR", "1-1/2 hour", "45 min", "2", "90", "1 hour shaft", "NR"].map(ratingHours)).toEqual([0.5, 1.5, 0.75, 2, null, 1, null]);
     const shaft = { kind: "shaft", host: "floor", rating: "1 hour", sizeIn: null } as const;
     expect(assemblyProblems(listed, shaft)).toEqual([]);
     expect(assemblyProblems(listed, { ...shaft, rating: "2 hour" })).toEqual([expect.stringMatching(/listed for 1 h and 2 h is asked for/)]);
@@ -345,6 +348,26 @@ describe("a stated chase, and the line between two units", () => {
     expect(read(short).findings.find((f) => f.code === "input-chase")?.message).toMatch(/listed for 1 h and 2 h is asked for/);
     expect(codes(await restate({ assemblies: [assembly()] }))).toContain("assembly-lost");
     await expect(restate({ spaces: [rated], assemblies: [assembly(), assembly({ id: "A2" })] })).rejects.toThrow(/both cover/);
+  });
+  it("is closed at each ceiling it goes up through too, and never twice at a ceiling on a floor's underside", async () => {
+    const up = { top: ft(20) };
+    const m = await run(house, (ctx) => {
+      ids.low = building.ceiling(ctx, { level: ids.l1!, outline: box(13, 5, 19, 11), height: ft(7) });
+      ids.attic = building.ceiling(ctx, { level: ids.l2!, outline: box(0, 0, 24, 16), height: ft(8) });
+      // On the underside of the joists, and clear of the chase in plan: neither is a place of its own.
+      building.ceiling(ctx, { level: ids.l1!, outline: box(13, 5, 19, 11), height: ft(8.15) });
+      building.ceiling(ctx, { level: ids.l2!, outline: box(0, 0, 5, 5), height: ft(7) });
+    });
+    const keys = [ids.low, ids.floor, ids.attic].map((id) => `chase:V1/${id}`);
+    const asked = await restate({ spaces: [chase(up)] }, m);
+    expect(place(asked, "chase").map((p) => [p.key, p.status])).toEqual(keys.map((k) => [k, "input"]));
+    expect(read(asked).dependsOn).toEqual(expect.arrayContaining([ids.low, ids.attic]));
+    // 20 in. square closed at three levels.
+    const closed = await restate({ spaces: [chase(up)], decisions: keys.map((k) => ({ at: k, do: "block" as const, source })) }, m);
+    expect(place(closed, "chase").map((p) => p.status)).toEqual(["blocked", "blocked", "blocked"]);
+    expect(read(closed).materialFaceMm2).toBeCloseTo(3 * 400 * 25.4 * 25.4, 0);
+    // One that stops at 10 ft never reaches the upper ceiling, at 17 ft.
+    expect(place(await restate({ spaces: [chase({ top: ft(10) })] }, m), "chase").map((p) => p.key)).toEqual(keys.slice(0, 2));
   });
   it("finds both cornices of a two-family dwelling with their 9.25 in. overhang, and ignores the line for one family", async () => {
     const line: Space = { kind: "unit_separation", from: at(12, -3), to: at(12, 19), source };

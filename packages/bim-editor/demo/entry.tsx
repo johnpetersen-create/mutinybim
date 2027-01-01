@@ -24,7 +24,7 @@ import { createDemoFirmParts } from './local-firm-parts'
 import { createDemoDrawingSets } from './local-drawing-sets'
 import { createDemoLinkedModels } from './local-linked-models'
 import { createDemoProposals } from './local-proposals'
-import { createDemoReferenceUnderlays } from './quantity-reference'
+import { createDemoReferenceFiles, createDemoReferenceUnderlays } from './quantity-reference'
 import { registerOptInAddOns } from './opt-in-addons'
 
 registerOptInAddOns()
@@ -79,7 +79,7 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
   const displayName = external?.displayName ?? userName
   const firmParts = config.authority === 'in-process' && config.firmPartsId
     ? createDemoFirmParts(config.firmPartsId, userName, () => window.localStorage) : undefined
-  const host = createLocalEditorHost({
+  const local = createLocalEditorHost({
     nativeMembership,
     partPreview: config.authority === 'in-process' && config.drawingSets,
     devProposalQueue: config.authority === 'in-process',
@@ -99,6 +99,8 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     ...(external ? {} : { browserReviewProgress: () => window.localStorage }),
     ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : {}),
   })
+  const host = config.authority === 'in-process' && projectId === 'showcase-demo'
+    ? { ...local, data: { ...local.data, drawingFiles: createDemoReferenceFiles() } } : local
   let signingOut = false
   const signOut = nativeMembership && external ? () => {
     if (signingOut) return

@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.47.0
+# MutinyBIM pack contract, version 1.48.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -1268,6 +1268,9 @@ own words. Every name is trade-neutral.
   says which parts are put on an element, and a mover may call the optional `riders` in place of `take`
   to get what goes along piece by piece (`WalkRider`: `mesh`, `ride`). A readout's optional `key` says where the
   use key shows so it doesn't cover the value. `viewer.walk_mover` and `kernel.usable_source` stay v1.
+- 1.48.0 (Dec 31 2026), additive: `SectionGraphicsContext.cutLengthMm`, how far the cut runs, and `shows`, whether
+  this view shows an element. A kind that draws one record by looking at its neighbours uses them to leave out
+  what is past the end of the cut or hidden in the view. An older host gives neither.
 - 1.46.0 (Dec 29 2026), additive: `DisciplineDef.importedClasses`, the IFC classes a discipline draws as its
   own when an import kept the object as a generic model stored under "general". Each `ImportedClass` has an
   `entity` (`IfcRailing`) and may take `only` or leave out (`except`) some of its predefined types; upper and
@@ -1387,6 +1390,7 @@ own words. Every name is trade-neutral.
 - 1.13.0: round 15.
 - 1.14.0: IFC occurrence subtypes and synthetic-object placement.
 - 1.18.0: joints and IFC pieces of an assembled part.
+- 1.48.0: how long a section's cut is and what its view shows.
 - 1.46.0: whose drawings show an imported object as their own work.
 - 1.45.0 adds values and types during element creation.
 - 1.44.0: detailed 3D models drawn at a part's own size.

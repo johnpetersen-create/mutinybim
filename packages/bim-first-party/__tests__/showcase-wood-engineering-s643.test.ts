@@ -32,6 +32,9 @@ describe("Showcase S-643 to S-645", () => {
     expect(r.notPermitted).toMatch(/middle third/);
     expect(r.utilisation).toBeLessThan(1);
   });
+  it("the ceiling joists' lap holds its pull with the nails stated", () => {
+    expect(read(IDS.splice)).toMatchObject({ status: "passes", stale: false });
+  });
   it("the truss carries the reactions of its own analysis", () => {
     expect(read(IDS.analysis).findings.map((f) => f.code)).toEqual(["fails"]);
   });

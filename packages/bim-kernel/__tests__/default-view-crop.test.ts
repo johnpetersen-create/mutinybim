@@ -13,7 +13,7 @@
  * Controls: a low building's section and a plan holding its own grid keep the
  * crop they always had, and another building on the site stretches neither.
  */
-import { applyChangeset, buildViewScene, canonicalJson, DEFAULT_PLAN_CROP, DEFAULT_SETTINGS, fitCrop, levelContentExtent, viewWindowIn, type ModelState, type Vec2, type ViewElement } from "../src";
+import { applyChangeset, buildViewScene, canonicalJson, DEFAULT_PLAN_CROP, DEFAULT_SETTINGS, fitCrop, levelContentExtent, viewWindowIn, type ModelState, type SectionGraphicsFrame, type Vec2, type ViewElement } from "../src";
 import { Log } from "./a13a-fixtures";
 import { sectionFrame } from "../src/drawing/section-cuts";
 
@@ -153,6 +153,30 @@ function tower(storeys: number, baseFt = 0): Log {
 }
 
 describe("a section created without a crop", () => {
+  it("shares a section read across floors but never across draws, models, slices or visibility filters", () => {
+    const full = site(2).head;
+    const section = (model: ModelState, hidden?: string) =>
+      sectionFrame({ ...CUT, direction: 1 }, 0, model, 48, "fine", (el) => el.id !== hidden);
+    const read = jest.fn((frame: SectionGraphicsFrame) => {
+      expect(frame).not.toHaveProperty("floorMm");
+      return Object.values(frame.elements).filter((el) => frame.shows?.(el)).map((el) => el.id).sort();
+    });
+    const frame = section(full);
+    const first = frame.context(0).oncePerFrame!(read);
+    expect(first).toEqual(["L1", "L2"]);
+    for (let i = 0; i < 100; i++) expect(frame.context(i * 3000).oncePerFrame!(read)).toBe(first);
+    expect(read).toHaveBeenCalledTimes(1);
+    const absent = jest.fn(() => undefined);
+    frame.context(0).oncePerFrame!(absent);
+    frame.context(3000).oncePerFrame!(absent);
+    expect(absent).toHaveBeenCalledTimes(1);
+    expect(section(full).context(0).oncePerFrame!(read)).not.toBe(first);
+    expect(section(full, "L1").context(0).oncePerFrame!(read)).toEqual(["L2"]);
+    expect(section({ ...full, elements: {} }).context(0).oncePerFrame!(read)).toEqual([]);
+    expect(section(site(1).head).context(0).oncePerFrame!(read)).toEqual(["L1"]);
+    expect(read).toHaveBeenCalledTimes(5);
+  });
+
   it("passes the seen cut, scale, floor and project units to add-on graphics in either direction", () => {
     const model = site(1).head;
     for (const unitSystem of ["metric", "imperial"] as const) for (const direction of [-1, 1] as const) {

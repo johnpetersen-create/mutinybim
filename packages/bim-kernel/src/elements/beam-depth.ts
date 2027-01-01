@@ -26,6 +26,15 @@ function runAndRise(beam: SlopedBeam): { readonly run: number; readonly rise: nu
   return Number.isFinite(run) && Number.isFinite(rise) ? { run, rise } : null;
 }
 
+/** Section depth perpendicular to a straight member. Vertical sections are
+ * projected onto its normal. A missing or vertical axis has no usable run. */
+export function beamSquareDepthMm(beam: SlopedBeam, depthMm: number): number | null {
+  const slope = runAndRise(beam);
+  if (!slope || !slope.run || !Number.isFinite(depthMm) || depthMm <= 0) return null;
+  if (beamDepthIsSquare(beam)) return beamTooSteepForSquareDepth(beam) ? null : depthMm;
+  return depthMm * (slope.run / Math.hypot(slope.run, slope.rise));
+}
+
 /** Whether the beam's stated depth is square to the member. Absent, or a word this release doesn't know: vertical. */
 export function beamDepthIsSquare(beam: Pick<Beam, "depthMeasured">): boolean {
   return beam.depthMeasured === "square";

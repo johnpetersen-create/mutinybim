@@ -80,7 +80,28 @@ import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
 import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf, withWorkingEdits, withWorkingPreview } from "./working";
+import { coolingTowerBlock, coolingTowerSizing, type CoolingTowerBlockOptions, type CoolingTowerBlockSpec, type CoolingTowerSizingResult, type CoolingTowerSizingSpec } from "./kit-cooling-tower";
+import { chillerPlantKit } from "./kit-chiller-plant";
+import {
+  boilerSizingKit,
+  type BoilerEfficiencyCheckStatus,
+  type BoilerEfficiencyMetric,
+  type BoilerSizingBlockOptions,
+  type BoilerSizingBlockSpec,
+  type BoilerSizingCheckResult,
+  type BoilerSizingDetail,
+  type BoilerSizingSpec,
+  type BoilerType,
+  type PlantRedundancyMode,
+} from "./kit-boiler-sizing";
 import { dryerExhaustLength, type DryerExhaustSpec } from "./kit-dryer-exhaust";
+import {
+  cleanroomIso14644,
+  cleanroomIso14644Block,
+  type CleanroomIso14644Block,
+  type CleanroomIso14644BlockSpec,
+  type CleanroomIso14644Spec,
+} from "./kit-cleanroom-iso14644";
 import {
   condensationRisk,
   condensationRiskBlock,
@@ -102,13 +123,100 @@ import {
   type DataCenterCoolingBlockSpec,
   type DataCenterCoolingSpec,
 } from "./kit-data-center-cooling";
+import { hydronicPumpHead, placeHydronicPumpHeadBlock, type HydronicPumpHeadBlockOptions, type HydronicPumpHeadSpec } from "./kit-hydronic-pump-head";
+import { ashrae901FanPowerKit } from "./kit-ashrae901-fan-power";
+import { chilledBeam, type ChilledBeamBlockResult, type ChilledBeamSizingResult, type ChilledBeamSizingSpec } from "./kit-chilled-beam";
+import {
+  kitchenHoodBlock,
+  kitchenHoodExhaust,
+  type KitchenHoodBlock,
+  type KitchenHoodBlockSpec,
+  type KitchenHoodExhaustSpec,
+} from "./kit-kitchen-hood";
+import {
+  stairwellPressurization,
+  stairwellPressurizationBlock,
+  type StairwellPressurizationBlock,
+  type StairwellPressurizationBlockSpec,
+  type StairwellPressurizationSpec,
+} from "./kit-stairwell-pressurization";
+import {
+  ashrae15RefrigerantRcl,
+  ashrae15RefrigerantRclBlock,
+  type Ashrae15RefrigerantRclBlock,
+  type Ashrae15RefrigerantRclBlockSpec,
+  type Ashrae15RefrigerantRclSpec,
+} from "./kit-ashrae15-refrigerant-rcl";
+import {
+  labFumeHoodExhaust,
+  labFumeHoodExhaustBlock,
+  type LabFumeHoodExhaustBlock,
+  type LabFumeHoodExhaustBlockSpec,
+  type LabFumeHoodExhaustSpec,
+} from "./kit-lab-fume-hood-exhaust";
 import { runFlowReadIssue, ScriptReadError, sliceHoldsAll } from "./slice";
 import { dwellingVentilation, type DwellingVentilationSpec } from "./kit-dwelling-ventilation";
+import { ashrae621Vrp, ashrae621VrpBlock, type Ashrae621VrpBlock, type Ashrae621VrpBlockSpec, type Ashrae621VrpSpec } from "./kit-ashrae621-vrp";
+import { ervSizing } from "./kit-erv-sizing";
+export type {
+  AshraeClimateZone,
+  ErvAirStateIp,
+  ErvCodeCheckResult,
+  ErvCodeComplianceStatus,
+  ErvDeviceType,
+  ErvFanBalanceResult,
+  ErvFrostResult,
+  ErvOverallStatus,
+  ErvPsychrometricBlockResult,
+  ErvPsychrometricSizingDetail,
+  ErvPsychrometricSizingResult,
+  ErvPsychrometricSizingSpec,
+  ErvSeasonConditionSpec,
+  ErvSeasonResult,
+} from "./kit-erv-sizing";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
 import { ductCutList, exportDuctBlanks, saveDuctCutList, type DuctCutListReport, type DuctCutListSettings, type ExportDuctBlanksSpec, type SavedDuctCutList } from "./kit-duct-blanks";
 import { fabricDuct, fabricDuctOutlets, type FabricDuctOutletsResult, type FabricDuctOutletsSpec, type FabricDuctResult, type FabricDuctSpec } from "./kit-fabric-duct";
+import {
+  hydronicGlycolBlock,
+  hydronicGlycolDerating,
+  type HydronicGlycolBlockResult,
+  type HydronicGlycolDeratingResult,
+  type HydronicGlycolDeratingSpec,
+} from "./kit-glycol-derating";
 import { indoorAirQuality, saveIndoorAirQualityDesign, type IndoorAirQualityReport, type IndoorAirQualitySpec } from "./kit-indoor-air-quality";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
+import {
+  steamPipeKit,
+  type CondensateReturnResult,
+  type CondensateReturnType,
+  type FlashSteamResult,
+  type SaturatedSteamProperties,
+  type SteamPipeSchedule,
+  type SteamPipeSizingBlockOptions,
+  type SteamPipeSizingBlockSpec,
+  type SteamPipeSizingDetail,
+  type SteamPipeSizingResult,
+  type SteamPipeSizingSpec,
+  type SteamPressureRegime,
+  type SteamReturnDpGrade,
+  type SteamServiceType,
+} from "./kit-steam-pipe";
+export type {
+  CondensateReturnResult,
+  CondensateReturnType,
+  FlashSteamResult,
+  SaturatedSteamProperties,
+  SteamPipeSchedule,
+  SteamPipeSizingBlockOptions,
+  SteamPipeSizingBlockSpec,
+  SteamPipeSizingDetail,
+  SteamPipeSizingResult,
+  SteamPipeSizingSpec,
+  SteamPressureRegime,
+  SteamReturnDpGrade,
+  SteamServiceType,
+};
 
 /**
  * `mechanical`: cross-MEP HVAC scripting helpers for duct system design,
@@ -443,6 +551,17 @@ export interface SetPressureDropResult {
   readonly updated: Readonly<Record<string, number | null>>;
 }
 
+export type {
+  BoilerEfficiencyCheckStatus,
+  BoilerEfficiencyMetric,
+  BoilerSizingBlockOptions,
+  BoilerSizingBlockSpec,
+  BoilerSizingCheckResult,
+  BoilerSizingDetail,
+  BoilerSizingSpec,
+  BoilerType,
+  PlantRedundancyMode,
+};
 export type { DamperKind } from "@permitzip/bim-library";
 
 /** The Mechanical add-on's air pressure drop parameters (bim-pack-mechanical fields/air-pressure-drop.ts). */
@@ -1600,6 +1719,8 @@ function terminalAirflowEdit(m: ModelState, id: string, portId: string, cfm: num
 const TERMINAL_RUN_READS = ["part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point", "service_catalog"];
 
 export const mechanical = {
+  ...ashrae901FanPowerKit,
+  ...boilerSizingKit,
   /**
    * Configures design parameters on a duct system via `set_system_design`:
    * altitude, air temperature, duct material, friction method, wrap/liner
@@ -2769,12 +2890,56 @@ export const mechanical = {
   },
 
   /**
+   * ASHRAE 62.1-2022 Ventilation Rate Procedure (VRP) outdoor air calculator for
+   * single-zone (§6.2.3), 100%-OA (§6.2.4), and multi-zone recirculating (§6.2.5
+   * and Normative Appendix A) systems. Edits nothing. Needs `mech.ashrae621_vrp`
+   * in `reads.calc`.
+   */
+  ashrae621Vrp(ctx: ScriptContext, spec: Ashrae621VrpSpec): RunResult {
+    return ashrae621Vrp(ctx, spec);
+  },
+
+  /**
+   * Builds `{ template: "mech.ashrae621_vrp", options }` for placing a live
+   * ASHRAE 62.1-2022 VRP calculation table on a sheet with `documents.placeCalcBlock`.
+   */
+  ashrae621VrpBlock(spec: Ashrae621VrpBlockSpec): Ashrae621VrpBlock {
+    return ashrae621VrpBlock(spec);
+  },
+
+  /**
    * One clothes dryer exhaust duct's developed length against the length the
    * basis you name allows. Edits nothing. Needs `mech.dryer_exhaust_length` in
    * reads.calc.
    */
+  coolingTowerSizing(ctx: ScriptContext, spec: CoolingTowerSizingSpec): CoolingTowerSizingResult {
+    return coolingTowerSizing(ctx, spec);
+  },
+
+  coolingTowerBlock(spec: CoolingTowerBlockSpec): CoolingTowerBlockOptions {
+    return coolingTowerBlock(spec);
+  },
+
   dryerExhaustLength(ctx: ScriptContext, spec: DryerExhaustSpec): RunResult {
     return dryerExhaustLength(ctx, spec);
+  },
+
+  /**
+   * ISO 14644-1 / IEST-RP-CC012 / ASHRAE Applications Ch. 19 cleanroom air
+   * changes (ACH), HEPA/ULPA FFU ceiling coverage, door-crack pressurization
+   * exfiltration, makeup air balance, and 100:1 particle recovery time. Edits
+   * nothing. Needs `mech.cleanroom_iso14644` in reads.calc.
+   */
+  cleanroomIso14644(ctx: ScriptContext, spec: CleanroomIso14644Spec): RunResult {
+    return cleanroomIso14644(ctx, spec);
+  },
+
+  /**
+   * Live cleanroom ISO 14644-1 ACH, HEPA FFU & pressurization calculation sheet
+   * block (`mech.cleanroom_iso14644`) ready to hand to `documents.placeCalcBlock`.
+   */
+  cleanroomIso14644Block(spec: CleanroomIso14644BlockSpec): CleanroomIso14644Block {
+    return cleanroomIso14644Block(spec);
   },
 
   /**
@@ -2796,8 +2961,8 @@ export const mechanical = {
   },
 
   /**
-   * AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1
-   * §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger
+   * AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44
+   * counterflow plate-and-frame liquid-to-liquid heat exchanger
    * thermal and hydraulic sizing. Edits nothing. Put
    * `mech.plate_heat_exchanger` in `reads.calc`.
    */
@@ -2829,6 +2994,144 @@ export const mechanical = {
    */
   dataCenterCoolingBlock(spec: DataCenterCoolingBlockSpec): DataCenterCoolingBlock {
     return dataCenterCoolingBlock(spec);
+  },
+
+  /**
+   * Closed-loop or open-loop hydronic pipe sizing, Darcy-Weisbach / Colebrook-White
+   * friction loss, Crane TP-410 fitting minor losses, TDH, WHP/BHP/kW, next NEMA
+   * motor HP, and optional elevation-adjusted NPSHa cavitation check. Needs
+   * `mech.hydronic_pump_head` in reads.calc.
+   */
+  hydronicPumpHead(ctx: ScriptContext, spec: HydronicPumpHeadSpec): RunResult {
+    return hydronicPumpHead(ctx, spec);
+  },
+
+  /**
+   * Places a live `mech.hydronic_pump_head` calculation sheet block onto a drawing
+   * sheet using the exact same ASHRAE / Crane TP-410 solver as `mechanical.hydronicPumpHead`.
+   */
+  placeHydronicPumpHeadBlock(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    spec: HydronicPumpHeadSpec,
+    options?: HydronicPumpHeadBlockOptions,
+  ): string {
+    return placeHydronicPumpHeadBlock(ctx, sheet, at, spec, options);
+  },
+
+  /**
+   * ASHRAE Fundamentals Ch. 31 & Systems Ch. 13/23 hydronic ethylene/propylene
+   * glycol solution properties, freeze/burst protection, coil capacity derating,
+   * hydraulic head correction, pump BHP penalty, and loop glycol charge.
+   * Read-only. Needs `mech.hydronic_glycol_derating` in reads.calc.
+   */
+  hydronicGlycolDerating(ctx: ScriptContext, spec: HydronicGlycolDeratingSpec): HydronicGlycolDeratingResult {
+    return hydronicGlycolDerating(ctx, spec);
+  },
+
+  /**
+   * Build a live `mech.hydronic_glycol_derating` calculation sheet block spec
+   * (`{ template, options }`) for `documents.placeCalcBlock`.
+   */
+  hydronicGlycolBlock(spec: HydronicGlycolDeratingSpec): HydronicGlycolBlockResult {
+    return hydronicGlycolBlock(spec);
+  },
+
+  /**
+   * ASHRAE / REHVA Guidebook No. 5 active and passive chilled beam cooling/heating
+   * sizing, DOAS latent balance, dew-point condensation margin, induced air balance,
+   * and hydronic flow (`mech.chilled_beam_sizing`). Read-only.
+   */
+  chilledBeamSizing(ctx: ScriptContext, spec: ChilledBeamSizingSpec): ChilledBeamSizingResult {
+    return chilledBeam.chilledBeamSizing(ctx, spec);
+  },
+
+  /**
+   * Build a live `mech.chilled_beam_sizing` calculation sheet block spec
+   * (`{ template, title, options }`) for `documents.placeCalcBlock`.
+   */
+  chilledBeamBlock(spec: ChilledBeamSizingSpec): ChilledBeamBlockResult {
+    return chilledBeam.chilledBeamBlock(spec);
+  },
+
+  /**
+   * IMC 2021 §506–§508 / NFPA 96 / ASHRAE Applications Ch. 34 commercial
+   * kitchen exhaust hood, grease duct velocity & welded steel sizing, makeup
+   * air balance, 10 °F tempering compliance, and ASHRAE 90.1-2022 §6.5.7.1
+   * DCKV trigger calculation. Edits nothing. Needs `mech.kitchen_hood_exhaust`
+   * in reads.calc.
+   */
+  kitchenHoodExhaust(ctx: ScriptContext, spec: KitchenHoodExhaustSpec): RunResult {
+    return kitchenHoodExhaust(ctx, spec);
+  },
+
+  /**
+   * Live commercial kitchen hood exhaust & makeup air calculation sheet block
+   * (`mech.kitchen_hood_exhaust`) ready to hand to `documents.placeCalcBlock`.
+   */
+  kitchenHoodBlock(spec: KitchenHoodBlockSpec): KitchenHoodBlock {
+    return kitchenHoodBlock(spec);
+  },
+
+  /**
+   * NFPA 92-2024 & IBC 2021 §909.20 stairwell smoke-control pressurization,
+   * winter/summer stack effect, door opening force (Eq. 4.4.2.2), orifice
+   * leakage + open-door airflow, multiple-injection staging, and barometric
+   * relief damper sizing. Edits nothing. Needs
+   * `mech.stairwell_pressurization_nfpa92` in reads.calc.
+   */
+  stairwellPressurization(ctx: ScriptContext, spec: StairwellPressurizationSpec): RunResult {
+    return stairwellPressurization(ctx, spec);
+  },
+
+  /**
+   * Live NFPA 92 stairwell pressurization calculation sheet block
+   * (`mech.stairwell_pressurization_nfpa92`) ready to hand to
+   * `documents.placeCalcBlock`.
+   */
+  stairwellPressurizationBlock(spec: StairwellPressurizationBlockSpec): StairwellPressurizationBlock {
+    return stairwellPressurizationBlock(spec);
+  },
+
+  /**
+   * ASHRAE Standard 15-2022 & ASHRAE Standard 34-2022 VRF / direct-expansion
+   * occupied-space Refrigerant Concentration Limit (RCL / EDVC) check and
+   * chiller machinery room emergency exhaust ventilation sizing. Edits nothing.
+   * Needs `mech.ashrae15_refrigerant_rcl` in reads.calc.
+   */
+  ashrae15RefrigerantRcl(ctx: ScriptContext, spec: Ashrae15RefrigerantRclSpec): RunResult {
+    return ashrae15RefrigerantRcl(ctx, spec);
+  },
+
+  /**
+   * Live ASHRAE 15 / 34 refrigerant RCL & machinery room ventilation
+   * calculation sheet block (`mech.ashrae15_refrigerant_rcl`) ready to hand to
+   * `documents.placeCalcBlock`.
+   */
+  ashrae15RefrigerantRclBlock(spec: Ashrae15RefrigerantRclBlockSpec): Ashrae15RefrigerantRclBlock {
+    return ashrae15RefrigerantRclBlock(spec);
+  },
+
+  /**
+   * ANSI/ASSP Z9.5 / NFPA 45 / ASHRAE Laboratory Design Guide / IMC §510
+   * laboratory fume hood exhaust, VAV sash diversity, room negative
+   * pressurization makeup air offset, hazardous header duct transport velocity,
+   * rooftop stack exit velocity & Briggs momentum plume rise, and N+1 fan
+   * power calculation. Edits nothing. Needs `mech.lab_fume_hood_exhaust` in
+   * reads.calc.
+   */
+  labFumeHoodExhaust(ctx: ScriptContext, spec: LabFumeHoodExhaustSpec): RunResult {
+    return labFumeHoodExhaust(ctx, spec);
+  },
+
+  /**
+   * Live laboratory fume hood exhaust & rooftop stack plume calculation sheet
+   * block (`mech.lab_fume_hood_exhaust`) ready to hand to
+   * `documents.placeCalcBlock`.
+   */
+  labFumeHoodExhaustBlock(spec: LabFumeHoodExhaustBlockSpec): LabFumeHoodExhaustBlock {
+    return labFumeHoodExhaustBlock(spec);
   },
 
   /**
@@ -3658,4 +3961,8 @@ export const mechanical = {
       kind: spec.kind,
     };
   },
+
+  ...steamPipeKit,
+  ...chillerPlantKit,
+  ...ervSizing,
 };

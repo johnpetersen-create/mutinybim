@@ -109,7 +109,7 @@ export const GREASE_INTERCEPTOR_REFERENCES: readonly CalcReferenceCase[] = [
 export const PRESSURE_REPORT_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: "plumbing.pressure_report",
-    version: "1.0.0",
+    version: "1.0.1",
     label: "50 psi supply with meter, RPZ, tap, 10 ft rise, 25 psi fixture over 100 ft",
     editions: { ipc: "2021" },
     inputs: {
@@ -140,7 +140,7 @@ export const PRESSURE_REPORT_REFERENCES: readonly CalcReferenceCase[] = [
   },
   {
     calc: "plumbing.pressure_report",
-    version: "1.0.0",
+    version: "1.0.1",
     label: "40 psi supply with 80 ft vertical rise (negative available pressure boundary)",
     edge: true,
     editions: { ipc: "2021" },

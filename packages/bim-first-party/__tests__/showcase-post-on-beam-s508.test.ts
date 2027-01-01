@@ -17,6 +17,7 @@ import { COLUMN_RESECTION_IDS } from "../src/seed/showcase-column-resection";
 import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 import { HSS_TUBE_IDS } from "../src/seed/showcase-hss-tubes";
+import { SHEAR_PLATE_IDS } from "../src/seed/showcase-shear-plate-fabrication";
 import { SHELL_CROSSINGS_IDS } from "../src/seed/showcase-shell-crossings";
 import { STUD_SPACE_IDS } from "../src/seed/showcase-stud-space";
 import { POST_ON_BEAM_CALC_BLOCK, POST_ON_BEAM_IDS, POST_ON_BEAM_SCHEDULE, POST_ON_BEAM_SHEET } from "../src/seed/showcase-post-on-beam";
@@ -26,13 +27,13 @@ const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.footing_unsup
 const [, , , , onBeam] = POST_ON_BEAM_IDS.upperPosts;
 const [beam] = POST_ON_BEAM_IDS.beams;
 
-it("reports the one post on a beam and preserves the eighteen unsupported columns on S-506, S-507, S-510, S-533, A-203, G-962, A-1120 and A-1177", () => {
+it("reports the one post on a beam and preserves the twenty unsupported columns on S-506, S-507, S-510, S-533, S-545, A-203, G-962, A-1120 and A-1177", () => {
   withModelStatePacks(model, () => {
     const engine = new LintEngine();
     engine.build(model, []);
     const findings = engine.check(options);
     expect(findings.filter((f) => f.rule === "struct.footing_unsupported").flatMap((f) => f.elementIds).sort()).toEqual([
-      SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h, HSS_TUBE_IDS.squareColumn, HSS_TUBE_IDS.rectColumn, COLUMN_RESECTION_IDS["RS-C1"], COLUMN_RESECTION_IDS["RS-C2"], OWN_SECTION_IDS["OS-C1"], OWN_SECTION_IDS["OS-C2"],
+      SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h, HSS_TUBE_IDS.squareColumn, HSS_TUBE_IDS.rectColumn, COLUMN_RESECTION_IDS["RS-C1"], COLUMN_RESECTION_IDS["RS-C2"], OWN_SECTION_IDS["OS-C1"], OWN_SECTION_IDS["OS-C2"], SHEAR_PLATE_IDS.start, SHEAR_PLATE_IDS.end,
       ...SHELL_CROSSINGS_IDS.posts, ...STUD_SPACE_IDS.posts, ...FEEDBACK_LOG_COLUMNS,
       "a1120-column-b2", "a1120-column-b3", "a1120-column-b4", "a1177-column",
     ].sort());

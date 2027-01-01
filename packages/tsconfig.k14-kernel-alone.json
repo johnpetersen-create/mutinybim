@@ -80,6 +80,9 @@
       "@permitzip/bim-kernel/policy": [
         "./bim-kernel/src/policy/index.ts"
       ],
+      "@permitzip/bim-kernel/csv-field": [
+        "./bim-kernel/src/csv-field.ts"
+      ],
       "@permitzip/bim-kernel/schedules": [
         "./bim-kernel/src/schedules/engine/index.ts"
       ],

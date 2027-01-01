@@ -29,3 +29,43 @@ export function roomBoxesSeparated(a: RoomBox, b: RoomBox): boolean {
   return a.originM.some((v, i) => v + (a.dimensionsM[i] ?? NaN) < (b.originM[i] ?? NaN) - 1e-6 ||
     (b.originM[i] ?? NaN) + (b.dimensionsM[i] ?? NaN) < v - 1e-6);
 }
+
+/** Count only frames from the final, timestep-refined run. */
+export function roomPlaybackBudget(cells: number, intervals: number, substeps: number, perInterval: number): { refused: string } | { frames: number; samples: number } {
+  const frames = intervals * perInterval;
+  if (!Number.isSafeInteger(perInterval) || perInterval < 1 || perInterval > 32 ||
+      (2 * substeps) % perInterval !== 0 || frames < 2 || frames > 256 || cells * frames > 500_000) {
+    return { refused: "Choose 1–32 frames per interval dividing twice the air steps. Keep 2–256 frames and at most 500,000 cell samples." };
+  }
+  return { frames, samples: cells * frames };
+}
+
+/** Fit each room, solid and terminal edge before applying the wall refinement.
+ * A geometric break replaces one grid plane, never a room or port coordinate. */
+export function domainSpans(cutsM: readonly (readonly number[])[], maxCellM: number,
+  extraEdges: readonly (readonly number[])[] = []) {
+  if (cutsM.length !== 3 || !Number.isFinite(maxCellM) || maxCellM <= 0) throw Error("Check the domain spacing.");
+  return cutsM.map((axis, d) => {
+    const sorted = [...axis, ...(extraEdges[d] ?? [])].sort((a,b) => a-b);
+    const spans: { length: number; cells: number }[] = [];
+    const end = axis[axis.length-1];
+    let last = 0;
+    if (axis[0] !== 0 || end === undefined) throw Error("Check the domain extents.");
+    for (const edge of sorted) {
+      if (!Number.isFinite(edge) || edge < -1e-8 || edge > end+1e-8) throw Error("A grid edge lies outside the room.");
+      const length = edge-last;
+      if (length <= 1e-8) continue;
+      spans.push({ length, cells: Math.ceil((length-1e-9)/maxCellM) });
+      last = edge;
+    }
+    if (spans.length === 0) throw Error("Check the domain extents.");
+    if (spans.length === 1 && spans[0]) spans[0].cells = Math.max(2,spans[0].cells);
+    return spans;
+  });
+}
+
+/** Dense budget including voids and solids, before the worker removes inactive cells. */
+export function domainCounts(cutsM: readonly (readonly number[])[], maxCellM: number,
+  extraEdges: readonly (readonly number[])[] = []): number[] {
+  return domainSpans(cutsM,maxCellM,extraEdges).map(axis => axis.reduce((n,span) => n+span.cells,0));
+}

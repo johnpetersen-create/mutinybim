@@ -7,7 +7,7 @@ import {
   cfsBuiltUpColumnSchema, cfsHeaderSchema, cfsShearWallSchema, cfsSpansSchema, cfsTrackSchema, cfsUpliftSchema, checkBuiltUpColumn, checkCfsHeader, checkCfsShearWall, checkCfsSpans, checkCfsTrack, checkCfsUplift,
   type CfsBuiltUpColumn, type CfsBuiltUpColumnInput, type CfsHeader, type CfsHeaderInput, type CfsPanel, type CfsShearWallInput, type CfsShearWallResult, type CfsSpansInput, type CfsSpansResult, type CfsTrackInput, type CfsTrackResult, type CfsUplift, type CfsUpliftInput,
   type CfsFastenerRow, type CfsOpenItem, type CfsPrescriptive, type CfsPrescriptiveInput, type CfsPunchoutPreset, type CfsRollFormer, type CfsRollFormerRow, type CfsScrewResult, type CfsStrapWallInput, type CfsStrapWallResult, type CfsWallOption, type CfsWallOptionInput,
-  type CfsCandidate, type CfsCheck, type CfsMemberInput, type CfsScrewInput, type CfsSelectInput, type CfsServicePassage, type CfsWallSettingsInput,
+  type CfsCandidate, type CfsCheck, type CfsMemberInput, type CfsScrewInput, type CfsSelectInput, type CfsServicePassage, type CfsWallRead, type CfsWallSettingsInput,
 } from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { elementsOf, unitsOf } from "./kit-wall-framing";
@@ -41,6 +41,8 @@ export interface SteelWallInfo {
   readonly editions: { readonly s100: string | null; readonly s240: string | null; readonly s400: string | null };
   /** none: no loads stated. open: something is unchecked or unsettled. over: a member fails. complete: every member and item is settled. */
   readonly engineering: "none" | "open" | "over" | "complete";
+  /** With design.takedown: what the gravity path brings, and where from. */
+  readonly fromPath: CfsWallRead["demand"];
   readonly members: readonly { readonly key: string; readonly id: string; readonly role: string; readonly designation: string; readonly lengthMm: number; readonly openingId: string | null; /** The check row or separate item that speaks for it. */ readonly by: string; readonly punchoutsMm?: readonly number[] }[];
   readonly cutList: readonly { readonly designation: string; readonly role: string; readonly lengthMm: number; readonly count: number }[];
   readonly takeoff: readonly { readonly designation: string; readonly pieces: number; readonly lengthMm: number; readonly weightLb: number | null }[];
@@ -76,7 +78,7 @@ function info(ctx: ScriptContext, call: string, el: BimElement): SteelWallInfo {
   const screws = cfsFasteners(r);
   const by = new Map(r.coverage.map((c) => [c.key, c.where]));
   return {
-    engineering: r.engineering, separate: r.items, panels: r.panels, unresolved: r.unresolved, screws: screws.rows, strapBlocks: screws.strapBlocks,
+    engineering: r.engineering, separate: r.items, panels: r.panels, unresolved: r.unresolved, fromPath: r.demand, screws: screws.rows, strapBlocks: screws.strapBlocks,
     acceptance: r.choice === "none" ? null : { state: r.choice, despite: r.despite },
     id: r.id, wallId: r.wallId, complete: r.complete, bracedMm: r.bracedMm, choice: r.choice, passages: r.passages,
     members: r.members.map((m) => ({ key: m.key, id: m.id, role: m.role, designation: m.designation, lengthMm: m.lengthMm, openingId: m.openingId ?? null, by: by.get(m.key) ?? "", ...(m.punchoutsMm ? { punchoutsMm: m.punchoutsMm } : {}) })),

@@ -75,7 +75,16 @@ it("brings a door the file puts within 1 mm of its wall's end back onto the wall
   expect(far.openings).toEqual([]);
 });
 
-it("still refuses an opening placed by hand past its wall's end", () => {
+// Native placement uses the shared 0.5 mm tolerance. The IFC reader alone can repair up to 1 mm.
+it.each([0.05, 0.5])("seats a manually placed jamb %s mm past the end exactly on its wall", (past) => {
+  const { head } = walled(6000, 0, 5550 + past, 900);
+  expect(head.elements["o"]).toMatchObject({ kind: "opening", offset: 5550, width: 900, position: { x: 5550, y: 0 } });
+});
+
+it("refuses a manual overrun that only the IFC reader may repair", () => {
   const m = walled(6000, 0, 3000, 900);
-  expect(m.refused({ type: "create_hosted", elementId: "past", mark: "W2", kind: "opening", openingType: "window", hostId: "wall", s: 5550.05, side: 1, size: { widthMm: 900, heightMm: 1200 } })).toMatch(/fit|past the end/);
+  const before = m.head;
+  expect(m.refused({ type: "create_hosted", elementId: "past", mark: "W2", kind: "opening", openingType: "window", hostId: "wall", s: 5550.8, side: 1, size: { widthMm: 900, heightMm: 1200 } })).toMatch(/fit|past the end/);
+  expect(m.head).toBe(before);
+  expect(m.head.elements["past"]).toBeUndefined();
 });

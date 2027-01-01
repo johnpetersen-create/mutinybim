@@ -38,6 +38,11 @@ RUN node --import tsx apps/mutinybim-web/src/build-starter-template.ts
 RUN node --import tsx --input-type=module -e 'import { packagePlanWorker } from "./apps/mutinybim-web/src/ifc-plan-package.ts"; await packagePlanWorker("apps/mutinybim-web/src");' \
   && chmod 0444 apps/mutinybim-web/src/ifc-plan-worker.mjs
 
+# Compile the proposal reader once. Each read still forks a fresh process.
+RUN node --import tsx --input-type=module -e 'import { packageLinkedReader } from "./apps/mutinybim-web/src/ifc-plan-package.ts"; await packageLinkedReader("apps/mutinybim-web/src");' \
+  && chmod 0444 apps/mutinybim-web/src/linked-read.mjs \
+  && node --check apps/mutinybim-web/src/linked-read.mjs
+
 # The script runner files, root-owned and read-only: the box runs only this copy.
 RUN node --import tsx packages/bim-script-runner/src/build.ts /usr/local/lib/mutinybim/script-runner \
   && chown -R root:root /usr/local/lib/mutinybim \

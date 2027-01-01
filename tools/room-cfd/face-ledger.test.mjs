@@ -77,3 +77,20 @@ test("reject duplicate surfaces or intervals and clocks that shifted between run
   shifted[0].steps[0].air.end=15;
   assert.throws(() => read(shifted), /intervals/);
 });
+
+test("window convection enters the ledger once while transmitted radiation stays in the surface balance",()=>{
+  const runs = [trial(0),trial(0),trial(0)];
+  for (const {steps:[step]} of runs) {
+    step.envelope.faces.xMin.opaqueAreaM2 = 2;
+    step.appliedSolar = {windowW:5,windows:[{id:"w",host:"xMin",areaM2:2,toAirW:5,transmittedW:500}]};
+    step.envelope.solar = structuredClone(step.appliedSolar);
+    step.air.storageJ += 50;
+  }
+  const [row] = read(runs).intervals;
+  assert.equal(row.windowJ,50);
+  assert.equal(row.unexplainedJ,1);
+  assert.equal(row.faces[0].meanToAirWm2,5);
+  runs[2].steps[0].envelope.solar.windowW = 4;
+  runs[2].steps[0].envelope.solar.windows[0].toAirW = 4;
+  assert.throws(()=>read(runs),/Window heat readback/);
+});

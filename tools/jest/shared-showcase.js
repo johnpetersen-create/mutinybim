@@ -18,6 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { unpack } from "./exact-copy.js";
 import split from "./parts.cjs";
+import sharedBuild from "./shared-build.cjs";
 
 const ROOT = path.resolve(__dirname, "../..");
 const SHOWCASE = "../../packages/bim-first-party/src/seed/showcase";
@@ -49,9 +50,7 @@ export function build(file) {
 
 /** The Showcase this run shares, as bytes. */
 export function sharedShowcase(folder, buildInto = build) {
-  const file = path.join(folder, "showcase");
-  if (!fs.existsSync(file)) buildInto(file);
-  return fs.readFileSync(file);
+  return sharedBuild(path.join(folder, "showcase"), buildInto);
 }
 
 const { testPath } = expect.getState();

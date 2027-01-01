@@ -61,6 +61,10 @@ export default defineScript({
         endGaps_mm: r.endGaps,
         overMaxSpacing: r.overMaxSpacing.map((f) => f.message),
       })));
+      const bare = anchors.runsNotChecked;
+      if (bare && bare.count > 0) {
+        ctx.report("Runs with no supports, spacing not checked", { count: bare.count, longest: bare.runIds });
+      }
     }
     if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
     const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);

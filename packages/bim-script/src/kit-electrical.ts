@@ -1,5 +1,22 @@
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { SUPPLY_STANDARD_NAME, supplyStandardOf, type SupplyStandard } from "@permitzip/bim-pack-electrical";
+import {
+  ARC_FLASH_IEEE1584_CALC_ID,
+  SUPPLY_STANDARD_NAME,
+  TRANSFORMER_SIZING_CALC_ID,
+  TRANSFORMER_SIZING_SHEET_ID,
+  arcFlashIeee1584InputSchema,
+  arcFlashIeee1584SheetOptions,
+  supplyStandardOf,
+  transformerSizingBlockOptions,
+  transformerSizingInputSchema,
+  transformerSizingInputsFromOptions,
+  type ArcFlashEquipmentClass,
+  type ArcFlashIeee1584Detail,
+  type ElectrodeConfig,
+  type ArcFlashProjectStatus,
+  type ArcRatingDecision,
+  type SupplyStandard,
+} from "@permitzip/bim-pack-electrical";
 import { partMountState, isReadonlyArray, elementsOfKind, type Command, type ConduitType, type InputRef, type ModelState, type ParamValue, type PartTypeDefinition, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { refuseExtraUnit } from "./length-option";
 import { measureIn, type Measure, type MoneyAmount } from "@permitzip/bim-units";
@@ -19,16 +36,189 @@ import { comparePowerVariants } from "./kit-power-variants";
 import { loadBasis } from "./kit-load-basis";
 import { utilityBoundary } from "./kit-utility-boundary";
 import { transformerCandidates } from "./kit-transformer-candidates";
+import { lpdCompliance, lpdComplianceBlock } from "./kit-lpd-compliance";
 import { annualDaylightStudy } from "./kit-annual-daylight";
+import { generatorSizing, generatorSizingBlock } from "./kit-generator-sizing";
+import { harmonicDistortionBlock, harmonicDistortionCheck } from "./kit-harmonic-distortion";
+import { solarPv } from "./kit-solar-pv";
+import { groundGrid } from "./kit-ground-grid";
+import { batteryUpsIeee485Kit } from "./kit-battery-ups";
+import { lightningNfpa780, lightningNfpa780Block } from "./kit-lightning-nfpa780";
+import { powerFactorCapacitor, powerFactorCapacitorBlock } from "./kit-power-factor-capacitor";
+import {
+  motorStartingVd,
+  motorStartingVdBlock,
+  type MotorStartingVdBlockResult,
+  type MotorStartingVdBlockSpec,
+  type MotorStartingVdResult,
+  type MotorStartingVdSpec,
+} from "./kit-motor-starting-vd";
+import { evseEmsNec625, evseEmsNec625Block } from "./kit-evse-ems-nec625";
+import {
+  cableTrayNec392,
+  cableTrayNec392Block,
+  type CableTrayNec392BlockResult,
+  type CableTrayNec392BlockSpec,
+  type CableTrayNec392Result,
+  type CableTrayNec392Spec,
+} from "./kit-cable-tray-nec392";
+import { nacVoltageDrop, nacVoltageDropBlock } from "./kit-nac-voltage-drop";
+import { selectiveCoordination, selectiveCoordinationBlock } from "./kit-selective-coordination";
 import { documents } from "./kit-documents";
 
 export type ElectricalSupplyStandard = SupplyStandard;
+export type {
+  ArcFlashCaseResult,
+  ArcFlashEnclosureDetail,
+  ArcFlashEquipmentClass,
+  ArcFlashIeee1584Detail,
+  ElectrodeConfig,
+  EnclosureType,
+  ArcFlashProjectStatus,
+  ArcRatingDecision,
+} from "@permitzip/bim-pack-electrical";
+
+/** Input specification for `electrical.arcFlashIeee1584` (IEEE Std 1584-2018 / NFPA 70E-2024). */
+export interface ArcFlashIeee1584Spec {
+  readonly equipment_label?: string;
+  readonly v_oc_kv: number;
+  readonly i_bf_ka: number;
+  readonly electrode_config: ElectrodeConfig;
+  readonly equipment_class?: ArcFlashEquipmentClass;
+  readonly gap_mm?: number;
+  readonly working_distance_mm?: number;
+  readonly enclosure_height_mm?: number;
+  readonly enclosure_width_mm?: number;
+  readonly enclosure_depth_mm?: number;
+  readonly arc_duration_ms: number;
+  readonly reduced_arc_duration_ms?: number;
+  readonly transformer_kva?: number;
+  readonly max_incident_energy_cal_cm2?: number;
+}
+
+/** Result returned by `electrical.arcFlashIeee1584`. */
+export interface ArcFlashIeee1584Result {
+  readonly calc: "electrical.arc_flash_ieee1584";
+  readonly projectLimitStatus: ArcFlashProjectStatus;
+  readonly exceeds40Cal: boolean;
+  readonly ratingDecision: ArcRatingDecision;
+  readonly minimumArcRatingCalCm2: number | null;
+  readonly boundaryCase: "nominal" | "reduced";
+  readonly governingCase: "nominal" | "reduced";
+  readonly incidentEnergyCalCm2: number;
+  readonly afbMm: number;
+  readonly detail: ArcFlashIeee1584Detail;
+  readonly calculation: RunResult;
+}
+
+/** Input specification for `electrical.arcFlashIeee1584Block` (live `CALC_SHEET_POINT` block). */
+export interface ArcFlashIeee1584BlockSpec extends ArcFlashIeee1584Spec {
+  /** Optional mark appended to the sheet block heading (e.g. "MCC-1"). */
+  readonly mark?: string;
+  /** Optional explicit sheet block title; defaults to an IEEE 1584-2018 / NFPA 70E-2024 heading. */
+  readonly title?: string;
+}
+
+/** Ready-to-place block payload returned by `electrical.arcFlashIeee1584Block`. */
+export interface ArcFlashIeee1584BlockOptions {
+  readonly template: "electrical.arc_flash_ieee1584";
+  readonly title: string;
+  readonly options: Readonly<Record<string, string | number>>;
+}
+
+export type {
+  BatteryChemistry,
+  BatteryDutyPeriodSpec,
+  BatteryDutySectionResult,
+  BatterySystemMode,
+  BatteryUpsIeee485BlockResult,
+  BatteryUpsIeee485CheckResult,
+  BatteryUpsIeee485Result,
+  BatteryUpsIeee485Spec,
+  BatteryUpsStatus,
+} from "./kit-battery-ups";
 
 export type { DeclaredPowerTransfer, DeclaredPowerVariant, PowerVariantComparisonSpec, PowerVariantComparison } from "./kit-power-variants";
 export type { PowerScenarioDevice, PowerScenarioConnection, PowerScenarioSpec, PowerScenarioReport } from "./kit-power-scenario";
 export type { LoadBasisSpec, LoadBasisConsumerInput, LoadBasisFacts, LoadBasisReport, LoadBasisRow } from "./kit-load-basis";
 export type { UtilityAmountInput, UtilityBoundarySpec, UtilityBoundaryReport, UtilityEndpoint } from "./kit-utility-boundary";
 export type { TransformerCandidateCheck, TransformerCandidatesResult, TransformerCandidatesSpec } from "./kit-transformer-candidates";
+export type {
+  LpdAdditionalAllowanceCategory,
+  LpdAdditionalAllowanceSpec,
+  LpdAllowanceOverrideSpec,
+  LpdBuildingType,
+  LpdCodeEdition,
+  LpdComplianceBlockSpec,
+  LpdComplianceSpec,
+  LpdFixtureSpec,
+  LpdPafCreditSpec,
+  LpdSpaceSpec,
+  LpdSpaceType,
+} from "./kit-lpd-compliance";
+export type {
+  SolarPvInterconnectionMethod,
+  SolarPvInterconnectionStatus,
+  SolarPvResult,
+  SolarPvSizingBlockResult,
+  SolarPvSizingResult,
+  SolarPvSizingSpec,
+  SolarPvStatus,
+} from "./kit-solar-pv";
+export type {
+  LightningConductorMaterial,
+  LightningConsequenceClass,
+  LightningConstructionClass,
+  LightningContentsClass,
+  LightningLocationClass,
+  LightningNfpa780Block,
+  LightningNfpa780BlockSpec,
+  LightningNfpa780Spec,
+  LightningOccupancyClass,
+  LightningSystemClass,
+} from "./kit-lightning-nfpa780";
+export type {
+  PowerFactorCapacitorBlock,
+  PowerFactorCapacitorDetail,
+  PowerFactorCapacitorResult,
+  PowerFactorCapacitorSpec,
+  PowerFactorCapacitorStatus,
+  PowerFactorDirection,
+  ShortCircuitSource,
+} from "./kit-power-factor-capacitor";
+export type {
+  MotorStarterComparisonRow,
+  MotorStarterType,
+  MotorStartingImpedanceSummary,
+  MotorStartingVdBlockResult,
+  MotorStartingVdBlockSpec,
+  MotorStartingVdResult,
+  MotorStartingVdSpec,
+  NemaMotorCodeLetter,
+} from "./kit-motor-starting-vd";
+export type {
+  CableTrayAmpacityOutput,
+  CableTrayCableEntrySpec,
+  CableTrayCableOutput,
+  CableTrayCategory,
+  CableTrayFillOutput,
+  CableTrayNec392BlockResult,
+  CableTrayNec392BlockSpec,
+  CableTrayNec392Result,
+  CableTrayNec392Spec,
+  CableTrayStructuralOutput,
+  CableTrayType,
+  CableTrayVoltageSeparationOutput,
+  CableVoltageClass,
+  NemaLoadClass,
+} from "./kit-cable-tray-nec392";
+export type {
+  ElectricalSelectiveCoordinationBlock,
+  ElectricalSelectiveCoordinationBlockSpec,
+  ElectricalSelectiveCoordinationSpec,
+  ElectricalSelectiveDeviceType,
+  ElectricalSelectiveSystemClass,
+} from "./kit-selective-coordination";
 export type {
   AnnualDaylightNoteCode,
   AnnualDaylightOccupiedHoursSpec,
@@ -42,6 +232,87 @@ export type {
   AnnualDaylightWeatherSummary,
   HourlySkyPoint,
 } from "./kit-annual-daylight";
+export type {
+  GeneratorAspiration,
+  GeneratorDuty,
+  GeneratorFuel,
+  GeneratorFuelLoadBasis,
+  GeneratorFuelResult,
+  GeneratorGeneralLoadSpec,
+  GeneratorGoverningCriterion,
+  GeneratorLoadResult,
+  GeneratorLoadSpec,
+  GeneratorMotorLoadSpec,
+  GeneratorResistiveLoadSpec,
+  GeneratorSizingBlockOptions,
+  GeneratorSizingBlockSpec,
+  GeneratorSizingCheckResult,
+  GeneratorSizingResult,
+  GeneratorSizingSpec,
+  GeneratorStepResult,
+  GeneratorStepSpec,
+  GeneratorUpsLoadSpec,
+  GeneratorXdSourcedInput,
+  MotorStartingMethod,
+  NemaCodeLetter,
+} from "./kit-generator-sizing";
+export type {
+  CurrentHarmonicCheckRow,
+  CurrentHarmonicEntry,
+  HarmonicBandId,
+  HarmonicDistortionBlockOptions,
+  HarmonicDistortionBlockSpec,
+  HarmonicDistortionCheckResult,
+  HarmonicDistortionCheckSpec,
+  HarmonicDistortionResult,
+  HarmonicLoadPreset,
+  HarmonicSystemType,
+  IscIlTierId,
+  KRatingTier,
+  VoltageHarmonicCheckRow,
+  VoltageHarmonicEntry,
+  VoltageLimitTierId,
+} from "./kit-harmonic-distortion";
+
+export type {
+  GroundGridBodyWeight,
+  GroundGridConductorMaterial,
+  GroundGridIeee80BlockResult,
+  GroundGridIeee80CheckResult,
+  GroundGridIeee80Result,
+  GroundGridIeee80Spec,
+  GroundGridStatus,
+} from "./kit-ground-grid";
+export type {
+  EvseChargerLevel,
+  EvseComplianceStatus,
+  EvseConductorSelection,
+  EvseConduitType,
+  EvseEmsMode,
+  EvseEmsNec625BlockResult,
+  EvseEmsNec625BlockSpec,
+  EvseEmsNec625CheckResult,
+  EvseEmsNec625Result,
+  EvseEmsNec625Spec,
+  EvsePhase,
+  EvseServiceVoltage,
+} from "./kit-evse-ems-nec625";
+export type {
+  NacBatterySizingOutput,
+  NacCalculationMethod,
+  NacCircuitClass,
+  NacComplianceFlagsOutput,
+  NacComplianceStatus,
+  NacFeedDirection,
+  NacSegmentOutput,
+  NacSegmentSpec,
+  NacVoltageDropBlockResult,
+  NacVoltageDropBlockSpec,
+  NacVoltageDropResult,
+  NacVoltageDropSpec,
+  NacWireAwg,
+  NacWireOptionOutput,
+} from "./kit-nac-voltage-drop";
 
 /**
  * `electrical`: photometric & emergency egress lighting helpers for scripts.
@@ -447,6 +718,46 @@ export interface BoxFillSpec {
   readonly necEdition?: "2020" | "2023";
 }
 
+/** Inputs for `electrical.transformerSizing` (NEC Article 450 Table 450.3(B), Table 310.16, Table 250.66 & Table 250.102(C)(1)). */
+export interface TransformerSizingSpec {
+  /** Transformer nameplate kVA rating (positive, up to 10,000 kVA). */
+  readonly kva: number;
+  /** Phase count: 1 or 3 (default 3). */
+  readonly phases?: 1 | 3;
+  /** Primary line-to-line voltage in volts (<= 1000 V nominal per Table 450.3(B)). */
+  readonly primaryVoltageV: number;
+  /** Secondary line-to-line voltage in volts (<= 1000 V nominal per Table 450.3(B)). */
+  readonly secondaryVoltageV: number;
+  /** Protection method: "primary_only" or "primary_and_secondary" (default "primary_and_secondary"). */
+  readonly protectionMethod?: "primary_only" | "primary_and_secondary";
+  /** Conductor material for primary, secondary, GEC and SBJ (default "copper"). */
+  readonly conductorMaterial?: "copper" | "aluminum";
+  /** Table 310.16 temperature column in °C (default 75 per NEC 110.14(C)). */
+  readonly insulationTempC?: 60 | 75 | 90;
+  /** Continuous-load sizing multiplier for primary conductors (default 1.25; pass 1.0 for explicitly non-continuous). */
+  readonly primaryContinuousFactor?: number;
+  /** Number of parallel primary phase conductor sets (default 1; >= 1/0 AWG per NEC 310.10(G) when > 1). */
+  readonly primaryConductorSets?: number;
+  /** Number of parallel secondary phase conductor sets (default 1; >= 1/0 AWG per NEC 310.10(G) when > 1). */
+  readonly secondaryConductorSets?: number;
+  /** Optional nameplate %Z impedance for upper-bound infinite-bus bolted secondary fault current estimate. */
+  readonly impedancePct?: number;
+  /** NEC edition ("2020" or "2023"). Left out, the project's recorded electrical code decides. */
+  readonly necEdition?: "2020" | "2023";
+}
+
+/** Inputs for `electrical.transformerSizingBlock` (live calculation block for `documents.placeCalcBlock`). */
+export interface TransformerSizingBlockSpec extends TransformerSizingSpec {
+  /** Optional transformer mark printed in the calculation block title (e.g. "T-1"). */
+  readonly mark?: string;
+}
+
+/** Template id and flat scalar options returned by `electrical.transformerSizingBlock` for `documents.placeCalcBlock`. */
+export interface TransformerSizingBlock {
+  readonly template: "electrical.transformer_sizing";
+  readonly options: Readonly<Record<string, string | number | boolean>>;
+}
+
 const RADIANCE_FILE_OPTIONS = knownOptionKeys<RadianceExportFileSpec>({
   skyModel: true, sunAzimuthDeg: true, sunElevationDeg: true, includeLuminaires: true,
   gridSpacing: true, workplaneHeight: true, fileName: true, label: true,
@@ -466,6 +777,37 @@ const BOX_WIRE_KEYS = knownOptionKeys<NonNullable<BoxFillSpec["conductors"]>[num
 const BOX_DEVICE_KEYS = knownOptionKeys<NonNullable<BoxFillSpec["devices"]>[number]>({ label: true, largestConductor: true, gangs: true });
 const BOX_GROUND_KEYS = knownOptionKeys<NonNullable<BoxFillSpec["equipmentGrounds"]>[number]>({ size: true, count: true });
 const BOX_BLOCK_KEYS = knownOptionKeys<NonNullable<BoxFillSpec["terminalBlocks"]>[number]>({ label: true, largestConductor: true });
+
+const TRANSFORMER_SIZING_OPTIONS = knownOptionKeys<TransformerSizingSpec>({
+  kva: true,
+  phases: true,
+  primaryVoltageV: true,
+  secondaryVoltageV: true,
+  protectionMethod: true,
+  conductorMaterial: true,
+  insulationTempC: true,
+  primaryContinuousFactor: true,
+  primaryConductorSets: true,
+  secondaryConductorSets: true,
+  impedancePct: true,
+  necEdition: true,
+});
+
+const TRANSFORMER_SIZING_BLOCK_OPTIONS = knownOptionKeys<TransformerSizingBlockSpec>({
+  kva: true,
+  phases: true,
+  primaryVoltageV: true,
+  secondaryVoltageV: true,
+  protectionMethod: true,
+  conductorMaterial: true,
+  insulationTempC: true,
+  primaryContinuousFactor: true,
+  primaryConductorSets: true,
+  secondaryConductorSets: true,
+  impedancePct: true,
+  necEdition: true,
+  mark: true,
+});
 
 /** One declared simultaneous-load scenario on a panel's circuits (#2323). The assumptions are yours. */
 export interface LoadScenarioSpec {
@@ -772,6 +1114,59 @@ const BRANCH_COPPER_KEYS = knownOptionKeys<BranchWireSettings["copper"]>({ 15: t
 const BRANCH_WIRE_DECISION_KEYS = knownOptionKeys<BranchWireDecision>({ decidedBy: true, decidedAt: true, reasoning: true });
 const INSTALLATION_KEYS = knownOptionKeys<RacewayInstallation>({ grade: true, pvcSchedule: true });
 const BRANCH_WIRE_OPTIONS = knownOptionKeys<Parameters<typeof electrical.setBranchWire>[1]>({ linkId: true, phaseSize: true, necEdition: true });
+const ARC_FLASH_OPTIONS = knownOptionKeys<ArcFlashIeee1584Spec>({
+  equipment_label: true,
+  v_oc_kv: true,
+  i_bf_ka: true,
+  electrode_config: true,
+  equipment_class: true,
+  gap_mm: true,
+  working_distance_mm: true,
+  enclosure_height_mm: true,
+  enclosure_width_mm: true,
+  enclosure_depth_mm: true,
+  arc_duration_ms: true,
+  reduced_arc_duration_ms: true,
+  transformer_kva: true,
+  max_incident_energy_cal_cm2: true,
+});
+const ARC_FLASH_BLOCK_OPTIONS = knownOptionKeys<ArcFlashIeee1584BlockSpec>({
+  equipment_label: true,
+  v_oc_kv: true,
+  i_bf_ka: true,
+  electrode_config: true,
+  equipment_class: true,
+  gap_mm: true,
+  working_distance_mm: true,
+  enclosure_height_mm: true,
+  enclosure_width_mm: true,
+  enclosure_depth_mm: true,
+  arc_duration_ms: true,
+  reduced_arc_duration_ms: true,
+  transformer_kva: true,
+  max_incident_energy_cal_cm2: true,
+  mark: true,
+  title: true,
+});
+
+function arcFlashInputPayload(spec: ArcFlashIeee1584Spec): Record<string, unknown> {
+  return {
+    ...(spec.equipment_label !== undefined ? { equipment_label: spec.equipment_label } : {}),
+    v_oc_kv: spec.v_oc_kv,
+    i_bf_ka: spec.i_bf_ka,
+    electrode_config: spec.electrode_config,
+    ...(spec.equipment_class !== undefined ? { equipment_class: spec.equipment_class } : {}),
+    ...(spec.gap_mm !== undefined ? { gap_mm: spec.gap_mm } : {}),
+    ...(spec.working_distance_mm !== undefined ? { working_distance_mm: spec.working_distance_mm } : {}),
+    ...(spec.enclosure_height_mm !== undefined ? { enclosure_height_mm: spec.enclosure_height_mm } : {}),
+    ...(spec.enclosure_width_mm !== undefined ? { enclosure_width_mm: spec.enclosure_width_mm } : {}),
+    ...(spec.enclosure_depth_mm !== undefined ? { enclosure_depth_mm: spec.enclosure_depth_mm } : {}),
+    arc_duration_ms: spec.arc_duration_ms,
+    ...(spec.reduced_arc_duration_ms !== undefined ? { reduced_arc_duration_ms: spec.reduced_arc_duration_ms } : {}),
+    ...(spec.transformer_kva !== undefined ? { transformer_kva: spec.transformer_kva } : {}),
+    ...(spec.max_incident_energy_cal_cm2 !== undefined ? { max_incident_energy_cal_cm2: spec.max_incident_energy_cal_cm2 } : {}),
+  };
+}
 
 export const electrical = {
   /** Compile one documented conduit body or sweep. Saving and placing it are separate edits. */
@@ -884,6 +1279,59 @@ export const electrical = {
     });
   },
 
+  /** Runs `electrical.arc_flash_ieee1584` (IEEE Std 1584-2018 / NFPA 70E-2024) for arcing current, reduced-current variation, enclosure CF, incident energy, arc-flash boundary, and exposure-based minimum arc rating. Read only. */
+  arcFlashIeee1584(ctx: ScriptContext, spec: ArcFlashIeee1584Spec): ArcFlashIeee1584Result {
+    if (typeof spec !== "object" || spec === null) {
+      throw new ScriptRunError("electrical.arcFlashIeee1584: pass an input object with v_oc_kv, i_bf_ka, electrode_config, and arc_duration_ms.");
+    }
+    assertKnownOptions(spec, ARC_FLASH_OPTIONS, "electrical.arcFlashIeee1584");
+    const calculation = ctx.calc({
+      calc: ARC_FLASH_IEEE1584_CALC_ID,
+      inputs: arcFlashInputPayload(spec),
+    });
+    if (!calculation.ok) throw new ScriptRunError(calculation.reason);
+    const detail = calculation.run.detail as ArcFlashIeee1584Detail;
+    return {
+      calc: ARC_FLASH_IEEE1584_CALC_ID,
+      projectLimitStatus: detail.projectLimitStatus,
+      exceeds40Cal: detail.exceeds40Cal,
+      ratingDecision: detail.ratingDecision,
+      minimumArcRatingCalCm2: detail.minimumArcRatingCalCm2,
+      boundaryCase: detail.boundaryCase,
+      governingCase: detail.governingCase,
+      incidentEnergyCalCm2: detail.governing.incidentEnergyCalCm2,
+      afbMm: detail.boundary.afbMm,
+      detail,
+      calculation,
+    };
+  },
+
+  /** Validates IEEE 1584-2018 arc-flash inputs and builds flat options for a live `electrical.arc_flash_ieee1584` calculation block (`documents.placeCalcBlock`). */
+  arcFlashIeee1584Block(spec: ArcFlashIeee1584BlockSpec): ArcFlashIeee1584BlockOptions {
+    if (typeof spec !== "object" || spec === null) {
+      throw new ScriptRunError("electrical.arcFlashIeee1584Block: pass an input object with v_oc_kv, i_bf_ka, electrode_config, and arc_duration_ms.");
+    }
+    assertKnownOptions(spec, ARC_FLASH_BLOCK_OPTIONS, "electrical.arcFlashIeee1584Block");
+    const { mark, title, ...rest } = spec;
+    const parsed = arcFlashIeee1584InputSchema.safeParse(arcFlashInputPayload(rest));
+    if (!parsed.success) {
+      const first = parsed.error.issues[0];
+      throw new ScriptRunError(
+        `electrical.arcFlashIeee1584Block: ${first ? `${first.path.join(".") || "inputs"}: ${first.message}` : "invalid inputs"}`,
+      );
+    }
+    const cleanMark = typeof mark === "string" && mark.trim() ? mark.trim() : parsed.data.equipment_label;
+    const blockTitle =
+      typeof title === "string" && title.trim()
+        ? title.trim()
+        : `ARC-FLASH HAZARD ANALYSIS (IEEE 1584-2018)${cleanMark ? ` - ${cleanMark}` : ""}`;
+    return {
+      template: ARC_FLASH_IEEE1584_CALC_ID,
+      title: blockTitle,
+      options: arcFlashIeee1584SheetOptions(parsed.data, cleanMark),
+    };
+  },
+
   /** Checks one box's volume against what NEC 314.16(B) asks for its contents (`nec.box_fill`). Reads nothing from the model and edits nothing. */
   boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult {
     assertKnownOptions(spec, BOX_FILL_OPTIONS, "electrical.boxFill");
@@ -918,7 +1366,79 @@ export const electrical = {
   loadBasis,
   utilityBoundary,
   transformerCandidates,
+  /**
+   * Sizes primary and secondary overcurrent protection (NEC Table 450.3(B), §240.6(A)),
+   * primary and secondary conductors (Table 310.16, §240.4, §240.21(C), §310.10(G)),
+   * Grounding Electrode Conductor (Table 250.66), System Bonding Jumper (Table 250.102(C)(1)
+   * including the 12.5% rule), and optional infinite-bus bolted secondary fault current for a
+   * transformer rated 1000 V nominal or less (`electrical.transformer_sizing`). Reads nothing
+   * from the model and edits nothing.
+   */
+  transformerSizing(ctx: ScriptContext, spec: TransformerSizingSpec): RunResult {
+    assertKnownOptions(spec, TRANSFORMER_SIZING_OPTIONS, "electrical.transformerSizing");
+    return ctx.calc({
+      calc: TRANSFORMER_SIZING_CALC_ID,
+      ...(spec.necEdition !== undefined ? { necEdition: spec.necEdition } : {}),
+      inputs: {
+        kva: spec.kva,
+        ...(spec.phases !== undefined ? { phases: spec.phases } : {}),
+        primary_voltage_v: spec.primaryVoltageV,
+        secondary_voltage_v: spec.secondaryVoltageV,
+        ...(spec.protectionMethod !== undefined ? { protection_method: spec.protectionMethod } : {}),
+        ...(spec.conductorMaterial !== undefined ? { conductor_material: spec.conductorMaterial } : {}),
+        ...(spec.insulationTempC !== undefined ? { insulation_temp_c: spec.insulationTempC } : {}),
+        ...(spec.primaryContinuousFactor !== undefined ? { primary_continuous_factor: spec.primaryContinuousFactor } : {}),
+        ...(spec.primaryConductorSets !== undefined ? { primary_conductor_sets: spec.primaryConductorSets } : {}),
+        ...(spec.secondaryConductorSets !== undefined ? { secondary_conductor_sets: spec.secondaryConductorSets } : {}),
+        ...(spec.impedancePct !== undefined ? { impedance_pct: spec.impedancePct } : {}),
+      },
+    });
+  },
+  /**
+   * Builds a live `electrical.transformer_sizing` calculation block descriptor (`{ template, options }`)
+   * for `documents.placeCalcBlock`. Validates options upfront and refuses unknown or out-of-scope inputs.
+   */
+  transformerSizingBlock(spec: TransformerSizingBlockSpec): TransformerSizingBlock {
+    const helper = "electrical.transformerSizingBlock";
+    if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+      throw new ScriptRunError(`${helper}({ kva, primaryVoltageV, secondaryVoltageV, ... }) takes a transformer sizing spec object.`);
+    }
+    assertKnownOptions(spec, TRANSFORMER_SIZING_BLOCK_OPTIONS, helper);
+    const options = transformerSizingBlockOptions({
+      kva: spec.kva,
+      ...(spec.phases !== undefined ? { phases: spec.phases } : {}),
+      primary_voltage_v: spec.primaryVoltageV,
+      secondary_voltage_v: spec.secondaryVoltageV,
+      ...(spec.protectionMethod !== undefined ? { protection_method: spec.protectionMethod } : {}),
+      ...(spec.conductorMaterial !== undefined ? { conductor_material: spec.conductorMaterial } : {}),
+      ...(spec.insulationTempC !== undefined ? { insulation_temp_c: spec.insulationTempC } : {}),
+      ...(spec.primaryContinuousFactor !== undefined ? { primary_continuous_factor: spec.primaryContinuousFactor } : {}),
+      ...(spec.primaryConductorSets !== undefined ? { primary_conductor_sets: spec.primaryConductorSets } : {}),
+      ...(spec.secondaryConductorSets !== undefined ? { secondary_conductor_sets: spec.secondaryConductorSets } : {}),
+      ...(spec.impedancePct !== undefined ? { impedance_pct: spec.impedancePct } : {}),
+      ...(spec.necEdition !== undefined ? { nec_edition: spec.necEdition } : {}),
+      ...(spec.mark !== undefined ? { mark: spec.mark } : {}),
+    });
+    const checked = transformerSizingInputsFromOptions(options);
+    if ("refused" in checked) throw new ScriptRunError(`${helper}: ${checked.refused}`);
+    const parsed = transformerSizingInputSchema.safeParse(checked.inputs);
+    if (!parsed.success) {
+      const first = parsed.error.issues[0];
+      throw new ScriptRunError(`${helper}: ${first ? `${first.path.join(".") || "inputs"}: ${first.message}` : "invalid inputs"}`);
+    }
+    return { template: TRANSFORMER_SIZING_SHEET_ID, options };
+  },
+  lpdCompliance,
+  lpdComplianceBlock,
   annualDaylightStudy,
+  generatorSizing,
+  generatorSizingBlock,
+  harmonicDistortionCheck,
+  harmonicDistortionBlock,
+  ...solarPv,
+  ...groundGrid,
+  powerFactorCapacitor,
+  powerFactorCapacitorBlock,
   /** Review the selected saved fixture distributions and aiming, without exporting any IES text. */
   luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { readonly refused: string } {
     const slice = sliceOf(ctx);
@@ -1529,4 +2049,82 @@ export const electrical = {
     });
     return standard;
   },
+
+  ...batteryUpsIeee485Kit,
+  /**
+   * Runs `electrical.lightning_nfpa780` (NFPA 780-2023 Annex L lightning risk
+   * assessment & Chapter 4 rolling-sphere, air terminal, and down-conductor
+   * sizing). Edits nothing.
+   */
+  lightningNfpa780,
+
+  /**
+   * Builds a live calculation sheet block payload (`electrical.lightning_nfpa780`)
+   * ready for `documents.placeCalcBlock`.
+   */
+  lightningNfpa780Block,
+  /**
+   * Runs the IEEE Std 399 (Brown Book) & NEC Table 430.7(B) / NEMA MG 1 motor
+   * starting voltage dip, locked-rotor inrush, and reduced-voltage starter
+   * sizing calculation (`electrical.motor_starting_vd`). Solves complex
+   * utility + transformer + feeder + motor impedance voltage division for MCC
+   * bus dip, terminal voltage, effective starting torque ratio, and compares
+   * all eight starter types to recommend the lightest compliant starter.
+   */
+  motorStartingVd(ctx: ScriptContext, spec: MotorStartingVdSpec): MotorStartingVdResult {
+    return motorStartingVd(ctx, spec);
+  },
+
+  /**
+   * Validates and places a live IEEE Std 399 motor starting voltage dip
+   * calculation block (`electrical.motor_starting_vd`) on a sheet: motor
+   * locked-rotor data, complex impedance summary, eight-starter comparison
+   * table, and compliance recommendation.
+   */
+  motorStartingVdBlock(ctx: ScriptContext, spec: MotorStartingVdBlockSpec): MotorStartingVdBlockResult {
+    return motorStartingVdBlock(ctx, spec);
+  },
+  evseEmsNec625,
+  evseEmsNec625Block,
+  /**
+   * NFPA 70 (NEC 2023) Article 392 cable tray fill, Table 392.22(A)/(B) multi-conductor
+   * and single-conductor sizing, §392.20 voltage separation barrier check, §392.80
+   * ampacity adjustment (including 0.95 solid-cover derating), future spare reserve,
+   * and NEMA VE 1 structural working load class (`8A`–`20C`). Read-only.
+   */
+  cableTrayNec392(ctx: ScriptContext, spec: CableTrayNec392Spec): CableTrayNec392Result {
+    return cableTrayNec392(ctx, spec);
+  },
+
+  /**
+   * Validates and places a live NFPA 70 (NEC 2023) Article 392 cable tray fill &
+   * NEMA VE 1 load class calculation block (`electrical.cable_tray_nec392`) on a sheet.
+   */
+  cableTrayNec392Block(ctx: ScriptContext, spec: CableTrayNec392BlockSpec): CableTrayNec392BlockResult {
+    return cableTrayNec392Block(ctx, spec);
+  },
+  /**
+   * NFPA 72-2022 fire alarm Notification Appliance Circuit (NAC) voltage drop,
+   * end-of-line operating voltage, AHJ spare current reserve, and §10.6.7.2
+   * secondary battery sizing (`electrical.nac_voltage_drop`).
+   */
+  nacVoltageDrop,
+
+  /**
+   * Evaluates `electrical.nac_voltage_drop` and places a live calculation block
+   * on a sheet with segment-by-segment voltage drop and battery sizing tables.
+   */
+  nacVoltageDropBlock,
+  /**
+   * Evaluates OCPD selective coordination for an upstream/downstream fuse or
+   * breaker pair at a given bolted fault current per NEC 2023 §§700.32, 701.32,
+   * 708.54, 517.31(G), and IEEE Std 242 (Buff Book). Read-only.
+   */
+  selectiveCoordination,
+
+  /**
+   * Builds a live calculation sheet block payload (`{ template: "electrical.selective_coordination", options }`)
+   * ready for `documents.placeCalcBlock`.
+   */
+  selectiveCoordinationBlock,
 };

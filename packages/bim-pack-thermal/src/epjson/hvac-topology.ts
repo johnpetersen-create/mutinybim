@@ -2162,7 +2162,7 @@ export function compileHvacTopologyToEpJson(
       return;
     }
     const staged = scope.stagedUnits?.some((name) => name === rp.part.id || name === rp.part.mark) ?? false;
-    if (!staged) warnings.push(...heatingOutdoorAirflowWarnings(operation.model.unitMark, productDataOf(rp).heatingOutdoorAirM3s, oaFlow));
+    const lowFanOutdoor = productDataOf(rp).lowFanOutdoorAirM3s;
     const loopName = makeUnique(`${rp.kind === "rtu" ? "RTU" : "AHU"}_${rp.part.mark || rp.part.id}`, usedNames);
     airLoopNameByPartId.set(rp.part.id, loopName);
     const usName = `${loopName}_UnitarySystem`;
@@ -2173,7 +2173,17 @@ export function compileHvacTopologyToEpJson(
     // Outdoor air: only what the model shows reaches the unit. Never invented.
     const ervSec = findSectionByRole(rp.sections, /heat_recovery|energy_recovery|\berv\b|\bhrv\b|enthalpy_wheel/);
     const oaConnector = rp.def.connectors.some((c) => /outside_air|outdoor_air/.test(String(c.systemKind ?? "").toLowerCase()));
-    const hasOa = oaConnector || oaFlow !== undefined || (productDataOf(rp).heatingOutdoorAirM3s?.value ?? 0) > 0 || ervSec !== undefined || folded !== undefined;
+    const hasOa = oaConnector || oaFlow !== undefined || (lowFanOutdoor?.value ?? 0) > 0 || (productDataOf(rp).heatingOutdoorAirM3s?.value ?? 0) > 0 || ervSec !== undefined || folded !== undefined;
+    if (!staged) {
+      warnings.push(...heatingOutdoorAirflowWarnings(operation.model.unitMark, productDataOf(rp).heatingOutdoorAirM3s, oaFlow));
+      const heatingSupply = operation.model.modes.find((m) => m.kind === "heating")?.supplyAirflow;
+      if (heatingSupply?.source === "unit" && heatingSupply.value && heatingSupply.value.value !== sizing.airflowM3s) {
+        warnings.push(`${operation.model.unitMark}: the ordinary run omits the separate heating supply airflow (${cfmText(heatingSupply.value.value)}, ${heatingSupply.from}). Use stagedUnits for mode-specific supply.`);
+      }
+      if (hasOa && lowFanOutdoor && lowFanOutdoor.value !== oaFlow?.value) {
+        warnings.push(`${operation.model.unitMark}: the ordinary run omits the separate low fan outdoor airflow (${cfmText(lowFanOutdoor.value)}, ${lowFanOutdoor.from}). Use stagedUnits for mode-specific intake.`);
+      }
+    }
     // The outdoor air damper's own control decides; a part without one is read by its description.
     const economizerControl = hasOa ? use(planEconomizer(operation), operation, ECONOMIZER_CONTROLS) : undefined;
     const economizer = !!economizerControl;

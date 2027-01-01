@@ -185,6 +185,26 @@ export function linkConstruction(elements: Elements, link: ServiceLink): LinkCon
   };
 }
 
+/** Resolve the role before replacing a complete conductor set. A new link
+ * inherits from its named type. An edit starts from the active construction,
+ * including instance overrides. Changing types must not silently change a bond. */
+export function resolveConductorReplacement(
+  elements: Elements, link: ServiceLink | undefined, mark: string | null | undefined, next: ConductorSet,
+): { conductors: ConductorSet } | { missingType: string } | { conflictingRole: true } | { missingJumper: string | undefined } {
+  if (next.groundRole) return { conductors: next };
+  const current = link && linkConstruction(elements, link);
+  const type = mark ? feederTypeOf(elements, mark) : null;
+  if (mark && !type) return { missingType: mark };
+  if (current?.missingFeederType && !current.conductors) return { missingType: current.missingFeederType };
+  const saved = current ? current.conductors : type?.conductors;
+  if (current && type && (type.conductors.groundRole === "ssbj") !== (saved?.groundRole === "ssbj")) {
+    return { conflictingRole: true };
+  }
+  if (next.groundSize && saved?.groundRole) return { conductors: { ...next, groundRole: saved.groundRole } };
+  if (saved?.groundRole === "ssbj") return { missingJumper: saved.groundSize };
+  return { conductors: next };
+}
+
 /** Feeders name a feeder type by mark on the link. */
 function feedersNaming(elements: Elements, key: string): CatalogEntryUse[] {
   const out: CatalogEntryUse[] = [];

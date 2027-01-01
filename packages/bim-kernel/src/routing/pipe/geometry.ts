@@ -59,6 +59,11 @@ export function odOf(size: RunSize): number {
   return size.shape === "rect" || size.shape === "oval" ? 0 : drawnWidth(size);
 }
 
+/** How far a run's body reaches from its centreline in any direction across it: the real radius of a pipe, half the wider side of a flat one. */
+export function bodyReachMm(size: RunSize): number {
+  return Math.max(drawnWidth(size), size.shape === "rect" || size.shape === "oval" ? size.height : 0) / 2;
+}
+
 /** Body width in 3D, sections and print. Ports and labels keep their nominal dimensions. */
 export function drawnWidth(size: RunSize): number {
   if (size.shape === "pipe") return pipeDims(size).odMm;

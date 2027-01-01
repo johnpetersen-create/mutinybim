@@ -1,6 +1,5 @@
-import { elementValueSource, isLiveElement, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { type RatingKindRow } from "@permitzip/bim-kernel/rated-routes";
-import { readDurationText } from "@permitzip/bim-units";
+import { type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { durationRatingHours, durationRatingSource, type RatingKindRow } from "@permitzip/bim-kernel/rated-routes";
 import { ACOUSTIC_RATING_KEY, SMOKE_BARRIER_KEY } from "./parameters";
 import { valueOf } from "./values";
 
@@ -20,32 +19,18 @@ export const DOOR_FIRE_RATING_KEY = "arch.fire_rating";
  * null when it does not read as a time or needs a unit to disambiguate hours from minutes.
  */
 export function ratingHours(text: string): number | null {
-  const r = readDurationText(text);
-  if (r.s === "minutes") return r.minutes / 60;
-  const top = FIRE_RESISTANCE_RATING.levels?.at(-1) ?? 4;
-  return r.s === "no_unit" && r.number <= top + 1e-9 ? r.number : null;
+  return durationRatingHours(text, FIRE_RESISTANCE_RATING.levels?.at(-1) ?? 4);
+}
+
+function ratingSource(elements: Elements, el: BimElement, use: "review" | "exchange" = "review") {
+  return durationRatingSource(elements, el, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, FIRE_RESISTANCE_RATING.levels?.at(-1) ?? 4, use);
 }
 
 /** Keep provenance tied to the parameter whose value actually supplied the rating.
  * A numeric type rating wins over a different, text-only instance parameter. */
-function fireRatingSource(el: BimElement, elements: Elements): { value: number | string; from: "instance" | "type" } | null {
-  if (!isLiveElement(el)) return null;
-  const liveType = "typeId" in el && typeof el.typeId === "string" && isLiveElement(elements[el.typeId]);
-  const numeric = elementValueSource(elements, el, FIRE_RESISTANCE_KEY);
-  if (numeric.from && (numeric.from === "instance" || liveType)
-    && typeof numeric.value === "number" && Number.isFinite(numeric.value) && numeric.value > 0) {
-    return { value: numeric.value, from: numeric.from };
-  }
-  const text = elementValueSource(elements, el, DOOR_FIRE_RATING_KEY);
-  if (!text.from || (text.from === "type" && !liveType) || typeof text.value !== "string") return null;
-  return text.value.trim() ? { value: text.value, from: text.from } : null;
-}
-
 export function fireResistanceOf(el: BimElement, elements: ModelState["elements"]): { hours: number; from: "instance" | "type" } | null {
-  const source = fireRatingSource(el, elements);
-  if (!source) return null;
-  const hours = typeof source.value === "number" ? source.value : ratingHours(source.value);
-  return hours !== null && hours > 0 ? { hours, from: source.from } : null;
+  const source = ratingSource(elements, el);
+  return source && source.hours !== null ? { hours: source.hours, from: source.from } : null;
 }
 
 const formatHours = (h: number) => (h < 1 ? `${Number((h * 60).toPrecision(15))}-minute` : `${h}-hour`);
@@ -61,13 +46,11 @@ export const FIRE_RESISTANCE_RATING: RatingKindRow = {
   },
   format: formatHours,
   sourceLabel(el, elements) {
-    const source = fireRatingSource(el, elements);
+    const source = ratingSource(elements, el, "exchange");
     if (!source) return null;
-    return typeof source.value === "number" ? formatHours(source.value) : source.value.trim();
+    return source.numeric && source.hours !== null ? formatHours(source.hours) : source.raw;
   },
 };
-
-const NOT_RATED = /^(?:-|nr|n\/a|na|none|no|(?:un|non[- ]?|not )rated|0+(?:\.0+)?(?:\s*(?:min(?:utes?)?|h(?:rs?|ours?)?))?)$/i;
 
 /**
  * The fire rating written on an element or its type: hours when it reads as one of the rating levels or less,
@@ -76,21 +59,11 @@ const NOT_RATED = /^(?:-|nr|n\/a|na|none|no|(?:un|non[- ]?|not )rated|0+(?:\.0+)
  * range, but an opening check must flag it for review.
  */
 export function writtenFireRating(elements: Elements, el: BimElement, use: "schedule" | "review" = "review"): { readonly hours: number } | { readonly raw: string } | null {
-  if (!isLiveElement(el)) return null;
-  const hours = fireResistanceOf(el, elements)?.hours;
+  const source = ratingSource(elements, el);
+  if (!source) return null;
   const top = FIRE_RESISTANCE_RATING.levels?.at(-1) ?? 4;
-  if (hours !== undefined && (use === "schedule" || hours <= top + 1e-9)) return { hours };
-  // Numeric resistance has priority only when it is a usable number. A stale text value
-  // in that field must not hide the door's actual rating text.
-  const numeric = valueOf(el, elements, FIRE_RESISTANCE_KEY);
-  const text = valueOf(el, elements, DOOR_FIRE_RATING_KEY);
-  const values = typeof numeric === "number" && Number.isFinite(numeric) && numeric > 0 ? [numeric] : [text, numeric];
-  for (const value of values) {
-    if (typeof value !== "string" && typeof value !== "number") continue;
-    const raw = String(value).trim();
-    if (raw && !NOT_RATED.test(raw)) return { raw: raw.slice(0, 40) };
-  }
-  return null;
+  if (source.hours !== null && (use === "schedule" || source.hours <= top + 1e-9)) return { hours: source.hours };
+  return { raw: source.raw.slice(0, 40) };
 }
 
 /** What a door or wall schedule's RATING column prints: the rating in words, typed text that doesn't read as one marked "(not read)", or null. */

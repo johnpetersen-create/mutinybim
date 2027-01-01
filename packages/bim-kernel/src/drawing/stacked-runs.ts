@@ -1,6 +1,6 @@
 import { lengthText, unitSystemOf } from "../display-units";
 import { nominalSizeText, sizeLabel } from "../routing/rules";
-import { systemLineCode } from "../routing/system-graphics";
+import { runLineCode } from "../routing/system-graphics";
 import type { BimElement, ModelState, RunFitting, RunSegment, Vec2, Wall } from "../types";
 import { fittingPlanStyle, isSingleLineRun } from "./runs";
 import type { DetailLevel } from "../part-model/schema";
@@ -679,7 +679,7 @@ export function buildStackedRunCalloutLines(model: ModelState, group: StackedRun
   const lines: string[] = [];
   for (const m of group.members) {
     const size = compactCalloutSize(m.el.size, units);
-    const code = systemLineCode(model.elements, m.el.systemId);
+    const code = runLineCode(model.elements, m.el);
     const elev = lengthText(m.zRel, units);
     const line = code ? `${size} ${code} @ ${elev}` : `${size} @ ${elev}`;
     if (lines[lines.length - 1] !== line) lines.push(line);

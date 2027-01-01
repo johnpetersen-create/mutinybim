@@ -5,6 +5,7 @@ export type ProjectHubSection = 'storybook' | 'schedule' | 'pricing' | 'coordina
 
 /** What the canvas shows: the live 3D model (or looking straight down at it), a saved view, a sheet, or the full-page Project Hub. */
 export type OpenItem =
+  | { readonly kind: 'pdf'; readonly id: string }
   | { readonly kind: 'model'; readonly mode: '3d' | 'plan' }
   | { readonly kind: 'view'; readonly id: string }
   | { readonly kind: 'sheet'; readonly id: string }
@@ -40,6 +41,7 @@ export function newId(prefix: string): string {
 export function sameOpen(a: OpenItem, b: OpenItem): boolean {
   if (a.kind === 'model' && b.kind === 'model') return a.mode === b.mode
   if (a.kind === 'view' && b.kind === 'view') return a.id === b.id
+  if (a.kind === 'pdf' && b.kind === 'pdf') return a.id === b.id
   if (a.kind === 'sheet' && b.kind === 'sheet') return a.id === b.id
   if (a.kind === 'hub' && b.kind === 'hub') return a.section === b.section
   return false

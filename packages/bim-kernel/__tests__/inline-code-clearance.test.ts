@@ -199,10 +199,12 @@ it("keeps automatic clearance on untouched repeats and breaks the line only for 
   const untouched = read(base);
   expect(untouched.codes).toHaveLength(1);
   expect(moved({ "1": 12 }).codes).toEqual(untouched.codes);
+  // Put where the tee is, it slides along to the nearest clear spot instead of vanishing (#415).
   const blocked = moved({ "0": 1 });
-  expect(blocked.codes).toHaveLength(0);
-  expect(blocked.gaps).toHaveLength(0);
-  expect(blocked.lines).toHaveLength(1);
+  expect(blocked.codes).toHaveLength(1);
+  expect(Math.abs((blocked.codes[0]?.at.y ?? NaN) - blocked.center.y)).toBeGreaterThan(5);
+  expect(blocked.gaps).toHaveLength(1);
+  expect(blocked.lines).toHaveLength(2);
   const clear = moved({ "0": 16 });
   expect(clear.codes).toHaveLength(1);
   expect(clear.gaps).toHaveLength(1);

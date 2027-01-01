@@ -76,6 +76,12 @@ const input = z.looseObject({
 });
 
 export function reviewOutdoorAir(spec,liveHVAC,model) {
+  if (spec.withAirLoops || liveHVAC?.airLoops) {
+    if (!spec.withAirLoops || !spec.withModelHVAC || !spec.withOutdoorAir || !liveHVAC?.airLoops) {
+      throw Error("Match the detailed air loop mode and outdoor air to the BIM plan.");
+    }
+    return {method:"Meter each intake and relief. Allocate the mixed outdoor air by the live branch fraction."};
+  }
   const selected = liveHVAC?.outdoorNode;
   if ((spec.withOutdoorAir ?? false) !== (selected!==undefined)) throw Error("Outdoor air mode differs from the plan.");
   if (selected===undefined) {

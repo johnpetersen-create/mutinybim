@@ -74,7 +74,7 @@ export interface EditingPresence extends CellRef {
 
 export type ScheduleEvent =
   /** `total`: the whole schedule's row count (the window holds `rows.rowCount`). */
-  | { readonly type: "rows"; readonly rows: RowSet; readonly total: number; readonly window: ScheduleWindow }
+  | { readonly type: "rows"; readonly rows: RowSet; readonly total: number; readonly window: ScheduleWindow; readonly policyRevision?: number }
   | { readonly type: "patch"; readonly patch: RowPatch; readonly total?: number }
   | { readonly type: "closed"; readonly reason: ScheduleClosedReason; readonly message: string }
   | { readonly type: "presence"; readonly editing: readonly EditingPresence[] }
@@ -270,7 +270,7 @@ export class SyncScheduleConnection implements ScheduleConnection {
         if (!sub) return;
         sub.rows = decodeRowSet(msg.rows);
         sub.viewId = sub.rows.viewId;
-        sub.listener({ type: "rows", rows: sub.rows, total: msg.total, window: msg.window });
+        sub.listener({ type: "rows", rows: sub.rows, total: msg.total, window: msg.window, ...(msg.policyRevision !== undefined ? { policyRevision: msg.policyRevision } : {}) });
         sub.listener({ type: "presence", editing: this.editingOn(sub.viewId) });
         return;
       }

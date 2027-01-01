@@ -69,7 +69,7 @@ export function segmentsProperlyCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boole
   return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
 }
 
-function selfIntersectsDirectly(outline: readonly Vec2[]): boolean {
+function selfIntersectsDirectly(outline: readonly Vec2[], crosses: typeof segmentsProperlyCross): boolean {
   const n = outline.length;
   for (let i = 0; i < n; i++) {
     const a = outline[i] as Vec2;
@@ -83,7 +83,7 @@ function selfIntersectsDirectly(outline: readonly Vec2[]): boolean {
       // Rounding can flip orientation signs for nearly collinear edges with disjoint bounds.
       if (Math.min(c.x, d.x) > maxX || Math.max(c.x, d.x) < minX) continue;
       if (Math.min(c.y, d.y) > maxY || Math.max(c.y, d.y) < minY) continue;
-      if (segmentsProperlyCross(a, b, c, d)) return true;
+      if (crosses(a, b, c, d)) return true;
     }
   }
   return false;
@@ -91,9 +91,14 @@ function selfIntersectsDirectly(outline: readonly Vec2[]): boolean {
 
 /** True when two non-adjacent edges cross strictly. Only pairs with overlapping bounds need an orientation test. */
 export function selfIntersects(outline: readonly Vec2[]): boolean {
+  return hasCrossing(outline, segmentsProperlyCross);
+}
+
+/** Strict and rounding-aware checks share one pass over candidate edge pairs. */
+function hasCrossing(outline: readonly Vec2[], crosses: typeof segmentsProperlyCross): boolean {
   const n = outline.length;
   // Avoid allocating and sorting on the usual small room outlines, or sorting without finite bounds.
-  if (n <= 32 || outline.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y))) return selfIntersectsDirectly(outline);
+  if (n <= 32 || outline.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y))) return selfIntersectsDirectly(outline, crosses);
 
   const edges = outline.map((a, index) => {
     const b = geometryAt(outline, (index + 1) % n);
@@ -109,10 +114,32 @@ export function selfIntersects(outline: readonly Vec2[]): boolean {
       if (second.minY > first.maxY || first.minY > second.maxY) continue;
       const separation = Math.abs(first.index - second.index);
       if (separation === 1 || separation === n - 1) continue;
-      if (segmentsProperlyCross(first.a, first.b, second.a, second.b)) return true;
+      if (crosses(first.a, first.b, second.a, second.b)) return true;
     }
   }
   return false;
+}
+
+/** Corners are stored to 0.001 mm, so an edge ending on another one can land this far past it. */
+const TOUCH_MM = 0.01;
+
+/**
+ * True when a floor's or ceiling's outline crosses itself. As `selfIntersects` on the outline without its repeated
+ * corners, except that an edge which only reaches another one and passes it by rounding still touches it: turned off
+ * the axes, an outline lying along its own edge would otherwise read as crossed.
+ */
+export function outlineCrossesItself(points: readonly Vec2[]): boolean {
+  return hasCrossing(cleanOutline(points), crossesBeyondRounding);
+}
+
+function crossesBeyondRounding(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  if (!segmentsProperlyCross(a, b, c, d)) return false;
+  return clearOfLine(a, c, d) && clearOfLine(b, c, d) && clearOfLine(c, a, b) && clearOfLine(d, a, b);
+}
+
+function clearOfLine(p: Vec2, a: Vec2, b: Vec2): boolean {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  return Math.abs(dx * (p.y - a.y) - dy * (p.x - a.x)) > TOUCH_MM * Math.hypot(dx, dy);
 }
 
 /** What is wrong with an outline, as a word the caller puts its own sentence to. */

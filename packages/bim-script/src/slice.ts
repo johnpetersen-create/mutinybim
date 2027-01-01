@@ -1725,7 +1725,7 @@ export interface LinkedWallSnapScriptOptions {
 
 /** What a script reads the model through. Beyond its reads: `ScriptReadError`. Elements its own edits made are always readable. */
 export interface SliceReader {
-  /** The element, or a plain error when it isn't in what the script reads. */
+  /** The element, or a plain error: what to add to `reads`, or, for a script that read the whole model, that there is no such element. */
   get(id: string): BimElement;
   /** The element when present in the slice, else undefined (no error: for "is it there yet?"). */
   find(id: string): BimElement | undefined;
@@ -1788,13 +1788,35 @@ function resolveLinkedStoreyUpperMm(
 }
 
 /**
+ * Why `get` has nothing for `id`. Only a script that asked for everything, and whose slice proves it was sent
+ * everything, hears that the model has no such element. With narrower reads the words are the same whether the model
+ * has the id or not, even where those reads happen to cover it all: that would tell the script nothing else exists.
+ */
+function absentWords(slice: ModelSlice, id: string, hadIt: boolean): string {
+  if (hadIt) return `"${id}" was removed earlier in this script. Read it before that edit, or use ctx.model.find to allow for it being gone.`;
+  if (!slice.reads.all) return `This script read ${id}, which isn't in what it reads. Add "${id}" to reads.ids, or its kind to reads.kinds.`;
+  if (slice.areaOnly) return `"${id}" isn't in what this run read. It read one level or zone, and the rest of the model may have it. Run again without that filter.`;
+  if (!slice.complete) return `"${id}" isn't in what this run was sent. It asked for the whole model, but nothing confirms it was all sent, so this run can't tell whether the model has it. Run the script again on a current server.`;
+  return `There is no element "${id}" in the model this script read (revision ${slice.revision}). Check the id: it may be mistyped, or the element deleted. Where an element may be missing, use ctx.model.find, which returns undefined.`;
+}
+
+/**
  * A reader over the working copy, which holds only the slice plus what the
- * script's own edits made: an id that isn't there was never sent, so the
- * error names what to add to `reads`.
+ * script's own edits made. An id that isn't there gets `absentWords`.
  */
 export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?: PackSet): SliceReader {
   const reads = slice.reads;
   const sources = (): readonly LinkedSurfaceSource[] => slice.linkedSources ?? [];
+  // Ids this reader has handed out. Only the script's own edits change the working copy, so one that goes was removed by them.
+  const handedOut = new Set<string>();
+  const live = (id: string): BimElement | undefined => {
+    const elements = current().elements;
+    if (!Object.hasOwn(elements, id)) return undefined;
+    const el = elements[id];
+    if (!isLiveElement(el)) return undefined;
+    handedOut.add(id);
+    return el;
+  };
   function ofKind<K extends BimElement["kind"]>(kind: K): Extract<BimElement, { kind: K }>[];
   function ofKind(kind: string): BimElement[];
   function ofKind(kind: string): BimElement[] {
@@ -1804,14 +1826,11 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?
   return {
     revision: slice.revision,
     get(id) {
-      const el = current().elements[id];
-      if (isLiveElement(el)) return el;
-      throw new ScriptReadError(`This script read ${id}, which isn't in what it reads. Add "${id}" to reads.ids, or its kind to reads.kinds.`);
+      const el = live(id);
+      if (el) return el;
+      throw new ScriptReadError(absentWords(slice, id, handedOut.has(id) || isLiveElement(Object.hasOwn(slice.elements, id) ? slice.elements[id] : undefined)));
     },
-    find(id) {
-      const el = current().elements[id];
-      return isLiveElement(el) ? el : undefined;
-    },
+    find: live,
     ofKind,
     levels() {
       if (!reads.all && !reads.levels && !reads.kinds?.includes("level")) {

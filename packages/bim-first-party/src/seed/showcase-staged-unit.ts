@@ -2,7 +2,7 @@
 import { asElementId, elementsOfKind, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { compileModelToEpJson, roomCapacitanceOf, STAGED_UNIT_CHART_ID, stagedModeLabel, stagedUnitCommands, type StagedRoomConditions, type StagedUnitChartShows, type StagedUnitResult } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
-import { HUMIDITY_SETPOINT_PCT } from "./showcase-sequence";
+import { HUMIDITY_SETPOINT_PCT, NIGHT_RH_PARAM } from "./showcase-sequence";
 import { RECORDED_STAGED_UNIT } from "./showcase-staged-unit.recorded";
 import { showcaseTable } from "./showcase-table";
 
@@ -44,10 +44,12 @@ export function stagedNightOffTrial(model: ModelState): readonly Command[] {
   const unit = elementsOfKind(model.elements, "part").find((p) => p.mark === RECORDED_STAGED_MARK);
   const type = unit && model.elements[unit.typeId];
   if (!unit || type?.kind !== "part_type") throw new Error(`Showcase: ${RECORDED_STAGED_MARK} has no type to try a schedule on`);
+  // The recorded comparison used temperature setback alone, without a night RH call.
+  const { [NIGHT_RH_PARAM]: _nightRh, ...typeValues } = type.definition.typeValues;
   const schedule = "trial_staged_unit_hours";
   return [
     { type: "upsert_operating_schedule", schedule: { id: schedule, name: "Trial: 7 am to 6 pm", valueType: "fraction", rules: [{ dayTypes: ["all_days"], periods: [{ untilHour: TRIAL.starts, value: 0 }, { untilHour: TRIAL.stops, value: 1 }, { untilHour: 24, value: 0 }] }] } },
-    { type: "save_part_types", label: "Trial: RTU-81 on night setpoints", types: [{ typeId: type.id, definition: { ...type.definition, scheduleKey: schedule } }] },
+    { type: "save_part_types", label: "Trial: RTU-81 on night setpoints", types: [{ typeId: type.id, definition: { ...type.definition, typeValues, scheduleKey: schedule } }] },
     { type: "set_element_values", elementIds: ["sp-218"], values: { "mechanical.gain_schedule": schedule } },
   ];
 }
@@ -118,8 +120,8 @@ export function showcaseStagedUnitSheet(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "HOW IT IS SIMULATED", bold: true }] },
         { runs: [{ text: `EnergyPlus ${RECORDED_STAGED_UNIT.engineVersion} design days in one-minute steps. A stage is on or off, at its own airflow and at the capacity of the unit's published table (M-308). Times and differentials are from its sequence of operation (BA-201).` }] },
-        { runs: [{ text: "Occupied hours are those the unit's own operating schedule runs it. RTU-81 has no schedule, so they are the whole day. In the trial it runs at night only on its night setpoints (BA-201), and the whole-day values count those hours too. It starts as the room opens, with no warm-up or cool-down first, so the occupied hours start in a warm or cold room. The trial is not saved on the unit." }] },
-        { runs: [{ text: "Free cooling comes first. A cooling call in a humid room runs subcooling. The unit's subcooling table is for stage 2, so both compressors run for it, at stage 2 airflow, even when stage 1 could cool the room. With no cooling call, hot gas reheat dries the room." }] },
+        { runs: [{ text: "Occupied hours are those the unit's own operating schedule runs it. RTU-81 has no schedule, so they are the whole day. The trial uses night temperature setback alone (BA-201). It omits the night humidity target on BA-206. It starts as the room opens, with no warm-up or cool-down first, so the occupied hours start in a warm or cold room. The trial is not saved on the unit." }] },
+        { runs: [{ text: "RTU-81 gives free cooling priority by default. For drying first, set First call served to humidity on RTU-81 and rerun. With a cooling call, drying uses both compressors at stage 2 airflow. Otherwise it uses hot gas reheat." }] },
         { runs: [{ text: `Furniture and finishes store heat and moisture. The room holds ${held.heat.multiple} times the heat of its air and ${held.moisture.multiple} times the moisture, ${held.heat.source === "stated" ? held.heat.from : "the least published for furnished rooms (LBNL 2017; EPA 2001 in NREL/TP-5500-57441)"}. Compressor starts depend on it. Set your own with roomCapacitance.` }] },
         { runs: [{ text: "A room is counted above its cooling setpoint from 0.4 °F past it. Stage 2 waits for 2 °F, so many of these hours are the sequence's own." }] },
         { runs: [{ text: "Not in the run: start-up loss, water drying off the coil into the room, and a supply air low limit in free cooling. The unit states no heating output, so EnergyPlus sized its heating coil." }] },

@@ -106,6 +106,11 @@ IDs to `reads.calc`. If the slice is missing what a calculation needs,
 returns it or `undefined`. Elements the script's own edits made are always
 readable.
 
+With `reads: { all: true }`, `get` says when the model has no such element.
+With narrower reads it says what to add to `reads`, in the same words whether
+or not the model has the id: a script can't use it to learn what it wasn't
+given. A run limited to one level or zone says so.
+
 ### Read the Structural Code of Record
 
 The model's active `code_of_record.*` determinations hold each adopted code

@@ -3,8 +3,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { schemaOnce, schemaOnce2 } from "../support/edit-schemas";
 import { notTheRecordedCode, recordedCodeOutsideNec, resolveNecEdition, type NecEdition, type NecEditionYear } from "@permitzip/bim-calc";
-import { necElectricalRules, nextStandardRating, connectedLoadsOnly, ElectricalLoadEngine, hasIncompleteLoad, PHASE_NAMES, describeCircuit, distributionEquipment, electricalNodeDisplayReport, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut } from "@permitzip/bim-pack-electrical";
-import { plannedPartGroups, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { necElectricalRules, nextStandardRating, connectedLoadsOnly, ElectricalLoadEngine, hasIncompleteLoad, PHASE_NAMES, describeCircuit, distributionEquipment, electricalNodeDisplayReport, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut, feederSizeToken, resolveConductorReplacement } from "@permitzip/bim-pack-electrical";
+import { plannedPartGroups, type Command, type ConductorSet, type ModelState } from "@permitzip/bim-kernel";
 import { tradeBaseRevision as baseRevision, explain, failure, runEdit, tradeTarget as target, text, withSession, type Extra, type ResolveBimCaller } from "../runtime";
 import type { ProjectAdoptionLookup } from "../calc/capabilities";
 import { noAdoptedElectricalCode } from "../calc/local";
@@ -177,8 +177,24 @@ export function circuitIdFor(modelId: string, sourceId: string, positions: reado
   return `ckt-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
 }
 
-function conductorsOf(c: z.infer<typeof conductorArgs> | undefined) {
-  return c ? { sets: c.sets, phaseSize: c.phase_size, ...(c.neutral_size ? { neutralSize: c.neutral_size } : {}), ...(c.ground_size ? { groundSize: c.ground_size } : {}), material: c.material } : undefined;
+type ConductorArgs = z.infer<typeof conductorArgs>;
+
+function conductorsOf(c: ConductorArgs): ConductorSet {
+  return { sets: c.sets, phaseSize: c.phase_size, ...(c.neutral_size ? { neutralSize: c.neutral_size } : {}), ...(c.ground_size ? { groundSize: c.ground_size } : {}), ...(c.ground_role ? { groundRole: c.ground_role } : {}), material: c.material };
+}
+
+function circuitConductors(c: ConductorArgs, circuitId: string | undefined, feederType: string | null | undefined, model: ModelState | null): ConductorSet | string {
+  const next = conductorsOf(c);
+  if (c.ground_role || (!circuitId && !feederType)) return next;
+  const roles = "conductors.ground_role: egc for an equipment ground, ssbj for a supply-side bonding jumper";
+  if (!model) return `Not saved: the ground's role cannot be checked here. Give ${roles}.`;
+  const link = circuitId ? model.elements[circuitId] : undefined;
+  if (circuitId && link?.kind !== "service_link") return next; // Kernel reports a missing circuit.
+  const result = resolveConductorReplacement(model.elements, link?.kind === "service_link" ? link : undefined, feederType, next);
+  if ("conductors" in result) return result.conductors;
+  if ("missingType" in result) return `Not saved: cannot find feeder type ${result.missingType}. Give ${roles}.`;
+  if ("conflictingRole" in result) return `Not saved: only one of this circuit and feeder type ${feederType} has a supply-side bonding jumper. Give ${roles}.`;
+  return `Not saved: this feeder has a supply-side bonding jumper${result.missingJumper ? ` (#${feederSizeToken(result.missingJumper)})` : ""}, and these conductors leave it out. Give conductors.ground_size for the new size.`;
 }
 
 /** Arguments of each circuit edit, shared by the edit tools and bim_preview_circuit_edit (declared by the Electrical add-on). */
@@ -208,11 +224,13 @@ export function circuitCommand(tool: CircuitEditTool, raw: unknown, modelId: str
         const built = dedicatedCircuitsCommand(model, modelId, args, dedicated);
         return typeof built === "string" ? built : built.command;
       }
+      const conductors = args.conductors && circuitConductors(args.conductors, undefined, args.feeder_type, model);
+      if (typeof conductors === "string") return conductors;
       const electrical = {
         ...(args.breaker_a !== undefined ? { ratingA: args.breaker_a } : {}),
         ...(args.frame_a !== undefined ? { frameA: args.frame_a } : {}),
         ...(args.load_class ? { loadClass: args.load_class } : {}),
-        ...(args.conductors ? { conductors: conductorsOf(args.conductors) } : {}),
+        ...(conductors ? { conductors } : {}),
         ...(args.length_ft !== undefined ? { lengthFt: args.length_ft } : {}),
         ...(args.feeder_type ? { feederType: args.feeder_type } : {}),
       };
@@ -230,11 +248,13 @@ export function circuitCommand(tool: CircuitEditTool, raw: unknown, modelId: str
       const parsed = argsOf("bim_edit_circuit").safeParse(raw);
       if (!parsed.success) return bad(parsed.error.issues);
       const args = parsed.data;
+      const conductors = args.conductors ? circuitConductors(args.conductors, args.circuit_id, args.feeder_type, model) : args.conductors;
+      if (typeof conductors === "string") return conductors;
       const electrical = {
         ...(args.breaker_a !== undefined ? { ratingA: args.breaker_a } : {}),
         ...(args.frame_a !== undefined ? { frameA: args.frame_a } : {}),
         ...(args.load_class !== undefined ? { loadClass: args.load_class } : {}),
-        ...(args.conductors !== undefined ? { conductors: args.conductors === null ? null : conductorsOf(args.conductors) } : {}),
+        ...(conductors !== undefined ? { conductors } : {}),
         ...(args.length_ft !== undefined ? { lengthFt: args.length_ft } : {}),
         ...(args.feeder_type !== undefined ? { feederType: args.feeder_type } : {}),
       };
@@ -309,7 +329,9 @@ export function registerBimElectricalTools(server: McpServer, caller: ResolveBim
         const oneEach = tool === "bim_create_circuit" && raw.one_circuit_each === true;
         let model: ModelState | null = null;
         let dedicated: DedicatedCircuitRules | undefined;
-        if (tool === "bim_feed_panel" || oneEach) {
+        // New conductors keep the saved ground's role, so a resize reads the circuit first.
+        const needsRole = Boolean(raw.conductors) && (tool === "bim_edit_circuit" || (tool === "bim_create_circuit" && Boolean(raw.feeder_type)));
+        if (tool === "bim_feed_panel" || oneEach || needsRole) {
           try {
             const who = await caller(extra, args.project_id, false);
             if (oneEach) {

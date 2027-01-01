@@ -1,5 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { createHash } from "node:crypto";
 import { pdfUploads } from "../src/pdf-upload-script";
 import { pdfLimit, pdfParts } from "../src/pdf-upload-parts";
 
@@ -92,4 +93,29 @@ test("a completed PDF can retry after an interrupted approval but still needs a 
   expect((await retry())?.isError).toBe(true);
   expect(calls).toBe(3);
   expect(saves).toEqual([name]);
+});
+
+test.each(["sha384", "sha512"])("resuming a %s pinned transfer verifies the complete file and keeps the same grant", algorithm => {
+  const read = pdfParts();
+  const pdf = Buffer.from("%PDF-1.4\nsample\n%%EOF");
+  const expectedDigest = algorithm + ":" + createHash(algorithm).update(pdf).digest("hex");
+  const first = { ...encode(pdf.subarray(0, 8), pdf.length), expectedDigest };
+  const rest = encode(pdf.subarray(8), pdf.length);
+  const resume = { ...session, runId: "new" };
+  const begin = () => {
+    const part = read(session, "main", first);
+    if (!part || !("upload" in part)) throw new Error("Missing upload ID");
+    return { ...part, ...rest, expectedDigest };
+  };
+  expect(read(session, "main", { ...first, expectedDigest: "bad" })).toBeUndefined();
+  const finish = begin();
+  expect(read(resume, "main", { ...rest, upload: finish.upload, offset: finish.offset })).toBeUndefined();
+  expect(read(resume, "main", { ...finish, expectedDigest: algorithm + ":" + "0".repeat(algorithm === "sha384" ? 96 : 128) })).toBeUndefined();
+  expect(read({ ...resume, grantId: "other" }, "main", finish)).toBeUndefined();
+  expect(read({ ...resume, user: "other" }, "main", finish)).toBeUndefined();
+  expect(read(resume, "other", finish)).toBeUndefined();
+  expect(read(resume, "main", { ...finish, ...encode(Buffer.from("\nchange\n%%EOF"), pdf.length) })).toBeUndefined();
+  expect(read(resume, "main", finish)).toBeUndefined();
+  expect(read(resume, "main", begin())).toEqual({ name, bytes: pdf });
+  expect(read(session, "main", { ...encode(pdf, pdf.length), expectedDigest })).toEqual({ name, bytes: pdf });
 });

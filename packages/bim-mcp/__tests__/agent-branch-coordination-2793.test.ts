@@ -149,24 +149,35 @@ describe("MCP cross-branch agent coordination (#2793)", () => {
       await makeBranch("Structural");
 
       // 3. Routine claim & dependency on Structural under --approve ask -> lands WITHOUT prompting the human (0 prompts) and ZERO model revision bump!
-      const claimAndDepSource = `
+      const claimAndDepSource = (id?: string) => `
         import { branches, defineScript } from "@permitzip/bim-script";
         export default defineScript({
           kind: "layout",
           reads: { coordination: true },
           run(ctx) {
             branches.claimWork(ctx, { summary: "Sizing roof framing for RTU-3", scope: { disciplines: ["structure"], levelIds: ["Roof"] } });
-            branches.dependOn(ctx, { elementId: "rtu-3", fields: ["values.weight"], assumption: "Roof beams sized for 10,800 lb" });
+            branches.dependOn(ctx, { ${id ? `dependencyId: ${JSON.stringify(id)}, ` : ""}elementId: "rtu-3", fields: ["values.weight"], assumption: "Roof beams sized for 10,800 lb" });
           },
         });
       `;
-      const claimPrev = await agentAsk.call("bim_run_script", { model_id: "coord-mcp", branch: "Structural", script: { source: claimAndDepSource } });
+      const claimPrev = await agentAsk.call("bim_run_script", { model_id: "coord-mcp", branch: "Structural", script: { source: claimAndDepSource() } });
       expect(claimPrev.status).toBe("previewed");
       expect(claimPrev.lands_without_approval).toBe(true);
       const claimApply = await agentAsk.call("bim_apply_output", (claimPrev.apply_with as { args: Record<string, unknown> }).args);
       expect(claimApply.status).toBe("saved");
       expect(claimApply.model_revision_unchanged).toBe(true);
       expect(agentAsk.prompts()).toBe(0);
+
+      // The second action would update Structural's dependency using Mechanical's values.
+      // Refuse the whole request before the first claim can persist.
+      const [, { dependency }] = claimApply.coordination_results as [unknown, { dependency: { id: string } }];
+      const mechanical = { model_id: "coord-mcp", branch: "Mechanical" };
+      const wrong = await agentAsk.call("bim_run_script", { ...mechanical, script: { source: claimAndDepSource(dependency.id) } });
+      expect(await agentAsk.call("bim_apply_output", (wrong.apply_with as { args: Record<string, unknown> }).args))
+        .toMatchObject({ status: "refused", nothing_changed: true, message: expect.stringMatching(/branch/i) });
+      expect(await agentAsk.call("bim_model_summary", mechanical)).toMatchObject({
+        coordination: { assignments: [{ branch: "Structural" }] },
+      });
 
       // 4. Mechanical previews changing RTU-3 weight -> preview automatically surfaces Structural's affected dependency!
       const editRtuSource = `
@@ -300,10 +311,10 @@ describe("MCP cross-branch agent coordination (#2793)", () => {
     const request = jest.spyOn(AgentSession.prototype, "request").mockImplementation(function (this: AgentSession, message) {
       return offline && message.type === "coordination_read" ? Promise.reject(new Error("board offline")) : real.call(this, message);
     });
-    const preview = (name: string) => agent.call("bim_run_script", {
+    const preview = (name: string, coordination = false) => agent.call("bim_run_script", {
       model_id: "coord-mcp",
       script: { source: `import { defineScript } from "@permitzip/bim-script";
-        export default defineScript({ kind: "layout", reads: { ids: ["Roof"] }, run(ctx) {
+        export default defineScript({ kind: "layout", reads: { ids: ["Roof"], coordination: ${coordination} }, run(ctx) {
           ctx.edit({ type: "update_level", levelId: "Roof", name: ${JSON.stringify(name)} });
           ctx.label("Rename the roof level");
         } });` },
@@ -321,10 +332,45 @@ describe("MCP cross-branch agent coordination (#2793)", () => {
         offline = false;
         expect((await apply(seen)).status).toBe("saved");
       }
+      const readsBoard = await preview("Roof from board", true);
       offline = true;
       expect(await agent.call("bim_model_summary", { model_id: "coord-mcp" })).toMatchObject({ coordination: { unchecked: true } });
+      expect(await apply(readsBoard)).toMatchObject({
+        status: "refused", nothing_changed: true, message: expect.stringMatching(/bim_run_script/),
+      });
     } finally {
       request.mockRestore();
+      await agent.close();
+    }
+  }, 60_000);
+
+  it("does not report saved for a mixed writeback under explicit approval", async () => {
+    const model = modelWithRtu();
+    await models.seed({ ...model, modelId: "mixed", settings: { ...model.settings, coordinationPolicy: {
+      assignments: "require_approval", dependencies: "auto", questionProposals: "auto", allowInferredNotices: true,
+    } } });
+    const agent = await connectAgent("ask", true, undefined, {
+      runAnalyses: async () => [{ engine: "mock-energy", status: "completed", writebackCommands: [
+        { type: "update_level", levelId: "Roof", name: "Analyzed" } as Command,
+      ] }],
+    });
+    try {
+      const script = (writeback: boolean) => ({ source: `
+        import { branches, defineScript } from "@permitzip/bim-script";
+        export default defineScript({ kind: "layout", reads: { ids: ["Roof"] }, run(ctx) {
+          branches.claimWork(ctx, { summary: "Sizing", scope: { levelIds: ["Roof"] } });
+          ${writeback ? 'ctx.analyze({ engine: "mock-energy", writeback: true });' : ""}
+        } });` });
+      const claim = await agent.call("bim_run_script", { model_id: "mixed", script: script(false) });
+      expect(claim.approval).toBe("ask_every_time");
+      const { args } = claim.apply_with as { args: Record<string, unknown> };
+      // Apply must check the rerun too, even if the caller already has an approval request.
+      const landed = await agent.call("bim_apply_output", { ...args, script: script(true) });
+      expect(landed).toMatchObject({ status: "refused", nothing_changed: true, message: expect.stringMatching(/separate/i) });
+      expect(agent.prompts()).toBe(0);
+      expect(await agent.call("bim_apply_output", args)).toMatchObject({ status: "saved", kind: "coordination" });
+      expect(agent.prompts()).toBe(1);
+    } finally {
       await agent.close();
     }
   }, 60_000);
@@ -373,9 +419,15 @@ describe("MCP cross-branch agent coordination (#2793)", () => {
         await waiting.close();
       }
       expect(analyses).toBe(0);
-      expect((await run(analyze, "Frame")).coordination).toMatchObject({ changed_assumptions: expect.arrayContaining([expect.objectContaining({
+      const changed = { changed_assumptions: expect.arrayContaining([expect.objectContaining({
         source_branch: "Air", changes: [{ field: "values.weight", previous: 10800, current: 12200 }],
-      })]) });
+      })]) };
+      expect((await run(analyze, "Frame")).coordination).toMatchObject(changed);
+      const mixed = await run(`branches.claimWork(ctx, { summary: "Sizing", scope: { levelIds: ["Roof"] } }); ${analyze}`, "Frame");
+      expect(mixed).toMatchObject({
+        status: "refused", nothing_changed: true, coordination: changed, message: expect.stringMatching(/separate/i),
+      });
+      expect(mixed).not.toHaveProperty("apply_with");
       const real = AgentSession.prototype.request;
       const request = jest.spyOn(AgentSession.prototype, "request").mockImplementation(function (this: AgentSession, message) {
         return message.type === "coordination_read" ? Promise.reject(new Error("board offline")) : real.call(this, message);

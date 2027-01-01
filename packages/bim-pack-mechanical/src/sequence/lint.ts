@@ -68,7 +68,7 @@ export const sequenceRules: readonly RuleDef[] = [
       if (a.unresolved.length > 0 || a.trigger === MISSING) emit([a.pointId], `${el.mark || el.id} alarm on ${a.tag} prints "${a.trigger}"`, "give the point alarmLimits, or its delay a setpoint, with controls.setPoint");
     }
   }),
-  conflictRule("sequence-energy-humidity", "Dehumidification setpoint that differs from the unit's EnergyPlus run", ["space.humidity_setpoint"], "make the point's setpoint and the unit's dehumidification_setpoint_rh_pct the same"),
+  conflictRule("sequence-energy-humidity", "Dehumidification setpoint that differs from the unit's EnergyPlus run", ["space.humidity_setpoint", "space.unoccupied_humidity_setpoint", "dehumidification.outdoor_low_limit"], "match the point to the corresponding humidity setpoint or outdoor temperature limit on the unit"),
   conflictRule("sequence-energy-economizer", "Economizer limit that differs from the unit's EnergyPlus run", ECONOMIZER_LIMITS, "set economizer_high_limit_f or economizer_high_limit_btu_lb on the unit's outdoor air damper section to the sequence's value, or write {unit.economizer_limit} in the step"),
   {
     id: "sequence-exhaust-over-outdoor", version: 1, pack: "systems", severity: "warning", scope: "element", kinds: ["part"], reads: READS, partialModelReadIssue,

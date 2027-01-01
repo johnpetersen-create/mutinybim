@@ -16,7 +16,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 export function elementTypeOf(elements: Elements, el: BimElement): ElementTypeElement | null {
   if (!hasElementTypeFields(el) || el.typeId === undefined) return null;
   const type = elements[el.typeId];
-  return type?.kind === "element_type" ? type : null;
+  return type?.kind === "element_type" && isLiveElement(type) ? type : null;
 }
 
 /** A value by parameter key: the element's own, else its type's. */
@@ -30,10 +30,7 @@ export function elementTypeValue(elements: Elements, el: BimElement, key: string
   if (!hasElementTypeFields(el)) return undefined;
   const own = el.values?.[key];
   if (own !== undefined) return own;
-  if (el.typeId === undefined) return undefined;
-  const type = elements[el.typeId];
-  if (type?.kind === "element_type") return type.values?.[key];
-  return type?.kind === "part_type" && isLiveElement(type) ? type.definition.typeValues[key] : undefined;
+  return typeValueOf(elements, el, key);
 }
 
 /** Where one parameter's value comes from: the element's own (an override of its type), its type, or nowhere. */
@@ -48,19 +45,19 @@ export interface ElementValueSource {
 }
 
 /** The type's own value for a key (an `element_type`'s values, a part type's type values). */
-function typeValueOf(elements: Elements, el: BimElement): (key: string) => ParamValue | undefined {
+function typeValueOf(elements: Elements, el: BimElement, key: string): ParamValue | undefined {
   const typeId = el.kind === "part" ? el.typeId : hasElementTypeFields(el) ? el.typeId : undefined;
   const type = typeId === undefined ? undefined : elements[typeId];
-  if (type?.kind === "element_type") return (key) => type.values?.[key];
-  if (type?.kind === "part_type" && isLiveElement(type)) return (key) => type.definition.typeValues[key];
-  return () => undefined;
+  if (!isLiveElement(type)) return undefined;
+  if (type.kind === "element_type") return type.values?.[key];
+  return type.kind === "part_type" ? type.definition.typeValues[key] : undefined;
 }
 
 /** Any parameter, any kind: the element's own value overrides its type's; clearing the own value puts the type's back. */
 export function elementValueSource(elements: Elements, el: BimElement, key: string): ElementValueSource {
   const own = el.kind === "part" ? el.values[key] : isValuedElement(el) || hasElementTypeFields(el) ? el.values?.[key] : undefined;
   // A zone, space or system has no type: its own value is all there is.
-  const typeValue = isValuedElement(el) ? undefined : typeValueOf(elements, el)(key);
+  const typeValue = isValuedElement(el) ? undefined : typeValueOf(elements, el, key);
   if (own !== undefined) return { value: own, from: "instance", typeValue, overridesType: typeValue === undefined || JSON.stringify(own) !== JSON.stringify(typeValue) };
   return { value: typeValue, from: typeValue === undefined ? null : "type", typeValue, overridesType: false };
 }

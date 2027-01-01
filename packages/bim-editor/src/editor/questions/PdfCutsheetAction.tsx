@@ -9,6 +9,7 @@ import type { ModelStore } from '../model-store'
 import type { SubmitCommand } from '../views-sheets/types'
 
 export interface CutsheetProps {
+  onOpenFile?: (id: string, page: number, pin?: string) => void
   files: NonNullable<EditorDataHost['drawingFiles']>
   projectId: string
   store: ModelStore

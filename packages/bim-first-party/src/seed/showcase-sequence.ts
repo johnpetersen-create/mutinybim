@@ -80,7 +80,7 @@ const DATA: Readonly<Record<string, PartSection["params"]>> = { cooling_coil: { 
 const RECT = { width: 24 * IN, height: 8 * IN };
 const port = (id: string, label: string, systemKind: Connector["systemKind"], x: number, flowDirection: "in" | "out"): Connector => ({ ...below(id, label, systemKind, x, flowDirection), shape: "rect", ...RECT, widthAxis: [1, 0, 0] });
 
-const ROOFTOP_BODY = definition("Electric heat, hot gas reheat", "Rooftop unit", [96, 60, 42], { supply_cfm: ["Supply airflow", 1600], outdoor_cfm: ["Outdoor airflow", 500] }, [], [
+const ROOFTOP_BODY = definition("Electric heat, hot gas reheat", "Rooftop unit", [96, 60, 42], { supply_cfm: ["Supply airflow", 1600], heating_supply_cfm: ["Supply airflow, heating", 1600], outdoor_cfm: ["Outdoor airflow", 500], low_fan_outdoor_cfm: ["Outdoor airflow, low fan", 500] }, [], [
   port("return", "Return", "return_air", -24, "in"), port("supply", "Supply", "supply_air", 24, "out"),
   { ...signal("bas", "Room sensor and network", [-48 * IN, 0, 24 * IN], [-1, 0, 0]), role: "load", flowDirection: "in" },
 ]);
@@ -90,11 +90,14 @@ const CAPACITY = syntheticCapacity("Synthetic table SYN-RTU-4R, not a manufactur
 export const HUMIDITY_SETPOINT_PCT = 60;
 /** What its economizer closes on, for the energy code check on M-313. The dry bulb limit is on its damper and the enthalpy limit in its sequence. */
 const HIGH_LIMIT_CONTROL = { name: ENERGY_CODE_PARAMS.economizerHighLimit, label: ENERGY_CODE_PARAM_DEFS.find((d) => d.name === ENERGY_CODE_PARAMS.economizerHighLimit)?.label ?? "", kind: "text" as const };
+// Shown on BA-206 but inactive for this continuously occupied unit.
+export const NIGHT_RH_PARAM = "unoccupied_dehumidification_setpoint_rh_pct";
 const ROOFTOP_UNIT: PartTypeDefinition = {
   ...ROOFTOP_BODY,
   curves: CAPACITY.curves,
-  typeParams: [...ROOFTOP_BODY.typeParams, ...CAPACITY.params, { name: DEHUMIDIFICATION_SETPOINT_PARAM, label: "Dehumidification setpoint, room RH", kind: "number", unit: "%", min: 1, max: 99 }, HIGH_LIMIT_CONTROL],
-  typeValues: { ...ROOFTOP_BODY.typeValues, ...CAPACITY.values, [DEHUMIDIFICATION_SETPOINT_PARAM]: HUMIDITY_SETPOINT_PCT, [HIGH_LIMIT_CONTROL.name]: "fixed_enthalpy_fixed_dry_bulb" },
+  instanceParams: [...ROOFTOP_BODY.instanceParams, { name: "dehumidification_priority", label: "First call served", kind: "choice", choices: ["economizer", "humidity"], default: "economizer" }],
+  typeParams: [...ROOFTOP_BODY.typeParams, ...CAPACITY.params, { name: DEHUMIDIFICATION_SETPOINT_PARAM, label: "Dehumidification setpoint, room RH", kind: "number", unit: "%", min: 1, max: 99 }, { name: NIGHT_RH_PARAM, label: "Unoccupied dehumidification setpoint, room RH", kind: "number", unit: "%", min: 1, max: 99 }, HIGH_LIMIT_CONTROL],
+  typeValues: { ...ROOFTOP_BODY.typeValues, ...CAPACITY.values, [DEHUMIDIFICATION_SETPOINT_PARAM]: HUMIDITY_SETPOINT_PCT, [NIGHT_RH_PARAM]: 67, [HIGH_LIMIT_CONTROL.name]: "fixed_enthalpy_fixed_dry_bulb" },
   sectionLinks: AIR_LINKS,
   schematic: airPath.schematic,
   sections: [
@@ -274,6 +277,7 @@ const RTU_81: Program = {
     // Made up, beside the 65 °F its type states: outdoor air this wet stays out however cool it is.
     "economizer.high_limit_enthalpy": "28",
     "space.humidity_setpoint": String(HUMIDITY_SETPOINT_PCT), "space.humidity_release": "55",
+    "dehumidification.outdoor_low_limit": "40",
   },
   alarmLimits: { "co2.value": "1,300 ppm for 10 min", "humidity.value": "65% RH for 30 min" },
   tags: { "co2.value": "CO2", "return_smoke.alarm": "SMK" },

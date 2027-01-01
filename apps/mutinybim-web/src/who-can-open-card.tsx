@@ -21,16 +21,17 @@ interface WayProps {
   readonly way: AccessWay;
   readonly modelId: string;
   readonly modelName: string;
+  readonly company?: string | undefined;
   readonly pendingTransferRecipientId: string | null;
 }
 
-function Way({ way, modelId, modelName, pendingTransferRecipientId }: WayProps) {
+function Way({ way, modelId, modelName, company, pendingTransferRecipientId }: WayProps) {
   if (way.kind === "owner") {
     return (
       <li className={ROW} data-way="owner">
         <span className="min-w-0 basis-full sm:grow sm:basis-44"><strong>{way.name}</strong> <span className="text-(--mutiny-muted)">({way.email})</span></span>
-        <span className="text-sm text-(--mutiny-muted)">Owns the model</span>
-        <Badge variant="outline">Owner</Badge>
+        <span className="text-sm text-(--mutiny-muted)">{company ? `Holds the model for ${company}` : "Owns the model"}</span>
+        <Badge variant="outline">{company ? "Company custodian" : "Owner"}</Badge>
       </li>
     );
   }
@@ -48,11 +49,11 @@ function Way({ way, modelId, modelName, pendingTransferRecipientId }: WayProps) 
           {way.invitation ? <> · Accepted an invitation to {way.invitation.email} on <Day iso={way.invitation.accepted} /></> : null}
         </span>
         <Badge variant="secondary">{ROLE[way.role]}</Badge>
-        <form method="post" action={`/models/${modelId}/share/${way.userId}/delete`} data-confirm={confirmQuestion}>
+        {!company && <form method="post" action={`/models/${modelId}/share/${way.userId}/delete`} data-confirm={confirmQuestion}>
           <Button type="submit" size="sm" variant="ghost" className="text-(--mutiny-danger)" aria-label={`Remove ${way.name}’s personal share`}>
             Remove
           </Button>
-        </form>
+        </form>}
       </li>
     );
   }
@@ -84,6 +85,7 @@ export interface WhoCanOpenCardProps {
   readonly audience: ModelAudience;
   readonly modelId: string;
   readonly modelName: string;
+  readonly company?: string | undefined;
   readonly pendingTransferRecipientId?: string | null;
 }
 
@@ -92,7 +94,7 @@ export interface WhoCanOpenCardProps {
  * recent personal share history. Owners can remove a direct share from this
  * card; team grants remain read-only with role and date only.
  */
-export function WhoCanOpenCard({ audience, modelId, modelName, pendingTransferRecipientId = null }: WhoCanOpenCardProps) {
+export function WhoCanOpenCard({ audience, modelId, modelName, company, pendingTransferRecipientId = null }: WhoCanOpenCardProps) {
   const teams = audience.ways.filter((w) => w.kind === "team").length;
   const files = audience.fileCount;
   return (
@@ -111,6 +113,7 @@ export function WhoCanOpenCard({ audience, modelId, modelName, pendingTransferRe
             <Way
               key={way.kind === "share" ? `share:${way.userId}` : `${way.kind}:${i}`}
               way={way}
+              company={company}
               modelId={modelId}
               modelName={modelName}
               pendingTransferRecipientId={pendingTransferRecipientId}

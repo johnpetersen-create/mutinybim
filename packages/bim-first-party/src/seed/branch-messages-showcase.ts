@@ -36,7 +36,7 @@ export function branchMessagesShowcaseCommands(): readonly Command[] {
         paragraph(""),
         paragraph("CHECK THE SUPPORT ASSUMPTION BEFORE SAVING", true),
         paragraph('Run branch-coordination on "Unified construction set". Compare the CRAH-1 cooling loop with "GC busway coordination", even after acknowledging notices.'),
-        paragraph("If a watched value changes after preview, the edit stays unsaved. Review the old and new values and preview the edit again."),
+        paragraph("If a watched value changes or a watched view or sheet set is deleted, the edit stays unsaved. Check the change and preview again."),
       ],
     },
   ];

@@ -49,7 +49,11 @@ export function sheetDigests(model: ModelState, sheetIds: readonly string[], opt
     const sheet = model.elements[sheetId];
     const number = sheet?.kind === "sheet" ? sheet.number : sheetId;
     const scene = buildSheetSceneFor(steady, sheetId, opts);
-    return { sheetId, number, digest: createHash("sha256").update(canonicalJson(scene)).digest("hex") };
+    // A receipt names the model state it was solved from, so its words change with any edit anywhere.
+    const drawn = scene.primitives.some((p) => p.kind === "text" && p.comparedAs !== undefined)
+      ? { ...scene, primitives: scene.primitives.map((p) => (p.kind === "text" ? { ...p, text: p.comparedAs ?? p.text } : p)) }
+      : scene;
+    return { sheetId, number, digest: createHash("sha256").update(canonicalJson(drawn)).digest("hex") };
   });
 }
 
@@ -82,7 +86,7 @@ export function compareWithPrint(now: readonly SheetDigest[], print: SetPrintRec
 
 /** One plain sentence for the issue gate (people and agents read the same words). */
 export function describePrintComparison(c: PrintComparison): string {
-  if (c.status === "matches_print") return `Every sheet draws exactly as it did in the set printed at Rev ${c.printedRevision}.`;
+  if (c.status === "matches_print") return `Every sheet draws as it did in the set printed at Rev ${c.printedRevision}, apart from any model receipt it prints.`;
   if (c.printedRevision === null) return `No set print to compare with: ${listSheets(c.unprinted)} ${c.unprinted.length === 1 ? "hasn't" : "haven't"} been printed as a set. Print the set and check it before issuing.`;
   const parts: string[] = [];
   if (c.changed.length > 0) parts.push(`${listSheets(c.changed)} ${c.changed.length === 1 ? "draws" : "draw"} differently than in the set printed at Rev ${c.printedRevision} (a schedule, tag or view changed)`);

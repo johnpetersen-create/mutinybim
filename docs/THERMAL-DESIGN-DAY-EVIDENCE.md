@@ -136,6 +136,13 @@ thermal.runEnergyPlus(ctx, { hvacMode: "auto", stagedUnits: ["RTU-1"], writeback
   stage 2, a cooling call in a humid room runs both compressors at stage 2
   airflow, and stays in subcooling however warm the room is. When stage 1 has
   one too, stage 1 dries, and a call for stage 2 cooling ends the drying.
+- When the fan supplies a different amount of air during heating, set
+  `heatingAirflowCfm` in `PartBuilder.hvacRatings` or `heating_supply_cfm`
+  on the unit. Otherwise heating uses the rated supply. In the
+  `unit-operating-model` example, high cooling supplies 1,900 cfm and
+  heating supplies 1,800 cfm. Of that 1,800 cfm, 375 cfm comes from
+  outdoors (`heatingOutdoorAirCfm`). Check both flows on a heating call
+  in `thermal.unitOperatingModel`. Use `stagedUnits` to simulate them.
 - Everything comes from `thermal.unitOperatingModel`, and capacity from the
   unit's published tables. A missing differential, minimum time, stage delay,
   humidity setpoint or release, or economizer limit stops the run, and the
@@ -150,8 +157,9 @@ thermal.runEnergyPlus(ctx, { hvacMode: "auto", stagedUnits: ["RTU-1"], writeback
 - Outside the unit's own operating schedule it runs only on its night setpoints,
   with the outdoor air damper closed, and is off when none is stated.
   A unit that cycles all night may not start at the same minute each day.
-  EnergyPlus then warns that the warm-up did not converge, and values can differ
-  a little from one day to the next.
+  If EnergyPlus reports a severe warm-up convergence error, the thermal worker
+  fails the run and leaves the saved loads unchanged, even when EnergyPlus
+  exits with code zero. Check the zone and failed comparison in the log.
 - `thermal.stagedRunResult` reads the saved result: hours in each mode, starts
   per hour, room temperature and humidity, unmet hours, outdoor air against the
   need, and hours a table was held at its edge. Its `notes` say what the

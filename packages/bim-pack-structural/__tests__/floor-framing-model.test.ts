@@ -750,7 +750,7 @@ describe("wood girders bearing on stem walls, dropped beams and stepped pockets"
 
   it("distinguishes a dropped carrying beam named post at girder underside from a framing post", async () => {
     const m = await crawlspace((ctx) => {
-      building.beam(ctx, { id: "post", level: "L0", from: { x: ft(1), y: inch(1.75) }, to: { x: ft(15), y: inch(1.75) }, width: inch(3.5), depth: inch(11.25), startOffset: inch(28.75), endOffset: inch(28.75) });
+      building.beam(ctx, { id: "post", material: "struct.steel_a992", level: "L0", from: { x: ft(1), y: inch(1.75) }, to: { x: ft(15), y: inch(1.75) }, width: inch(3.5), depth: inch(11.25), startOffset: inch(28.75), endOffset: inch(28.75) });
     }, ["post"], [ft(6), ft(12)], {}, (ctx) => {
       structural.gravityTransfer(ctx, { id: "GT1", framing: ["FF1"], floorLoads: { dead: { psf: 10, source: "test" }, live: { psf: 40, source: "test" } } });
     });

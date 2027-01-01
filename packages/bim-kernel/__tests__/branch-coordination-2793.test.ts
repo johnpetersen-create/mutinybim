@@ -13,14 +13,18 @@ import {
   coordinationPolicyOf,
   DEFAULT_COORDINATION_POLICY,
   DEFAULT_SETTINGS,
+  DOCUMENTS_SHEET_SETS_FEATURE,
   detectCoordinationImpacts,
+  diffElementFields,
   emptyCoordinationRecord,
   executeCommand,
   filterCoordinationForViewer,
   findOverlappingAssignments,
   ownerFromActorId,
   scopesOverlap,
+  withUpgradePolicy,
   type BimElement,
+  type Command,
   type ModelCoordinationRecord,
   type ModelState,
 } from "../src";
@@ -69,6 +73,26 @@ describe("bim-kernel cross-branch coordination (#2793)", () => {
       { field: "values.limit", previous: 20, current: null },
     ]);
     expect(compareCoordinationBaseline({}, undefined)).toEqual([{ field: "existence", previous: "present", current: "removed" }]);
+  });
+
+  it.each<[string, Command, Command]>([
+    ["view", { type: "create_view", viewId: "doc", name: "Detail", viewType: "detail", props: { scale: 12 } }, { type: "delete_view", viewId: "doc" }],
+    ["sheet set", { type: "create_sheet_set", setId: "doc", name: "Detail", sheetIds: [] }, { type: "delete_sheet_set", setId: "doc" }],
+  ])("reports a soft-deleted %s as removed even when only its name is watched", (_, create, remove) => {
+    const allow = (feature: string) => feature === DOCUMENTS_SHEET_SETS_FEATURE;
+    const made = withUpgradePolicy(allow, () => executeCommand(baseModel({}), create));
+    if (!made.ok) throw new Error(made.error.message);
+    const removed = withUpgradePolicy(allow, () => executeCommand(made.model, remove));
+    if (!removed.ok) throw new Error(removed.error.message);
+    const before = made.model.elements.doc;
+    const after = removed.model.elements.doc;
+    expect(after).toMatchObject({ deleted: true });
+    const compare = (el: BimElement | undefined) => compareCoordinationBaseline({ name: "Detail" }, el, ["name"]);
+    expect(compare(before)).toEqual([]);
+    expect(compare(after)).toEqual(compare(undefined));
+    expect(diffElementFields(before, after, ["name"])).toEqual(compare(undefined));
+    expect(diffElementFields(after, after)).toEqual([]);
+    expect(diffElementFields(after, before)).toEqual([{ field: "existence", previous: "absent", current: "created" }]);
   });
 
   it("keys ownership by stable accountId + agentLabel so display-name renames keep control", () => {

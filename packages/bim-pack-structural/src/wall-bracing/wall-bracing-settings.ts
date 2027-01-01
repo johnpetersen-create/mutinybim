@@ -52,6 +52,8 @@ const basis = z.strictObject({
   /** Table R602.10.3(1) holds only where uplift is resisted by R602.3.5. */
   /** A lateral system that carries the whole load on its own, as a second check of the same walls. Without it a wall length counts in one of the two. */
   alsoDesigned: z.strictObject({ lateral: z.string().trim().min(1).max(200), source }).optional(),
+  /** SDC D0 to D2: a room that needs its two braced wall lines up to 35 ft apart, where every other pair is at most 25 ft. */
+  wideRooms: z.array(z.strictObject({ lines: z.tuple([z.string().trim().min(1).max(60), z.string().trim().min(1).max(60)]), areaSqFt: z.number().finite().positive().max(10_000), source })).max(8).optional(),
   upliftPath: z.strictObject({ text: z.string().trim().min(3).max(200), source }).optional(),
 });
 export type WallBracingBasis = z.infer<typeof basis>;
@@ -136,7 +138,7 @@ const line = z.strictObject({
 });
 export type WallBracingLine = z.infer<typeof line>;
 
-const BASIS: JsonField<WallBracingBasis> = { key: "struct.wall_bracing_basis", max: 2400, label: "Wall bracing basis", property: "Basis", schema: basis, description: "JSON: dwelling, wind { mph, exposure }, seismic { sdc }, veneer, dead?, upliftPath?, alsoDesigned? { lateral }, each with its source." };
+const BASIS: JsonField<WallBracingBasis> = { key: "struct.wall_bracing_basis", max: 2400, label: "Wall bracing basis", property: "Basis", schema: basis, description: "JSON: dwelling, wind { mph, exposure }, seismic { sdc }, veneer, dead?, upliftPath?, wideRooms? [{ lines, areaSqFt }], alsoDesigned? { lateral }, each with its source." };
 const STORIES: JsonField<WallBracingStory[]> = { key: "struct.wall_bracing_stories", max: 2400, label: "Wall bracing stories", property: "Stories", schema: z.array(story).min(1).max(5), description: "JSON list: { level, supports: roof | roof_1_floor | roof_2_floors, heightFt, eaveToRidgeFt, source, cripple? }." };
 const LINES: JsonField<WallBracingLine[]> = { key: "struct.wall_bracing_lines", max: 16000, label: "Braced wall lines", property: "Lines", schema: z.array(line).min(1).max(30), description: "JSON list: { id, direction, walls: [{ wall, method, sides?, connection?, panels?, construction?, alternate? }], wind?, seismic?, minPanelIn?, gypsumInside, blocked, holdDown800?, gypsumAt4In?, ends?, designed? }. The table lengths are the engineer's reading, with their source." };
 const CONSTRUCTIONS: JsonField<PanelConstruction[]> = { key: "struct.wall_bracing_constructions", max: 8000, label: "Braced panel constructions", property: "Constructions", schema: z.array(panelConstructionSchema).max(12), description: "JSON list, each named by a wall's construction: { id, source, sheathing?, fasteners?, header?, posts?, bolts?, foundation?, smallHoldDownLb?, details? { header?, studs?, strap?, holdDowns?, bolts?, support? } }. What the engineer states of how a panel is built, checked against the code's least." };

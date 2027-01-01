@@ -14,6 +14,7 @@ import Scan from 'lucide-react/icons/scan'
 import X from 'lucide-react/icons/x'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
+import { pdfDrop } from './pdf-tabs'
 import { openItemKey, type DocumentTabText } from './document-tabs'
 import { sameOpen, type OpenItem } from './types'
 
@@ -29,10 +30,12 @@ export function DocumentTabBar({
   tabs,
   active,
   onActivate,
+  onDropFile,
   onClose,
 }: {
   readonly tabs: readonly DocumentTab[]
   readonly active: OpenItem
+  readonly onDropFile?: (item: OpenItem) => void
   readonly onActivate: (item: OpenItem) => void
   readonly onClose: (item: OpenItem) => void
 }) {
@@ -55,10 +58,10 @@ export function DocumentTabBar({
 
   return (
     <>
-      <ScrollStrip className="max-sm:hidden" label="open documents" role="group" aria-label="Open sheets and views" data-testid="document-tabs" rowClassName="gap-1 px-1.5">
+      <ScrollStrip {...pdfDrop(onDropFile ?? onActivate)} className="max-sm:hidden" label="open documents" role="group" aria-label="Open sheets and views" data-testid="document-tabs" rowClassName="gap-1 px-1.5">
         {tabs.map((tab) => {
           const key = openItemKey(tab.item)
-          const Icon = tab.item.kind === 'hub' ? LayoutDashboard : tab.item.kind === 'sheet' ? FileText : tab.item.kind === 'view' ? PanelsTopLeft : tab.item.mode === '3d' ? Box : Scan
+          const Icon = tab.item.kind === 'hub' ? LayoutDashboard : tab.item.kind === 'pdf' || tab.item.kind === 'sheet' ? FileText : tab.item.kind === 'view' ? PanelsTopLeft : tab.item.mode === '3d' ? Box : Scan
           const on = sameOpen(tab.item, active)
           return (
             <div

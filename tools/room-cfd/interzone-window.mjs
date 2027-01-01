@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Internal numerical worker. Only the trusted group host may construct inputs.
+import { SPECIFIC_HEAT_J_KG_K } from "./reference-air.mjs";
 import { roomBoxesSeparated } from "../../packages/bim-pack-thermal/src/airflow/room-exchange-grid.ts";
 import { isDeepStrictEqual } from "node:util";
 import { checkAir, checkPrefix, replay } from "./coupled-window.mjs";
@@ -25,7 +26,11 @@ export function checkInterzone(rooms) {
     if (room.modelId!==first.modelId || room.revision!==first.revision ||
         !isDeepStrictEqual(clock(first),clock(room))) throw Error("Match model, revision, weather and interval clocks.");
     if (rooms.slice(0,i).some(other=>!roomBoxesSeparated(room,other))) throw Error("Separate the rooms without shared partitions.");
+    if (room.domain) throw Error("Study irregular or obstructed spaces individually.");
+    if (room.openings || room.spec.withOpenings) throw Error("Request pressure-driven openings in a single-room study.");
     if (room.radiation || room.spec.withRadiation) throw Error("Request radiant exposure in a single-room study.");
+    if (room.spec.adaptiveTimeStep) throw Error("Request adaptive air steps in a single-room study.");
+    if (room.spec.playbackFrames) throw Error("Request field playback on a single room.");
     if (!room.spec.withTerminals || room.jets || room.liveHVAC || room.terminals?.length!==2 ||
         !room.terminals.some(p=>p.kind==="return") || !room.terminals.some(p=>p.kind==="supply") ||
         room.terminals.some(p=>p.flowM3s!==first.terminals[0].flowM3s)) {
@@ -43,7 +48,7 @@ export function transferLinks(rooms,air,durationS) {
     const inlet = air[j].ventilation.records.find(p => p.kind==="supply");
     const massResidualKg = inlet.massKg+outlet.massKg;
     const residualJ = inlet.heatJ+outlet.heatJ;
-    const correctionK = residualJ/(-inlet.massKg*1005);
+    const correctionK = residualJ/(-inlet.massKg*SPECIFIC_HEAT_J_KG_K);
     const nextK = inlet.temperatureK-correctionK;
     if (!(inlet.massKg<0 && outlet.massKg>0 && Math.abs(massResidualKg)<=durationS*1e-8 &&
         outlet.id===terminals.find(t=>t.kind==="return").id &&

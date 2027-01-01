@@ -2,6 +2,8 @@ import { tracePath, type PathTrace } from "./kit-trace-path";
 import { setSystemProduct } from "./kit-bill-of-materials";
 import { branchOptions, type BranchOptions, type BranchOptionsSpec } from "./kit-branch-options";
 export type { BranchOption, BranchOptions, BranchOptionsSpec } from "./kit-branch-options";
+import { readLineCode, setLineCode, type LineCodeReadout, type LineCodeSpec } from "./kit-line-code";
+export type { LineCodeReadout, LineCodeSpec } from "./kit-line-code";
 export type { PathTrace, PathPiece } from "./kit-trace-path";
 export type {
   AnchorFlag,
@@ -878,7 +880,10 @@ export const routes = {
    * less than `minSlabCover` — geometric slab-thickness check only, not anchor
    * capacity design). Also returns `runSpacing` with consecutive support gaps
    * and end distances along each carried straight run, flagging any over
-   * caller-supplied `maxSpacing` / `maxSpacingByRun` / `maxEndDistance`.
+   * caller-supplied `maxSpacing` / `maxSpacingByRun` / `maxEndDistance`. With
+   * `maxSpacing` or `maxEndDistance`, `runsNotChecked` counts the runs with no
+   * supports at all and names up to ten; those named in `maxSpacingByRun` get
+   * findings instead.
    * Points with nothing above are in `unhosted`, never in `points`. A
    * whole-model read: needs `reads: { all: true }`. `placeAnchorPoints` puts
    * the same holes on a sheet, live.
@@ -1835,6 +1840,23 @@ export const routes = {
       ...(changes.weight !== undefined ? { weight: changes.weight } : {}),
       ...(changes.lineCode !== undefined ? { lineCode: changes.lineCode } : {}),
     });
+  },
+
+  /**
+   * Prints a line code of its own on chosen runs, such as `"CD"` on a
+   * condensate leg drawn on a sanitary system. Only the label changes: the
+   * runs stay on their system, with its slope, sizing and connections, and the
+   * rest of the system prints as before. `null` goes back to the system's
+   * code. Draw condensate on a condensate system where you can: it prints CD by
+   * itself.
+   */
+  setLineCode(ctx: ScriptContext, spec: LineCodeSpec): readonly string[] {
+    return setLineCode(ctx, spec);
+  },
+
+  /** What a straight piece prints, whether that is its own code, and the system it is on. */
+  lineCode(ctx: ScriptContext, segmentId: string): LineCodeReadout {
+    return readLineCode(ctx, segmentId);
   },
 };
 

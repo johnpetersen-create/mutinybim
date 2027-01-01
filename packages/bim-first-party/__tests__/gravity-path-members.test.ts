@@ -155,6 +155,25 @@ describe("the load path of a trussed house", () => {
     expect([...seen]).toEqual(expect.arrayContaining(records(built).map((r) => r.id)));
   });
 
+  it("marks a pre-creep storage design stale and prints the new result, not its saved pass", () => {
+    const girder = records(built).find((r) => r.memberKey?.startsWith("beam:"))!;
+    // Version 1.2.0 could save storage designs with no sustained fraction as passing.
+    const saved = { ...built.elements[girder.id]! };
+    Object.assign(saved, {
+      input: { ...girder.input, storage_live_load: true },
+      calcVersion: "1.2.0", status: "passes", governing: "Old governing check",
+    });
+    const previous: ModelState = { ...built, elements: { ...built.elements, [girder.id]: saved } };
+    const old = records(previous).find((r) => r.id === girder.id)!;
+    expect(woodDesignState(previous.elements, old, "imperial").reasons.join(" ")).toMatch(/1\.2\.0/);
+    const sheet = woodDesignSheetSpec(previous, { subjectId: transfer(previous).id, options: { member: girder.memberKey! } } as Parameters<typeof woodDesignSheetSpec>[1]);
+    if ("refused" in sheet) throw new Error(sheet.refused);
+    expect(sheet.title).toMatch(/(INCOMPLETE|FAILS) \(STALE design\)/);
+    expect(JSON.stringify(sheet.sections)).toMatch(/storage/);
+    expect(JSON.stringify(sheet.inputs)).not.toContain("Old governing check");
+    expect(old.status).toBe("passes");
+  });
+
   it("a stale design is a model check, and a guest's copy holds neither the loads nor the reactions", () => {
     const found = withModelStatePacks(built, () => { const e = new LintEngine(); e.build(built, []); return e.check({ config: DEFAULT_LINT_CONFIG }); }).filter((f) => f.rule === "struct.wood_design_review");
     expect(found.length).toBeGreaterThan(0);

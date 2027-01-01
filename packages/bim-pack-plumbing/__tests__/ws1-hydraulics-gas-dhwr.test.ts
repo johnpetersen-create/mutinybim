@@ -1052,6 +1052,22 @@ describe("WS-1.6: Flow-test curve, inline device ΔP, EnergyPlus #190 curves & H
     expect(supplyVal).toBeCloseTo(res.availableAtDesignPsi, 1);
   });
 
+  it("requires the design flow for a hydrant curve and keeps an explicit zero", () => {
+    const curve = { kind: "flow_test", static_psi: 70, residual_psi: 40, test_gpm: 1000 };
+    const available = (supply: typeof curve | { kind: string; psi: number }, design_gpm?: number) => {
+      const result = registry.run({
+        calc: "plumbing.pressure_report",
+        inputs: { supply, highest_fixture_height_ft: 0, critical_fixture_psi: 45, design_gpm },
+        state: "VA",
+      });
+      return result.ok ? result.run.values.find((v) => v.key === "available_psi")?.value : result.reason;
+    };
+    expect(available(curve)).toMatch(/design_gpm/);
+    expect(available({ ...curve, psi: 62 })).toMatch(/design_gpm/);
+    expect(available(curve, 0)).toBe(25);
+    expect(available({ kind: "flow_test", psi: 40 })).toBe(-5);
+  });
+
   it("evaluates EnergyPlus #190 Table:Lookup and quadratic pump curves accurately", () => {
     const lookup = evaluatePerformanceCurve(
       {

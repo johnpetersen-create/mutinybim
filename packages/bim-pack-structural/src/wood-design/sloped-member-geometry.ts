@@ -52,11 +52,10 @@ function pairOf(read: RoofFramingRead, tie: RoofMember): SlopedGeometry | Refuse
   // The peak's height less the tie's stays what is framed, so the force does too. A tie under the line's own foot goes at the foot.
   const lift = g.ridge_above_plate_in - rise;
   const above = (v: number) => r3(Math.max(0, v - lift));
-  const over = read.members.filter((m) => m.role === "collar_tie" && m.pair).sort((x, y) => Number(y.pair?.rafters.includes(a.key)) - Number(x.pair?.rafters.includes(a.key)))[0];
   return {
     runs_ft: g.runs_ft, rise_in: r3(rise), overhangs_ft: [tailFt(a), tailFt(b)], spacing_in: g.rafter_spacing_in, rafter: stockOf(a), peak_kind: "ridge_board",
     tie: { nominal: tie.size, above_plate_in: above(g.tie_above_plate_in), every: g.every },
-    collar: over?.pair && g.collar_every ? { above_plate_in: Math.min(r3(rise), above(over.pair.tieAbovePlateMm / IN)), every: g.collar_every } : null,
+    collar: g.collar_above_plate_in !== undefined && g.collar_every ? { above_plate_in: Math.min(r3(rise), above(g.collar_above_plate_in)), every: g.collar_every } : null,
   };
 }
 

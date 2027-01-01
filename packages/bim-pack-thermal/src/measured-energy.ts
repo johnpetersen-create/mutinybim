@@ -262,7 +262,10 @@ export interface MeasuredEnergyMeterBreakdown {
   readonly systemLinkStatus: "linked" | "shared" | "unlinked";
   readonly systems: readonly MeasuredEnergySystemRef[];
   readonly measuredKwh: number;
+  /** Total of the adjusted months. Null unless every month with a reading was adjusted, so it always covers the same months as `measuredKwh`. */
   readonly normalizedMeasuredKwh?: number | null;
+  /** How many of `monthsWithReadings` were adjusted for weather. Present whenever `normalizedMeasuredKwh` is. */
+  readonly monthsNormalized?: number;
   readonly monthsWithReadings: number;
   readonly missingMonths: readonly string[];
   readonly monthly: readonly MeasuredEnergyMeterMonthBreakdown[];
@@ -287,7 +290,10 @@ export interface MeasuredEnergySystemBreakdown {
   readonly fuel: MeasuredEnergyFuel;
   readonly meters: readonly string[];
   readonly measuredKwh: number;
+  /** Total of the adjusted months. Null unless every month with a reading was adjusted, so it always covers the same months as `measuredKwh`. */
   readonly normalizedMeasuredKwh?: number | null;
+  /** How many of `monthsWithReadings` were adjusted for weather. Present whenever `normalizedMeasuredKwh` is. */
+  readonly monthsNormalized?: number;
   readonly monthsWithReadings: number;
   readonly missingMonths: readonly string[];
   readonly monthly: readonly MeasuredEnergySystemMonthBreakdown[];
@@ -418,6 +424,11 @@ const round = (v: number, digits: number): number => {
   const r = Math.round(v * f) / f;
   return Object.is(r, -0) ? 0 : r;
 };
+/** Compare the same set of months for a meter and its parent system. */
+const adjustedTotal = (kwh: number, adjusted: number, readings: number) => ({
+  normalizedMeasuredKwh: adjusted > 0 && adjusted === readings ? round(kwh, 2) : null,
+  monthsNormalized: adjusted,
+});
 const sameScope = (a: string, b: string): boolean => a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
 
 function unknownKeys(where: string, v: Record<string, unknown>, allowed: ReadonlySet<string>): void {
@@ -1144,7 +1155,8 @@ export function compareMeasuredEnergy(
             wnCfg.heatingFraction * (wf.hddRatio !== null && wn.actualHdd && wn.predictedHdd ? (wn.predictedHdd[mIdx] as number) / (wn.actualHdd[mIdx] as number) : 1) +
             wnCfg.coolingFraction * (wf.cddRatio !== null && wn.actualCdd && wn.predictedCdd ? (wn.predictedCdd[mIdx] as number) / (wn.actualCdd[mIdx] as number) : 1);
           const nKwh = monthKwh * exactFactor;
-          normVal = round(nKwh, 2);
+          // Keep full precision when adding readings into a shared system.
+          normVal = nKwh;
           totalNormKwh += nKwh;
           normCount += 1;
         } else {
@@ -1154,7 +1166,7 @@ export function compareMeasuredEnergy(
       monthly.push({
         month: key,
         measuredKwh: round(monthKwh, 2),
-        ...(wn && wnCfg ? { normalizedMeasuredKwh: normVal ?? null } : {}),
+        ...(wn && wnCfg ? { normalizedMeasuredKwh: normVal == null ? null : round(normVal, 2) } : {}),
         sources: monthSources,
       });
 
@@ -1193,7 +1205,7 @@ export function compareMeasuredEnergy(
       systemLinkStatus: meter.systemLinkStatus,
       systems: meter.systems,
       measuredKwh: roundedTotal,
-      ...(wn && wnCfg ? { normalizedMeasuredKwh: normCount > 0 ? round(totalNormKwh, 2) : null } : {}),
+      ...(wn && wnCfg ? adjustedTotal(totalNormKwh, normCount, monthly.length) : {}),
       monthsWithReadings: monthly.length,
       missingMonths,
       monthly,
@@ -1235,7 +1247,7 @@ export function compareMeasuredEnergy(
       const missingMonths: string[] = [];
       let totalKwh = 0;
       let totalNorm = 0;
-      let hasNorm = false;
+      let normCount = 0;
       for (let mIdx = 0; mIdx < 12; mIdx += 1) {
         const key = monthKey(measuredYear, mIdx);
         const at = bucket.monthly.get(mIdx);
@@ -1246,7 +1258,7 @@ export function compareMeasuredEnergy(
         totalKwh += at.measuredKwh;
         if (at.normKwh !== null) {
           totalNorm += at.normKwh;
-          hasNorm = true;
+          normCount += 1;
         }
         sysMonthly.push({
           month: key,
@@ -1260,7 +1272,7 @@ export function compareMeasuredEnergy(
         fuel: bucket.fuel,
         meters: [...bucket.meterLabels].sort(),
         measuredKwh: round(totalKwh, 2),
-        ...(wn && wnCfg ? { normalizedMeasuredKwh: hasNorm ? round(totalNorm, 2) : null } : {}),
+        ...(wn && wnCfg ? adjustedTotal(totalNorm, normCount, sysMonthly.length) : {}),
         monthsWithReadings: sysMonthly.length,
         missingMonths,
         monthly: sysMonthly,

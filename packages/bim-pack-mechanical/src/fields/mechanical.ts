@@ -107,6 +107,8 @@ export const MECHANICAL_FIELD_PROVIDER: FieldProvider = {
     nameplate("own.exhaust_cfm", "Exhaust airflow", "flow_air", "cfm", EXHAUST_CFM_PARAMS),
     nameplate("own.makeup_air_cfm", "Makeup airflow", "flow_air", "cfm", MAKEUP_AIR_CFM_PARAMS),
     nameplate("own.outdoor_cfm", "Outdoor airflow", "flow_air", "cfm", OUTDOOR_AIR_CFM_PARAMS),
+    nameplate("own.low_fan_outdoor_cfm", "Outdoor airflow, low fan", "flow_air", "cfm", [HVAC_RATING_PARAMS.lowFanOutdoorAirCfm]),
+    nameplate("own.heating_supply_cfm", "Supply airflow, heating", "flow_air", "cfm", [HVAC_RATING_PARAMS.heatingAirflowCfm]),
     nameplate("own.heating_outdoor_cfm", "Outdoor airflow, heating", "flow_air", "cfm", [HVAC_RATING_PARAMS.heatingOutdoorAirCfm]),
     ...PRESSURIZATION_FIELDS,
     ...VENDOR_FIELDS,

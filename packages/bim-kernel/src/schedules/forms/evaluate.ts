@@ -4,9 +4,11 @@ import { firstPartyStoredOwner, isFirstPartyPackId } from "../../packs/first-par
 import { packNotLoadedMessage } from "../../packs/set";
 import { unitSystemOf } from "../../display-units";
 import type { ModelState } from "../../types";
-import { completeModel, empty, type EvaluatedForm } from "./support";
+import { completeModel, empty, INCOMPLETE_SCOPE, type EvaluatedForm } from "./support";
 import type { FormScheduleDefinition, FormTemplate } from "./types";
 import type { ScheduleSource } from "../definition";
+import type { FormRoute } from "./route";
+import type { FormCellSource } from "./source";
 
 export type { EvaluatedForm, FormAlign, FormGrid } from "./support";
 
@@ -30,6 +32,10 @@ export interface FormScheduleDef {
   /** A connection-aware form must receive an entire snapshot. Never reuse an elements-only result. */
   readonly requiresWholeModel?: true;
   evaluate(model: Pick<ModelState, "elements"> & Partial<ModelState>, def: FormScheduleDefinition): EvaluatedForm;
+  /** Where the cell in the row of `ids` and the column of `field` comes from (`traceFormCell` checks the answer). Null: it can't say. */
+  sourceOf?(model: ModelState, def: FormScheduleDefinition, ids: readonly string[], field: string): FormCellSource | null;
+  /** The run it solved, piece by piece, for a plan and profile (`formRoute` checks it). Throws, in words, when there is none. */
+  routeOf?(model: ModelState, def: FormScheduleDefinition): FormRoute;
   /** What a person calls it (the menus' words). Absent: the kind. */
   readonly label?: string;
   /** The built-in template a new one starts from (before a firm saves its own). Absent: the kind can't be made new. */
@@ -85,7 +91,7 @@ export function evaluateFormSchedule(model: Pick<ModelState, "elements"> & Parti
   const set = activePackSet();
   const row = formDef(def.kind);
   if (row?.requiresWholeModel) {
-    if (!completeModel(model)) return empty(def, def.template.title, "INCOMPLETE_SCOPE Complete model and connections required");
+    if (!completeModel(model)) return empty(def, def.template.title, INCOMPLETE_SCOPE);
   }
   const evaluated = set.memo("kernel.form_schedule#evaluated:"+unitSystemOf(model), () => new WeakMap<object, WeakMap<FormScheduleDefinition, EvaluatedForm>>());
   // Whole-model studies also depend on connections, settings and revision.

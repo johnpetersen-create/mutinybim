@@ -35,6 +35,8 @@ const IN = 25.4;
 export interface PlacedPoint extends ConnectionPoint {
   readonly at: Vec2;
   readonly z: number;
+  /** The framing set, wall or truss it is on. */
+  readonly host: string;
   /** Plan direction of the carried member, for drawing. */
   readonly dir: Vec2;
 }
@@ -147,14 +149,14 @@ function upliftPoint(src: Source, u: RoofUpliftRead, j: UpliftJoint): PlacedPoin
     id: `${u.id}/${j.id}`, kind: j.kind === "truss" ? "member_end" : "wall_tie", label: j.kind === "truss" ? j.label : `${j.label} ${j.kind === "wall_top" ? "top" : "base"}`,
     widthIn: fit ? fit.widthMm / IN : null, depthIn: null, to: { kind: j.to.kind, id: j.to.id, widthIn: null }, hung: false,
     skewDeg: fit && across ? 90 - (Math.acos(Math.min(1, Math.abs(j.dir.x * across.x + j.dir.y * across.y))) * 180) / Math.PI : null, slopeDeg: fit ? 0 : null,
-    demands, noDemand: demands.length ? null : "no case lifts it", ...(held(u, j) ? { heldDown: true } : {}), at: j.at, z: j.z, dir: j.dir,
+    demands, noDemand: demands.length ? null : "no case lifts it", ...(held(u, j) ? { heldDown: true } : {}), host: j.in, at: j.at, z: j.z, dir: j.dir,
   };
 }
 
 /** Where a member bears: an end, or `mid`, the count of a support it runs on over between them. */
 function spanEnd(src: Source, n: SpanNode, end: 0 | 1, mid?: number): PlacedPoint {
   const own = unit({ x: n.b.x - n.a.x, y: n.b.y - n.a.y });
-  const res = src.transfer?.result.spans.find((s) => s.id === n.id);
+  const res = src.transfer?.heaviest.spans.find((s) => s.id === n.id);
   const over = mid === undefined ? undefined : res?.between[mid], t = over ? over.station / (Math.hypot(n.b.x - n.a.x, n.b.y - n.a.y) || 1) : 0;
   const at = over ? { x: n.a.x + (n.b.x - n.a.x) * t, y: n.a.y + (n.b.y - n.a.y) * t } : end === 0 ? n.a : n.b;
   const { to, dir } = landing(src, over?.target ?? n.supports[end]);
@@ -171,18 +173,18 @@ function spanEnd(src: Source, n: SpanNode, end: 0 | 1, mid?: number): PlacedPoin
     widthIn: n.widthMm ? n.widthMm / IN : null, depthIn: depth / IN, to, hung: mid === undefined && n.vias[end] === "hung",
     skewDeg: dir ? 90 - (Math.acos(Math.min(1, Math.abs(own.x * dir.x + own.y * dir.y))) * 180) / Math.PI : to.kind === "post" ? 0 : null,
     slopeDeg: m ? (Math.atan(Math.abs(m.slope)) * 180) / Math.PI : 0,
-    demands: [...g.demands, ...up], noDemand: up.length ? null : g.none, ...(src.uplift && lift && held(src.uplift, lift) ? { heldDown: true } : {}), at, z: n.baseZ, dir: end === 0 ? own : { x: -own.x, y: -own.y },
+    demands: [...g.demands, ...up], noDemand: up.length ? null : g.none, ...(src.uplift && lift && held(src.uplift, lift) ? { heldDown: true } : {}), host: n.setId, at, z: n.baseZ, dir: end === 0 ? own : { x: -own.x, y: -own.y },
   };
 }
 
 function postEnd(src: Source, n: PostNode, end: "top" | "base"): PlacedPoint {
-  const g = gravity(src, src.transfer?.result.posts.find((p) => p.id === n.id)?.load);
+  const g = gravity(src, src.transfer?.heaviest.posts.find((p) => p.id === n.id)?.load);
   const e = src.transfer?.edges.find((x) => x.from === n.id);
   const to = end === "top" ? { kind: "member", id: "the member it carries", widthIn: null } : { kind: e?.toKind === "foundation" ? "foundation" : e?.toKind ?? "missing", id: e?.to ?? "nothing", widthIn: null };
   const id = `${n.setId}/${n.label}/${end}`;
   const lift = src.up.get(id);
   const up = upliftDemands(src, lift);
-  return { id, kind: end === "top" ? "post_top" : "post_base", label: `${n.label} ${end}`, widthIn: null, depthIn: null, to, hung: false, skewDeg: null, slopeDeg: null, demands: [...g.demands, ...up], noDemand: up.length ? null : g.none, ...(src.uplift && lift && held(src.uplift, lift) ? { heldDown: true } : {}), at: n.at, z: end === "top" ? n.topZ : n.baseZ, dir: { x: 1, y: 0 } };
+  return { id, kind: end === "top" ? "post_top" : "post_base", label: `${n.label} ${end}`, widthIn: null, depthIn: null, to, hung: false, skewDeg: null, slopeDeg: null, demands: [...g.demands, ...up], noDemand: up.length ? null : g.none, ...(src.uplift && lift && held(src.uplift, lift) ? { heldDown: true } : {}), host: n.setId, at: n.at, z: end === "top" ? n.topZ : n.baseZ, dir: { x: 1, y: 0 } };
 }
 
 function chordPoint(src: Source, lateral: LateralSystemRead, chord: string): PlacedPoint | null {
@@ -209,7 +211,7 @@ function chordPoint(src: Source, lateral: LateralSystemRead, chord: string): Pla
   return {
     id: `${lateral.id}/${chord}`, kind: "chord", label: chord, widthIn: null, depthIn: null, hung: false, skewDeg: null, slopeDeg: null,
     to: first.to.kind === "missing" ? { kind: "missing", id: "nothing", widthIn: null } : { kind: first.to.kind === "foundation" ? "foundation" : "member", id: first.to.id, widthIn: null },
-    demands, noDemand: demands.length ? null : why, at: first.at, z: first.z, dir,
+    demands, noDemand: demands.length ? null : why, host: seg?.wallId ?? lateral.id, at: first.at, z: first.z, dir,
   };
 }
 

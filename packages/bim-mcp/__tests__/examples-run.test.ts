@@ -2208,6 +2208,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
   });
 
+  it("schedule-review tells a stored rating the schedule doesn't print from a door with none", async () => {
+    const result = await run("schedule-review");
+    const review = result.report?.[0]?.value as { counts: Record<string, number>; schedules: { rows: number; agree: number }[]; findings: { kind: string; stored: string }[] };
+    expect(review.counts).toEqual({ not_printed: 1, differs_from_type: 0, not_stored: 1, empty_column: 0 });
+    expect(review.findings.map((f) => [f.kind, f.stored])).toEqual([["not_printed", "90 min"], ["not_stored", ""]]);
+    expect(review.schedules).toMatchObject([{ rows: 3, agree: 7 }]);
+  });
+
   it("clearance-evidence says why each soft clash was reported: the round pair's least gap, the rectangular pair's exact gap", async () => {
     const result = await run("clearance-evidence");
     const byLabel = new Map((result.report ?? []).map((r) => [r.label, r.value]));
@@ -6817,4 +6825,27 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     expect(strictRun.model.revision).toBe(start.revision);
     expect(JSON.stringify(strictRun.preview)).toMatch(/FAIL: IFC export would leave building elements without base quantity sets.*IfcSlab/);
   }, 180_000);
+  it("harmonic-distortion-ieee519 evaluates IEEE 519-2022 THD/TDD + IEEE C57.110 K-factor derating and places a live calc block on E-703", async () => {
+    const { model, report } = await run("harmonic-distortion-ieee519");
+    const summary = report?.find((r) => r.label === "18-pulse VFD PCC study (IEEE 519-2022 / C57.110-2018)")?.value as {
+      status: string;
+      isc_il_ratio: number;
+      tdd_pct: number;
+      recommended_k_rating: string;
+      reference_cases: number;
+    };
+    expect(summary).toMatchObject({
+      status: "pass",
+      isc_il_ratio: 60,
+      recommended_k_rating: "K-4",
+      reference_cases: 4,
+    });
+    expect(summary.tdd_pct).toBeCloseTo(3.1, 2);
+    const sheet = ofKind(model, "sheet").find((e) => field<string>(e, "number") === "E-703");
+    expect(sheet).toBeDefined();
+    if (!sheet) throw new Error("Expected sheet E-703");
+    const svg = sceneToSvg(buildSheetSceneFor(model, sheet.id, { projectName: "IEEE 519 Study" }));
+    expect(svg).toContain("IEEE 519-2022");
+    expect(svg).toContain("K-4");
+  }, 120_000);
 });

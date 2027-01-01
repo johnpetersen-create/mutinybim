@@ -5,6 +5,8 @@
  * its notch: its clash body is the L split into convex pieces, not the L's hull (which fills the notch).
  */
 import { asElementId, DEFAULT_SETTINGS, type ModelState, type PartTypeElement } from "@permitzip/bim-kernel";
+import { aabbOfPoints } from "../src/geometry/convex";
+import { elementShape } from "../src/shapes";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "../src";
 
 type Q = [number, number];
@@ -54,4 +56,25 @@ describe("clash: a part's L-shaped extrusion", () => {
     expect(clashes(build(-500, -300, 0, deg)).length).toBeGreaterThan(0);
     expect(clashes(build(150, 450, -300, deg)).length).toBeGreaterThan(0);
   });
+});
+
+it("bounds exactly the corners used for clashes, including cylinders and mounted extrusions", () => {
+  for (const mount of [undefined, "on_side", "turned_over"] as const) for (const angle of [0, 37, 90]) {
+    const { elements } = build(0, 500, 0, angle);
+    const part = elements.p, type = elements.t;
+    if (part?.kind !== "part" || type?.kind !== "part_type") throw new Error("Missing bracket");
+    const instance = { ...part, ...(mount ? { mount } : {}) };
+    const cases: PartTypeElement["definition"]["geometry"] = [
+      ...type.definition.geometry,
+      { kind: "box", size: [700, 140, 50], center: [-20, 0, 50] },
+      { kind: "cylinder", axis: "x", center: [5, 20, -75], radius: 175, height: 560 },
+      { kind: "cylinder", axis: "z", center: [15, 0, 6], radius: 222, height: 160 },
+    ];
+    for (const primitive of cases) {
+      const t = { ...type, definition: { ...type.definition, geometry: [primitive] } };
+      const shape = elementShape({ ...elements, t, p: instance }, instance, () => null);
+      if (!shape) throw new Error("Missing part body");
+      expect(shape.box).toStrictEqual(aabbOfPoints(shape.pieces().flatMap((piece) => piece.points)));
+    }
+  }
 });

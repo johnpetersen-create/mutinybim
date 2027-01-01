@@ -4,7 +4,8 @@ import type { Pen } from "../drawing/sheet";
 import { activeServiceRegistry, serviceById, type ServiceRegistry } from "../services/registry";
 import type { MepSystem } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
-export { SERVICE_LINE_CODE_POINT, systemLineCode, type ServiceLineCodeDef } from "./service-line-code";
+import { lineCodeTextIssue, RUN_LINE_CODE_MAX } from "./service-line-code";
+export { ownLineCode, RUN_LINE_CODE_KEY, RUN_LINE_CODE_MAX, runLineCode, SERVICE_LINE_CODE_POINT, systemLineCode, type ServiceLineCodeDef } from "./service-line-code";
 export { SERVICE_BRANCH_POINT, isUprightTop, serviceBranchesFrom, serviceContinuesFrom, type ServiceBranchDef } from "./service-branch";
 
 /**
@@ -150,7 +151,7 @@ export const systemGraphicsCommandSchemas = [
     pattern: z.enum(SYSTEM_LINE_PATTERNS).nullable().optional(),
     weight: z.enum(SYSTEM_LINE_WEIGHTS).nullable().optional(),
     /** Null: back to the service's standard line code. Empty string "": hide inline code on this system. */
-    lineCode: z.string().trim().max(12).nullable().optional(),
+    lineCode: z.string().trim().max(RUN_LINE_CODE_MAX).refine((code) => !lineCodeTextIssue(code), "A line code is one line of text").nullable().optional(),
   }),
 ] as const;
 

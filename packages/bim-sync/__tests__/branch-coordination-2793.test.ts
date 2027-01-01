@@ -326,7 +326,7 @@ describe("bim-sync cross-branch coordination (#2793)", () => {
         });
         expect(result.status).toBe("committed");
       };
-      return { host, client, edit, id: created.branch.branchId };
+      return { host, client, edit, id: created.branch.branchId, branch };
     }
 
     async function read(client: SyncClient) {
@@ -379,6 +379,21 @@ describe("bim-sync cross-branch coordination (#2793)", () => {
       const recovered = (await read(client)).dependencies[0];
       expect(recovered).toMatchObject(drift);
       expect(recovered).not.toHaveProperty("unchecked");
+    });
+
+    it("only updates an assumption on the branch that recorded it, even for the same owner", async () => {
+      const { client, branch, edit } = await setup();
+      const first = await client.request(watch);
+      if (first.type !== "coordination_dependency_saved") throw new Error(first.type);
+      await edit({ weight: 12400 });
+      const other = pairHub(branch.hub, actor);
+      close.push(other.close);
+      await waitReady(other.client);
+      const update = { ...watch, dependencyId: first.dependency.id, assumption: "Recheck supports" };
+      const answer = await other.client.request(update);
+      expect((await read(client)).dependencies).toMatchObject([{ ...drift, assumption: watch.assumption }]);
+      expect(answer).toMatchObject({ type: "request_refused", reason: expect.stringMatching(/branch/i) });
+      expect(await client.request(update)).toMatchObject({ dependency: { ...drift, assumption: update.assumption } });
     });
 
     it("never compares a moved watch with the values of the item it left", async () => {

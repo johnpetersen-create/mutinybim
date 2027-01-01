@@ -184,6 +184,23 @@ describe("what the model can't settle", () => {
     expect(laid.draftstops[0]!.lengthMm / 304.8).toBeCloseTo(15, 1);
     expect(Math.abs(laid.draftstops[0]!.a.x / 304.8 - 135)).toBeLessThan(0.7);
   });
+  it("adds up floors side by side even where one alone is over 1,000 sq ft, unless every one is solid with its ceiling fixed to it", async () => {
+    const pair: string[] = [];
+    const m = await run(house, (ctx) => {
+      const l3 = building.level(ctx, { name: "L3", elevation: ft(40) });
+      const l4 = building.level(ctx, { name: "L4", elevation: ft(49) });
+      const p = (x: number, y: number) => at(100 + x, y);
+      const wall = (y: number) => building.wall(ctx, { level: l3, from: p(0, y), to: p(100, y), thickness: inch(5.5), height: inch(98) });
+      const [a, b] = [wall(0), wall(15)];
+      for (const [x0, x1] of [[0, 70], [70, 100]] as const) pair.push(structural.frameFloor(ctx, { floor: building.floor(ctx, { level: l4, thickness: inch(0.75), points: [p(x0, 0), p(x1, 0), p(x1, 15), p(x0, 15)] }), joistSize: "2x10", spacing: inch(16), direction: 90, supports: [a, b] }));
+    });
+    const stop = async (floors: FireBlockingSpec["floors"]) => read(await restate(m, { framing: [ids.south!, ids.north!, ids.floor!, ...pair], ...(floors ? { floors } : {}) })).places.filter((p) => p.kind === "draftstop" && p.ids.length === 2);
+    const said = (framing: string, ceiling: "direct" | "suspended") => ({ framing, members: "solid" as const, ceiling, source: "test" });
+    // 1,050 + 450 sq ft.
+    expect(await stop([said(pair[0]!, "suspended"), said(pair[1]!, "suspended")])).toMatchObject([{ status: "input", text: expect.stringMatching(/1500 sq ft together/) }]);
+    expect(await stop([said(pair[0]!, "direct"), said(pair[1]!, "direct")])).toMatchObject([{ status: "met" }]);
+    expect(await stop([said(pair[0]!, "direct")])).toMatchObject([{ status: "input" }]);
+  });
   it("lays draftstops out by area, not by length, round a hole, and says when joists don't allow it", () => {
     const F = 304.8;
     const rect = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0 * F, y: y0 * F }, { x: x1 * F, y: y0 * F }, { x: x1 * F, y: y1 * F }, { x: x0 * F, y: y1 * F }];

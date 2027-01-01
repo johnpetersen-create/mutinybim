@@ -1,3 +1,7 @@
+import { coolingTowerSizingCalc } from "./cooling-tower";
+import { ASHRAE901_FAN_POWER_CALC } from "../ashrae901-fan-power";
+import { chillerPlantCalc } from "../chiller-plant";
+import { boilerSizingCalc } from "../boiler-sizing";
 import { dwellingVentilationCalc } from "../dwelling-ventilation";
 import { dryerExhaustCalc } from "../dryer-exhaust";
 import { heatPumpElectrical, spaceHeating } from "./heating-duty";
@@ -140,4 +144,15 @@ export const ductSystemPressureCalc = defineCalc({
   },
 });
 
-export const MECHANICAL_CALCS = [ductFrictionCalc, ductSystemPressureCalc, heatPumpElectrical, spaceHeating, dwellingVentilationCalc, dryerExhaustCalc] as const;
+export const MECHANICAL_CALCS = [
+  coolingTowerSizingCalc,
+  ductFrictionCalc,
+  ductSystemPressureCalc,
+  heatPumpElectrical,
+  spaceHeating,
+  dwellingVentilationCalc,
+  dryerExhaustCalc,
+  ASHRAE901_FAN_POWER_CALC,
+  chillerPlantCalc,
+  boilerSizingCalc,
+] as const;

@@ -2,6 +2,7 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { LintEngine } from "@permitzip/bim-lint";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import example from "../examples/route-proposals";
 import { defineScript, routes, runScript, sliceModel, units, type RouteCheckAnswer, type RouteProposalReview, type RouteReviewSpec, type ScriptContext } from "../src";
@@ -83,6 +84,25 @@ describe("routes.reviewProposals", () => {
     const busy = build([column("C2", 3000, 2300), column("C3", 3300, 2300)], MODEL);
     const { value } = await run(busy, (ctx) => routes.reviewProposals(ctx, { clearance: mm(50), proposals: [{ name: "round", draw: pipe(ctx, ROUND) }] }));
     expect(of(value, "round").findings.filter((f) => f.with.includes("C2") && f.with.includes("C3"))).toEqual([]);
+  });
+
+  it("shares the standing comparison across equal trials, checking every proposed draw independently", async () => {
+    const busy = build([column("C2", 3000, 2300), column("C3", 3300, 2300)], MODEL);
+    const built = jest.spyOn(LintEngine.prototype, "buildSteps");
+    const checked = jest.spyOn(LintEngine.prototype, "checkSteps");
+    try {
+      const { value } = await run(busy, (ctx) => routes.reviewProposals(ctx, {
+        clearance: mm(50),
+        proposals: ["A", "B", "C"].map((name) => ({ name, draw: pipe(ctx, ROUND) })),
+      }));
+      expect(value.proposals.map((p) => p.status)).toEqual(["open", "open", "open"]);
+      expect(value.proposals.flatMap((p) => p.findings).some((f) => f.with.includes("C2") && f.with.includes("C3"))).toBe(false);
+      expect(built).toHaveBeenCalledTimes(2); // the baseline and the advancing trial index
+      expect(checked).toHaveBeenCalledTimes(4); // the same standing question once, then all three trials
+    } finally {
+      checked.mockRestore();
+      built.mockRestore();
+    }
   });
 
   it("refuses a way that can't be drawn or that changes a building element, and carries on", async () => {

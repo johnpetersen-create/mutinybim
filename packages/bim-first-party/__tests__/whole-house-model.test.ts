@@ -6,8 +6,8 @@
  * reports are read against the model it leaves.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, elementsOfKind, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, GRAPH_DETERMINATIONS_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { gravityTransferOf, gravityTransferSets, houseSetsOf, lumberOrders, woodFabricationOf, woodFabrications, woodHouseStatus } from "@permitzip/bim-pack-structural";
+import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, elementsOfKind, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, GRAPH_DETERMINATIONS_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { fasteningOf, gravityTransferOf, gravityTransferSets, houseSetsOf, lumberOrders, readWoodPurchase, roofFramingOf, wallFramingOf, woodFabricationOf, woodFabrications, woodHouseStatus, woodPanelSets, woodPurchaseOf, woodPurchases, woodPurchaseValues, woodTakeoffOf, type WoodPurchaseInput } from "@permitzip/bim-pack-structural";
 import { runScript, sliceModel } from "@permitzip/bim-script";
 import example from "../../bim-script/examples/residential-whole-house";
 
@@ -76,4 +76,98 @@ it("agrees with the model it leaves", () => {
   expect(row("connections")).toContain("stale");
   expect(woodFabricationOf(house.elements, woodFabrications(house.elements)[0]!)?.stale).toBe(true);
   expect(elementsOfKind(house.elements, "level")).toHaveLength(2);
+});
+
+describe("one scope and one count", () => {
+  const list = () => woodPurchases(house.elements)[0]!;
+  const stated = () => readWoodPurchase(list()).settings!;
+  const withList = (elements: ModelState["elements"], patch: Partial<WoodPurchaseInput>, id: string = list().id): ModelState["elements"] => {
+    const made = woodPurchaseValues({ ...stated(), ...patch });
+    if ("refused" in made) throw new Error(made.refused);
+    const el = list() as BimElement & { readonly values?: object };
+    return { ...elements, [id]: { ...el, id, values: { ...el.values, ...made.values } } as BimElement };
+  };
+  const copy = (el: BimElement, id: string): ModelState["elements"] => ({ ...house.elements, [id]: { ...el, id } as BimElement });
+  const roofs = () => stated().framing.filter((id) => roofFramingOf(house.elements, house.elements[id]!) !== null);
+  /** The garage's walls and trusses, by where they stand: 10 ft clear of the house. */
+  const garage = () => {
+    const trusses = roofs().find((id) => roofFramingOf(house.elements, house.elements[id]!)!.trusses.length > 0)!;
+    const walls = new Set(roofFramingOf(house.elements, house.elements[trusses]!)!.trusses.flatMap((t) => t.bearings.flatMap((b) => b.on ?? [])));
+    const at = (id: string) => { const w = house.elements[id]; return w?.kind === "wall" ? Math.min(w.start.x, w.end.x) : -Infinity; };
+    const west = Math.min(...[...walls].map(at)) - 1;
+    return stated().framing.filter((id) => id === trusses || at(wallFramingOf(house.elements, house.elements[id]!)?.wallId ?? "") >= west);
+  };
+
+  it("nails a rafter to its plate where it bears, and not where a hanger holds it", () => {
+    const id = roofs().find((x) => roofFramingOf(house.elements, house.elements[x]!)!.system === "rafters")!;
+    const rafters = roofFramingOf(house.elements, house.elements[id]!)!.members.filter((m) => m.role === "rafter");
+    const row = (per: "seat" | "end") => fasteningOf(house.elements, { framing: [id], fastening: [{ id: per, joint: per, roles: ["rafter"], fastener: "SAMPLE nail", per, count: 3, source: "SAMPLE" }] }).counts[0]!;
+    // Every rafter runs from the wall plate up to the ridge beam or a valley.
+    expect(rafters.length).toBeGreaterThan(30);
+    const seated = rafters.reduce((n, m) => n + (m.bearingMm ?? []).filter((b) => b > 0).length, 0);
+    expect(row("seat")).toMatchObject({ places: seated, count: 3 * seated });
+    expect(row("end").places).toBe(seated);
+    expect(seated).toBeLessThan(2 * rafters.length);
+  });
+
+  it("splits one order, layout and connector set between two lists, with nothing in both", () => {
+    const away = garage();
+    expect(away.length).toBeGreaterThan(3);
+    const near = stated().framing.filter((id) => !away.includes(id));
+    const elements = withList(withList(house.elements, { framing: near }), { framing: away }, "garage-list");
+    const all = woodPurchaseOf(house.elements, list())!, [a, b] = [list().id, "garage-list"].map((id) => woodPurchaseOf(elements, elements[id]!)!) as [typeof all, typeof all];
+    const measured = (r: typeof all, group: string) => r.lines.filter((l) => l.group === group).reduce((n, l) => n + l.measured.quantity, 0);
+    for (const group of ["panels", "fasteners", "connectors", "trusses"]) {
+      expect(measured(all, group)).toBeGreaterThan(0);
+      expect([group, Math.round(measured(a, group) + measured(b, group))]).toEqual([group, Math.round(measured(all, group))]);
+    }
+    // Lumber is measured as the sticks bought, and two cutting plans can't share an offcut: a few more, never twice.
+    const [split, whole] = [measured(a, "lumber") + measured(b, "lumber"), measured(all, "lumber")];
+    expect(split).toBeGreaterThanOrEqual(whole);
+    expect(split).toBeLessThan(1.01 * whole);
+    expect(measured(b, "trusses")).toBe(measured(all, "trusses"));
+    expect(a.findings.map((f) => f.code)).toEqual(expect.arrayContaining(["order-shared", "panels-shared"]));
+    expect(a.findings.map((f) => f.code)).not.toContain("bought-twice");
+  });
+
+  it("counts the framing once when a second panel layout or purchase list repeats it", () => {
+    const framing = stated().framing;
+    const once = woodTakeoffOf(house.elements, framing);
+    const counts = (t: typeof once) => t.lines.filter((l) => l.group === "panels" || l.group === "fasteners").map((l) => [l.item, l.quantity]);
+    const layout = woodPanelSets(house.elements)[0]!;
+    for (const [again, why] of [[copy(layout, "zz-layout"), /lays panels an earlier layout already lays/], [copy(list(), "zz-list"), /another purchase list already does/]] as const) {
+      const twice = woodTakeoffOf(again, framing);
+      expect(counts(twice)).toEqual(counts(once));
+      expect(twice.missing.some((m) => why.test(m.why))).toBe(true);
+    }
+    const both = withList(copy(layout, "zz-layout"), { panels: [layout.id, "zz-layout"] });
+    const bought = (elements: ModelState["elements"]) => woodPurchaseOf(elements, elements[list().id]!)!;
+    expect(bought(both).lines.map((l) => [l.key, l.buy])).toEqual(bought(house.elements).lines.map((l) => [l.key, l.buy]));
+    expect(bought(both).findings.map((f) => f.code)).toContain("panels-twice");
+  });
+
+  it("combines complementary fastening rows on the same framing and does not let an empty list claim them", () => {
+    const rows = stated().fastening!;
+    expect(rows.length).toBeGreaterThan(1);
+    const counts = (elements: ModelState["elements"]) => woodTakeoffOf(elements, stated().framing).lines
+      .filter((l) => l.group === "fasteners").map((l) => [l.item, l.quantity]);
+    const split = withList(withList(house.elements, { fastening: rows.slice(0, 1) }), { fastening: rows.slice(1) }, "zz-supplement");
+    expect(counts(split)).toEqual(counts(house.elements));
+    expect(counts(withList(house.elements, { fastening: [] }, "00-empty"))).toEqual(counts(house.elements));
+  });
+
+  it("keeps a role missing when its only schedule entry excludes that set", () => {
+    const framing = stated().framing;
+    const row = { id: "stud", roles: ["stud"], joint: "base", fastener: "nail", per: "end" as const, count: 1, source: "sample" };
+    const count = (sets?: string[]) => fasteningOf(house.elements, { framing, fastening: [{ ...row, sets }] }).unstated.find((r) => r.role === "stud")?.members ?? 0;
+    expect(count()).toBe(0);
+    expect(count(["a different wall"])).toBeGreaterThan(0);
+  });
+
+  it("tells a truss of another span or ply apart, in either unit system", () => {
+    const keys = (units: "imperial" | "metric") => woodPurchaseOf(house.elements, list(), units)!.lines.filter((l) => l.group === "trusses").map((l) => l.key);
+    expect(keys("imperial")).toEqual(keys("metric"));
+    expect(keys("imperial").length).toBeGreaterThan(1);
+    for (const k of keys("imperial")) expect(k).toMatch(/^truss\/\[".+",7315,\d\]$/);
+  });
 });

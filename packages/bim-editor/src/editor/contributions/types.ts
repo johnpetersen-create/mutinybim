@@ -172,7 +172,9 @@ export interface RailSectionProps {
   /** A view's Properties opened this tool. Repeated requests can refocus just that control. */
   readonly viewRequest?: { readonly viewId: string; readonly nonce: number }
   /** Rails can present directional samples in the open model without changing its documents. */
-  readonly vectorViewer?: Pick<ModelViewer3D, 'setVectorField' | 'frameVectorField'>
+  readonly vectorViewer?: Pick<ModelViewer3D, 'setVectorField' | 'frameVectorField'> & Partial<Pick<ModelViewer3D, 'setTemperatureCloud'>>
+  /** Exact connected copy, absent when disconnected or editing locally. */
+  readonly fieldModelId?: string
   readonly scalarViewer?: Pick<ModelViewer3D, 'setScalarField' | 'frameScalarField'>
   readonly onOpenModel3d?: () => void
   readonly model: ModelState | null

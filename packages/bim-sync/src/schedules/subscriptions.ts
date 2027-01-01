@@ -77,6 +77,8 @@ interface Evaluation {
   readonly subs: Map<string, Subscription>;
   /** The whole schedule, materialized at most once per revision (the engine builds it on demand). */
   rows: RowSet | null;
+  /** Policy can change rows outside the current window without advancing the model. */
+  policyRevision: number;
 }
 
 function rowsOf(evaluation: Evaluation): RowSet {
@@ -198,7 +200,7 @@ export class ScheduleSubscriptions {
         this.deliver(subscriber, -1, { type: "schedule_closed", subscriptionId, reason: opened.reason, message: opened.message });
         return;
       }
-      evaluation = { key, instance: opened.instance, subs: new Map(), rows: null };
+      evaluation = { key, instance: opened.instance, subs: new Map(), rows: null, policyRevision: 0 };
       this.evaluations.set(key, evaluation);
       this.metrics.evaluations = this.evaluations.size;
     }
@@ -310,7 +312,10 @@ export class ScheduleSubscriptions {
       result = { kind: "closed" as const, reason: "closed" as const, message: SCHEDULE_FAILED };
     }
     sample(this.metrics.applyMs, performance.now() - started);
-    if (result.kind !== "unchanged") evaluation.rows = null;
+    if (result.kind !== "unchanged") {
+      evaluation.rows = null;
+      if (applied.length === 0) evaluation.policyRevision += 1;
+    }
     switch (result.kind) {
       case "unchanged":
         return;
@@ -364,6 +369,7 @@ export class ScheduleSubscriptions {
       window: sub.window,
       total: rows.rowCount,
       rows: encodeRowSet(sliceRows(rows, sub.window)),
+      ...(evaluation.policyRevision ? { policyRevision: evaluation.policyRevision } : {}),
     });
   }
 
@@ -418,7 +424,7 @@ export class ScheduleSubscriptions {
             }
             continue;
           }
-          this.evaluations.set(e.key, { key: e.key, instance: reopened.instance, subs: e.subs, rows: null });
+          this.evaluations.set(e.key, { key: e.key, instance: reopened.instance, subs: e.subs, rows: null, policyRevision: e.policyRevision + 1 });
         }
         for (const s of open) {
           const e = this.evaluations.get(s.key);

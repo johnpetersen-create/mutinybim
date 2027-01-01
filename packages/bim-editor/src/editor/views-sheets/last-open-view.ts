@@ -27,6 +27,7 @@ function isOpenItem(value: unknown): value is OpenItem {
   if (typeof value !== 'object' || value === null || !('kind' in value)) return false
   const rec = value as Record<string, unknown>
   if (rec.kind === 'model') return rec.mode === '3d' || rec.mode === 'plan'
+  if (rec.kind === 'pdf') return Object.keys(rec).length === 2 && typeof rec.id === 'string' && /^[\w-][\w.-]{0,199}$/.test(rec.id)
   if (rec.kind === 'view' || rec.kind === 'sheet') return typeof rec.id === 'string' && rec.id.trim().length > 0 && rec.id.length <= 200
   if (rec.kind === 'hub') return typeof rec.section === 'string' && HUB_SECTIONS.has(rec.section)
   return false

@@ -1,7 +1,7 @@
 import { resolveStationMm, runPiece, type RunPieceRef } from "./run-piece";
 import { fixtureUnitSources, setFixtureUnits } from "./kit-fixture-units";
 export type { FixtureUnitReading, FixtureUnitSourceSpec, FixtureUnitSourcesReport, FixtureUnitsSpec, FixtureUnitStatus } from "./kit-fixture-units";
-import { isIpc2021Basis, requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
+import { isIpc2021Basis, requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult, type RunResult } from "@permitzip/bim-calc";
 export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
   storedField,
@@ -86,6 +86,24 @@ export type {
   AcidNeutralizationSpec,
 } from "./kit-acid-neutralization";
 import {
+  compressedAirReceiver,
+  compressedAirReceiverBlock,
+  type CompressedAirReceiverBlockResult,
+  type CompressedAirReceiverBlockSpec,
+  type CompressedAirReceiverResult,
+  type CompressedAirReceiverSpec,
+} from "./kit-compressed-air-receiver";
+export type {
+  CompressedAirControlMode,
+  CompressedAirDryerType,
+  CompressedAirReceiverBlockResult,
+  CompressedAirReceiverBlockSpec,
+  CompressedAirReceiverChecksOutput,
+  CompressedAirReceiverResult,
+  CompressedAirReceiverSpec,
+  CompressedAirStatus,
+} from "./kit-compressed-air-receiver";
+import {
   fireHydraulics,
   fireHydraulicsBlock,
   type FireHydraulicsBlockResult,
@@ -110,8 +128,137 @@ export type {
   FireSystemType,
   FireWaterSupplySpec,
 } from "./kit-fire-hydraulics";
+import {
+  placeWaterHeaterSizing,
+  waterHeaterSizing,
+  type PlaceWaterHeaterSizingOptions,
+  type WaterHeaterSizingReport,
+  type WaterHeaterSizingSpec,
+} from "./kit-water-heater-sizing";
+export type {
+  PlaceWaterHeaterSizingOptions,
+  WaterHeaterBuildingType,
+  WaterHeaterDemandIntervalSpec,
+  WaterHeaterDemandMode,
+  WaterHeaterFixtureLine,
+  WaterHeaterFixtureSpec,
+  WaterHeaterFixtureType,
+  WaterHeaterFuelType,
+  WaterHeaterProfileIntervalResult,
+  WaterHeaterProposedCheck,
+  WaterHeaterProposedSpec,
+  WaterHeaterRedundancy,
+  WaterHeaterRedundancyBreakdown,
+  WaterHeaterSizingMode,
+  WaterHeaterSizingReport,
+  WaterHeaterSizingResult,
+  WaterHeaterSizingSpec,
+} from "./kit-water-heater-sizing";
+import { boosterPump } from "./kit-booster-pump-sizing";
+export type {
+  BoosterArrangement,
+  BoosterPumpSizingBlockResult,
+  BoosterPumpSizingDetail,
+  BoosterPumpSizingRun,
+  BoosterPumpSizingSpec,
+  BoosterSizingStatus,
+  BoosterSystemType,
+} from "./kit-booster-pump-sizing";
+import { medgasSizing } from "./kit-medgas-sizing";
+export type {
+  AstmB819NominalIn,
+  MedgasPipeSizingBlockResult,
+  MedgasPipeSizingDetail,
+  MedgasPipeSizingResult,
+  MedgasPipeSizingSpec,
+  MedgasSegmentRole,
+  MedgasServiceId,
+  MedgasServiceMode,
+  MedgasSpaceType,
+  MedgasStatus,
+  MedgasTubeCandidate,
+  MedgasTubeType,
+  MedgasZoneSpec,
+  MedgasZoneSummary,
+} from "./kit-medgas-sizing";
+import { rainwaterHarvestingKit } from "./kit-rainwater-harvesting";
+export type {
+  RainwaterComplianceNote,
+  RainwaterHarvestingBlockOptions,
+  RainwaterHarvestingBlockSpec,
+  RainwaterHarvestingDetail,
+  RainwaterHarvestingResult,
+  RainwaterHarvestingSpec,
+  RainwaterMonthName,
+  RainwaterMonthlyBalanceRow,
+  RainwaterRoofSurface,
+} from "./kit-rainwater-harvesting";
+import {
+  prvWaterHammer,
+  prvWaterHammerBlock,
+  type PrvWaterHammerBlock,
+  type PrvWaterHammerBlockSpec,
+  type PrvWaterHammerSpec,
+} from "./kit-prv-water-hammer";
+import {
+  dhwRecirculationLoop,
+  dhwRecirculationLoopBlock,
+  type DhwRecircBlock,
+  type DhwRecircBlockSpec,
+  type DhwRecircSpec,
+} from "./kit-dhw-recirc";
+import {
+  sumpEjectorPump,
+  sumpEjectorPumpBlock,
+  type SumpEjectorPumpBlockResult,
+  type SumpEjectorPumpBlockSpec,
+  type SumpEjectorPumpResult,
+  type SumpEjectorPumpSpec,
+} from "./kit-sump-ejector-pump";
+export type {
+  SumpComplianceCheckOutput,
+  SumpDischargeMaterial,
+  SumpDischargePipeIn,
+  SumpEjectorPumpBlockResult,
+  SumpEjectorPumpBlockSpec,
+  SumpEjectorPumpResult,
+  SumpEjectorPumpSpec,
+  SumpPumpArrangement,
+  SumpServiceType,
+} from "./kit-sump-ejector-pump";
+import {
+  oilInterceptor,
+  oilInterceptorBlock,
+  type OilInterceptorBlockResult,
+  type OilInterceptorBlockSpec,
+  type OilInterceptorResult,
+  type OilInterceptorSpec,
+} from "./kit-oil-interceptor";
+export type {
+  OilInterceptorBlockResult,
+  OilInterceptorBlockSpec,
+  OilInterceptorCheckRow,
+  OilInterceptorChecks,
+  OilInterceptorResult,
+  OilInterceptorServiceMode,
+  OilInterceptorSpec,
+} from "./kit-oil-interceptor";
 import { READ_FIXTURE_SYMBOLS_OPTIONS, readFixtureSymbols, type FixtureSymbolRead, type ReadFixtureSymbolsSpec } from "./underlay-reads";
 export type { FixtureSymbol, FixtureSymbolRead, ReadFixtureSymbolsSpec } from "./underlay-reads";
+import { firePump } from "./kit-fire-pump";
+export type {
+  FirePumpNfpa20BlockResult,
+  FirePumpNfpa20CheckResult,
+  FirePumpNfpa20CurveCoefficients,
+  FirePumpNfpa20DriverType,
+  FirePumpNfpa20FlowTestSpec,
+  FirePumpNfpa20PipeTableRow,
+  FirePumpNfpa20RatedFlowGpm,
+  FirePumpNfpa20Result,
+  FirePumpNfpa20Spec,
+  FirePumpNfpa20Status,
+  FirePumpNfpa20SuctionSource,
+} from "./kit-fire-pump";
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
@@ -664,6 +811,114 @@ export type IndirectWasteReview = {
   readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
 });
 
+export type ExpansionTankSystemMode = "potable_dhw" | "hydronic_closed";
+export type ExpansionTankFluid = "water" | "propylene_glycol" | "ethylene_glycol";
+export type ExpansionTankPipeMaterial = "steel" | "copper" | "none";
+export type ExpansionTankType = "diaphragm_bladder" | "plain_steel";
+export type ExpansionTankReliefStatus = "ok" | "tight_margin" | "fail" | "not_checked";
+
+export interface ExpansionTankSizingSpec {
+  readonly system_mode: ExpansionTankSystemMode;
+  readonly system_volume_gal?: number;
+  readonly heater_volume_gal?: number;
+  readonly piping_volume_gal?: number;
+  readonly fluid?: ExpansionTankFluid;
+  readonly glycol_pct?: number;
+  readonly t_min_f: number;
+  readonly t_max_f: number;
+  readonly pipe_material?: ExpansionTankPipeMaterial;
+  readonly tank_type?: ExpansionTankType;
+  readonly p_fill_psig?: number;
+  readonly p_max_psig: number;
+  readonly static_height_ft?: number;
+  readonly min_top_psig?: number;
+  readonly relief_valve_psig?: number;
+  readonly relief_elevation_diff_ft?: number;
+  readonly elevation_ft?: number;
+  readonly safety_factor_pct?: number;
+  readonly selected_tank_gal?: number;
+  readonly selected_acceptance_gal?: number;
+}
+
+export interface ExpansionTankSizingDetail {
+  readonly systemMode: ExpansionTankSystemMode;
+  readonly fluid: ExpansionTankFluid;
+  readonly glycolPct: number;
+  readonly pipeMaterial: ExpansionTankPipeMaterial;
+  readonly tankType: ExpansionTankType;
+  readonly systemVolumeGal: number;
+  readonly heaterVolumeGal: number | null;
+  readonly pipingVolumeGal: number | null;
+  readonly tMinF: number;
+  readonly tMaxF: number;
+  readonly deltaTF: number;
+  readonly densityMinLbFt3: number;
+  readonly densityMaxLbFt3: number;
+  readonly specificVolumeMinFt3Lb: number;
+  readonly specificVolumeMaxFt3Lb: number;
+  readonly fluidExpansionFraction: number;
+  readonly waterReferenceExpansionFraction: number;
+  readonly glycolExpansionMultiplier: number;
+  readonly pipeAlphaPerF: number;
+  readonly pipeExpansionFraction: number;
+  readonly netExpansionFraction: number;
+  readonly netExpansionGal: number;
+  readonly elevationFt: number;
+  readonly atmosphericPressurePsia: number;
+  readonly staticHeightFt: number | null;
+  readonly minTopPsig: number | null;
+  readonly staticHeadPsig: number | null;
+  readonly minFillFromStaticPsig: number | null;
+  readonly fillPressureComputedFromStatic: boolean;
+  readonly staticHeadPass: boolean | null;
+  readonly pFillPsig: number;
+  readonly pMaxPsig: number;
+  readonly pFillPsia: number;
+  readonly pMaxPsia: number;
+  readonly recommendedPrechargePsig: number;
+  readonly baseAcceptanceFactor: number;
+  readonly acceptanceFactor: number;
+  readonly plainSteelAirAllowanceGal: number;
+  readonly safetyFactorPct: number;
+  readonly requiredAcceptanceGal: number;
+  readonly requiredTankGalUnfactored: number;
+  readonly requiredTankGal: number;
+  readonly reliefValvePsig: number | null;
+  readonly reliefElevationDiffFt: number;
+  readonly reliefElevationPressurePsig: number;
+  readonly pressureAtReliefValvePsig: number;
+  readonly maxAllowableAtTankPsig: number | null;
+  readonly reliefValveMarginPct: number | null;
+  readonly reliefValveStatus: ExpansionTankReliefStatus;
+  readonly reliefValvePass: boolean | null;
+  readonly selectedTankGal: number | null;
+  readonly selectedAcceptanceGal: number | null;
+  readonly tankVolumeUtilization: number | null;
+  readonly acceptanceUtilization: number | null;
+  readonly tankVolumePass: boolean | null;
+  readonly acceptanceVolumePass: boolean | null;
+  readonly passes: boolean | null;
+}
+
+export interface ExpansionTankSizingResult {
+  readonly calc: "plumbing.expansion_tank_sizing";
+  readonly passes: boolean | null;
+  readonly reliefValveStatus: ExpansionTankReliefStatus;
+  readonly detail: ExpansionTankSizingDetail;
+  readonly calculation: RunResult;
+}
+
+export interface ExpansionTankSizingBlockSpec extends ExpansionTankSizingSpec {
+  readonly mark?: string;
+  readonly title?: string;
+}
+
+export interface ExpansionTankSizingBlockOptions {
+  readonly template: "plumbing.expansion_tank_sizing";
+  readonly title: string;
+  readonly options: Readonly<Record<string, string | number>>;
+}
+
 export interface ExpansionTankSpec {
   readonly tank: string;
   /** The most pressure the system may reach at the tank: some way below the relief valve's setting. */
@@ -992,6 +1247,52 @@ export interface MoveStackSpec {
 
 const MOVE_STACK_OPTIONS = knownOptionKeys<MoveStackSpec>({ stack: true, to: true, by: true, also: true });
 const EXPANSION_TANK_OPTIONS = knownOptionKeys<ExpansionTankSpec>({ tank: true, maxPressurePsi: true, fillPressurePsi: true, prechargePsi: true, coldF: true, hotF: true, addedGal: true });
+const EXPANSION_TANK_SIZING_OPTIONS = knownOptionKeys<ExpansionTankSizingSpec>({
+  system_mode: true,
+  system_volume_gal: true,
+  heater_volume_gal: true,
+  piping_volume_gal: true,
+  fluid: true,
+  glycol_pct: true,
+  t_min_f: true,
+  t_max_f: true,
+  pipe_material: true,
+  tank_type: true,
+  p_fill_psig: true,
+  p_max_psig: true,
+  static_height_ft: true,
+  min_top_psig: true,
+  relief_valve_psig: true,
+  relief_elevation_diff_ft: true,
+  elevation_ft: true,
+  safety_factor_pct: true,
+  selected_tank_gal: true,
+  selected_acceptance_gal: true,
+});
+const EXPANSION_TANK_SIZING_BLOCK_OPTIONS = knownOptionKeys<ExpansionTankSizingBlockSpec>({
+  system_mode: true,
+  system_volume_gal: true,
+  heater_volume_gal: true,
+  piping_volume_gal: true,
+  fluid: true,
+  glycol_pct: true,
+  t_min_f: true,
+  t_max_f: true,
+  pipe_material: true,
+  tank_type: true,
+  p_fill_psig: true,
+  p_max_psig: true,
+  static_height_ft: true,
+  min_top_psig: true,
+  relief_valve_psig: true,
+  relief_elevation_diff_ft: true,
+  elevation_ft: true,
+  safety_factor_pct: true,
+  selected_tank_gal: true,
+  selected_acceptance_gal: true,
+  mark: true,
+  title: true,
+});
 const APPLIANCE_VENT_OPTIONS = knownOptionKeys<ApplianceVentSpec>({ appliance: true, rule: true, airRule: true, exhaustConnector: true, airConnector: true, minSeparation: true });
 const APPLIANCE_VENT_RULE_OPTIONS = knownOptionKeys<ApplianceVentRule>({ source: true, maxLength: true, diameter: true, elbows: true, minRise: true });
 const COMBUSTION_AIR_OPTIONS = knownOptionKeys<CombustionAirSpec>({ space: true, openTo: true, rule: true, openings: true, leaveOut: true });
@@ -1864,7 +2165,49 @@ export interface WetTreeReport {
   };
 }
 
+const WET_CASES_OPTIONS = knownOptionKeys<WetCasesSpec>({ systemId:true, cases:true, snapshotDigest:true });
+
+/** One case: the minimum pressures to try on this system's sprinkler types. Everything else stays as modeled. */
+export interface WetCaseSpec {
+  readonly label: string;
+  readonly minimums: readonly { readonly typeId: string; readonly minimumPsi: number }[];
+}
+
+export interface WetCasesSpec {
+  readonly systemId: string;
+  readonly cases: readonly WetCaseSpec[];
+  /** Digest from an earlier answer. A model that has changed since is refused. */
+  readonly snapshotDigest?: string;
+}
+
+export type WetCaseRow = { readonly label: string; readonly refused: string } | {
+  readonly label: string;
+  readonly report: WetTreeReport;
+  /** Change from the first row. Null on the first row, or when the first row refused. */
+  readonly delta: {
+    readonly entryPsi: number; readonly totalGpm: number;
+    readonly availablePsi: number | null; readonly marginPsi: number | null; readonly governingChanged: boolean;
+  } | null;
+  /** Change per psi, when one sprinkler's own type moved and nothing else did. */
+  readonly sensitivity: {
+    readonly headId: string; readonly typeId: string; readonly fromPsi: number; readonly toPsi: number;
+    readonly entryPsiPerPsi: number; readonly gpmPerPsi: number; readonly marginPsiPerPsi: number | null;
+  } | null;
+  /** Why there is no change per psi. OUT_OF_RANGE: the step was too small to measure, or the change per psi too large for a number. */
+  readonly withheld: "NO_MINIMUM_CHANGED" | "SHARED_TYPE" | "SEVERAL_CHANGES" | "BASELINE_REFUSED" | "OUT_OF_RANGE" | null;
+};
+
+export interface WetCasesReport {
+  readonly systemId: string;
+  /** The working model's digest. Each case's own is in its report. */
+  readonly snapshotDigest: string;
+  /** The model as it is, then each case in order. */
+  readonly rows: readonly WetCaseRow[];
+}
+
 export const plumbing = {
+  ...boosterPump,
+  ...firePump,
   setFixtureUnits,
   fixtureUnitSources,
 
@@ -1894,6 +2237,12 @@ export const plumbing = {
   wetTree(ctx: ScriptContext, systemId: string): WetTreeReport {
     const study = ctx.read("fire_protection.hydraulic_pin", {systemId});
     return ctx.read<WetTreeReport>("fire_protection.hydraulic_schedule", study);
+  },
+
+  /** Solve the working snapshot again with other minimum pressures. Edits nothing. */
+  compareWetCases(ctx: ScriptContext, spec: WetCasesSpec): WetCasesReport {
+    assertKnownOptions(spec, WET_CASES_OPTIONS, "plumbing.compareWetCases");
+    return ctx.read<WetCasesReport>("fire_protection.compare_cases", spec);
   },
 
   /** Preview a rectangular gutter and a straight gravity downpipe on one selected roof eave. */
@@ -1953,6 +2302,90 @@ export const plumbing = {
   },
 
   /**
+   * Size a thermal expansion tank for potable domestic hot water (IPC §607.3) or a closed-loop hydronic
+   * water/glycol system (ASHRAE Handbook—HVAC Systems and Equipment Ch. 13) via `plumbing.expansion_tank_sizing`.
+   * Computes fluid expansion (IAPWS-95 water & ASHRAE Ch. 31 propylene/ethylene glycol), pipe thermal
+   * expansion offset, altitude-adjusted acceptance factor (diaphragm/bladder or plain steel), static head,
+   * relief-valve margin, and optional selected tank verification. Read only.
+   */
+  expansionTankSizing(ctx: ScriptContext, spec: ExpansionTankSizingSpec): ExpansionTankSizingResult {
+    assertKnownOptions(spec, EXPANSION_TANK_SIZING_OPTIONS, "plumbing.expansionTankSizing");
+    const calculation = ctx.calc({ calc: "plumbing.expansion_tank_sizing", inputs: spec });
+    if (!calculation.ok) throw new ScriptRunError(`plumbing.expansion_tank_sizing did not run: ${calculation.reason}`);
+    const detail = calculation.run.detail as ExpansionTankSizingDetail;
+    return {
+      calc: "plumbing.expansion_tank_sizing",
+      passes: detail.passes,
+      reliefValveStatus: detail.reliefValveStatus,
+      detail,
+      calculation,
+    };
+  },
+
+  /**
+   * Build flat live calculation sheet block options (`template`, `title`, `options`) for
+   * `plumbing.expansion_tank_sizing`. Pass directly to `documents.placeCalcBlock`.
+   */
+  expansionTankSizingBlock(spec: ExpansionTankSizingBlockSpec): ExpansionTankSizingBlockOptions {
+    assertKnownOptions(spec, EXPANSION_TANK_SIZING_BLOCK_OPTIONS, "plumbing.expansionTankSizingBlock");
+    const { mark, title, ...inputs } = spec;
+    const options: Record<string, string | number> = {
+      system_mode: inputs.system_mode,
+      t_min_f: inputs.t_min_f,
+      t_max_f: inputs.t_max_f,
+      p_max_psig: inputs.p_max_psig,
+    };
+    if (inputs.system_volume_gal !== undefined) options.system_volume_gal = inputs.system_volume_gal;
+    if (inputs.heater_volume_gal !== undefined) options.heater_volume_gal = inputs.heater_volume_gal;
+    if (inputs.piping_volume_gal !== undefined) options.piping_volume_gal = inputs.piping_volume_gal;
+    if (inputs.fluid !== undefined) options.fluid = inputs.fluid;
+    if (inputs.glycol_pct !== undefined) options.glycol_pct = inputs.glycol_pct;
+    if (inputs.pipe_material !== undefined) options.pipe_material = inputs.pipe_material;
+    if (inputs.tank_type !== undefined) options.tank_type = inputs.tank_type;
+    if (inputs.p_fill_psig !== undefined) options.p_fill_psig = inputs.p_fill_psig;
+    if (inputs.static_height_ft !== undefined) options.static_height_ft = inputs.static_height_ft;
+    if (inputs.min_top_psig !== undefined) options.min_top_psig = inputs.min_top_psig;
+    if (inputs.relief_valve_psig !== undefined) options.relief_valve_psig = inputs.relief_valve_psig;
+    if (inputs.relief_elevation_diff_ft !== undefined) options.relief_elevation_diff_ft = inputs.relief_elevation_diff_ft;
+    if (inputs.elevation_ft !== undefined) options.elevation_ft = inputs.elevation_ft;
+    if (inputs.safety_factor_pct !== undefined) options.safety_factor_pct = inputs.safety_factor_pct;
+    if (inputs.selected_tank_gal !== undefined) options.selected_tank_gal = inputs.selected_tank_gal;
+    if (inputs.selected_acceptance_gal !== undefined) options.selected_acceptance_gal = inputs.selected_acceptance_gal;
+    const cleanMark = typeof mark === "string" && mark.trim().length > 0 ? mark.trim() : undefined;
+    if (cleanMark !== undefined) options.mark = cleanMark;
+    const modeTag = inputs.system_mode === "potable_dhw" ? "IPC §607.3" : "ASHRAE Ch. 13";
+    const resolvedTitle =
+      typeof title === "string" && title.trim().length > 0
+        ? title.trim()
+        : cleanMark
+          ? `THERMAL EXPANSION TANK SIZING (${modeTag}) — ${cleanMark.toUpperCase()}`
+          : `THERMAL EXPANSION TANK SIZING (${modeTag})`;
+    return {
+      template: "plumbing.expansion_tank_sizing",
+      title: resolvedTitle,
+      options,
+    };
+  },
+
+  /**
+   * ASPE Vol. 2 / IPC 2021 §604.8, §604.9, §607.3 & PDI-WH 201 domestic water
+   * PRV station sizing, cavitation & two-stage reduction check, Joukowsky surge
+   * analysis, and water hammer arrester selection. Edits nothing. Put
+   * `plumbing.prv_water_hammer` in `reads.calc`.
+   */
+  prvWaterHammer(ctx: ScriptContext, spec: PrvWaterHammerSpec): RunResult {
+    return prvWaterHammer(ctx, spec);
+  },
+
+  /**
+   * Live PRV station & water hammer calculation sheet block payload
+   * (`plumbing.prv_water_hammer`) ready for `documents.placeCalcBlock`.
+   */
+  prvWaterHammerBlock(spec: PrvWaterHammerBlockSpec): PrvWaterHammerBlock {
+    return prvWaterHammerBlock(spec);
+  },
+
+  /**
    * Measure one gas appliance's exhaust and combustion air pipes, from its connectors to where they stop, against the
    * maker's limits you give with their source. It builds in no limits and approves nothing.
    */
@@ -1979,6 +2412,24 @@ export const plumbing = {
   reviewHotWaterLoop(ctx: ScriptContext, spec: HotWaterLoopSpec): HotWaterLoopReview {
     assertKnownOptions(spec, HOT_WATER_LOOP_OPTIONS, "plumbing.reviewHotWaterLoop");
     return ctx.read<HotWaterLoopReview>("plumbing.review_hot_water_loop", spec);
+  },
+
+  /**
+   * ASPE Vol. 2 / ASHRAE 90.1-2022 Table 6.8.3-1 / IECC C404.4 / ASHRAE 188
+   * DHW recirculation loop cylindrical heat loss, circulator flow and TDH,
+   * pipe insulation compliance, and copper erosion-corrosion velocity check.
+   * Edits nothing. Needs `plumbing.dhw_recirculation_loop` in reads.calc.
+   */
+  dhwRecirculationLoop(ctx: ScriptContext, spec: DhwRecircSpec): RunResult {
+    return dhwRecirculationLoop(ctx, spec);
+  },
+
+  /**
+   * Builds a live DHW recirculation loop calculation sheet block
+   * (`plumbing.dhw_recirculation_loop`) ready for `documents.placeCalcBlock`.
+   */
+  dhwRecirculationLoopBlock(spec: DhwRecircBlockSpec): DhwRecircBlock {
+    return dhwRecirculationLoopBlock(spec);
   },
 
   /**
@@ -3557,6 +4008,8 @@ export const plumbing = {
     return serviceDemand(ctx, spec);
   },
 
+  ...rainwaterHarvestingKit,
+
   /**
    * NFPA 13 (2022) Hazen-Williams fire sprinkler remote branch-line and feed-main
    * hydraulic demand calculation (`plumbing.fire_hydraulics`): balances K-factor
@@ -3597,6 +4050,95 @@ export const plumbing = {
    */
   fireHydraulicsBlock(ctx: ScriptContext, spec: FireHydraulicsBlockSpec): FireHydraulicsBlockResult {
     return fireHydraulicsBlock(ctx, spec);
+  },
+
+  /**
+   * Commercial domestic hot water (DHW) heater recovery & storage tank sizing
+   * (`plumbing.water_heater_sizing`) per ASHRAE HVAC Applications Ch. 50 Table 7
+   * and ASPE PEDH Vol. 2. Supports fixture-count and direct/multi-hour demand
+   * modes, mixing valve dilution, recirculation/standby heat losses, fuel &
+   * electric sizing, N/N+1/2x67%/3x50% redundancy, and proposed equipment checks.
+   * Read-only; runs through `ctx.calc`.
+   */
+  waterHeaterSizing(ctx: ScriptContext, spec: WaterHeaterSizingSpec): WaterHeaterSizingReport {
+    return waterHeaterSizing(ctx, spec);
+  },
+
+  /**
+   * Places a live DHW water heater & storage tank sizing calculation block
+   * (`plumbing.water_heater_sizing`) on a sheet. Stores flat sizing parameters
+   * and evaluates through the exact same schema and solver as
+   * `plumbing.waterHeaterSizing`. Returns the placed block's id.
+   */
+  placeWaterHeaterSizing(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    spec: WaterHeaterSizingSpec,
+    options: PlaceWaterHeaterSizingOptions = {},
+  ): string {
+    return placeWaterHeaterSizing(ctx, sheet, at, spec, options);
+  },
+
+  /**
+   * Runs the IPC 2021 §712 & ASPE Vol. 2 commercial sump and sewage ejector
+   * pit sizing, duplex pump GPM/TDH, detention storage, and motor starts/hour
+   * cycle-time calculation (`plumbing.sump_ejector_pump`).
+   */
+  sumpEjectorPump(ctx: ScriptContext, spec: SumpEjectorPumpSpec): SumpEjectorPumpResult {
+    return sumpEjectorPump(ctx, spec);
+  },
+
+  /**
+   * Validates and places a live IPC 2021 §712 & ASPE Vol. 2 commercial sump
+   * and sewage ejector calculation block (`plumbing.sump_ejector_pump`) on a
+   * sheet: hydraulics, NEMA motor sizing, basin cycle-time analysis, and §712
+   * compliance checks.
+   */
+  sumpEjectorPumpBlock(ctx: ScriptContext, spec: SumpEjectorPumpBlockSpec): SumpEjectorPumpBlockResult {
+    return sumpEjectorPumpBlock(ctx, spec);
+  },
+
+  /**
+   * IPC §1003.4, ASPE Vol. 2, and API Publication 421 sand and oil separator /
+   * interceptor sizing calculation (`plumbing.oil_interceptor`): static drained
+   * floor-area volume, minimum liquid depth/water seal/vent compliance,
+   * hydraulic elevator oil reservoir containment, Stokes' Law gravity rise
+   * velocity and surface area (with optional coalescing media), horizontal
+   * velocity, and hydraulic retention time net of sediment storage.
+   */
+  oilInterceptor(ctx: ScriptContext, spec: OilInterceptorSpec): OilInterceptorResult {
+    return oilInterceptor(ctx, spec);
+  },
+
+  /**
+   * Validates and places a live IPC §1003.4 / ASPE Vol. 2 / API 421 sand and
+   * oil interceptor sizing calculation block (`plumbing.oil_interceptor`) on a
+   * sheet with design basis inputs, compliance check table, and recommended
+   * standard commercial separator size.
+   */
+  oilInterceptorBlock(ctx: ScriptContext, spec: OilInterceptorBlockSpec): OilInterceptorBlockResult {
+    return oilInterceptorBlock(ctx, spec);
+  },
+
+  /**
+   * ASPE Vol. 3 Ch. 4 & CAGI compressed air receiver storage volume, compressor
+   * duty-cycle SCFM and specific BHP, refrigerated/desiccant dryer purge air,
+   * and distribution header velocity and Harris friction loss calculation
+   * (`plumbing.compressed_air_receiver`, v1.0.0).
+   */
+  compressedAirReceiver(ctx: ScriptContext, spec: CompressedAirReceiverSpec): CompressedAirReceiverResult {
+    return compressedAirReceiver(ctx, spec);
+  },
+
+  /**
+   * Validates and places a live ASPE / CAGI compressed air receiver & header
+   * sizing calculation block (`plumbing.compressed_air_receiver`) on a sheet:
+   * demand & dryer purge basis, compressor duty-cycle/BHP, ASME tank selection,
+   * and distribution header velocity and Harris friction loss summary.
+   */
+  compressedAirReceiverBlock(ctx: ScriptContext, spec: CompressedAirReceiverBlockSpec): CompressedAirReceiverBlockResult {
+    return compressedAirReceiverBlock(ctx, spec);
   },
 
   /**
@@ -3686,6 +4228,7 @@ export const plumbing = {
       issues,
     };
   },
+  ...medgasSizing,
 };
 
 export interface OutfallReportOptions {

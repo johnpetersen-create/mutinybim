@@ -143,6 +143,7 @@ export class ModelCreator {
     const prior = await this.db.creationByKey(owner, key);
     if (prior) {
       if (prior.name !== name || prior.starter !== starter ||
+          !!prior.audience?.company_owned !== !!audience?.company_owned ||
           prior.audience?.organization_id !== audience?.organization_id ||
           prior.audience?.organization_role !== audience?.organization_role) return "conflict";
       if (prior.state !== "reserved") return this.resume(prior);

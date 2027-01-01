@@ -301,7 +301,8 @@ export function DataGrid(props: DataGridProps) {
           else edits.push({ rowKey, columnId: column.id, text });
         }
       }
-      return { source, edits, skipped };
+      const past = source === "paste" ? b.bottom + 1 - Math.max(rowCount, b.top) : 0;
+      return { source, edits, skipped, ...(past > 0 ? { rowsPastEnd: past } : {}) };
     },
     [rowCount, colCount, columns, rows, rowKeyAt],
   );

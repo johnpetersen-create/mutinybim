@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { reviewedExchange, sensitivity } from "./reviewed-exchange.mjs";
+import { reviewedExchange, reviewedJob, roomConverged, roomDiagnostics, sensitivity } from "./reviewed-exchange.mjs";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { qty } from "@permitzip/bim-units";
 
@@ -44,6 +44,22 @@ test("ignore script advice and require an independent current approval",async ()
   }
   const cancelled = reviewedExchange(plan,{current,review},AbortSignal.abort());
   assert.equal((await cancelled.done).status,"cancelled");
+});
+
+test("label the study deadline separately from cancellation and never commit a late success",async t=>{
+  const clock = new AbortController();
+  t.mock.method(AbortSignal,"timeout",ms=>{
+    assert.equal(ms,1800000);
+    return clock.signal;
+  });
+  const job = reviewedJob(()=>({fingerprint:"approved"}),()=>"approved",()=>{
+    clock.abort();
+    return {qualified:true};
+  },new AbortController().signal);
+  const record = await job.done;
+  assert.equal(record.status,"failed");
+  assert.equal(record.failureCode,"study-timeout");
+  assert.equal(record.result,undefined);
 });
 
 test("withdraw approval on revision, case, weather, access or model changes",async () => {
@@ -145,6 +161,34 @@ test("opposing face changes cannot hide behind zero net heat",() => {
   assert.equal(comparison.heatFraction,0.2);
   assert.deepEqual(comparison.faceDeltaJ,{xMin:10,xMax:-10,yMin:0,yMax:0,zMin:0,zMax:0});
   assert.throws(() => sensitivity(study(40),study(NaN)));
+});
+
+test("check heat and mass at each port even when the room totals match",()=>{
+  const energyJ = {xMin:0,xMax:0,yMin:0,yMax:0,zMin:0,zMax:0};
+  const faces = Object.fromEntries(Object.keys(energyJ).map(p=>[p,{temperatureK:300}]));
+  function study(q,mass=1) {
+    const records = [
+      {id:"s",kind:"supply",patch:"zMax",areaM2:1,massKg:-mass,heatJ:q},
+      {id:"r",kind:"return",patch:"zMax",areaM2:1,massKg:mass,heatJ:-q},
+      {id:"window",kind:"opening",patch:"xMax",areaM2:2,massKg:0,heatJ:0},
+    ];
+    return {steps:[{stepId:"A",durationS:60,air:{meanK:300,energyJ,
+      ventilation:{netJ:0,openingJ:0,records}},envelope:{airK:300,faces}}]};
+  }
+  const base = study(100);
+  const diagnostics = roomDiagnostics([study(80),base,base]);
+  assert.equal(diagnostics.mesh[0].terminalFraction,0.2);
+  assert.equal(roomConverged(diagnostics),false);
+  assert.equal(roomConverged(roomDiagnostics([base,study(100,0.94),base])),false);
+  assert.equal(roomConverged(roomDiagnostics([base,study(99),base])),true);
+  // Tiny signals near shutdown use 0.05 W and 0.00001 kg/s scales.
+  assert.equal(roomConverged(roomDiagnostics([study(0,0),study(0.1,1e-5),study(0,0)])),true);
+  for (const alter of [rows=>rows.pop(),rows=>rows.reverse(),rows=>rows[1].id="s",
+    rows=>rows[1].heatJ=NaN,rows=>rows[1].massKg=NaN,rows=>rows[1].areaM2=2]) {
+    const invalid = study(100);
+    alter(invalid.steps[0].air.ventilation.records);
+    assert.throws(()=>sensitivity(base,invalid),/terminal/i);
+  }
 });
 
 test("reference cavity, occupied room and post-run revocation", {skip:process.env.RUN_ROOM_REFINEMENT !== "1"}, async () => {
@@ -285,4 +329,44 @@ test("review the host outdoor air schedule and invalidate that approval after an
   assert.deepEqual(await job.done,{status:"stale"});
   assert.equal(shown.schedule.hourly_value,0.5);
   assert.equal(shown.intake,"Intake");
+});
+
+test("a field export requires a matching host grant, bounded cadence and current authorization",async ()=>{
+  const request = {...plan,spec:{...spec,playbackFrames:6}};
+  const data = binding();
+  const current = ()=>data;
+  assert.throws(()=>reviewedExchange(request,{current}),/field export/);
+  data.playbackFrames=6;
+  assert.throws(()=>reviewedExchange(plan,{current}),/field export/);
+  assert.throws(()=>reviewedExchange({...request,spec:{...request.spec,intervals:48}},{current}),/frames/);
+  data.playbackFrames=7;
+  assert.throws(()=>reviewedExchange({...request,spec:{...spec,playbackFrames:7}},{current}),/frames/);
+  data.playbackFrames=6;
+  const job = reviewedExchange(request,{current,review:r=>{
+    assert.equal(r.playback.frames,12);
+    assert.equal(r.playback.samples,40500);
+    data.playbackFrames=undefined;
+    return r.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+});
+
+test("adaptive stepping binds the host policy and cannot reuse fixed-step approval",async () => {
+  const current = binding;
+  let fixed;
+  const original = reviewedExchange(plan,{current,review:r=>{ fixed = r; return null; }});
+  assert.equal((await original.done).status,"declined");
+  assert.equal(fixed.timeControl,undefined);
+  const active = {...plan,spec:{...spec,adaptiveTimeStep:true}};
+  let shown;
+  const job = reviewedExchange(active,{current,review:r=>{ shown = r; return fixed.fingerprint; }});
+  assert.equal((await job.done).status,"declined");
+  assert.notEqual(shown.fingerprint,fixed.fingerprint);
+  assert.equal(shown.timeControl.requested,spec.substeps);
+  assert.equal(shown.timeControl.refinedLimit,2000);
+  assert.equal(shown.timeControl.maxCo,0.5);
+  assert.equal(shown.timeControl.trialsPerInterval,12);
+  for (const invalid of [{adaptiveTimeStep:"yes"},{maxCo:2},{timeControl:{trialsPerInterval:50}}]) {
+    assert.throws(()=>reviewedExchange({...active,spec:{...active.spec,...invalid}},{current}));
+  }
 });

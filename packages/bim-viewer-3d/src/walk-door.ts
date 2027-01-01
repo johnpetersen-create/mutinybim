@@ -42,7 +42,7 @@ interface Piece {
 
 /** classBodySolids merges prisms by finish. Recover each closed prism without
  * writing into the viewer's cached buffers. Bounds are in the door's axes. */
-function pieces(solid: Solid, finish: THREE.Material, axes: THREE.Matrix4, laid?: THREE.BufferGeometry): Piece[] {
+export function openingPieces(solid: Solid, finish: THREE.Material, axes: THREE.Matrix4, laid?: THREE.BufferGeometry): Piece[] {
   const body = solid.mesh;
   if (!body?.prismEnds) return [];
   // The viewer lays a finish before the prisms separate. Boards can share vertices,
@@ -206,7 +206,7 @@ export class WalkDoor {
     const normal = up.clone().cross(along);
     const axes = new THREE.Matrix4().makeBasis(along, up, normal);
     const project = axes.clone().invert();
-    const all = solids.flatMap((s, i) => pieces(s, material(s), project, drawn[i]?.geometry));
+    const all = solids.flatMap((s, i) => openingPieces(s, material(s), project, drawn[i]?.geometry));
     // Both jambs and the header reach the very top. Even the tallest stile
     // stops underneath the header. This works with widened and offset frames.
     const opening = extent(all);

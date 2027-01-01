@@ -6,7 +6,7 @@
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { commandSchema, executeCommand, sheetProof, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { floorFramingOf, wallFramingOf } from "@permitzip/bim-pack-structural";
+import { floorFramingOf, gravityTransferOf, patternedSupports, wallFramingOf } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { FLOOR_OPENINGS_IDS as ids, FLOOR_OPENINGS_SHEET, floorOpeningsValues } from "../src/seed/showcase-floor-openings";
 
@@ -40,6 +40,13 @@ describe("Showcase S-628: floor openings, a cantilever and wall details", () => 
     expect(keys(ids.framing.east, "tee-")).toBe(1);
     expect(wall(ids.framing.east).members.filter((x) => x.role === "backing")).toHaveLength(2);
     expect(wall(ids.framing.south).members.filter((x) => x.role === "pocket_stud")).toHaveLength(5);
+  });
+  it("carries the back wall's heavier load, with nothing live on the overhang, down to its footing", () => {
+    const path = withModelStatePacks(model, () => gravityTransferOf(model.elements, model.elements[ids.transfer]!, "imperial")!);
+    expect(path.findings.filter((f) => f.severity === "error").map((f) => f.message)).toEqual([]);
+    const more = patternedSupports(path.result, path.heaviest);
+    expect(more.map((p) => [p.kind, p.id])).toEqual([["wall", ids.walls.west], ["foundation", ids.footings.west]]);
+    for (const p of more) expect(p.heaviest.floor_live).toBeGreaterThan(p.full.floor_live * 1.02);
   });
   it("prints clean on its sheet", () => {
     expect(sheetProof(model, FLOOR_OPENINGS_SHEET, { projectName: "Showcase" }).findings.map((f) => f.message)).toEqual([]);

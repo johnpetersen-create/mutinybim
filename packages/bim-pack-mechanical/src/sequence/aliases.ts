@@ -75,6 +75,8 @@ export const SETTINGS = {
   ehh: setting("economizer.high_limit_enthalpy", "Economizer high limit, outdoor enthalpy", "ECON-HH", "Btu/lb"),
   edly: setting("economizer.compressor_delay", "Free cooling before compressors", "ECON-T", "s"),
   rhsp: setting("space.humidity_setpoint", "Dehumidification setpoint", "RH-SP", "% RH"),
+  urhsp: setting("space.unoccupied_humidity_setpoint", "Unoccupied humidity setpoint", "URH-SP", "% RH"),
+  dryoatmin: setting("dehumidification.outdoor_low_limit", "Minimum outdoor temperature for drying", "DRY-OAT", "°F"),
   rhrel: setting("space.humidity_release", "Dehumidification release", "RH-REL", "% RH"),
   rpos: setting("relief.open_position", "Outdoor damper position that starts relief", "RLF-SP", "%"),
   efdly: setting("exhaust.alarm_delay", "Exhaust proof alarm delay", "EF-T", "s"),

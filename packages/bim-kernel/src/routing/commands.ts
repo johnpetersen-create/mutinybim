@@ -26,6 +26,7 @@ import {
   hostHalfWidth,
   hostedPoints,
   isPlumbLeg,
+  isPlumbRiserSegment,
   isRiserDirection,
   isVertical,
   leanDeg,
@@ -36,6 +37,7 @@ import {
   p3,
   partConnector,
   portInfo,
+  riserHalfWidth,
   round3,
   scale3,
   segmentAxis,
@@ -55,7 +57,7 @@ import { pipeSlopeRule } from "./pipe/run-checks";
 import { pipeBranchForAngle } from "./pipe/families";
 import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, slopeMeets, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
-import { shortestStraightMm } from "./pipe/geometry";
+import { bodyReachMm, shortestStraightMm } from "./pipe/geometry";
 import { AIR_RUN_DOMAIN, FITTING_SLOTS, ROUTING_ANY_SLOPE_FEATURE, ROUTING_PIPE_HEADINGS_FEATURE, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunDomain, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
@@ -354,7 +356,7 @@ class RouteBuilder {
         const planAxis = Math.hypot(axis.x, axis.y);
         // Branches leave level runs, sloped drains, and vertical stacks/risers (round or flat-sided, square to a flat face).
         if (planAxis < 1e-6) {
-          if (Math.hypot(onTrunk.x - host.start.x, onTrunk.y - host.start.y) > this.tol) refuse("unsupported_geometry", `A branch off ${name} starts on its centreline (${Math.round(host.start.x)}, ${Math.round(host.start.y)})`, [host.id]);
+          if (Math.hypot(onTrunk.x - host.start.x, onTrunk.y - host.start.y) > this.tol) refuse("unsupported_geometry", `A branch off ${name} starts on its centreline (${Math.round(host.start.x)}, ${Math.round(host.start.y)}). Give that point, or one on the riser's face that the branch leaves straight out from the centre; the fitting there is allowed for`, [host.id]);
           if (!next) refuse("invalid_value", `A branch off ${name} needs a point beyond the riser`, [host.id]);
           const out = { x: next.x - onTrunk.x, y: next.y - onTrunk.y };
           const outLen = Math.hypot(out.x, out.y);
@@ -806,7 +808,38 @@ function mergeStraightThrough(nodes: readonly RunPoint[], inPlan = false): RunPo
   return pts;
 }
 
-function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "route_run" }>): ExecuteResult {
+type RouteRunCommand = Extract<RoutingCommand, { type: "route_run" }>;
+
+/**
+ * A branch off an upright run is measured from the run's centreline. One drawn from its face is the same branch when its
+ * first leg leaves straight out from that centre, so its point goes to the centre. Any other point is left for the refusal.
+ */
+function onRiserCentre(model: ModelState, cmd: RouteRunCommand): RouteRunCommand {
+  const tol = model.settings.connectorToleranceMm;
+  let points = cmd.points;
+  for (const [ep, i, next] of [[cmd.from, 0, 1], [cmd.to, points.length - 1, points.length - 2]] as const) {
+    if (ep?.kind !== "run_branch" || ep.face) continue;
+    const host = model.elements[asElementId(ep.segmentId)];
+    const at = points[i];
+    const beyond = points[next];
+    if (host?.kind !== "run_segment" || !at || !beyond || !isPlumbRiserSegment(host)) continue;
+    const off = { x: at.x - host.start.x, y: at.y - host.start.y };
+    const out = { x: beyond.x - at.x, y: beyond.y - at.y };
+    const distance = Math.hypot(off.x, off.y);
+    const length = Math.hypot(out.x, out.y);
+    if (distance <= tol || length <= tol) continue;
+    const reach = hasSides(host.size)
+      ? riserHalfWidth(host.size, p3(out.x / length, out.y / length, 0), segmentWidthAxis(model.elements, host))
+      : bodyReachMm(host.size);
+    if (distance > reach + tol) continue;
+    if (Math.abs(off.x * out.y - off.y * out.x) / length > tol || off.x * out.x + off.y * out.y < 0) continue;
+    points = points.map((p, j) => (j === i ? { ...p, x: host.start.x, y: host.start.y } : p));
+  }
+  return points === cmd.points ? cmd : { ...cmd, points };
+}
+
+function routeRun(model: ModelState, drawn: RouteRunCommand): ExecuteResult {
+  const given = onRiserCentre(model, drawn);
   const cmd = withRouteHeight(model, given);
   requireRunHeights(model, cmd.levelId, [cmd.elevationMm, ...cmd.points.map((p) => p.elevationMm)]);
   if (!sizeFitsDomain(cmd.size, cmd.domain)) refuse("invalid_value", `${sizeLabel(cmd.size)} isn't a ${domainWord(cmd.domain)} size`);

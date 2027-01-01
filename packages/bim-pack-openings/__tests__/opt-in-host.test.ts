@@ -16,6 +16,7 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { parseArgs, startCli, type CliOptions, type CliTransportOverrides, type Started } from "../../bim-mcp/src/cli";
 import { declaredReads } from "../../bim-mcp/src/examples";
+import type { LocalHost } from "../../bim-mcp/src/local/host";
 import { startInMemoryModelServer, type LocalModelServer } from "../../bim-mcp/src/local/model-server";
 import { OPENINGS_READ_IDS, OPENINGS_SHOWCASE_DOORS, OPENINGS_SHOWCASE_SHEET, PACK_ID, PACK_VERSION, addOnPack, openings } from "../src";
 
@@ -64,6 +65,24 @@ function connect(client: Client): CliTransportOverrides {
   };
 }
 
+// The first reference lookup probes the real script runner. Build it for
+// this server's pack list during setup, before the MCP request clock starts.
+async function startReadyCli(client: Client, server: LocalModelServer, options: CliOptions): Promise<Started> {
+  let host: LocalHost | undefined;
+  const cli = await startCli(options, process.cwd(), (local) => {
+    host = local;
+    return [];
+  }, { server, where: "a test model server" }, connect(client));
+  try {
+    if (!host) throw new Error("The CLI did not create a local host.");
+    expect(await host.runner({}).availability()).toMatchObject({ ok: true });
+    return cli;
+  } catch (error) {
+    await cli.close();
+    throw error;
+  }
+}
+
 function withList(value: string | undefined): { set(): void; restore(): void } {
   let before: string | undefined;
   return {
@@ -105,9 +124,8 @@ describe("a tool server that lists bim-pack-openings", () => {
 
   beforeAll(async () => {
     list.set();
-    const transportsOverride = connect(client);
     models = startInMemoryModelServer({ seededModelsOnly: true });
-    cli = await startCli(parseArgs(["--approve", "auto"]) as CliOptions, process.cwd(), undefined, { server: models, where: "a test model server" }, transportsOverride);
+    cli = await startReadyCli(client, models, parseArgs(["--approve", "auto"]) as CliOptions);
     await models.seed(level("pinned", [PIN]));
     await models.seed(level("unpinned", []));
     await models.seed(showcase("showcase-pinned", [PIN]));
@@ -117,7 +135,7 @@ describe("a tool server that lists bim-pack-openings", () => {
 
   afterAll(async () => {
     await client.close();
-    await cli.close();
+    await cli?.close();
     list.restore();
   });
 
@@ -238,13 +256,12 @@ describe("a tool server with no opt-in list", () => {
 
   beforeAll(async () => {
     list.set();
-    const transportsOverride = connect(client);
-    cli = await startCli(parseArgs([]) as CliOptions, process.cwd(), undefined, { server: startInMemoryModelServer({ seededModelsOnly: true }), where: "a test model server" }, transportsOverride);
+    cli = await startReadyCli(client, startInMemoryModelServer({ seededModelsOnly: true }), parseArgs([]) as CliOptions);
   }, 120_000);
 
   afterAll(async () => {
     await client.close();
-    await cli.close();
+    await cli?.close();
     list.restore();
   });
 

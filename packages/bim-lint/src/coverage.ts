@@ -58,10 +58,19 @@ export interface VerificationRuleCoverageCounts {
 }
 
 export interface VerificationCoverageSummary extends VerificationRuleCoverageCounts {
-  /** True when no expected check was unknown, no requested coverage rule was disabled, and the read was complete. */
+  /** True when no expected check was unknown, no requested coverage rule was disabled, every rule named by the caller has coverage here, and the read was complete. */
   readonly complete: boolean;
   /** True only when coverage is complete, fail === 0, and at least one applicable check passed. */
   readonly certified: boolean;
+}
+
+/** How many names `uncovered_rules` lists; `count` counts them all. */
+const UNCOVERED_NAMES = 10;
+
+export interface UncoveredRules {
+  readonly count: number;
+  /** The first ten rule ids, in order. */
+  readonly rules: readonly string[];
 }
 
 export interface VerificationCoverageReport {
@@ -69,6 +78,8 @@ export interface VerificationCoverageReport {
   readonly by_rule: Readonly<Record<string, VerificationRuleCoverageCounts>>;
   readonly items: readonly VerificationCoverageItem[];
   readonly disabled_rules?: readonly string[];
+  /** Rules the caller named that have no coverage here, so nothing in the report verifies them. */
+  readonly uncovered_rules?: UncoveredRules;
   readonly partial?: boolean;
   readonly note?: string;
 }
@@ -76,7 +87,14 @@ export interface VerificationCoverageReport {
 export interface LintCoverageOptions {
   readonly config: LintConfig;
   readonly onlyRules?: readonly string[];
+  /**
+   * The rules the caller asked for by name, when `onlyRules` came from a wider filter such as a clash type
+   * (none: `[]`). Absent: every rule in `onlyRules` was named. A named rule with no coverage stops the report
+   * being complete; one that a filter brought in is only counted in the note.
+   */
+  readonly namedRules?: readonly string[];
   readonly level?: string;
+  /** Omit to check the model. An explicit empty scope has no candidates. */
   readonly ids?: readonly string[];
   readonly previous?: ModelState | null;
   readonly partial?: boolean;
@@ -91,6 +109,8 @@ export function summarizeVerificationCoverage(
   rawItems: readonly VerificationCoverageItem[],
   disabledRules: readonly string[] = [],
   partial = false,
+  /** Rules named by the caller that have no coverage here, and how many more a filter brought in. */
+  uncovered: { readonly named: readonly string[]; readonly filtered: number } = { named: [], filtered: 0 },
 ): VerificationCoverageReport {
   const items = [...rawItems].sort((a, b) =>
     (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0) ||
@@ -108,11 +128,18 @@ export function summarizeVerificationCoverage(
     row[item.status] += 1;
   }
   const disabled = [...new Set(disabledRules)].sort();
-  const complete = totalCounts.unknown === 0 && !partial && disabled.length === 0;
+  const named = [...new Set(uncovered.named)].sort();
+  const uncoveredRules: UncoveredRules = { count: named.length, rules: named.slice(0, UNCOVERED_NAMES) };
+  const complete = totalCounts.unknown === 0 && !partial && disabled.length === 0 && named.length === 0;
   const certified = complete && totalCounts.fail === 0 && totalCounts.pass > 0;
   const notes: string[] = [];
   if (partial) notes.push("Partial model read: omitted elements or dependencies may leave connections unverified.");
   if (disabled.length > 0) notes.push(`Disabled coverage rules (${disabled.join(", ")}): zero findings cannot certify skipped checks.`);
+  if (named.length > 0) {
+    const more = named.length - uncoveredRules.rules.length;
+    notes.push(`Named rules with no coverage here (${uncoveredRules.rules.join(", ")}${more > 0 ? ` and ${more} more` : ""}): nothing in this report verifies them, so it cannot be certified.`);
+  }
+  if (uncovered.filtered > 0) notes.push(`${uncovered.filtered} rule${uncovered.filtered === 1 ? "" : "s"} of the chosen types can't report coverage and ${uncovered.filtered === 1 ? "is" : "are"} not part of this verdict.`);
   if (totalCounts.unknown > 0) notes.push(`${totalCounts.unknown} check${totalCounts.unknown === 1 ? " is" : "s are"} unknown and cannot be certified from zero findings.`);
   if (totalCounts.total === 0) notes.push("No bound or profile-required connections were in scope to verify.");
   else if (totalCounts.pass === 0 && totalCounts.fail === 0 && totalCounts.unknown === 0) {
@@ -123,6 +150,7 @@ export function summarizeVerificationCoverage(
     by_rule: byRule,
     items,
     ...(disabled.length > 0 ? { disabled_rules: disabled } : {}),
+    ...(named.length > 0 ? { uncovered_rules: uncoveredRules } : {}),
     ...(partial ? { partial: true } : {}),
     ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
   };

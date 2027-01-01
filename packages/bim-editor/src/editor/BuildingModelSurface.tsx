@@ -1,5 +1,7 @@
 'use client'
 
+import { useRoomStudyIntent } from './ventilation/room-study-plan'
+import { THERMAL_LOADS_RAIL_ID } from './ventilation/thermal-rail'
 import { EnergyReportButton } from './ventilation/EnergyReportButton'
 import { ProjectBar, ToolDock, ToolTray } from './ribbon/Studio'
 import { WorkspaceBand, WorkspaceProvider } from './layout/Workspace'
@@ -46,6 +48,7 @@ import { useAgentProposalQueue } from './proposals/use-agent-proposal-queue'
 import { usePendingMergeApprovals } from './checklist/usePendingMergeApprovals'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { RoutePinProvider } from './schedules/pinned-routes'
 import { undrawnLoadHint } from './schedules/loads-list'
 import { BUILTIN_LIST_DESCRIPTIONS, BUILTIN_LIST_LABELS, LOAD_SCHEDULE_IDS, builtinListBlocked, builtinListCommand, findBuiltinListView, type BuiltinListId } from './schedules/builtin-lists'
 import type { EquipmentListDialog as EquipmentListDialogComponent, EquipmentListTrade } from './equipment-list/EquipmentListDialog'
@@ -264,6 +267,7 @@ import { FREE_3D_KEY } from '../contracts/building-model/view-camera-prefs'
 import { VIEW_TYPE_LABEL, isDrawingOnlyView, newId, sameOpen, type CreatableViewType, type OpenItem, type ProjectHubSection, type SubmitCommand } from './views-sheets/types'
 import { useSheetPager } from './views-sheets/SheetPager'
 import { DocumentTabBar } from './views-sheets/DocumentTabBar'
+import { pdfDrop, usePdfTabs } from './views-sheets/pdf-tabs'
 import { closeOpenTab, documentTabText, openItemKey, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
 import { photoCommand, walkPicture, type WalkPhotos } from './views-sheets/project-photos'
 import { usePictureTarget, useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
@@ -311,6 +315,8 @@ import { MeetButton } from './meet/MeetButton'
 import { useGuestLink } from './meet/use-guest-link'
 import { useWalk, useWalking } from './walk/use-walk'
 import { ConstructionCost } from './cost/ConstructionCost'
+import { LinkedEstimateProvider } from './cost/LinkedEstimate'
+import { estimateAccess } from './cost/use-private-estimate'
 import { WalkShell, formatWalkChangeSuggestionText, type WalkAssistantContext, type WalkChangeSuggestion, type WalkSuggestionSubmitResult } from './walk/WalkShell'
 import { pinWalkWallPull, wallPullRefusal } from './wall-change-revision'
 import { place3dView } from './walk/show-view-3d'
@@ -652,6 +658,10 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   const [spacesOpen, setSpacesOpen] = useState(false)
   /** The add-on rail section and optional request from a view's Properties. */
   const [openRail, setOpenRail] = useState<{ id: string; viewRequest?: RailSectionProps['viewRequest'] } | null>(null)
+  const roomStudy = useRoomStudyIntent(model)
+  useEffect(() => {
+    if (roomStudy) setOpenRail({ id: THERMAL_LOADS_RAIL_ID })
+  }, [roomStudy])
   const [questionFocus, setQuestionFocus] = useState<{ readonly questionId: ElementId } | null>(null)
   const openQuestion = useCallback((questionId: ElementId) => {
     setQuestionFocus({ questionId })
@@ -1058,7 +1068,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   const awaitingInitialViewRestore = awaitingSavedRestore || awaitingTreeViewOpen
   useEffect(() => {
     // The hub and part workspace also cover the project renderer completely.
-    const is2d = showDrawing || scheduleGridOpen || open.kind === 'hub'
+    const is2d = showDrawing || scheduleGridOpen || open.kind === 'hub' || open.kind === 'pdf'
     const session = sessionRef.current
     if (!session) return
     session.setCanvasCovered(is2d || partPage)
@@ -1136,7 +1146,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   )
   const drawingSection = verticalViewTool !== null && planOpen
   /** A 3D camera (the free model, a 3D view or a section's live model) fills the canvas. */
-  const live3dOpen = open.kind !== 'hub' && !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
+  const live3dOpen = open.kind !== 'hub' && open.kind !== 'pdf' && !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
   const authorityModelId = config?.authority?.modelId ?? null
   const [reviewDrawer, setReviewDrawer] = useState<'none' | 'branch_diff' | 'approval' | 'proposals' | 'coordination'>('none')
   const [reviewRailExpandNonce, setReviewRailExpandNonce] = useState(0)
@@ -1905,16 +1915,29 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     setReviewRailExpandNonce(n => n + 1)
   }, [branchReview, connectedId, index, openItem, socketLive])
 
+  const drawingFiles = socketLive && !loadError && !problem && model?.modelId === authorityModelId &&
+    (onBranch?.branchId ?? null) === pageBranch ? host.data.drawingFiles : undefined
+  const editFiles = canEdit && !sessionChrome.viewOnly && connection === 'live'
+  const fileScope = JSON.stringify([assistantScope, sessionChrome.viewOnly, editFiles])
+  const pdfTabs = usePdfTabs(drawingFiles?.lookupPdf && index ? fileScope : null, open, pdfId, openItem, () => {
+    const rest = new URLSearchParams(searchParams)
+    rest.delete('pdf')
+    router.replace(`${pathname}${rest.size ? `?${rest}` : ''}`)
+  })
+  const forgetPdf = pdfTabs.forget
   const closeTab = useCallback(
     (item: OpenItem) => {
-      const result = closeOpenTab(tabsRef.current, item, open)
+      const before = item.kind === 'pdf' && tabsRef.current.length === 1
+        ? withOpenedTab(tabsRef.current, { kind: 'model', mode: 'plan' }) : tabsRef.current
+      const result = closeOpenTab(before, item, open)
       if (!result.closed) return
+      forgetPdf(item)
       tabsRef.current = result.tabs
       setTabs(result.tabs)
       writeOpenTabs({ projectId, modelId: authorityModelId, userId }, result.tabs)
       if (!sameOpen(result.active, open)) openItem(result.active)
     },
-    [open, openItem, projectId, authorityModelId, userId],
+    [open, openItem, projectId, authorityModelId, userId, forgetPdf],
   )
 
   // A deleted view or sheet leaves the tab strip. Runs after the restore above has had its turn for this model.
@@ -3683,7 +3706,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   /** The section and elevation marks the live plan shows: the ones the printed plan does. */
   const sectionsOnPlan = useMemo(() => (planOpen && openView && documentsModel ? planReferenceViews(documentsModel, openView) : []), [planOpen, openView, documentsModel])
   const backSheet = returnSheet && open.kind === 'view' ? (index?.sheets.find((s) => s.id === returnSheet) ?? null) : null
-  const openTitle =
+  const openTitle = open.kind === 'pdf' ? pdfTabs.name(open) ?? 'PDF' :
     open.kind === 'model'
       ? open.mode === 'plan'
         ? 'Top-down plan'
@@ -4543,6 +4566,11 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     save: sessionRef.current?.syncChannel()?.saveState() ?? save,
     midTool: tool !== 'select' || drawingTool !== 'select' || inPlacePick || clickClaimerRef.current !== null,
   })
+  // Overlap the host-authorized book read with initial sync. Only a live, editable copy can display it.
+  const estimate = sessionChrome.viewOnly || loadError ? 'off' : estimateAccess({
+    status, problem: problem?.kind, canEdit, modelId: model?.modelId, authorityModelId, preparingModel: !live,
+    pageBranch, connectedBranch: onBranch?.branchId ?? null,
+  })
   const headerStatus = (
     <div className="flex shrink-0 items-center gap-2">
       <ConstructionCost
@@ -4550,8 +4578,6 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
         store={modelStore}
         projectId={projectId}
         room={walk.meet.room}
-        branch={canEdit && !sessionChrome.viewOnly && socketLive && authorityModelId && model?.modelId === authorityModelId && !loadError && !problem &&
-          (onBranch?.branchId ?? null) === pageBranch ? pageBranch ?? parseBranchModelId(projectId)?.branchId ?? 'main' : null}
       />
       <MeetButton meet={walk.meet} panelOpen={walk.panelOpen} onTogglePanel={walk.panelOpen ? walk.closePanel : walk.openPanel} />
       {/* Guests keep walking when a meeting ends, so the way to close their link stays in sight. */}
@@ -4701,7 +4727,8 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     canEdit,
     blockedReason,
     open,
-    onOpen: openItem,
+    onOpen: pdfTabs.openFromTree,
+    fileTree: drawingFiles?.tree && { tree: drawingFiles.tree, scope: fileScope, writable: editFiles },
     playbackForView: sharedValue<SurfaceRailProps['playbackForView']>(workflows.shared, 'playbackForView') ?? undefined,
     onOpenPlayback: (railId, viewId) => {
       openItem({ kind: 'model', mode: '3d' })
@@ -4744,6 +4771,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
             onOpenSpaces: () => setSpacesOpen(true),
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
             onClose: () => setOpenRail(null),
+            ...(authorityModelId && socketLive && !save.pending ? { fieldModelId: authorityModelId } : {}),
             ...(live3dOpen && viewer && !scheduleGridOpen ? { vectorViewer: viewer, scalarViewer: viewer } : {}),
             onOpenModel3d: () => openItem({ kind: 'model', mode: '3d' }),
             projectId,
@@ -4844,7 +4872,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   })
 
   const sheetPager = useSheetPager(index?.sheets, openSheet, openItem)
-  const documentTabs = <><ModelFromStore store={modelStore}>{shown => <EnergyReportButton model={shown} projectName={projectName} />}</ModelFromStore>{sheetPager?.controls}<DocumentTabBar tabs={tabs.map((item) => ({ item, ...documentTabText(item, index) }))} active={open} onActivate={openItem} onClose={closeTab} /></>
+  const documentTabs = <><ModelFromStore store={modelStore}>{shown => <EnergyReportButton model={shown} projectName={projectName} />}</ModelFromStore>{sheetPager?.controls}<DocumentTabBar tabs={tabs.map((item) => ({ item, ...documentTabText(item, index, pdfTabs.name(item)) }))} active={open} onActivate={openItem} onDropFile={pdfTabs.openFromTree} onClose={closeTab} /></>
 
   const documents = showBranches ? (
         <ModelFromStore store={modelStore}>
@@ -5011,7 +5039,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   const OpenTitle = open.kind === 'hub' ? 'span' : 'h1'
 
   const awaitingInitialSheet = awaitingInitialViewRestore && (initialView === 'sheet' || savedInitialItem?.kind === 'sheet')
-  const canvasVisible = !showDrawing && !scheduleGridOpen && open.kind !== 'hub'
+  const canvasVisible = !showDrawing && !scheduleGridOpen && open.kind !== 'hub' && open.kind !== 'pdf'
   const idleState = editorIdle({
     connecting:
       loadError !== null ||
@@ -5042,6 +5070,13 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   })
 
   return (
+    <LinkedEstimateProvider
+      store={modelStore}
+      scope={assistantScope}
+      opening={estimate === 'opening'}
+      branch={authorityModelId && estimate !== 'off'
+        ? pageBranch ?? parseBranchModelId(projectId)?.branchId ?? 'main' : null}
+    >
     <WorkspaceProvider enabled={!!studio}>
     <LayoutPrefsProviderFrom port={host.data.layoutPrefs}>
     <div
@@ -5252,7 +5287,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
         <SurfaceRail {...rail} />
 
         <div className="flex min-w-0 flex-1 flex-col">
-        <div className="relative min-w-0 flex-1 bg-muted/40">
+        <div className="relative min-w-0 flex-1 bg-muted/40" {...pdfDrop(pdfTabs.openFromTree)}>
           <div
             ref={canvasRef}
             data-testid="building-model-canvas"
@@ -5584,7 +5619,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               }}
             />
           )}
-          {viewer && !showDrawing && !scheduleGridOpen && !planOpen && open.kind !== 'hub' && !(open.kind === 'model' && open.mode === 'plan') && !loadError && (
+          {viewer && !showDrawing && !scheduleGridOpen && !planOpen && open.kind !== 'hub' && open.kind !== 'pdf' && !(open.kind === 'model' && open.mode === 'plan') && !loadError && (
             <OrientationControls
               trueNorthDeg={site.trueNorthDeg}
               viewer={viewer}
@@ -5878,6 +5913,16 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               }
             </ModelFromStore>
           )}
+          {open.kind === 'pdf' && (
+            <div className="absolute inset-0 z-10 overflow-hidden bg-background" onKeyDown={e => e.stopPropagation()} data-testid="pdf-pane">
+              {drawingFiles?.lookupPdf ? (
+                <PdfFileReview key={JSON.stringify([fileScope, open.id, pdfTabs.request])} fileId={open.id} branchName={onBranch?.name ?? 'Main'}
+                  files={drawingFiles} projectId={projectId} store={modelStore} memory={pdfTabs.position}
+                  ids={pdfTabs.position.ids} pin={pdfTabs.position.pin} onName={pdfTabs.rememberName} canEdit={editFiles} submit={submitWithUndo}
+                  close={() => closeTab(open)} />
+              ) : <p className="p-4 text-sm" role="status">PDF unavailable. Check the model connection and file access.</p>}
+            </div>
+          )}
           {open.kind === 'hub' && (
             <div className="absolute inset-0 z-10 overflow-hidden bg-background" onKeyDown={(e) => e.stopPropagation()} data-testid="project-hub-pane">
               <ModelFromStore store={modelStore}>
@@ -6024,6 +6069,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               </ModelFromStore>
             </div>
           )}
+          <RoutePinProvider key={JSON.stringify([projectId, authorityModelId, pageBranch, userId, live !== null])}>
           {scheduleGridOpen && openView && (
             // Keys typed in the grid stay in the grid: the model's shortcuts (undo, delete, tools) must not also fire.
             <div className="absolute inset-y-0 left-0 bg-background" style={{ right: besidePropertiesRight(propertiesOpen, propertiesWidth) }} onKeyDown={(e) => e.stopPropagation()} data-testid="model-schedule-pane">
@@ -6064,7 +6110,8 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               </ModelFromStore>
             </div>
           )}
-          {phase && !loadError && !showDrawing && !scheduleGridOpen && open.kind !== 'hub' && !(model !== null && loadingReferenceIds.size > 0) && (
+          </RoutePinProvider>
+          {phase && !loadError && canvasVisible && !(model !== null && loadingReferenceIds.size > 0) && (
             <div
               className={
                 presentation === 'standalone'
@@ -6095,7 +6142,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               </Alert>
             </div>
           )}
-          {!loadError && viewerError && !showDrawing && !scheduleGridOpen && (
+          {!loadError && viewerError && canvasVisible && (
             <div className="absolute inset-x-4 top-4 z-10 max-w-lg" data-testid="viewer-webgl-unavailable">
               <Alert>
                 <AlertTitle>3D view temporarily unavailable (WebGL)</AlertTitle>
@@ -6379,10 +6426,11 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                       {assistantSelectionBlocked ? <p className="text-xs text-muted-foreground">{assistantSelectionBlocked}</p> : null}
                     </>
                   )}
-                  {selectedIds.length > 0 && host.data.drawingFiles && connection !== 'denied' && (
-                    <PdfCutsheetAction key={JSON.stringify([assistantScope, selectedIds])}
-                      files={host.data.drawingFiles} projectId={projectId} ids={selectedIds} store={modelStore}
-                      canEdit={canEdit && connection === 'live' && (onBranch?.branchId ?? null) === pageBranch}
+                  {selectedIds.length > 0 && drawingFiles && (
+                    <PdfCutsheetAction onOpenFile={drawingFiles.lookupPdf ? (id, page, pin) => pdfTabs.openForSelection(id, page, selectedIds, pin) : undefined}
+                      key={JSON.stringify([fileScope, selectedIds])}
+                      files={drawingFiles} projectId={projectId} ids={selectedIds} store={modelStore}
+                      canEdit={editFiles}
                       submit={submitWithUndo} />
                   )}
                   <SelectionScheduleAction
@@ -6535,8 +6583,8 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               )}
             </ResizableSideRail>
           )}
-          {showStats && !showDrawing && <ViewerStatsReadout feed={statsFeed} />}
-          {!showDrawing && (
+          {showStats && !showDrawing && open.kind !== 'pdf' && <ViewerStatsReadout feed={statsFeed} />}
+          {!showDrawing && open.kind !== 'pdf' && (
             <ModelFromStore store={modelStore}>
               {(shown) => (
                 <DesignMetricsStrip
@@ -6613,7 +6661,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
             </ModelFromStore>
           )}
         </div>
-        {studio && <ToolTray tabs={ribbonTabs} value={ribbonTab} title={openTitle} />}
+        {studio && open.kind !== 'pdf' && <ToolTray tabs={ribbonTabs} value={ribbonTab} title={openTitle} />}
         </div>
         </div>
       </Workspace>
@@ -7044,17 +7092,6 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       {projectInfoOpen && model && (
         <ProjectInfoDialog model={model} host={{ projectName, ...(projectNumber ? { projectNumber } : {}) }} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setProjectInfoOpen(false)} />
       )}
-      {pdfId && host.data.drawingFiles?.lookupPdf && socketLive && !loadError && !problem &&
-        model?.modelId === authorityModelId && (onBranch?.branchId ?? null) === pageBranch && (
-        <PdfFileReview key={JSON.stringify([assistantScope, pdfId])} fileId={pdfId} branchName={onBranch?.name ?? 'Main'}
-          files={host.data.drawingFiles} projectId={projectId} store={modelStore}
-          canEdit={canEdit && !sessionChrome.viewOnly && connection === 'live'} submit={submitWithUndo}
-          close={() => {
-            const rest = new URLSearchParams(searchParams)
-            rest.delete('pdf')
-            router.replace(`${pathname}${rest.size ? `?${rest}` : ''}`)
-          }} />
-      )}
       {figureDialog === 'pdf' && openSheet && (
         <SheetPdfDialog sheet={openSheet} projectId={projectId} files={host.data.drawingFiles}
           submit={submitWithUndo} close={() => setFigureDialog(null)}
@@ -7294,6 +7331,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     </div>
     </LayoutPrefsProviderFrom>
     </WorkspaceProvider>
+    </LinkedEstimateProvider>
   )
 }
 

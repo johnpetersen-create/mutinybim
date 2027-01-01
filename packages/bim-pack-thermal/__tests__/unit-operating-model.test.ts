@@ -110,6 +110,22 @@ describe("a unit's operating model", () => {
     expect(gapIds(m)).toEqual(expect.arrayContaining(["missing cooling_stage_1.supply_airflow", "missing cooling_stage_1.capacity", "missing hot_gas_reheat_stage_2.capacity"]));
   });
 
+  it("reads overnight drying and outdoor lockout from a sequence or the unit, without assuming either", () => {
+    const overnight = "space.unoccupied_humidity_setpoint";
+    const limit = "dehumidification.outdoor_low_limit";
+    const sequence = [...FULL_SEQUENCE, setting(overnight, rh(65)), setting(limit, F(40))];
+    const base = operating(modelWith(), FULL_SEQUENCE);
+    expect([unitControl(base, overnight), unitControl(base, limit)]).toEqual([undefined, undefined]);
+    const m = operating(modelWith(), sequence);
+    expect(read(m, overnight)).toEqual(["65% RH", "sequence"]);
+    expect(read(m, limit)).toEqual(["40 °F", "sequence"]);
+    const own = operating(modelWith({ unoccupied_dehumidification_setpoint_rh_pct: 72, dehumidification_outdoor_low_limit_f: 0 }), sequence);
+    expect(read(own, overnight)).toEqual(["72% RH", "unit"]);
+    expect(read(own, limit)).toEqual(["0 °F", "unit"]);
+    expect(own.conflicts.map((c) => c.id)).toEqual([overnight, limit]);
+    expect(gapIds(operating(modelWith({ unoccupied_dehumidification_setpoint_rh_pct: 0 }), sequence))).toContain("unusable " + overnight);
+  });
+
   it("reads the unit first, then its sequence, then the run, and says which", () => {
     const m = operating(modelWith({ dehumidification_setpoint_rh_pct: 58 }), FULL_SEQUENCE, { indoorRelativeHumidity: 0.5 as Quantity<"ratio"> });
     expect(read(m, "space.humidity_setpoint")).toEqual(["58% RH", "unit"]);
@@ -199,6 +215,67 @@ describe("a unit's operating model", () => {
 describe("an outdoor airflow of its own for heating", () => {
   const outdoor = (m: UnitOperatingModel) => m.modes.map((x) => [x.kind, x.outdoorAirflow.value && Math.round(measureIn(x.outdoorAirflow.value, "cfm")), x.outdoorAirflow.from] as const);
   const compile = (values: Record<string, unknown>) => withSequence([], () => compileModelToEpJson(modelWith(values), { hvacMode: "auto" }));
+
+  it("keeps fan-only and low-stage intake separate from rated, heating and DCV airflow", () => {
+    const values = { low_fan_outdoor_cfm: 280, heating_outdoor_cfm: 310, dcv_min_outdoor_low_fan_cfm: 80 };
+    const modes = operating(modelWith(values)).modes;
+    expect(Object.fromEntries(modes.map((x) => [x.id, x.outdoorAirflow.value && Math.round(measureIn(x.outdoorAirflow.value, "cfm"))]))).toEqual({
+      fan_only: 280, cooling_stage_1: 280, cooling_stage_2: 250, subcooling_stage_1: 280, subcooling_stage_2: 250,
+      hot_gas_reheat_stage_1: 280, hot_gas_reheat_stage_2: 250, heating: 310,
+    });
+    expect(modes[0]?.outdoorAirflow.from).toBe("low_fan_outdoor_cfm");
+    const ordinary = compile(values);
+    expect(JSON.stringify(ordinary.epJson)).toBe(JSON.stringify(compile({}).epJson));
+    expect(ordinary.warnings.join(" ")).toMatch(/low_fan_outdoor_cfm/);
+    expect(compile({ low_fan_outdoor_cfm: 250 }).warnings.join(" ")).not.toMatch(/low_fan_outdoor_cfm/);
+  });
+
+  it("keeps the only cooling stage at its normal intake and honors zero during fan-only operation", () => {
+    const single = operating(modelWith({ low_fan_outdoor_cfm: 0 }, { ...REHEAT, coolingStages: 1 }, false));
+    expect(outdoor(single).slice(0, 2)).toEqual([["fan_only", 0, "low_fan_outdoor_cfm"], ["cooling", 250, "outdoor_cfm"]]);
+  });
+
+  it("takes heating supply from the unit without changing the published compressor speeds or outdoor air", () => {
+    const values = { heating_supply_cfm: 1900, heating_outdoor_cfm: 310 };
+    const m = operating(modelWith(values));
+    expect(cfm(m, "heating")).toEqual([1900, "unit"]);
+    expect(m.modes.at(-1)?.supplyAirflow.from).toBe("heating_supply_cfm");
+    expect(outdoor(m).at(-1)).toEqual(["heating", 310, "heating_outdoor_cfm"]);
+    expect(m.modes.slice(0, -1)).toEqual(operating(modelWith()).modes.slice(0, -1));
+    const ordinary = compile(values);
+    expect(ordinary.epJson).toEqual(compile({}).epJson);
+    expect(ordinary.warnings.join(" ")).toMatch(/heating_supply_cfm/);
+    expect(compile({ heating_supply_cfm: 2000 }).warnings.join(" ")).not.toMatch(/heating_supply_cfm/);
+  });
+
+  it.each([0, -5, "1800", 2100])("flags an invalid heating supply of %p instead of assuming the full rating", (value) => {
+    const m = operating(modelWith({ heating_supply_cfm: value }));
+    expect(cfm(m, "heating")).toEqual([null, null]);
+    expect(gapIds(m)).toContain("unusable heating.supply_airflow");
+  });
+
+  it("does not add a mixed-air path to a recirculating unit when its low-fan intake is zero", () => {
+    const recirculating = (low: number | null) => {
+      const model = modelWith({ outdoor_cfm: null, low_fan_outdoor_cfm: low }, { ...REHEAT, economizer: false });
+      const pt = model.elements.pt;
+      if (pt?.kind !== "part_type") throw new Error("Missing rooftop unit type");
+      const definition = { ...pt.definition, connectors: pt.definition.connectors.filter((c) => c.id !== "oa"), sections: [], sectionLinks: [] };
+      const elements = { ...model.elements, pt: { ...pt, definition } };
+      return withSequence([], () => compileModelToEpJson({ ...model, elements }, { hvacMode: "auto" }));
+    };
+    const result = recirculating(0);
+    const closed = result.epJson as EpJsonObjects;
+    expect(Object.keys(closed["AirLoopHVAC"] ?? {})).toHaveLength(1);
+    expect(Object.keys(closed["Controller:OutdoorAir"] ?? {})).toHaveLength(0);
+    expect(JSON.stringify(closed)).toBe(JSON.stringify(recirculating(null).epJson));
+    expect(result.warnings.join(" ")).not.toMatch(/low_fan_outdoor_cfm/);
+    const intake = recirculating(100);
+    expect(Object.values((intake.epJson as EpJsonObjects)["Controller:OutdoorAir"] ?? {})).toEqual([
+      expect.objectContaining({ economizer_control_type: "NoEconomizer" }),
+    ]);
+    expect(intake.warnings.join(" ")).toMatch(/low_fan_outdoor_cfm/);
+    expect(compile({ low_fan_outdoor_cfm: 0 }).warnings.join(" ")).toMatch(/low_fan_outdoor_cfm/);
+  });
 
   it("holds in the heating modes only", () => {
     const rows = outdoor(operating(modelWith({ heating_outdoor_cfm: 310 })));

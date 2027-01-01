@@ -10,24 +10,29 @@ import { solveWet, type Edge, type Pipe } from "./fp-tree";
 
 interface Study { snapshotDigest: string; modelId: string; revision: number; systemId: string }
 const target = z.strictObject({systemId:z.string().min(1)});
+export const snapshotDigestSchema = z.string().refine(value => {
+  const alg = parseContentDigest(value)?.alg;
+  return alg === "sha384" || alg === "sha512";
+});
 const studySchema: z.ZodType<Study> = target.extend({
   modelId:z.string().min(1),
   revision:z.number().int().nonnegative(),
-  snapshotDigest:z.string().refine(value => {
-    const alg = parseContentDigest(value)?.alg;
-    return alg === "sha384" || alg === "sha512";
-  }),
+  snapshotDigest:snapshotDigestSchema,
 });
 
 function digest(value: unknown, algorithm: "sha384" | "sha512") {
   return contentDigestOfSync(utf8Bytes(canonicalJson(value)),algorithm);
 }
 
+/** The whole model's digest, in the algorithm of `pin` so the two can be compared. */
+export function snapshotDigestOf(model: ModelState, pin?: string) {
+  return digest(model,pin?.startsWith("sha384:") ? "sha384" : "sha512");
+}
+
 function calculate(model: ModelState, study: Study) {
   if (study.modelId !== model.modelId || study.revision !== model.revision)
     throw Error("STALE_STUDY Reconfirm model ID and revision");
-  const algorithm = study.snapshotDigest.startsWith("sha384:") ? "sha384" : "sha512";
-  if (study.snapshotDigest !== digest(model,algorithm)) throw Error("STALE_SNAPSHOT Reconfirm the complete model");
+  if (study.snapshotDigest !== snapshotDigestOf(model,study.snapshotDigest)) throw Error("STALE_SNAPSHOT Reconfirm the complete model");
   return solvePinned(model,study);
 }
 
@@ -42,6 +47,11 @@ export function solvePinned(model: ModelState, study: Study) {
   const studyDigest = digest(study,algorithm);
   return { modelId:model.modelId, revision:model.revision, ...solved,
     receipt:{ snapshotDigest,studyDigest,resultDigest:digest({ snapshotDigest,studyDigest,solved },algorithm) } };
+}
+
+/** One system solved on a snapshot whose digest the caller has already taken. */
+export function studyAt(model: ModelState, systemId: string, snapshotDigest: string) {
+  return solvePinned(model,{modelId:model.modelId,revision:model.revision,systemId,snapshotDigest});
 }
 
 export function readTree(model: ModelState, systemId: string) {
@@ -315,12 +325,12 @@ export function readTree(model: ModelState, systemId: string) {
   return { systemId:sys.id, ...solved, audit:{ ...audit,...(supplyCurve ? { supplyCurve:supplyMarginCoverage(supplyCurve,junctions) } : {}),junctions,entryId:sys.entryId,systemVersion:sys.version ?? null } };
 }
 
-function complete(model: ModelState, scope: Parameters<PackReadDef["run"]>[2]) {
+export function complete(model: ModelState, scope: Parameters<PackReadDef["run"]>[2]) {
   if (!formScheduleSupport.completeModel(model)) return false;
   return scope?.complete === true && ["level","part","part_type","mep_system","run_segment","run_fitting","service_link","load_point"].every(k => scope.holdsAll(k));
 }
 
-function snapshotRequest(input: unknown) {
+export function snapshotRequest(input: unknown) {
   return copyPlainData(input, () => { throw Error("Expected a plain hydraulic request"); });
 }
 

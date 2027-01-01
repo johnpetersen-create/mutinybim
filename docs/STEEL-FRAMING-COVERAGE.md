@@ -4,7 +4,7 @@ One row per capability. Update a row in the same change that alters it.
 
 **Status** is Complete (built and tested within the limits named), Partial, or
 Not supported. Every decision here is the implementing agent's and is
-**proposed** until the owner approves it. No engineer has approved this work.
+**proposed** until the owner approves it, which [the ledger](structural-decisions/steel-verification.md) records. No engineer has approved this work.
 [Calculations worked out apart from the program](review/cfs-verification/README.md)
 says what was compared with what, and what was not.
 [Every member and connection check](review/cfs-verification/CAPABILITIES.md) lists
@@ -73,11 +73,13 @@ that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
 
 | Capability | What there is, and its tests | Status | Limits |
 | --- | --- | --- | --- |
-| Stable parts, saving, staleness, acceptance | `cfs-wall-acceptance`, `cfs-recompute`, `cfs-wall-systems` | Complete | A change to geometry, loads, products or edition makes an acceptance stale. So does the corrected header strength, on the walls it reaches only (`choice-corrected`). Other corrections to the program don't |
+| Stable parts, saving, staleness, acceptance | `cfs-wall-acceptance`, `cfs-recompute`, `cfs-wall-systems` | Complete | A change to geometry, loads, products or edition makes an acceptance stale. So do three corrections, on the walls they reach only (`choice-corrected`): a header's strength beside a jack (CFS-P4-02) what jacks bear on (CFS-P6-12), and what a stud with loads of its own bears on (CFS-P6-13). Other corrections to the program don't |
 | Wood and steel on one host | `wall-material.ts`; `showcase-steel-framing-s631` | Complete | The second set is refused |
-| Plans, sections, 3D, schedules, cut lists, screws, waste | S-631, S-634 to S-638, S-640 and S-656 | Complete | No shop drawings and no machine files. A valley plate's and the deck's own screws are not counted |
+| Plans, sections, 3D, schedules, cut lists, screws, waste | S-631, S-634 to S-638, S-640, S-656 and S-661 | Complete | No shop drawings and no machine files. A valley plate's and the deck's own screws are not counted |
 | Services | Punchouts in studs and floor joists, and passages, are read with services; `cfs-wall-model`, `cfs-deck-punchouts`, S-635 | Complete | A pipe that is not at a punchout is reported. Rafters, headers, trimmers and girders are taken without holes. No hole is cut or reinforced for a service |
 | IFC | Beams and members by role, trusses as assemblies; `steel-framing` in `bim-ifc` | Complete | Another program's members come in as its own, not as this framing |
 | Guest copies | Drawn steel only; `cfs-guest-shapes` | Complete | Loads, strengths, products and sources are left out |
 | Lighter framing | `structural.optimizeSteelFraming`, `previewSteelFraming`, `applySteelFraming` and the schedule `struct.cfs_options`; `cfs-optimize`, S-631, S-635, S-637 | Complete | One wall, floor or roof at a time, among the choices listed, by the weight of all its steel. Only one with every check passing is recommended. Nothing is priced and what its reactions do underneath isn't checked. [How, and what was checked](review/cfs-verification/FRAMING-OPTIONS.md) |
+| Loads carried down to steel walls | `structural.gravityTransfer` over steel floors and roofs, `design.takedown` on a wall, and the check `struct.cfs_wall_path_loads`; `cfs-path`, `cfs-takedown`, S-661 | Partial | Each stud, jack and header takes its own load from what is over it, by case, with uplift. A floor between two walls passes it only by a stated strength. No diaphragms, soil or footings. A wall that stands on joists is left open. [How](review/cfs-verification/BUILDING-FRAMING.md) |
+| A building's framing chosen together | `structural.optimizeSteelBuilding`, `previewSteelBuilding`, `applySteelBuilding` and the schedule `struct.cfs_building`; `cfs-building`, `cfs-building-kit`, S-661 | Partial | Roofs, floors and the walls under them on one gravity path, among the choices listed, by the weight of all their steel, with the same stud where the engineer asks for it. Gravity and stated loads only: a passing wall doesn't show that the building stands sideways. Nothing is priced |
 | Speed | A wall, floor or roof is laid out and designed again only when something it reads changes, and sections and beams already worked out are reused; `cfs-recompute`, `cfs-kept` | Complete | 10,000 members: 0.3 s first for walls and 1.9 to 4.1 s for floors and roofs, then 11 to 28 ms after an edit, 0.05 to 0.4 s before. [Measured](review/cfs-verification/PERFORMANCE.md) on copies of one bay, in one process on one machine |

@@ -9,7 +9,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, elementsOfKind, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, GRAPH_DETERMINATIONS_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, playCopy, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import {
-  drawnPieces, issueOf, lumberOrderOf, lumberOrders, roofFramingOf, isRoofFraming, WOOD_FABRICATION_PLAN_GRAPHICS, WOOD_FABRICATION_RULE_ID, woodFabricationIssueValues, woodFabricationOf, woodFabrications, woodFabricationValues, woodHouseStatus, woodOrderOf, woodSchedulesOf,
+  drawnPieces, issueOf, lumberOrderOf, lumberOrders, roofFramingOf, isRoofFraming, wallFramingOf, WOOD_FABRICATION_PLAN_GRAPHICS, WOOD_FABRICATION_RULE_ID, woodFabricationIssueValues, woodFabricationOf, woodFabrications, woodFabricationValues, woodHouseStatus, woodOrderOf, woodSchedulesOf,
 } from "@permitzip/bim-pack-structural";
 import { defineScript, runScript, sliceModel, structural, type ScriptContext } from "@permitzip/bim-script";
 import example from "../../bim-script/examples/wood-pieces";
@@ -126,6 +126,55 @@ describe("an issue", () => {
     expect(rules(again)).toEqual([]);
     expect(woodHouseStatus(again.elements, list(again).settings!.framing).rows.find((r) => r.stage === "fabrication")?.state).toBe("pass");
     expect(woodHouseStatus(house.elements, list(house).settings!.framing).rows.find((r) => r.stage === "fabrication")?.state).toBe("stale");
+  });
+  it("says when a hole in an issued piece was added, moved or taken away, and where each one is", () => {
+    // The example puts its pipe through after revision A.
+    expect(report["5a. After a pipe through the back wall"]).toEqual(expect.arrayContaining([expect.stringMatching(/^S\d+, .+: 0\.875 in\. hole, [\d.]+ in\. from its bottom end and 2\.7\d+ in\. from its (north|south) edge \(insufficient\)$/)]));
+    const again = issueNow(house);
+    const pipe = elementsOfKind(house.elements, "run_segment")[0]!;
+    const holes = (m: ModelState) => list(m).pieces.flatMap((p) => p.holes.map((h) => ({ mark: p.mark, ...h })));
+    const before = holes(again);
+    // 60 in. of pipe through studs at 16 in., 40 in. above the floor and 1.5 in. above that is the stud's own foot.
+    expect(new Set(before.map((h) => h.member)).size).toBeGreaterThanOrEqual(3);
+    for (const h of before) expect(h.place!.alongMm / 25.4).toBeCloseTo(38.5, 1);
+    expect(list(again).pieces.every((p) => p.revision === "issued" && !p.holesChanged)).toBe(true);
+    const lifted = (mm: number): ModelState => ({ ...again, elements: { ...again.elements, [pipe.id]: { ...pipe, start: { ...pipe.start, z: pipe.start.z + mm }, end: { ...pipe.end, z: pipe.end.z + mm } } as BimElement } });
+    // Move the entire run one stud bay along the wall without changing its height or hole pattern.
+    // The saw marks are still good, but the issued list would drill the wrong studs.
+    const bay = 16 * 25.4;
+    const shifted = { ...again, elements: { ...again.elements, [pipe.id]: { ...pipe, start: { ...pipe.start, x: pipe.start.x + bay }, end: { ...pipe.end, x: pipe.end.x + bay } } as BimElement } };
+    expect(holes(shifted).map((h) => h.mark).sort()).toEqual(before.map((h) => h.mark).sort());
+    expect(holes(shifted).map((h) => h.member).sort()).not.toEqual(before.map((h) => h.member).sort());
+    expect(list(shifted).stale).toBe(true);
+    expect(list(shifted).pieces.some((p) => p.revision === "changed_holes")).toBe(true);
+    expect(list(issueNow(shifted, "C")).stale).toBe(false);
+    // The service ID and contact order do not define the cut.
+    const replacement = { ...pipe, id: "same-cut-new-run" as typeof pipe.id };
+    const { [pipe.id]: _pipe, ...without } = again.elements;
+    expect(list({ ...again, elements: { ...without, [replacement.id]: replacement } }).stale).toBe(false);
+    for (const m of [lifted(152.4), { ...again, elements: without }]) {
+      const r = list(m), moved = r.pieces.filter((p) => p.holesChanged);
+      expect(moved.map((p) => p.mark)).toEqual([...new Set(before.map((h) => h.mark))]);
+      expect(moved.every((p) => p.revision === "changed_holes")).toBe(true);
+      expect(r).toMatchObject({ stale: true, gone: [] });
+      expect(r.findings.find((f) => f.code === "issued-stale")?.message).toMatch(/Holes or notches changed in: S/);
+    }
+    // A pipe up through a plate: the end and edge named are the ones it stands at.
+    const plate = wallFramingOf(house.elements, house.elements[before[0]!.set]!)!.members.filter((x) => x.role === "bottom_plate").sort((a, b) => b.lengthMm - a.lengthMm)[0]!;
+    const xs = plate.outline.map((p) => p.x), ys = plate.outline.map((p) => p.y);
+    const spot = { x: Math.min(...xs) + 400, y: Math.min(...ys) + 50 };
+    const up = { ...again, elements: { ...again.elements, [pipe.id]: { ...pipe, start: { ...spot, z: -150 }, end: { ...spot, z: 150 } } as BimElement } };
+    const riser = holes(up).filter((h) => h.member === plate.key).map((h) => h.place!);
+    expect(riser).toHaveLength(1);
+    expect(riser[0]!.fromEnd === "west" ? riser[0]!.alongMm : plate.lengthMm - riser[0]!.alongMm).toBeCloseTo(400, 0);
+    expect(["west", "east"]).toContain(riser[0]!.fromEnd);
+    expect(riser[0]!.fromEdge === "south" ? riser[0]!.upMm : Math.max(...ys) - Math.min(...ys) - riser[0]!.upMm).toBeCloseTo(50, 0);
+    // An issue from before holes were kept: it can't be told, and that is said.
+    const old = issueOf(list(house), { revision: "B", date: "2026-12-26" });
+    const { holes: _holes, ...bare } = old;
+    const read = list(withValues(house, id, woodFabricationIssueValues(bare)));
+    expect(read.stale).toBe(false);
+    expect(read.findings.map((f) => f.code)).toContain("holes-not-issued");
   });
   it("is refused while a set is lost", async () => {
     const { [roof]: _gone, ...rest } = house.elements;

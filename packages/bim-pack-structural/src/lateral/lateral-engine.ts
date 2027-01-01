@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { bandArea, extentAlong, perpOf, perpRange, shapeArea, type DiaphragmShape, type LateralDirection } from "./lateral-geometry";
+import { bandArea, bandSecondMoment, extentAlong, otherDirection, perpOf, perpRange, shapeArea, type DiaphragmShape, type LateralDirection } from "./lateral-geometry";
 
 /**
  * The lateral engine: statics on what it is given, nothing read from a model.
@@ -28,7 +28,12 @@ import { bandArea, extentAlong, perpOf, perpRange, shapeArea, type DiaphragmShap
  * In either, each direction's diaphragm is then a beam across its lines: its
  * moment from the loads and the line forces gives the chord force (moment over
  * the diaphragm's depth there), and each line's force over the diaphragm's
- * extent along it gives the diaphragm's unit shear at the line. Forces are in
+ * extent along it gives the diaphragm's unit shear at the line. Between the
+ * lines the shear at every section over the depth there is worked out too: a
+ * neck in the plan, two lines on one gridline or a heavy load from above can
+ * need more there than at any line. In a rigid diaphragm the cross lines'
+ * forces are in the moment as well, handed over evenly along their extents, as
+ * collectors take them; a couple adds nothing to the shear. Forces are in
  * N, lengths in mm, force signed along the direction's positive axis.
  */
 
@@ -75,11 +80,23 @@ export interface DiaphragmSpan {
   readonly at: number;
   /** The diaphragm's depth there (its extent along the lines), mm. */
   readonly depth: number;
-  /** The greatest moment over depth in the span: the chord force, N. Where the depth narrows it can govern away from the peak moment. */
+  /** The greatest chord force in the span, N: moment over depth plus half the axial force in magnitude. The critical section can lie away from the peak moment. */
   readonly chord: number;
   /** The greatest moment in the span, N·mm, and where. */
   readonly peakMoment: number;
   readonly peakAt: number;
+}
+
+/** Where a direction's shear over the depth is greatest, away from openings (`diaphragmOpenings` has those). */
+export interface DiaphragmSection {
+  readonly dir: LateralDirection;
+  /** N/mm. */
+  readonly unitShear: number;
+  /** The shear there, N, and the depth it is spread over, mm. */
+  readonly shear: number;
+  readonly depth: number;
+  /** Where it is, across the lines. */
+  readonly at: number;
 }
 
 export interface EngineFinding {
@@ -97,6 +114,8 @@ export interface StoryCaseResult {
   /** Each line's extent of diaphragm along it, as along-intervals: one interval, or several where it crosses holes or notches. */
   readonly extents: ReadonlyMap<string, readonly (readonly [number, number])[]>;
   readonly spans: readonly DiaphragmSpan[];
+  /** The hardest-worked section in each direction that has shear. None where load is left that no line takes. */
+  readonly sections: readonly DiaphragmSection[];
   /** Load no line takes. */
   readonly unresolved: readonly { readonly dir: LateralDirection; readonly force: number; readonly why: string }[];
   readonly applied: { readonly x: number; readonly y: number; readonly moment: number };
@@ -275,6 +294,7 @@ export function solveStoryCase(input: StoryCaseInput): StoryCaseResult {
   const spans: DiaphragmSpan[] = [];
   const unitShear = new Map<string, number>();
   const extents = new Map<string, readonly (readonly [number, number])[]>();
+  const sections: DiaphragmSection[] = [];
   for (const dir of ["x", "y"] as const) {
     const own = input.lines.filter((l) => l.dir === dir);
     for (const l of own) {
@@ -287,11 +307,13 @@ export function solveStoryCase(input: StoryCaseInput): StoryCaseResult {
     if (!sup.length || refused.has(dir)) continue;
     const pts = input.points.filter((p) => p.dir === dir);
     const [lo, hi] = perpRange(input.shape, dir);
-    const momentAt = diaphragmMoment(input, forces, dir);
+    const actionsAt = sectionActions(input, forces, dir);
     const depthAt = (s: number) => extentAlong(input.shape, dir, s).reduce((t, [a, b]) => t + (b - a), 0);
     // Where the chord force can peak: at a support or a point load (the moment's kinks), either side of a change in
     // the diaphragm's depth (an outline or hole vertex), and where the shear is zero (found by sampling, then refined).
     const kinks = [...sup.map((x) => x.position), ...pts.map((p) => p.position), ...[input.shape.outline, ...input.shape.holes].flatMap((poly) => poly.map((v) => perpOf(dir, v)))];
+    const section = unresolved.some((u) => u.dir === dir) ? null : worstSection(input, forces, dir, kinks);
+    if (section) sections.push(section);
     const bounds = [lo, ...sup.map((x) => x.position), hi].filter((v, i, a) => i === 0 || v > (a[i - 1] as number) + 1);
     for (let i = 0; i + 1 < bounds.length; i++) {
       const c0 = bounds[i] as number;
@@ -303,10 +325,11 @@ export function solveStoryCase(input: StoryCaseInput): StoryCaseResult {
       let peak = { m: 0, at: c0 };
       let gov = { chord: 0, m: 0, at: c0, depth: 0 };
       const visit = (st: number) => {
-        const m = momentAt(st);
+        const { moment: m, axial } = actionsAt(st);
         if (Math.abs(m) > Math.abs(peak.m)) peak = { m, at: st };
         const depth = depthAt(st);
-        if (depth > 1 && Math.abs(m) / depth > gov.chord) gov = { chord: Math.abs(m) / depth, m, at: st, depth };
+        const chord = depth > 1 ? Math.abs(m) / depth + Math.abs(axial) / 2 : 0;
+        if (chord > gov.chord) gov = { chord, m, at: st, depth };
       };
       for (const st of stations) visit(st);
       // Refine the sampled peak: the moment between kinks is smooth, so golden-section on the bracket around it.
@@ -316,11 +339,11 @@ export function solveStoryCase(input: StoryCaseInput): StoryCaseResult {
       for (let it = 0; it < 40 && b - a > 0.01; it++) {
         const x1 = b - 0.618034 * (b - a);
         const x2 = a + 0.618034 * (b - a);
-        if (Math.abs(momentAt(x1)) >= Math.abs(momentAt(x2))) b = x2;
+        if (Math.abs(actionsAt(x1).moment) >= Math.abs(actionsAt(x2).moment)) b = x2;
         else a = x1;
       }
       visit((a + b) / 2);
-      if (Math.abs(peak.m) < 1) continue;
+      if (Math.abs(peak.m) < 1 && gov.chord < 1e-6) continue;
       const from = sup.find((x) => Math.abs(x.position - c0) < 1)?.lines.map((l) => l.id).join("/") ?? null;
       const to = sup.find((x) => Math.abs(x.position - c1) < 1)?.lines.map((l) => l.id).join("/") ?? null;
       const depth = gov.chord > 0 ? gov.depth : depthAt(peak.at);
@@ -339,15 +362,24 @@ export function solveStoryCase(input: StoryCaseInput): StoryCaseResult {
     resisted[l.dir] += f;
     resisted.moment += moment0(l.dir, f, l.position, l.dir === "x" ? whole.cy : whole.cx);
   }
-  return { lineForces: forces, unitShear, extents, spans, unresolved, applied, resisted, rigidity, findings };
+  return { lineForces: forces, unitShear, extents, spans, sections, unresolved, applied, resisted, rigidity, findings };
 }
 
 /**
  * The diaphragm's moment diagram in one direction, as a beam across that direction's lines: at s, the moment of
  * everything below s (the stated force over the area there, the point loads it takes, less the lines' forces), N·mm.
  * With the line forces of a balanced solve it is zero at both free edges and at each outer line with nothing past it.
+ *
+ * In a rigid diaphragm the lines across also hold part of the turning, and accidental torsion is part of the load. Each
+ * cross force is spread evenly over the diaphragm's extent along it, and accidental torsion is the stated force moved
+ * off centre: a load per area that grows from one edge to the other. Without them the diagram doesn't close.
  */
 export function diaphragmMoment(input: StoryCaseInput, lineForces: ReadonlyMap<string, number>, dir: LateralDirection): (s: number) => number {
+  const actionsAt = sectionActions(input, lineForces, dir);
+  return (s) => actionsAt(s).moment;
+}
+
+function sectionActions(input: StoryCaseInput, lineForces: ReadonlyMap<string, number>, dir: LateralDirection) {
   const whole = shapeArea(input.shape);
   const uniform = input.stated?.dir === dir && whole.area > 0 ? input.stated.force / whole.area : 0;
   const sup = supportsOf(input.lines, dir);
@@ -357,13 +389,101 @@ export function diaphragmMoment(input: StoryCaseInput, lineForces: ReadonlyMap<s
   // The rigid solve takes every point. Only the flexible solve refuses loads beyond the outer lines' slack.
   const pts = input.points.filter((p) => p.dir === dir && (input.distribution === "rigid" || (p.position >= first - OUTER_SLACK_MM && p.position <= last + OUTER_SLACK_MM)));
   const reactions = sup.map((x) => ({ at: x.position, f: x.lines.reduce((t, l) => t + (lineForces.get(l.id) ?? 0), 0) }));
+  const cross = crossForces(input, lineForces, dir);
+  const lean = leaning(input, dir);
+  const other = otherDirection(dir);
+  const across = input.distribution === "rigid" && input.stated?.dir === other && whole.area > 0 ? input.stated.force / whole.area : 0;
+  const crossLean = leaning(input, other);
   return (s: number) => {
-    const below = uniform !== 0 ? bandArea(input.shape, dir, lo - 1, s) : { area: 0, at: s };
+    const below = uniform !== 0 || lean ? bandArea(input.shape, dir, lo - 1, s) : { area: 0, at: s };
     let m = uniform * below.area * (s - below.at);
     for (const p of pts) if (p.position < s) m += p.force * (s - p.position);
     for (const r of reactions) if (r.at < s) m -= r.f * (s - r.at);
-    return m;
+    let axial = 0;
+    if (cross.length || across || crossLean) {
+      const ext = extentAlong(input.shape, dir, s);
+      const mid = ((ext[0]?.[0] ?? 0) + (ext[ext.length - 1]?.[1] ?? 0)) / 2;
+      for (const c of cross) {
+        const f = c.f * shareBelow(c.extent, s);
+        axial += f;
+        m += f * (c.at - mid);
+      }
+      // An orthogonal cut sees the applied floor pressure as well as the wall reactions.
+      // Integrate over the same clipped area, using lever arms along the cut.
+      if (across || crossLean) {
+        const band = bandArea(input.shape, dir, lo - 1, s, other);
+        const f = across * band.area;
+        axial += f;
+        m += f * (band.at - mid);
+        if (crossLean) {
+          const { slope, centre } = crossLean;
+          const added = slope * band.area * (band.at - centre);
+          axial += added;
+          m += slope * bandSecondMoment(input.shape, dir, lo - 1, s, centre, other) + added * (centre - mid);
+        }
+      }
+    }
+    if (lean) {
+      // The load a(u) = slope x (u - centre) per area below s, each part times its distance to s.
+      m += lean.slope * ((s - lean.centre) * below.area * (below.at - lean.centre) - bandSecondMoment(input.shape, dir, lo - 1, s, lean.centre));
+    }
+    return { moment: m, axial };
   };
+}
+
+/** The loads and line forces across `dir`, in a rigid diaphragm: loads as they act, lines pushing back. */
+function crossForces(input: StoryCaseInput, lineForces: ReadonlyMap<string, number>, dir: LateralDirection): readonly { readonly at: number; readonly f: number; readonly extent: readonly (readonly [number, number])[] }[] {
+  if (input.distribution !== "rigid") return [];
+  const other = otherDirection(dir);
+  return [
+    ...input.points.filter((p) => p.dir === other).map((p) => ({ at: p.position, f: p.force })),
+    ...input.lines.filter((l) => l.dir === other).map((l) => ({ at: l.position, f: -(lineForces.get(l.id) ?? 0) })),
+  ].filter((c) => c.f !== 0).map((c) => ({ ...c, extent: extentAlong(input.shape, other, c.at) }));
+}
+
+/** The part of an extent before a position. */
+function shareBelow(extent: readonly (readonly [number, number])[], s: number): number {
+  const len = extent.reduce((t, [a, b]) => t + b - a, 0);
+  return len > 0 ? extent.reduce((t, [a, b]) => t + Math.min(Math.max(s, a), b) - a, 0) / len : 0;
+}
+
+/** Accidental torsion as a load per area, growing with the distance from the centroid; it adds no net force. */
+function leaning(input: StoryCaseInput, dir: LateralDirection): { readonly slope: number; readonly centre: number } | null {
+  if (input.distribution !== "rigid" || input.accidentalMoment === 0 || input.stated?.dir !== dir) return null;
+  const whole = shapeArea(input.shape);
+  const centre = dir === "x" ? whole.cy : whole.cx;
+  const [lo, hi] = perpRange(input.shape, dir);
+  const second = bandSecondMoment(input.shape, dir, lo - 1, hi + 1, centre);
+  return second > 0 ? { slope: ((dir === "x" ? -1 : 1) * input.accidentalMoment) / second, centre } : null;
+}
+
+/** The diaphragm's shear in one direction: at s, the loads below s less the lines' forces there, N. */
+export function diaphragmShearAt(input: StoryCaseInput, lineForces: ReadonlyMap<string, number>, dir: LateralDirection): (s: number) => number {
+  const whole = shapeArea(input.shape);
+  const uniform = input.stated?.dir === dir && whole.area > 0 ? input.stated.force / whole.area : 0;
+  const [lo] = perpRange(input.shape, dir);
+  const acts = [...input.points.filter((p) => p.dir === dir).map((p) => ({ at: p.position, f: p.force })), ...input.lines.filter((l) => l.dir === dir).map((l) => ({ at: l.position, f: -(lineForces.get(l.id) ?? 0) }))];
+  const lean = leaning(input, dir);
+  return (s) => {
+    const under = uniform !== 0 || lean ? bandArea(input.shape, dir, lo - 1, s) : { area: 0, at: s };
+    return uniform * under.area + (lean ? lean.slope * under.area * (under.at - lean.centre) : 0) + acts.reduce((t, a) => (a.at < s ? t + a.f : t), 0);
+  };
+}
+
+/** The section where shear over depth is greatest, away from openings: at the kinks, either side of each, and between. */
+function worstSection(input: StoryCaseInput, lineForces: ReadonlyMap<string, number>, dir: LateralDirection, kinks: readonly number[]): DiaphragmSection | null {
+  const shear = diaphragmShearAt(input, lineForces, dir);
+  const [lo, hi] = perpRange(input.shape, dir);
+  const holes = input.shape.holes.map((h) => h.map((p) => perpOf(dir, p))).map((v) => [Math.min(...v), Math.max(...v)] as const);
+  const stations = [...kinks.flatMap((k) => [k - STATION_STEP_MM, k + STATION_STEP_MM]), ...Array.from({ length: SLICES - 1 }, (_, k) => lo + ((hi - lo) * (k + 1)) / SLICES)]
+    .filter((s) => s > lo && s < hi && !holes.some(([a, b]) => s > a && s < b));
+  let best: DiaphragmSection | null = null;
+  for (const at of stations) {
+    const depth = extentAlong(input.shape, dir, at).reduce((t, [a, b]) => t + (b - a), 0);
+    const v = Math.abs(shear(at));
+    if (depth > 1 && v > 1e-6 && v / depth > (best?.unitShear ?? 0)) best = { dir, unitShear: v / depth, shear: v, depth, at };
+  }
+  return best;
 }
 
 /**

@@ -10,7 +10,28 @@ import { motorCircuit, motorCircuitInput } from "./motor";
 import { CIRCUIT_SYSTEMS, sizeCircuit, sizeCircuitInput } from "./size-circuit";
 import { serviceSize, serviceSizeInput } from "./service-size";
 import { faultCurrent, faultCurrentInput } from "./fault-current";
+import { TRANSFORMER_SIZING_CALC } from "./transformer-sizing";
+import { lpdComplianceCalc } from "./lpd-compliance";
+import { generatorSizingCalc } from "./generator-sizing";
+import {
+  ARC_FLASH_IEEE1584_CALC_ID,
+  ARC_FLASH_IEEE1584_VERSION,
+  arcFlashIeee1584InputSchema,
+  runArcFlashIeee1584,
+} from "./arc-flash-ieee1584";
+import { ARC_FLASH_IEEE1584_REFERENCES } from "./arc-flash-ieee1584-references";
+import { harmonicDistortionCalc } from "./harmonic-distortion";
+import { solarPvNec690Calc } from "./solar-pv-nec690";
+import { GROUND_GRID_IEEE80_CALC } from "./ground-grid-ieee80";
+import { batteryUpsIeee485Calc } from "./battery-ups";
+import { lightningNfpa780Calc } from "./lightning-nfpa780";
+import { POWER_FACTOR_CAPACITOR_CALC } from "./power-factor-capacitor";
+import { motorStartingVdCalc } from "./motor-starting-vd";
+import { evseEmsNec625Calc } from "./evse-ems-nec625";
+import { selectiveCoordinationCalc } from "./selective-coordination";
 import { PHOTOMETRIC_CALCS } from "../photometrics/calcs";
+import { cableTrayNec392Calc } from "./cable-tray-nec392";
+import { nacVoltageDropCalc } from "./nac-voltage-drop";
 
 function nec(ctx: CalcContext): NecEdition {
   if (!isNecEdition(ctx.code)) throw new Error("This calc needs the NEC pack; the registry resolves it before running");
@@ -334,7 +355,65 @@ export const faultCurrentCalc = defineCalc({
   run: (input) => faultCurrent(input),
 });
 
-export const ELECTRICAL_CALCS = [sizeCircuitCalc, demandLoadCalc, conductorAmpacityCalc, voltageDropCalc, egcCalc, conduitFillCalc, wirewayFillCalc, boxFillCalc, motorCircuitCalc, serviceSizeCalc, ...PHOTOMETRIC_CALCS] as const;
+export const arcFlashIeee1584Calc = defineCalc({
+  id: ARC_FLASH_IEEE1584_CALC_ID,
+  version: ARC_FLASH_IEEE1584_VERSION,
+  domain: "electrical",
+  title: "Arc-flash incident energy and boundary (IEEE Std 1584-2018 / NFPA 70E-2024)",
+  summary:
+    "Three-phase AC arc-flash hazard calculation per IEEE Std 1584-2018 (0.208–15 kV; VCB, VCBB, HCB, VOA, HOA): intermediate & interpolated arcing current I_arc (Table 1, Eq. 1/16–18/25), reduced arcing current variation I_arc_min via VarCf (Table 2, Eq. 2), typical/shallow enclosure size correction factor CF (Tables 6–7, Eq. 11–15), incident energy (cal/cm² and J/cm²) and 1.2 cal/cm² arc-flash boundary (Tables 3–5) evaluated at both nominal I_arc and reduced I_arc_min, reporting the governing hazard and NFPA 70E-2024 incident-energy-based minimum arc rating.",
+  codeFamily: null,
+  needsModel: false,
+  input: arcFlashIeee1584InputSchema,
+  example: {
+    equipment_label: "MCC-1",
+    v_oc_kv: 0.48,
+    i_bf_ka: 22,
+    electrode_config: "VCB",
+    gap_mm: 25,
+    working_distance_mm: 455,
+    enclosure_height_mm: 508,
+    enclosure_width_mm: 508,
+    enclosure_depth_mm: 508,
+    arc_duration_ms: 50,
+    reduced_arc_duration_ms: 80,
+  },
+  references: ARC_FLASH_IEEE1584_REFERENCES,
+  run: (input) => runArcFlashIeee1584(input),
+});
+
+export { generatorSizingCalc } from "./generator-sizing";
+export { GROUND_GRID_IEEE80_CALC };
+export { batteryUpsIeee485Calc } from "./battery-ups";
+
+export const ELECTRICAL_CALCS = [
+  sizeCircuitCalc,
+  demandLoadCalc,
+  conductorAmpacityCalc,
+  voltageDropCalc,
+  egcCalc,
+  conduitFillCalc,
+  wirewayFillCalc,
+  boxFillCalc,
+  motorCircuitCalc,
+  serviceSizeCalc,
+  TRANSFORMER_SIZING_CALC,
+  lpdComplianceCalc,
+  generatorSizingCalc,
+  arcFlashIeee1584Calc,
+  harmonicDistortionCalc,
+  solarPvNec690Calc,
+  GROUND_GRID_IEEE80_CALC,
+  batteryUpsIeee485Calc,
+  lightningNfpa780Calc,
+  POWER_FACTOR_CAPACITOR_CALC,
+  motorStartingVdCalc,
+  evseEmsNec625Calc,
+  cableTrayNec392Calc,
+  nacVoltageDropCalc,
+  selectiveCoordinationCalc,
+  ...PHOTOMETRIC_CALCS,
+] as const;
 
 /** Calcs that run only where the preview flag is on (bim_run_calc reads it). */
 export const PREVIEW_ELECTRICAL_CALCS = [faultCurrentCalc] as const;

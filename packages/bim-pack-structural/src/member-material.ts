@@ -100,7 +100,7 @@ export function memberMaterial(model: Pick<ModelState, "elements">, el: BimEleme
   if (family === "steel") return { material: "steel", statements: [] };
   if (family === "concrete") {
     if (found.some((f) => f.precast)) return { material: "precast", statements: [] };
-    return { material: found.some((f) => f.cast) ? "other" : "unstated", statements: [] };
+    return { material: found.some((f) => f.cast) ? "other" : "unstated", family, statements: [] };
   }
   return { material: "other", family, statements: [] };
 }

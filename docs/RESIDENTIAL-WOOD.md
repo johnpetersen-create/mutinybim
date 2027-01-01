@@ -189,7 +189,7 @@ production. See the synthetic `wood-engineering-checks` example and sheet S-657.
 | Quantities and prices | Panels cut from each real face, by a cutting plan; nails counted where they go; one purchase list with your prices, kinds kept apart, and a quotation that goes out of date when the house changes | A price nobody gave; tax, delivery and labour; whether a panel spans its supports |
 | Fire blocking | R302.11 places and blocks, R302.12 draftstops on request, services through a block. Stated by the engineer and measured against the framing: soffits, blocks placed between stair stringers, chimneys (R1003.18, R1003.19), chases, two-family cornices, the lining of a space under a stair (R302.7). A listed assembly you supply is checked against the rated shaft or wall it is for | Finding a chimney, chase or soffit nobody stated; working out any fire rating; reading a listing for you; the lining's joints, fasteners and finish |
 | Lumber and quantities | Cuts by size, stock to buy with the spare you state, pieces too long for stock; faces to sheathe, connectors, anchors and fire blocks | Truss parts, concrete |
-| Pieces and schedules | Each piece with its length, plies, end cuts, bevels, birdsmouths, hip and valley cuts, notches and holes; drawn piece by piece; one register of schedules | A file for a saw; a truss's own shop drawing |
+| Pieces and schedules | Each piece with its length, plies, end cuts, bevels, birdsmouths, hip and valley cuts, and each hole or notch for a service with its size and where it is; drawn piece by piece; what changed since an issue, holes included; one register of schedules | A file for a saw; a truss's own shop drawing |
 
 ## Two product catalogs, kept one way
 

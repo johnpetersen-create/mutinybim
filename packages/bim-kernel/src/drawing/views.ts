@@ -4,7 +4,7 @@ import { placedTagFilter } from "../annotation/keynotes";
 import { annotationWindow, inAnnotationWindow, type AnnotationWindow } from "./annotation-window";
 import { ceilingInSection, sectionFrame, slabSectionCuts, crossing, sectionGridOffsets } from "./section-cuts";
 import { disciplineTone, elementHeightRange, viewElementDisplay, organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, otherLevelFloors, drawnOffTheirLevel, screenedFloorUnderlay, STOREY_REACH_MM, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planHeightRangeExcludes, planCutLeavesOut, planCutHeightMm, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
-export { disciplineTone, viewElementDisplay, leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planCutLeavesOut, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
+export { elementInkIn, type ElementInk, type ElementInkRule, disciplineTone, viewElementDisplay, leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planCutLeavesOut, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
 import { elevationText, lengthText, paperSizeText, pitchText, unitSystemOf, type UnitSystem } from "../display-units";
 import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
 import { activePackSet, modelInForce, withDefaultModelStatePacks, withModelInForce, withModelStatePacks } from "../packs/scope";
@@ -52,7 +52,7 @@ import { anchorOf } from "../model";
 import { noteAlignColumnFor, noteAlignGroupColumns, noteDrawing, noteWordsIn, textBlockCorners, textBlockFor, type TextBlock } from "../annotation/text-note";
 import { textMaskReach } from "./printed-text";
 import { registerPlanCenters, type InlineCenters } from "../annotation/inline-codes";
-import { systemLineCode } from "../routing/service-line-code";
+import { runLineCode } from "../routing/service-line-code";
 import { evaluateChart } from "../charts/evaluate";
 import type { ChartReads } from "../charts/contract";
 import { chartReadsChange, chartViewPrimitives } from "../charts/view";
@@ -128,7 +128,7 @@ import { isAnnotationShape, styledItemPlan, type StyledItemPlan } from "./graphi
 import type { RoomLabelFormat, SheetRevision } from "../documents";
 import type { RunFitting, RunPoint } from "../routing/types";
 import { paddedLabelBox, PageExtent, resolvePartPlan } from "./part-outline";
-import { PartLabelIndex, autoPartMark, drawPartClearancesBatch, drawPartSymbol, drawRiseDropSymbol, drawRunFitting, drawRunSegment, drawsCentreline, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type RiseDropSymbolOptions, type TextDrawStyle, type UnresolvedPartMark } from "./runs";
+import { type HandPlacedLabels, type MovedLabelSpot, PartLabelIndex, autoPartMark, drawPartClearancesBatch, drawPartSymbol, drawRiseDropSymbol, drawRunFitting, drawRunSegment, drawsCentreline, isSingleLineRun, partPlanOutline, type BatchedClearanceZone, type PartLabelBox, type RiseDropSymbolOptions, type TextDrawStyle, type UnresolvedPartMark } from "./runs";
 import { boxAround, boxCorners, halfInModel, pageAxes, pageBoxInWindow, pageCornersInModel, pageIsSquare, UNTURNED, type PageAxes } from "./page-axes";
 import { partClearances } from "../spatial";
 import { clearanceLabel, type PlacedClearance } from "../part-model/clearance";
@@ -141,7 +141,7 @@ import { collectRiserSpine } from "../routing/run-direction";
 import { INSULATION_DASH, insulationSectionCuts } from "./insulation";
 import { draftingItemShown, insulationHiddenInView } from "../view-categories";
 export { draftingItemShown } from "../view-categories";
-import { elementCategoryChain, elementIsEmbedded, elementLook, elementViewCategory, halftoneById, hatchedById, hiddenById } from "../categories/element";
+import { elementCategoryChain, elementIsEmbedded, elementLook, elementViewCategory, fullInkById, halftoneById, hatchedById, hiddenById } from "../categories/element";
 import { draftingCategoryId } from "../categories/registry";
 import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChain, type CategoryLook } from "../categories/resolve";
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
@@ -493,16 +493,27 @@ function textFits(p: Painter, at: Vec2, text: string, size: number, anchor: "sta
 
 const around = (c: Vec2, hx: number, hy: number): Rect => ({ min: { x: c.x - hx, y: c.y - hy }, max: { x: c.x + hx, y: c.y + hy } });
 
+/** How far to move a box on the page, in the model, to bring it whole into the window: nothing when it is already in. */
+function shiftIntoWindow(p: Painter, box: Rect): Vec2 {
+  const { min, max } = boxAround(pageCornersInModel(p.page, box));
+  const shift = (lo: number, hi: number, from: number, to: number) => (lo < from ? from - lo + 0.01 : hi > to ? to - hi - 0.01 : 0);
+  return { x: shift(min.x, max.x, p.noteMin.x, p.noteMax.x), y: shift(min.y, max.y, p.noteMin.y, p.noteMax.y) };
+}
+
 /** Keep the entire line break, including the air around the lettering, clear of junctions. */
 function inlineCodeBox(p: Painter, at: Vec2, size: number, modelAngleDeg: number, gapMm: number, snug: boolean): PartLabelBox | undefined {
+  const box = codeBox(p, at, size, modelAngleDeg, gapMm, snug);
+  return pageBoxFits(p, box) ? { ...box, words: true } : undefined;
+}
+
+function codeBox(p: Painter, at: Vec2, size: number, modelAngleDeg: number, gapMm: number, snug: boolean): Rect {
   const halfW = (gapMm * p.scale) / 2;
   // The centered mask covers capitals and descenders, plus its vertical margins.
   const { above, below } = textMaskReach(size);
   const halfH = (snug ? size + above + below : size) * p.scale / 2;
   const pad = snug ? 0 : p.scale * 0.8;
   const onPage = halfInModel(pageAxes(modelAngleDeg + p.page.turnDeg), halfW, halfH);
-  const box = around(p.page.to(at), onPage.x + pad, onPage.y + pad);
-  return pageBoxFits(p, box) ? { ...box, words: true } : undefined;
+  return around(p.page.to(at), onPage.x + pad, onPage.y + pad);
 }
 
 /** Printed labels and interactive hits must make the same choices, regardless of run order. */
@@ -511,9 +522,9 @@ function planRunLabels(p: Painter, taken: PartLabelIndex, runLines: Pick<PartLab
   const boxes: PartLabelBox[] = [];
   const sizes: ((codes: PartLabelIndex) => void)[] = [];
   return {
-    reserve(seg: LabelRun, at: Vec2, _text: string, size: number, angle: number, gapMm: number, snug: boolean): boolean {
+    reserve(seg: LabelRun, at: Vec2, _text: string, size: number, angle: number, gapMm: number, snug: boolean, force = false): boolean {
       const box = inlineCodeBox(p, at, size, angle, gapMm, snug);
-      if (!box || codes.overlaps(box) || taken.overlaps(box) || runLines.overlaps(box, seg.id)) return false;
+      if (!box || (!force && (codes.overlaps(box) || taken.overlaps(box) || runLines.overlaps(box, seg.id)))) return false;
       const offset = layout.offsets.get(seg.id);
       const point = offset ? sub(at, offset) : at;
       const dx = seg.end.x - seg.start.x, dy = seg.end.y - seg.start.y;
@@ -524,6 +535,37 @@ function planRunLabels(p: Painter, taken: PartLabelIndex, runLines: Pick<PartLab
       boxes.push(box);
       codes.add(box);
       return true;
+    },
+    /** The labels a person moved, which print over what is there. `print` puts a code beside its line on the drawing. */
+    byHand(print?: (at: Vec2, text: string, size: number, angle: number) => void, placed?: HandPlacedLabels["placed"]): HandPlacedLabels {
+      return {
+        inCrop: (at) => inside(p, at),
+        up: (u) => {
+          const d = p.page.to(u);
+          // Lettering reads left to right, or bottom to top where the pipe is upright on the page.
+          const forward = d.x > 1e-6 || (Math.abs(d.x) <= 1e-6 && d.y > 0) ? 1 : -1;
+          return p.page.from({ x: -d.y * forward, y: d.x * forward });
+        },
+        codeBeside(at, text, size, angle, gapMm) {
+          if (!inside(p, at)) return null;
+          const spot = add(at, shiftIntoWindow(p, codeBox(p, at, size, angle, gapMm, true)));
+          const box = inlineCodeBox(p, spot, size, angle, gapMm, true);
+          if (!box) return null;
+          boxes.push(box);
+          codes.add(box);
+          print?.(spot, text, size, angle);
+          return spot;
+        },
+        sizeSpot(at, text, size) {
+          if (textFits(p, at, text, size, "middle")) return at;
+          if (!inside(p, at)) return null;
+          const w = (text.length * size * TEXT_WIDTH_PER_CHAR * p.scale) / 2;
+          const { x, y } = p.page.to(at);
+          const spot = add(at, shiftIntoWindow(p, { min: { x: x - w, y }, max: { x: x + w, y: y + size * p.scale } }));
+          return textFits(p, spot, text, size, "middle") ? spot : null;
+        },
+        ...(placed ? { placed } : {}),
+      };
     },
     defer(place: (codes: PartLabelIndex) => void) { sizes.push(place); },
     finish() {
@@ -1646,7 +1688,7 @@ function drawPlan(
   const gridHeads = planGridHeads(model, view, p, shownAs, candidates);
   // Inline codes still print when automatic sizes and part marks are switched off.
   const hasPartLabels = candidates.some((el) => {
-    if (el.kind === "run_segment") return view.props?.showLineCodes !== false && !!systemLineCode(model.elements, el.systemId);
+    if (el.kind === "run_segment") return view.props?.showLineCodes !== false && !!runLineCode(model.elements, el);
     if (el.kind !== "part") return false;
     const t = model.elements[el.typeId];
     const displayMark = autoPartMark(model, el, view.props?.typeMarkFallback);
@@ -1696,7 +1738,8 @@ function drawPlan(
     const shown = shownAs(el);
     if (!shown.visible) continue;
     const baseTone = planElementTone(model, view, el, look, shown.halftone);
-    const tone: Tone = isUnderlayBelow ? "screened" : baseTone;
+    const fullInk = fullInkById(view.props, el.id);
+    const tone: Tone = isUnderlayBelow && !fullInk ? "screened" : baseTone;
     p.dash = shown.dashed ? PHASE_DASH : patternDash(look);
     const category = elementViewCategory(model.elements, el);
     const projectionPen = (pen: Pen): Pen => look.lineWeights.projection ?? pen;
@@ -1712,7 +1755,7 @@ function drawPlan(
       return (a, b, pen, dash, color) => (dash !== INSULATION_DASH ? drawn(a, b, pen, dash, color) : runInsulationHidden(view) ? undefined : (body ? pending.push({ a, b, pen: display.pen("insulation", "projection", pen), tone: lineTone, dash, owner: el.id, category }) : lineIn(p, a, b, display.pen("insulation", "projection", pen), lineTone, dash)));
     };
     // Looking up, the runs below the ceiling print screened.
-    const line = lineToned(ceiling && el.kind === "run_segment" ? "halftone" : tone);
+    const line = lineToned(ceiling && el.kind === "run_segment" && !fullInk ? "halftone" : tone);
     const riseSymbol = (el.kind === "run_fitting" || el.kind === "run_segment") && !ceiling && hidesEdges(display.style) ? (symbol: RiseDropSymbolOptions, legId?: string) => {
       // Print Proof omits strokes, but an exposed round rim is a circle.
       if (p.noHiddenLines && symbol.shape !== "round") return;
@@ -1929,19 +1972,22 @@ function drawPlan(
           : null;
         const effectiveDetail = look.detailLevel ?? display.detail;
         const showCodes = view.props?.showLineCodes !== false;
-        const sys = systemLine(model, el.systemId);
+        const lineCode = showCodes ? runLineCode(model.elements, el) : undefined;
         const frameRot = frame.rotationDeg ?? 0;
-        const inlineText = showCodes && sys.lineCode
-          ? (at: Vec2, text: string, size: number, rotationDeg: number, gapMm: number, snug: boolean): boolean => {
-              if (!labels.reserve(el, at, text, size, rotationDeg, gapMm, snug)) return false;
-              let paperDeg = rotationDeg + frameRot;
-              while (paperDeg > 90) paperDeg -= 180;
-              while (paperDeg <= -90) paperDeg += 180;
-              if (body) {
-                pendingInline.push({ at, text, size, tone, paperDeg, owner: el.id });
-              } else {
-                p.prims.push({ kind: "text", at: p.toPaper(at), text, size, anchor: "middle", vAlign: "middle", mask: true, ...(tone !== "ink" ? { tone } : {}), ...(paperDeg ? { rotate: -paperDeg } : {}) });
-              }
+        const printCode = (at: Vec2, text: string, size: number, rotationDeg: number): void => {
+          let paperDeg = rotationDeg + frameRot;
+          while (paperDeg > 90) paperDeg -= 180;
+          while (paperDeg <= -90) paperDeg += 180;
+          if (body) {
+            pendingInline.push({ at, text, size, tone, paperDeg, owner: el.id });
+          } else {
+            p.prims.push({ kind: "text", at: p.toPaper(at), text, size, anchor: "middle", vAlign: "middle", mask: true, ...(tone !== "ink" ? { tone } : {}), ...(paperDeg ? { rotate: -paperDeg } : {}) });
+          }
+        };
+        const inlineText = lineCode
+          ? (at: Vec2, text: string, size: number, rotationDeg: number, gapMm: number, snug: boolean, force?: boolean): boolean => {
+              if (!labels.reserve(el, at, text, size, rotationDeg, gapMm, snug, force)) return false;
+              printCode(at, text, size, rotationDeg);
               return true;
             }
           : undefined;
@@ -1957,12 +2003,12 @@ function drawPlan(
           planJunctions.push(p.toPaper(displayOffset ? add({ x: el.start.x, y: el.start.y }, displayOffset) : { x: el.start.x, y: el.start.y }));
         }
         const segLine = isSingleHorizontal
-          ? lineToned(ceiling ? "halftone" : tone, { group: el.systemId, elevationMm: (reached.get(el.id) ?? floor) + (el.start.z + el.end.z) / 2 })
+          ? lineToned(ceiling && !fullInk ? "halftone" : tone, { group: el.systemId, elevationMm: (reached.get(el.id) ?? floor) + (el.start.z + el.end.z) / 2 })
           : line;
         drawRunSegment(model, el, segLine, label, frame.scale, {
           detail: effectiveDetail,
           singleLineBelowMm: look.singleLineBelowMm,
-          ...(showCodes && sys.lineCode ? { lineCode: sys.lineCode, inlineText } : {}),
+          ...(lineCode ? { lineCode, inlineText } : {}),
           singleLinePen: el.domain === "duct" ? "wide" : "medium",
           clipBounds: { min: p.min, max: p.max },
           fittingHidden: f => hiddenById(view.props, f.id),
@@ -1973,7 +2019,7 @@ function drawPlan(
           ...(endOffs?.start ? { startDisplayOffset: endOffs.start } : {}),
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
-          ...(view.props?.runLabelMoves?.[el.id] ? { labelMove: view.props.runLabelMoves[el.id] } : {}),
+          ...(view.props?.runLabelMoves?.[el.id] ? { labelMove: view.props.runLabelMoves[el.id], handPlaced: labels.byHand(printCode) } : {}),
           showInsulation: !runInsulationHidden(view),
           deferLabel: labels.defer,
           ...(roomNames ? { roomNames } : {}),
@@ -3106,10 +3152,10 @@ function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone:
 function drawSection(model: ModelState, view: ViewElement, p: Painter, display: Display): void {
   const stored = view.props?.section;
   if (!stored) return;
-  const { cut, axis, reach, projector, classGraphics, context, graphics, cutLen } = sectionFrame(stored, REJECT_MARGIN_MM, model, p.scale, display.detail);
   const floor = viewFloor(model, view);
-
   const shownAs = organizationDisplay(model, view);
+  const { cut, axis, reach, projector, classGraphics, context, graphics, cutLen } = sectionFrame(stored, REJECT_MARGIN_MM, model, p.scale, display.detail, (el) => !hidden(model, view, el) && shownAs(el).visible);
+
   const levelHeads = drawLevelLines(model, view, p, floor);
   drawSectionGridLines(model, view, p, cut.start, cut.end, cutLen, shownAs);
   const matchesSectionUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
@@ -4073,7 +4119,7 @@ function drawCustomSectionGraphics(p: Painter, el: BimElement, items: readonly S
 /** With no discipline chosen, keep the traditional light building backdrop.
  * Once a discipline is chosen its own work uses the same tone as the live view. */
 function projectedTone(model: ModelState, view: ViewElement, el: BimElement, role: SolidRole, halftone: boolean): Tone {
-  if (halftone || (role === BUILDING_ROLE && !view.props?.discipline)) return "halftone";
+  if (halftone || (role === BUILDING_ROLE && !view.props?.discipline && !fullInkById(view.props, el.id))) return "halftone";
   return toneFor(model, view, el);
 }
 
@@ -4481,12 +4527,13 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
     }
     let makeHalftone = look.halftone === true || halftoneById(view.props, item.id);
     // Preserve host-category / discipline halftone when a room/space or underlay element is tagged (so moving a halftoned room label stays halftoned).
-    if (!makeHalftone && item.shape === "tag" && item.tag) {
+    if (fullInkById(view.props, item.id)) makeHalftone = false;
+    else if (!makeHalftone && item.shape === "tag" && item.tag) {
       const host = model.elements[item.tag.elementId];
       if (host) {
         if (host.kind === "space" || host.kind === "room") {
           const roomLook = categoryLook(view, "rooms");
-          if (roomLook.halftone === true || disciplineTone(model.elements, view, host) === "halftone") makeHalftone = true;
+          if (!fullInkById(view.props, host.id) && (roomLook.halftone === true || disciplineTone(model.elements, view, host) === "halftone")) makeHalftone = true;
         } else if (toneFor(model, shown, host) === "halftone") {
           makeHalftone = true;
         }
@@ -6695,14 +6742,57 @@ registerPlanCenters((model, rawView) => {
   return centers;
 });
 
-function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame, toPaperOverride?: (q: Vec2) => Vec2, centersOnly?: InlineCenters): AutoPartMarkHit[] {
+/** A run label moved in a view, and what became of it there. */
+export interface MovedRunLabel {
+  readonly runId: string;
+  readonly label: "code" | "size";
+  /** Which code, counting from the run's start (1 is the first). Absent for a size, and for a run that prints no code. */
+  readonly which?: number;
+  /**
+   * `placed`: where it was put. `nudged`: the nearest spot that is clear and inside the crop. `outside_crop`: it doesn't
+   * print, because it was put outside the view's crop. `not_printed`: the view prints no such label (its run or its
+   * codes are hidden here, the run is too short, or it has fewer codes).
+   */
+  readonly result: MovedLabelSpot | "not_printed";
+}
+
+/** Every run label a person moved in this plan, and whether it prints there (`ViewProps.runLabelMoves`). `frame`: how a sheet shows it. */
+export function movedRunLabels(model: ModelState, rawView: ViewElement, frame?: ViewFrame): readonly MovedRunLabel[] {
+  const view = resolveViewElement(model.elements, rawView);
+  const moves = view.props?.runLabelMoves;
+  if (!moves || Object.keys(moves).length === 0 || (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan")) return [];
+  const seen = new Map<string, Map<number | "size", MovedLabelSpot>>();
+  const at = frame ?? turnedFrame({ x: 0, y: 0 }, viewCropAndWindow(model, view).window, viewScale(view), viewRotationDeg(siteOf(model), view));
+  planLabelHits(model, rawView, at, undefined, undefined, (runId, which, spot) => {
+    const run = seen.get(runId) ?? new Map<number | "size", MovedLabelSpot>();
+    run.set(which, spot);
+    seen.set(runId, run);
+  });
+  const out: MovedRunLabel[] = [];
+  for (const [runId, move] of Object.entries(moves)) {
+    // One kept from a run deleted since has nothing to say.
+    if (model.elements[runId]?.kind !== "run_segment") continue;
+    const run = seen.get(runId);
+    const codes = [...(run?.entries() ?? [])].filter((e): e is [number, MovedLabelSpot] => e[0] !== "size").sort((a, b) => a[0] - b[0]);
+    for (const [i, result] of codes) out.push({ runId, label: "code", which: i + 1, result });
+    const named = Object.keys({ ...move.code, ...move.aside });
+    for (const key of named) {
+      if (key === "all" ? codes.length > 0 : codes.some(([i]) => i === Number(key))) continue;
+      out.push({ runId, label: "code", ...(key === "all" ? {} : { which: Number(key) + 1 }), result: "not_printed" });
+    }
+    if (move.size) out.push({ runId, label: "size", result: run?.get("size") ?? "not_printed" });
+  }
+  return out;
+}
+
+function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame, toPaperOverride?: (q: Vec2) => Vec2, centersOnly?: InlineCenters, moved?: (runId: string, which: number | "size", spot: MovedLabelSpot) => void): AutoPartMarkHit[] {
   const view = resolveViewElement(model.elements, rawView);
   if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return [];
   const runsLabeled = !centersOnly && runLabelsShown(view);
   const marksShown = !centersOnly && partMarksShown(view);
   const marked = partMarkedIn(model, view);
   const spacesShown = spaceLabelsShown(view) && categoryLook(view, "rooms").visible;
-  const needCandidates = runsLabeled || marksShown || !!centersOnly || (spacesShown && elementsOfKind(model.elements, "room").length > 0);
+  const needCandidates = runsLabeled || marksShown || !!centersOnly || !!moved || (spacesShown && elementsOfKind(model.elements, "room").length > 0);
   if (!needCandidates && !spacesShown) return [];
   const ceilingView = view.viewType === "ceiling_plan";
   const taggedHere = new Set((documentIndex(model).itemsByOwner.get(view.id) ?? []).flatMap((i) => (i.tag && !i.deleted ? [i.tag.elementId] : [])));
@@ -6767,7 +6857,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
   };
   // 1. Run labels FIRST (matches `drawView`'s exact `taken` order: runs populate `takenPartBoxes` before `flushParts()`).
   const roomNames = runsLabeled ? labelCoverIn(model, view).names() : undefined;
-  if (runsLabeled || (showCodes && (markParts.length > 0 || centersOnly))) {
+  if (runsLabeled || (showCodes && (markParts.length > 0 || centersOnly || moved))) {
     const labels = planRunLabels(p, taken, runLines, runLayout, centersOnly ?? new Map());
     for (const el of candidates) {
       if (el.kind !== "run_segment" || leftOutOfDisciplineView(view, el, model.elements)) continue;
@@ -6775,7 +6865,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
       const look = elementLook(model, view, el);
       if (!look.visible || !shownAs(el).visible) continue;
       const effectiveDetail = look.detailLevel ?? display.detail;
-      const code = showCodes ? systemLine(model, el.systemId).lineCode : undefined;
+      const code = showCodes ? runLineCode(model.elements, el) : undefined;
       if (!withSize && !code) continue;
       const displayOffset = runOffsets.get(el.id);
       const endOffs = runLayout.endpointOffsets.get(el.id);
@@ -6801,7 +6891,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
           ...(endOffs?.start ? { startDisplayOffset: endOffs.start } : {}),
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
-          ...(view.props?.runLabelMoves?.[el.id] ? { labelMove: view.props.runLabelMoves[el.id] } : {}),
+          ...(view.props?.runLabelMoves?.[el.id] ? { labelMove: view.props.runLabelMoves[el.id], handPlaced: labels.byHand(undefined, moved && ((which, spot) => moved(el.id, which, spot))) } : {}),
           takenBoxes: taken,
           ...(roomNames ? { roomNames } : {}),
           clipBounds: { min: p.min, max: p.max },

@@ -158,9 +158,10 @@ export const DESIGN_VALUE_METRIC_READ: MetricReadProviderDef = {
     if (column === "carbon") {
       if (!row.carbon) return { ...base, source: baseSource, state: "not_available", reason: missing?.reason ?? "Embodied carbon was not compared." };
       const cov = row.carbon.coverage === "complete" ? "complete" : `partial (${Math.round(row.carbon.unfactoredShare * 100)}% unfactored)`;
+      const existing = row.carbon.existingElementCount ? `, ${row.carbon.existingElementCount} existing left out` : "";
       return {
         ...base,
-        source: `${baseSource}, A1-A3 source "${row.carbon.sourceLabel}" (${cov})`,
+        source: `${baseSource}, A1-A3 source "${row.carbon.sourceLabel}" (${cov}${existing})`,
         state: "computed",
         value: fixed(row.carbon.deltaKgCo2e),
         unit: "kgCO2e",

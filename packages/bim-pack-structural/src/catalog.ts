@@ -28,6 +28,7 @@ import { WOOD_FABRICATION_CLASS, woodFabricationParameters } from "./wood-fabric
 import { CFS_FLOOR_CLASS, CFS_ROOF_CLASS, cfsDeckParameters } from "./cfs/cfs-deck-settings";
 import { cfsMemberClasses } from "./cfs/cfs-member-classes";
 import { cfsSearchParameters } from "./cfs/cfs-search";
+import { cfsBuildingParameters } from "./cfs/cfs-building-search";
 import { CFS_WALL_CLASS, cfsWallParameters } from "./cfs/cfs-wall-settings";
 import { foundationParameters } from "./foundation-layout/foundation-parameters";
 import { ROOF_UPLIFT_CLASS, roofUpliftParameters } from "./roof-uplift/roof-uplift-settings";
@@ -256,6 +257,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
     ...cfsWallParameters(),
     ...cfsDeckParameters(FRAMING_PART_CLASS_ID),
     ...cfsSearchParameters(),
+    ...cfsBuildingParameters(),
     ...masonryWallParameters(),
     ...foundationDepthParameters(),
     ...roofUpliftParameters(),

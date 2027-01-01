@@ -69,4 +69,71 @@ describe("struct.wood_truss_analysis", () => {
     expect(run({ plates: plates(3000), lumber: { ...base.lumber, chord } }).status).toBe("incomplete");
     expect(run({ members: base.members.map((m) => (m.id === "W1" ? { ...m, joints: ["D", "Z"] } : m)) }).errors).toMatch(/isn't a joint/);
   });
+  it("a chord that runs through a joint: its plate takes what the webs bring across it, not only the change along it", () => {
+    // 1,000 lb at D and F only: by statics W2 pulls and W1 and W3 push so that the three balance at B but for BC's own shear.
+    const { r } = run();
+    const at = (joint: string, member: string) => r.ends.find((e) => e.joint === joint && e.member === member)?.plateLb ?? 0;
+    // A web's plate at D and the chord's there hold each other: the web is all that meets TC1.
+    expect(at("D", "TC1")).toBeCloseTo(at("D", "W1"), 6);
+    // At B the webs' sideways parts cancel. What is left stands across BC and was read as nothing.
+    expect(at("B", "BC")).toBeGreaterThan(100);
+    const bare = run({ plates: plates(3000).filter((p) => !(p.joint === "B" && p.member === "BC")) });
+    expect(bare.errors).toMatch(/Plates not checked at B\./);
+    // 100 plf under BC: a beam on three supports hands its middle one 5/4 wL if that doesn't move, 1,500 lb. The plate is near that.
+    const heavy = run({ load_sets: [{ name: "Attic", loads: [{ case: "D", on: "BC", per: "plan", plf: 100 }] }] }).r.ends.find((e) => e.joint === "B" && e.member === "BC");
+    expect(heavy?.plateLb).toBeGreaterThan(1300);
+    expect(heavy?.plateLb).toBeLessThan(1510);
+    expect(Math.max(heavy?.pullLb ?? 0, heavy?.pushLb ?? 0)).toBeLessThan(5);
+  });
+  it("at a heel the plate takes the top chord's whole force into the bottom chord", () => {
+    const { r } = run({ load_sets: [{ name: "Joints", loads: ["D", "E", "F"].map((joint) => ({ case: "D" as const, joint, down_lb: 1000 })) }] });
+    const heel = r.ends.filter((e) => e.joint === "A");
+    // The reaction enters under the bottom chord: 3,354 lb crosses, where the chord itself pulls 3,000.
+    for (const e of heel) expect(Math.abs(e.plateLb / 3354 - 1)).toBeLessThan(0.02);
+  });
+  it("adds cases that push opposite ways with their signs", () => {
+    // Pins at both ends: dead load spreads them and wind lifting draws them in.
+    const loads = [{ case: "D" as const, on: "top_chords", per: "plan" as const, plf: 30 }, { case: "W" as const, on: "top_chords", per: "plan" as const, plf: -60 }];
+    const { r } = run({ supports: [{ joint: "A", kind: "pin" }, { joint: "C", kind: "pin" }], load_sets: [{ name: "Wind", loads }] });
+    const push = (c: string) => r.reactions.find((x) => x.joint === "A" && x.case === c)?.rightLb ?? 0;
+    expect(push("D") * push("W")).toBeLessThan(0);
+    const [d, w] = [Math.abs(push("D")), Math.abs(push("W"))];
+    // D alone, D + 0.6W and 0.6D + 0.6W: never D + 0.6W with both taken as adding.
+    expect(r.supports[0]?.sidewaysLb).toBeCloseTo(Math.max(d, Math.abs(d - 0.6 * w), Math.abs(0.6 * d - 0.6 * w)), 6);
+    expect(run({ supports: [...base.supports, { joint: "A", kind: "roller" }] }).errors).toMatch(/A is a support twice/);
+  });
+  it("lists the bracing the lumber's check counts on, with its force only where a share is stated", () => {
+    // W1 is 80.5 in. long and held every 41 in.: one row.
+    const row = run().r.restraints.find((x) => x.member === "W1");
+    expect(row).toMatchObject({ rows: 1, unbracedIn: 41, forceLb: null, lengthIn: expect.closeTo(Math.hypot(72, 36), 6) });
+    expect(run().out.issues.map((x) => x.message).join()).toMatch(/W1 is counted on as held sideways every 41 in.: 1 row of bracing/);
+    const stated = run({ lateral_brace: { percent: 2, source: "SAMPLE" } }).r.restraints.find((x) => x.member === "W1");
+    expect(stated?.forceLb).toBeCloseTo(0.02 * (row?.compressionLb ?? 0), 9);
+    const short = run({ lumber: { ...base.lumber, web: { ...(base.lumber.web as NonNullable<(typeof base.lumber)[string]>), weak_axis: { unbraced_length_in: 81, ke: 1 } } } }).r;
+    expect(short.restraints).toEqual([]);
+  });
+  it("counts bracing between every pair of joints on a continuous chord", () => {
+    const members = base.members.map((m) => m.id === "TC1" ? { ...m, weak_axis: { unbraced_length_in: 41, ke: 1 } } : m);
+    const row = run({ members }).r.restraints.find((x) => x.member === "TC1");
+    // A-D and D-E each span 80.5 in. With support at D both panels need one more brace.
+    expect(row).toMatchObject({ rows: 2, lengthIn: expect.closeTo(2 * Math.hypot(72, 36), 6) });
+  });
+  it("requires concurrent deflection cases and a single rating for each plate", () => {
+    const deflection = [{ cases: ["S", "W"] as ("S" | "W")[], limit_over: 360, source: "SAMPLE" }];
+    const split = run({ deflection, plates: plates(3000) });
+    expect(split.status).toBe("incomplete");
+    expect(split.errors).toMatch(/no load set has all those cases together/);
+    expect(split.out.values.some((v) => v.key === "utilisation_deflection_1")).toBe(false);
+    expect(run({ deflection: [{ cases: ["S", "S"], limit_over: 360, source: "SAMPLE" }] }).errors).toMatch(/each deflection load case once/);
+    expect(run({ plates: [...plates(3000), ...plates(1).slice(0, 1)] }).errors).toMatch(/one plate capacity/);
+  });
+  it("compares the joints' sag with a stated limit, and never claims one that isn't", () => {
+    const limit = (cases: ("D" | "S" | "L")[], limit_over = 360) => run({ plates: plates(3000), deflection: [{ cases, limit_over, source: "SAMPLE" }] });
+    const u = (o: ReturnType<typeof run>) => o.out.values.find((v) => v.key === "utilisation_deflection_1")?.value as number;
+    expect(limit(["S"]).status).toBe("passes");
+    expect(u(limit(["D", "S"]))).toBeGreaterThan(u(limit(["S"])));
+    expect(u(limit(["S"], 720)) / u(limit(["S"], 360))).toBeCloseTo(2, 1);
+    expect(limit(["L"])).toMatchObject({ status: "incomplete", errors: expect.stringMatching(/no load set has L/) });
+    expect(run({ plates: plates(3000) }).out.values.some((v) => v.key.startsWith("utilisation_deflection"))).toBe(false);
+  });
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Host only. All locations are measured from the room's lower corner in metres.
 import { z } from "zod";
+import { insideFootprint } from "./field-plane.mjs";
 
 const count = z.int().min(1).max(16);
 const seat = z.strictObject({
@@ -74,4 +75,31 @@ export function sampleOccupied(cells,temperatures,velocities) {
     if (!Number.isFinite(airK) || !Number.isFinite(speedMps)) throw Error("Invalid occupied air sample.");
     return {...point,airK,velocityMps,speedMps};
   });
+}
+
+// A point on a cut belongs to air only if every adjacent cell is fluid.
+// Drop outside samples from generated grids. Never silently move or drop
+// an explicitly named probe on a solid, a wall, or a reentrant corner.
+export function domainProbes(points,grid,originM,dimensionsM,explicit) {
+  const {widths,activeCells} = grid;
+  const labels = new Map(activeCells.map((cell,i)=>[cell,i]));
+  const strides = [1,widths[0].length,widths[0].length*widths[1].length];
+  const resolved = [];
+  for (const point of occupiedCells(points,widths,originM,dimensionsM)) {
+    const touching = [point.index];
+    for (const [d,idx] of point.cell.entries()) {
+      const edge = widths[d].slice(0,idx).reduce((s,v)=>s+v,0);
+      if (Math.abs(point.positionM[d]-originM[d]-edge)<1e-10) {
+        touching.push(...touching.map(i=>i-strides[d]));
+      }
+    }
+    const local = point.positionM.map((v,d)=>v-originM[d]);
+    if (touching.every(i=>labels.has(i)) && (!grid.footprintM || insideFootprint(local,grid.footprintM))) {
+      const column = grid.columns?.[point.index%strides[2]];
+      if (column) for (const d of [0,1]) point.centreM[d] = originM[d]+column.centreM[d];
+      resolved.push({...point,index:labels.get(point.index)});
+    } else if (explicit) throw Error("Place each named probe inside the room air and clear of obstructions.");
+  }
+  if (!resolved.length) throw Error("Choose occupied points inside the room air.");
+  return resolved;
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementPlacementOf, elementsOfKind, hostedIds, lengthText, levelOf, measuredValue, pathLength, planHostHoles, pointAtStation, profileElevationAt, surfaceFaceRow, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { elementPlacementOf, elementsOfKind, hostedIds, lengthText, levelOf, measuredValue, pathLength, planHostHoles, pointAtStation, profileElevationAt, quantityText, surfaceFaceRow, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { resolveStructuralEdition } from "@permitzip/bim-pack/runtime";
 import { codeRecordFor, codeRecordIds, type CodeRecordRead } from "../code-record";
 import { frameSupportsOf, type FrameFooting } from "../frame";
@@ -13,7 +13,7 @@ import { ftaoGoverning, ftaoWall, perforatedWall, type FtaoWall, type WallOpenin
 import { openingsOf } from "../wood-framing/wall-framing-from-model";
 import { LB_N, PLF_N_PER_MM, PSF_N_PER_MM2, segmentDead, segmentOverturning, type SegmentDead } from "./lateral-demand";
 import { diaphragmOpenings, type DiaphragmOpeningDemand } from "./diaphragm-openings";
-import { collectorAlong, OUTER_SLACK_MM, solveStoryCase, type DiaphragmSpan, type PointLoad, type StoryCaseInput, type StoryLine } from "./lateral-engine";
+import { collectorAlong, OUTER_SLACK_MM, solveStoryCase, type DiaphragmSection, type DiaphragmSpan, type PointLoad, type StoryCaseInput, type StoryLine } from "./lateral-engine";
 import { lineShares, sdpwsDesign, usesSdpws, type DiaphragmDeflectionRead, type SegmentDeflection } from "./lateral-design";
 import { alongOf, extentAlong, fullHeightPieces, perpOf, perpRange, type DiaphragmShape, type LateralDirection } from "./lateral-geometry";
 import { storyForces, wallCarriers, withStoryForces, type StoryForce } from "./story-forces";
@@ -289,6 +289,8 @@ export interface LateralSystemRead {
   readonly demands: readonly SegmentDemand[];
   readonly lineResults: readonly LineCaseResult[];
   readonly spans: readonly (DiaphragmSpan & { readonly diaphragmId: string; readonly caseId: string })[];
+  /** Where each diaphragm's shear over its depth is greatest, away from openings, case by case. */
+  readonly sections: readonly (DiaphragmSection & { readonly diaphragmId: string; readonly caseId: string })[];
   /** The sheathing beside each opening through a diaphragm, and the tie along its edge, case by case. */
   readonly openings: readonly (DiaphragmOpeningDemand & { readonly diaphragmId: string; readonly caseId: string })[];
   readonly chords: readonly ChordPath[];
@@ -708,6 +710,7 @@ function readSystem(elements: Elements, el: BimElement, units: UnitSystem): Late
   const demands: SegmentDemand[] = [];
   const lineResults: LineCaseResult[] = [];
   const spans: (DiaphragmSpan & { diaphragmId: string; caseId: string })[] = [];
+  const sections: (DiaphragmSection & { diaphragmId: string; caseId: string })[] = [];
   const besides: (DiaphragmOpeningDemand & { diaphragmId: string; caseId: string })[] = [];
   const chords: ChordPath[] = [];
   const foundationsMap = new Map<string, { id: string; caseId: string; shearX: number; shearY: number; asStated: number; reversed: number; dead: number; from: Set<string> }>();
@@ -763,6 +766,7 @@ function readSystem(elements: Elements, el: BimElement, units: UnitSystem): Late
       }
       if (as === "rigid") torsion.push({ diaphragmId: d.id, caseId: c.id, rigidity: r.rigidity, moment: r.applied.moment });
       for (const s of r.spans) spans.push({ ...s, diaphragmId: d.id, caseId: c.id });
+      for (const s of r.sections) sections.push({ ...s, diaphragmId: d.id, caseId: c.id });
       for (const l of own) {
         const f = r.lineForces.get(l.id) ?? 0;
         lineForce.set(l.id, f);
@@ -911,14 +915,23 @@ function readSystem(elements: Elements, el: BimElement, units: UnitSystem): Late
     for (const kind of ["wind", "seismic"] as const) {
       const rs = lineResults.filter((r) => lines.find((l) => l.id === r.lineId)?.diaphragmId === d.id && cases.find((c) => c.id === r.caseId)?.kind === kind);
       if (!rs.length) continue;
-      const v = Math.max(...rs.map((r) => r.diaphragmShear)) / PLF_N_PER_MM;
+      const v = Math.max(...rs.map((r) => r.diaphragmShear), ...sections.filter((s) => s.diaphragmId === d.id && cases.find((c) => c.id === s.caseId)?.kind === kind).map((s) => s.unitShear)) / PLF_N_PER_MM;
       const a = d.allowable?.[kind];
       check("diaphragm", d.id, kind, v, a ? { value: a.plf, source: a.source } : undefined, "plf");
       const beside = besides.filter((o) => o.diaphragmId === d.id && cases.find((c) => c.id === o.caseId)?.kind === kind);
       for (const n of new Set(beside.map((o) => o.opening))) check("diaphragm_opening", `${d.id} opening ${n}`, kind, Math.max(...beside.filter((o) => o.opening === n).map((o) => o.shear)) / PLF_N_PER_MM, a ? { value: a.plf, source: a.source } : undefined, "plf");
     }
   }
-  const shared = { id: el.id, settings, cases, diaphragms, lines, segments, demands, lineResults, spans, openings: besides, refusal: refused ? "no confirmed ASCE 7 record or basis" : null, sdpwsRefusal: sdpws && !sdpws.ok ? sdpws.reason : null };
+  // Said where a line's own shear would have hidden it: the section, and how far it is from the nearest line.
+  for (const d of diaphragms) {
+    const worst = sections.filter((s) => s.diaphragmId === d.id).reduce<(typeof sections)[number] | null>((m, s) => (s.unitShear > (m?.unitShear ?? 0) ? s : m), null);
+    const own = lines.filter((l) => l.diaphragmId === d.id);
+    const atLine = Math.max(0, ...lineResults.filter((r) => own.some((l) => l.id === r.lineId)).map((r) => r.diaphragmShear));
+    const near = worst ? own.filter((l) => l.dir === worst.dir).sort((a, b) => Math.abs(a.position - worst.at) - Math.abs(b.position - worst.at))[0] : undefined;
+    if (!worst || !near || worst.unitShear <= atLine * 1.01) continue;
+    findings.push({ code: "diaphragm-section", severity: "info", ids: [el.id, d.id], message: `Diaphragm ${d.id}'s shear is greatest ${lengthText(Math.abs(worst.at - near.position), units)} from line ${near.id}, where it is ${lengthText(worst.depth, units)} deep: ${quantityText(units, "line_load", worst.unitShear * 1000)} (${worst.caseId}). At its lines it is ${quantityText(units, "line_load", atLine * 1000)} at most.` });
+  }
+  const shared = { id: el.id, settings, cases, diaphragms, lines, segments, demands, lineResults, spans, sections, openings: besides, refusal: refused ? "no confirmed ASCE 7 record or basis" : null, sdpwsRefusal: sdpws && !sdpws.ok ? sdpws.reason : null };
   const design = sdpwsDesign(shared);
   const stories = storyDesign(shared);
   capacity.push(...design.capacity);
@@ -941,7 +954,7 @@ function readSystem(elements: Elements, el: BimElement, units: UnitSystem): Late
   return {
     id: el.id, settings, codeOfRecord: { ok: codeOk, text: codeText }, cases,
     diaphragms: diaphragms.map((d) => ({ ...d, areaMm2: Math.round(solveArea(d.shape)) })),
-    lines, segments, demands, lineResults, spans, openings: besides, chords,
+    lines, segments, demands, lineResults, spans, sections, openings: besides, chords,
     foundations: [...foundationsMap.values()].map(({ asStated, reversed, dead, from, ...f }) => ({ ...f, vertical: { asStated, reversed, dead }, uplift: Math.max(0, -asStated, -reversed), compression: Math.max(0, asStated, reversed), from: [...from].sort() })).sort((a, b) => a.id.localeCompare(b.id) || a.caseId.localeCompare(b.caseId)),
     equilibrium, torsion, capacity, sdpws, deflections: design.deflections, diaphragmDeflections: design.diaphragmDeflections, storyDrifts: stories.drifts, findings,
     signatures: { geometry, forces: forcesSig, capacities: capSig },

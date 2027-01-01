@@ -79,6 +79,14 @@ export function serviceProblems(s: Service, family: MemberValueSet["family"], ne
   return out;
 }
 
+/** CM on Ft: Ft is stated beside the value set, so its wet service factor is asked for only where Ft is stated. */
+export const wetTensionFactor = wetFactor;
+export function tensionServiceProblems(s: { readonly wet_service: boolean; readonly ft_psi?: number | undefined; readonly cm_ft?: number | undefined }): { readonly path: string; readonly message: string }[] {
+  if (s.cm_ft !== undefined && !s.wet_service) return [{ path: "cm_ft", message: "Set wet_service to true to use a wet service factor" }];
+  if (s.wet_service && s.ft_psi !== undefined && s.cm_ft === undefined) return [{ path: "cm_ft", message: "Wet service needs the CM on Ft from the source of the design values (1.0 when it gives no reduction)" }];
+  return [];
+}
+
 export interface MemberSection {
   /** "2x10" for sawn lumber; null for a stated product size. */
   readonly nominal: string | null;
@@ -121,13 +129,15 @@ export function sectionOf(set: SolidValueSet, i: SizeInput): MemberSection | str
 }
 
 /** LRFD format conversion and resistance factors, NDS Tables N1 and N2. */
-const LRFD = { fb: 2.54 * 0.85, fv: 2.88 * 0.75, fc: 2.4 * 0.9, fcPerp: 1.67 * 0.9, emin: 1.76 * 0.85 } as const;
+const LRFD = { ft: 2.7 * 0.8, fb: 2.54 * 0.85, fv: 2.88 * 0.75, fc: 2.4 * 0.9, fcPerp: 1.67 * 0.9, emin: 1.76 * 0.85 } as const;
 
 export interface AdjustedValues {
   /** Fb for tension on the bottom (or the only face stated), every factor but CL and CV at or under 1. */
   readonly fbPos: (c: LoadCombination) => number;
   /** The same with tension on the top; null when the source gives no value for it. */
   readonly fbNeg: ((c: LoadCombination) => number) | null;
+  /** Parallel tension with its size factor in the reference value. NDS Table 2.3.3 puts Ft with E. */
+  readonly ft: (c: LoadCombination, referencePsi: number, cm?: number) => number;
   readonly fv: (c: LoadCombination) => number;
   /** Fc*: every factor but CP. Null when the source gives no Fc. */
   readonly fcStar: ((c: LoadCombination) => number) | null;
@@ -173,6 +183,7 @@ export function adjustedValues(set: SolidValueSet, section: MemberSection, s: Se
   return {
     fbPos: bend(ref.fb),
     fbNeg: ref.neg === undefined ? null : bend(ref.neg),
+    ft: (c, referencePsi, cm = 1) => referencePsi * time(c) * k("ft") * cm * ct.e * ci,
     fv: (c) => ref.fv * time(c) * k("fv") * (s.cm_fv ?? 1) * ct.strength * ci,
     fcStar: fc === undefined || Number.isNaN(cfFc) ? null : (c) => fc * time(c) * k("fc") * (s.cm_fc ?? 1) * ct.strength * cfFc * ci,
     fcPerp: ref.perp * k("fcPerp") * (s.cm_fc_perp ?? 1) * ct.strength,

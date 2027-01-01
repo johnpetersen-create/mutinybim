@@ -1,18 +1,29 @@
 /**
  * @jest-environment node
  *
- * Showcase S-655: the nails of S-613's panels, drawn where they are counted.
+ * Showcase S-655: the nails of S-613's panels, drawn where they are counted. And S-653: the holes in S-615's north wall.
  */
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { WOOD_PANELS_IDS as IDS } from "../src/seed/showcase-wood-panels";
-import { PANEL_NAILING_SHEET_S655 } from "../src/seed/showcase-wood-pieces";
+import { PANEL_NAILING_SHEET_S655, WOOD_PIECES_IDS, WOOD_SCHEDULES_SHEET_S653 } from "../src/seed/showcase-wood-pieces";
 import { sheetProof, type ClassPlanGraphicsRow } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { WOOD_PANELS_PLAN_GRAPHICS, woodPanelsOf, woodPanelsSheet } from "@permitzip/bim-pack-structural";
+import { WOOD_PANELS_PLAN_GRAPHICS, woodFabricationOf, woodFabricationSheet, woodPanelsOf, woodPanelsSheet } from "@permitzip/bim-pack-structural";
 
 const model = createShowcaseDemoModel("showcase-s655");
 const inPack = <T>(f: () => T): T => withModelStatePacks(model, f);
 type PlanCtx = Parameters<NonNullable<ClassPlanGraphicsRow["planGraphics"]>>[1];
+
+it("S-653 lists where each service goes through S-615's north wall, and prints clean", () => {
+  const holes = inPack(() => woodFabricationOf(model.elements, model.elements[WOOD_PIECES_IDS.wall]!)!).pieces.flatMap((p) => p.holes);
+  const spec = inPack(() => woodFabricationSheet(model, { subjectId: WOOD_PIECES_IDS.wall, options: { show: "holes" } } as never));
+  if ("refused" in spec) throw new Error(spec.refused);
+  expect(holes.length).toBeGreaterThan(5);
+  expect(spec.sections).toHaveLength(1);
+  expect(spec.sections![0]!.rows).toHaveLength(holes.length);
+  expect(spec.sections![0]!.rows.map((row) => row[1]?.toLowerCase()).sort()).toEqual(holes.map((h) => h.member.toLowerCase()).sort());
+  expect(inPack(() => sheetProof(model, WOOD_SCHEDULES_SHEET_S653).findings)).toEqual([]);
+});
 
 describe("Showcase S-655", () => {
   it("prints clean", () => {

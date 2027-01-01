@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { csvCells, fineLengthText, type BimElement, type UnitSystem } from "@permitzip/bim-kernel";
+import { csvCells, elementsOfKind, fineLengthText, type BimElement, type UnitSystem } from "@permitzip/bim-kernel";
 import { addMoney, currencyMinorDigits, moneyFromMajor, zeroMoney, type MoneyAmount } from "@permitzip/bim-units";
+import { fireBlockingOf } from "../fire-blocking/fire-blocking-from-model";
+import { isFireBlocking } from "../fire-blocking/fire-blocking-settings";
 import { lumberOrderOf } from "../lumber-order/lumber-order-from-model";
 import { lumberStockKey } from "../lumber-order/lumber-order-settings";
 import { woodTakeoffOf } from "../wood-house/house-takeoff";
 import { panelStockKey } from "../wood-panels/panel-settings";
-import { woodPanelsOf } from "../wood-panels/panels-from-model";
+import { woodPanelsFor, woodPanelsOf } from "../wood-panels/panels-from-model";
 import { fasteningOf } from "./fastening";
 import { isWoodPurchase, readWoodPurchase, woodPriceSchema, woodPurchases, type PriceUnit, type PurchasePrice, type WoodPrices, type WoodPurchaseSettings } from "./purchase-settings";
 
@@ -97,14 +99,22 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem): WoodPur
   };
 
   // Lumber: the orders' own plans, a line for each length to buy.
-  const covered = new Set<string>();
-  for (const id of s.lumberOrders ?? []) {
+  const covered = new Set<string>(), framing = new Set(s.framing);
+  // Fire blocks of the framing listed are cut from its lumber, so an order that has them buys them here.
+  const scope = new Set([...framing, ...elementsOfKind(elements, "component").filter((x) => isFireBlocking(x) && fireBlockingOf(elements, x)?.settings.scope?.framing.some((f) => framing.has(f))).map((x) => x.id)]);
+  for (const id of [...new Set(s.lumberOrders ?? [])]) {
     deps.add(id);
     const order = elements[id];
-    const r = order ? lumberOrderOf(elements, order, units) : null;
+    let r = order ? lumberOrderOf(elements, order, units) : null;
     if (!r) { find("order-lost", "error", [id], `${id} is not a lumber order in the model, so its lumber is not in the list.`); continue; }
     for (const d of r.dependsOn) deps.add(d);
-    for (const x of r.settings?.sets ?? []) { if (covered.has(x)) find("bought-twice", "error", [id, x], `${x} is in two of the lumber orders listed: it would be bought twice.`); covered.add(x); }
+    const all = r.settings?.sets ?? [], own = all.filter((x) => scope.has(x)), selected = new Set(own.filter((x) => !covered.has(x)));
+    const again = own.filter((x) => covered.has(x)), beyond = all.filter((x) => !scope.has(x));
+    if (again.length) find("bought-twice", "warning", [id, ...again], `${again.slice(0, 3).join(", ")} ${again.length === 1 ? "is" : "are"} in two of the lumber orders listed: bought once, from the first that lists ${again.length === 1 ? "it" : "them"}.`);
+    if (beyond.length) find("order-shared", "info", [id, ...beyond], `Lumber order ${id} also cuts ${beyond.slice(0, 3).join(", ")}${beyond.length > 3 ? ` and ${beyond.length - 3} more` : ""}, not in this list. Only this list's framing is bought here, cut from its own lengths.`);
+    if (order && selected.size < all.length) r = selected.size ? lumberOrderOf(elements, order, units, selected) : null;
+    for (const x of selected) covered.add(x);
+    if (!r) continue;
     if (!r.complete) find("order-incomplete", "error", [id], `Lumber order ${id} is incomplete: ${r.findings.find((f) => f.severity === "error")?.message ?? "pieces are left out"}`);
     for (const g of r.groups) for (const b of g.buy) {
       const ft = (b.stockMm * (b.count + b.spare)) / FT;
@@ -130,11 +140,16 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem): WoodPur
     fasteners.set(name, f);
   };
   if (!s.panels?.length) find("panels-unstated", "warning", [], "No panel layout is listed, so no sheathing, subfloor or roof deck is in the list.");
-  for (const id of s.panels ?? []) {
+  const layouts: BimElement[] = [];
+  for (const id of [...new Set(s.panels ?? [])]) {
     deps.add(id);
     const set = elements[id];
-    const r = set ? woodPanelsOf(elements, set, units) : null;
-    if (!r) { find("panels-lost", "error", [id], `${id} is not a panel layout in the model, so its panels are not in the list.`); continue; }
+    if (!set || !woodPanelsOf(elements, set, units)) { find("panels-lost", "error", [id], `${id} is not a panel layout in the model, so its panels are not in the list.`); continue; }
+    layouts.push(set);
+  }
+  for (const { id, r, repeats, others } of woodPanelsFor(elements, layouts, framing, units)) {
+    if (repeats.length) find("panels-twice", "warning", [id, ...repeats], `Panel layout ${id} lays panels an earlier layout listed already lays on ${repeats.slice(0, 3).join(", ")}${repeats.length > 3 ? ` and ${repeats.length - 3} more` : ""}: bought once, from the first.`);
+    if (others.length) find("panels-shared", "info", [id, ...others], `Panel layout ${id} also covers ${others.slice(0, 3).join(", ")}${others.length > 3 ? ` and ${others.length - 3} more` : ""}, not in this list. Only this list's framing is bought here, cut from its own panels.`);
     for (const d of r.dependsOn) deps.add(d);
     const bad = r.findings.find((f) => f.severity === "error" && f.code !== "joint-loose");
     if (bad) find("panels-incomplete", "error", [id], `Panel layout ${id} is incomplete: ${bad.message}`);
@@ -163,7 +178,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem): WoodPur
   const t = woodTakeoffOf(elements, s.framing.filter((id) => elements[id]), units);
   for (const d of t.dependsOn) deps.add(d);
   for (const l of t.lines) {
-    if (l.group === "connectors" || l.group === "anchors" || l.group === "trusses") add({ key: `${l.group === "trusses" ? "truss" : l.group === "anchors" ? "anchor" : "connector"}/${l.item}`, group: l.group, item: l.item, measured: { quantity: l.quantity, unit: "ea" }, buy: l.quantity, allowance: 0, unit: "ea", inUnits: { ea: l.quantity }, basis: l.basis, from: l.from });
+    if (l.group === "connectors" || l.group === "anchors" || l.group === "trusses") add({ key: `${l.group === "trusses" ? "truss" : l.group === "anchors" ? "anchor" : "connector"}/${l.key ?? l.item}`, group: l.group, item: l.item, measured: { quantity: l.quantity, unit: "ea" }, buy: l.quantity, allowance: 0, unit: "ea", inUnits: { ea: l.quantity }, basis: l.basis, from: l.from });
     if (l.group === "fire_blocking" && l.unit === "mm2") { const q = l.quantity / SQFT; add({ key: `fire/${l.item}`, group: "fire_blocking", item: l.item, measured: { quantity: q, unit: "sq ft" }, buy: q, allowance: 0, unit: "sq ft", inUnits: { sq_ft: q }, basis: `${l.basis}: a face area, not panels`, from: l.from }); }
     if (l.group === "engineered_wood" && l.unit === "mm" && !l.ordered) { const q = l.quantity / FT; add({ key: `engineered/${l.item}`, group: "engineered_wood", item: l.item, measured: { quantity: q, unit: "ft" }, buy: q, allowance: 0, unit: "ft", inUnits: { ft: q }, basis: `${l.basis}: cut lengths, with no lengths sold stated in a lumber order`, from: l.from }); }
   }

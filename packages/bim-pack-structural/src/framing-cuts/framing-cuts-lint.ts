@@ -46,7 +46,7 @@ type LinkedRef = NonNullable<ReturnType<RuleContext["obstaclesNear"]>[number]["l
 function linkedNear(ctx: RuleContext, box: Aabb): ReadonlyMap<string, { readonly ref: LinkedRef; readonly run: FramingService }> {
   const out = new Map<string, { ref: LinkedRef; run: FramingService }>();
   if (ctx.config.include_linked) for (const b of ctx.obstaclesNear(box)) {
-    const run = b.linked && b.straight && linkedServiceKind(b.linked.ifcClass) ? linkedRun(b.key, b.straight) : null;
+    const run = b.linked && b.straight && linkedServiceKind(b.linked.ifcClass) ? linkedRun(b.key, b.straight, b.linked.ifcClass) : null;
     if (run && b.linked) out.set(run.id, { ref: b.linked, run });
   }
   return out;
@@ -144,7 +144,7 @@ const run = (rule: string, severity: "error" | "warning") => (ctx: RuleContext, 
  * as does a service sunk in one face.
  */
 function framingSpeaksForWall(ctx: RuleContext, wall: BimElement, service: BimElement): boolean {
-  if (wall.kind !== "wall" || (service.kind !== "run_segment" && service.kind !== "run_fitting" && service.kind !== "part") || isRatedWall(wall)) return false;
+  if (wall.kind !== "wall" || (service.kind !== "run_segment" && service.kind !== "run_fitting" && service.kind !== "part") || isRatedWall(ctx.model.elements, wall)) return false;
   const depth = ctx.once(`struct.framed_wall:${wall.id}`, () => {
     const set = standingFramingOf(ctx.model.elements, wall.id);
     const length = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
@@ -184,7 +184,7 @@ export const framingCutLimitsRule = (pack: string): RuleDef => ({
 });
 export const framingCutReviewRule = (pack: string): RuleDef => ({
   ...shared, id: FRAMING_CUTS_REVIEW_RULE_ID, pack, severity: "warning",
-  title: "A service through wood framing that is allowed only with a tie, doubled studs, a shield plate or a stated nonbearing wall, or that can't be judged until the code, or the maker's hole rule, is stated",
+  title: "A service through wood framing that is allowed only with a tie, doubled studs, a shield plate or a wall stated as interior and nonbearing, or that can't be judged until the code, or the maker's hole rule, is stated",
   limits: "It can't see ties or plates, so accept the finding once one is in place.",
   run: run(FRAMING_CUTS_REVIEW_RULE_ID, "warning"), settles: settles("warning"),
 });

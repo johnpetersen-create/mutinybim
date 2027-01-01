@@ -364,13 +364,16 @@ export function hostedPoints(
     outward = dir3(scale3(left, side));
   }
   const at = t === 0 || vertical ? onAxis : round3(add3(onAxis, p3(0, 0, -side * t)));
-  const half =
-    vertical && riserWidthAxis && (host.size.shape === "rect" || host.size.shape === "oval")
-      ? Math.abs(dot3(outward, unit3(riserWidthAxis))) > 0.5
-        ? host.size.width / 2
-        : host.size.height / 2
-      : hostHalfWidth(host.size);
+  const half = vertical ? riserHalfWidth(host.size, outward, riserWidthAxis) : hostHalfWidth(host.size);
   return { onAxis: at, branch: round3(add3(at, scale3(outward, half))), outward };
+}
+
+/** Distance from a riser's axis to the face that a square branch leaves. */
+export function riserHalfWidth(size: RunSize, outward: RunPoint, widthAxis?: RunPoint): number {
+  if (widthAxis && (size.shape === "rect" || size.shape === "oval")) {
+    return Math.abs(dot3(outward, unit3(widthAxis))) > 0.5 ? size.width / 2 : size.height / 2;
+  }
+  return hostHalfWidth(size);
 }
 
 /** Half the drawn height of a level run (its top or bottom face from the centreline); a single-line run's is 0. */

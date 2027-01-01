@@ -309,6 +309,19 @@ describe("doors that no longer fit", () => {
     expect(m.refused({ type: "move_wall", wallId: "w-2", delta: { x: -12000, y: 0 } })).toMatch(/^door D would no longer fit in Wall w-1/);
   });
 
+  it.each(["move_line_end", "move_wall"] as const)("uses the jamb tolerance when %s shortens the wall", (type) => {
+    const m = room();
+    hosted(m, "d", "w-1", 3000);
+    const shorten = (x: number) => type === "move_line_end"
+      ? { type, elementId: "w-1", end: "end" as const, to: { x, y: 0 }, disjoin: true }
+      : { type, wallId: "w-2", delta: { x: x - 6000, y: 0 } };
+    const before = m.head;
+    expect(m.refused(shorten(3449.4))).toMatch(/would no longer fit/);
+    expect(m.head).toBe(before);
+    m.ok(shorten(3449.6));
+    expect(door(m.head, "d").offset).toBeCloseTo(type === "move_line_end" ? 2999.6 : 3000, 3);
+  });
+
   it("takes a door exactly up to the end", () => {
     const m = room();
     hosted(m, "d", "w-1", 3000);

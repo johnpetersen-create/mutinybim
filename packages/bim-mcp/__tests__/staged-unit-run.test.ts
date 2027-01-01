@@ -95,6 +95,20 @@ describe("A unit run in whole stages", () => {
     expect(uneven.limits).toContainEqual("The run keeps times in whole minutes, so compressor minimum run (100 s) is rounded up.");
   });
 
+  it("applies dehumidification priority only to staged runs and rejects an unknown choice", () => {
+    const choice = (priority: string | undefined) => withType(model, (d) => ({ ...d, typeValues: { ...d.typeValues, dehumidification_priority: priority } }));
+    const legacy = choice(undefined);
+    const drying = choice("humidity");
+    expect(staged(legacy).dehumidificationPriority).toBe("economizer");
+    expect(staged(legacy).limits.join(" ")).toMatch(/Free cooling takes priority by default/);
+    expect(compile(legacy).jsonText).toBe(compile(choice("economizer")).jsonText);
+    expect(staged(drying).dehumidificationPriority).toBe("humidity");
+    expect(compile(drying).jsonText).not.toBe(compile(legacy).jsonText);
+    const ordinary = (from: ModelState) => compileModelToEpJson(from, { hvacMode: "auto" }).jsonText;
+    expect(ordinary(drying)).toBe(ordinary(legacy));
+    expect(refusal(choice("unknown")).join(" ")).toMatch(/RTU-S1.*dehumidification_priority.*humidity.*economizer/);
+  });
+
   it("says a unit with no stage 1 subcooling table dries with both stages", () => {
     const says = /^Its subcooling table starts at stage 2, so a cooling call in a humid room runs that stage/;
     expect(staged(driesAtStage2(model)).limits).toContainEqual(expect.stringMatching(says));
@@ -284,6 +298,25 @@ describe("A unit run in whole stages", () => {
     expect(refusal(bringing(2000))).toEqual([expect.stringMatching(/2,?000 cfm/)]);
   });
 
+  it("checks the separate fixed low fan intake against fan-only and first-stage supply", () => {
+    const intake = (cfm: number) => withType(model, (d) => ({ ...d, typeValues: { ...d.typeValues, low_fan_outdoor_cfm: cfm } }));
+    expect(refusal(intake(1500))).toEqual(["Fan only", "Cooling, stage 1"].map((mode) => expect.stringContaining(mode + " asks for 1,500 cfm")));
+    expect(staged(intake(1300)).stages).toBe(2);
+    expect(compile(intake(400)).warnings.join(" ")).not.toMatch(/low_fan_outdoor_cfm/);
+    expect(refusal(intake(-1)).join(" ")).toMatch(/low_fan_outdoor_cfm/);
+  });
+
+  it("checks heating intake against the heating supply and keeps the unit within its fan rating", () => {
+    const heat = (supply: number, outside = 600) => withType(model, (d) => ({
+      ...d, typeValues: { ...d.typeValues, heating_supply_cfm: supply, heating_outdoor_cfm: outside },
+    }));
+    expect(refusal(heat(1805, 1850)).join(" ")).toMatch(/Heating.*1,850 cfm.*1,805 cfm/);
+    expect(refusal(heat(0)).join(" ")).toMatch(/heating_supply_cfm/);
+    expect(refusal(heat(2000)).join(" ")).toMatch(/heating_supply_cfm/);
+    expect(compile(heat(1805)).warnings.join(" ")).not.toMatch(/heating_supply_cfm/);
+    expect(staged(heat(1805)).limits.join(" ")).not.toMatch(/states no heating airflow/);
+  });
+
   const heatingOutdoor = (cfm: number) => withType(model, (d) => ({ ...d, typeValues: { ...d.typeValues, heating_outdoor_cfm: cfm } }));
 
   it("uses the unit's own outdoor airflow for heating, which an ordinary run says it leaves out", () => {
@@ -387,6 +420,25 @@ describe("A unit run in whole stages", () => {
         if (!next.ok) throw new Error(JSON.stringify(next));
         return next.model;
       }, from);
+
+    it("compares each minute with the scheduled humidity limit and refuses invalid night settings", () => {
+      const night = (rh: number, outdoor = 40) => withType(model, (d) => ({
+        ...d, scheduleKey: "unit_hours", typeValues: { ...d.typeValues, unoccupied_dehumidification_setpoint_rh_pct: rh, dehumidification_outdoor_low_limit_f: outdoor },
+      }));
+      const options = { hvacOptions: { scheduleLibrary: SCHEDULE } };
+      const { stagedUnits, jsonText } = compile(night(70), options);
+      expect(stagedUnits!.units[0]).toMatchObject({ humiditySetpointPct: 55, unoccupiedHumiditySetpointPct: 70 });
+      expect(jsonText).toContain("DryAt = 70");
+      expect(jsonText).toContain("DryAt = 65 + 0.000001");
+      expect(jsonText).toContain("OutdoorDry >= 4.44444");
+      const result = readStagedUnitsResult(stagedUnits, nights(stagedUnits!, (day, m) => day === 0 && m > 480 && m <= 1080))!;
+      // 58% for one occupied hour. All fourteen night hours are at 66%, below 70%.
+      for (const room of dayOf(result.units, "SUMMER").rooms) expect(room).toMatchObject({ hoursAboveHumiditySetpoint: 1, occupied: { hoursAboveHumiditySetpoint: 1 } });
+      for (const room of dayOf(result.units, "WINTER").rooms) expect(room.hoursAboveHumiditySetpoint).toBe(0);
+      expect(refusal(night(5), options).join(" ")).toMatch(/release/i);
+      expect(refusal(night(110), options).join(" ")).toMatch(/unoccupied_dehumidification_setpoint/);
+      expect(refusal(night(70, -200), options).join(" ")).toMatch(/dehumidification_outdoor_low_limit/);
+    });
 
     it("counts a unit that is off at night apart from the whole day, on each design day", () => {
       const done = nightOff();

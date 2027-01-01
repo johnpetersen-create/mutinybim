@@ -17,6 +17,7 @@ import { hostedReferences } from './ifc-references'
 import { modelPictures } from './model-pictures'
 import { modelMeshFiles, noLinkedModels, walkPeople } from './mesh-files'
 import { uploadFile } from './upload'
+import { editorFiles } from './editor-files'
 import { withoutUnsavedRecords } from './local-ports'
 import { meetingRelay } from './meeting-relay'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
@@ -138,6 +139,7 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
     await uploadFile(data.modelId, file, signal)
   },
   drawingFiles: {
+    tree: editorFiles(data.modelId, filesBase),
     lookupPdf: (_project, id, signal) => lookupPdf(filesBase, id, signal),
     list: (_project, signal) => listDrawingFiles(filesBase.slice(0, -1), signal),
     uploadPdf: data.access === 'view' ? undefined : (_project, file, signal) => uploadFile(data.modelId, file, signal),

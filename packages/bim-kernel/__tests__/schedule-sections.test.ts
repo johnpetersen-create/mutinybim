@@ -7,7 +7,7 @@
  */
 import {
   DEFAULT_SETTINGS, buildSheetSceneFor, commandSchema, documentIndex, exampleFloorDrain, executeCommand, flowScheduleRows, frameForViewport,
-  layoutSheet, scheduleSectionPlan, scheduleSectionProblems, scheduleSectionSpot, scheduleSplitStart, scheduleViewportPaper, sceneToSvg, sheetDependsOn, sheetDrawingArea, sheetProof,
+  layoutSheet, reviewSchedules, scheduleSectionPlan, scheduleSectionProblems, scheduleSectionSpot, scheduleSplitStart, scheduleViewportPaper, sceneToSvg, sheetDependsOn, sheetDrawingArea, sheetProof,
   sheetViewportOverhangs, sheetViewportOverlaps, sheetViewports, viewPlacement, withUpgradePolicy, SCHEDULE_SECTIONS_FEATURE,
   type ModelState, type Primitive, type ScheduleDefinitionV2, type ScheduleTable, type Sheet, type ViewElement, type Viewport,
 } from "../src";
@@ -110,6 +110,16 @@ describe("a schedule that fits", () => {
 
 describe("a schedule split into sections", () => {
   const long = () => run(base(200), section("a", "s1", 20), section("b", "s1", 260), section("c", "s2", 20));
+
+  it("reviews only the rows printed on selected sheets, including multiple sections on one", () => {
+    const m = long();
+    for (const sheet of ["s1", "s2"]) {
+      expect(reviewSchedules(m, { sheetIds: [sheet] }).map((r) => r.rows)).toEqual([marksOn(m, sheet).length]);
+    }
+    expect(reviewSchedules(m, { sheetIds: ["s2", "s1"] })).toEqual(reviewSchedules(m));
+    const spare = run(base(12), section("a", "s1", 20), section("b", "s2", 20));
+    expect(reviewSchedules(spare, { sheetIds: ["s2"] })).toEqual([]);
+  });
 
   it("prints every row once, in order, across a sheet and on to the next", () => {
     const m = long();

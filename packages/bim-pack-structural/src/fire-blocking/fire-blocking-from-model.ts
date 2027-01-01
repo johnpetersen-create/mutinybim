@@ -12,7 +12,7 @@ import { isRoofFraming } from "../wood-roof/roof-framing-settings";
 import { chimneyClearance, corniceCrossings, fireplaceClearance, holeRound, outlineGap, overlaps, ringArea, ringOf, stripOutside } from "./concealed-spaces";
 import { FIRE_BLOCK_PART_KEYS, FIREBLOCK_MATERIALS, isFireBlocking, readFireBlockingSettings, savedValues, type FireBlockingDecision, type FireBlockingSettings } from "./fire-blocking-settings";
 import { draftstopLayout, type Draftstop } from "./draftstops";
-import { assemblyName, assemblyProblems, assemblyStale } from "./listed-assemblies";
+import { assemblyName, assemblyProblems, assemblyStale, coveredId } from "./listed-assemblies";
 import { footprintsOver, placeStringerBlocks, stairFootprints, stairShapeOf, TREAD_MM } from "./stair-shape";
 import { openPlateLengths, studBays, type StudBay } from "./stud-bays";
 import { clipTo, GAP_MM, gapText, isPlainOpening, underStairRegions } from "./enclosure";
@@ -223,6 +223,8 @@ function readSet(elements: Elements, el: BimElement): FireBlockingRead {
 
     const floors: { readonly set: BimElement; readonly read: NonNullable<ReturnType<typeof floorFramingOf>>; readonly outline: readonly Vec2[]; readonly holes: readonly (readonly Vec2[])[]; readonly top: number; readonly under: number }[] = [];
     const roofs: { readonly id: string; readonly read: NonNullable<ReturnType<typeof roofFramingOf>> }[] = [];
+    /** A wall or floor can take its fire rating from its type, so an edit there is read again. */
+    const typeOf = (hostId: string | null): void => { const host = hostId ? elements[hostId] : undefined; if (host && "typeId" in host && host.typeId) deps.add(host.typeId); };
     for (const id of new Set(scope.framing)) {
       const set = elements[id];
       deps.add(id);
@@ -233,6 +235,7 @@ function readSet(elements: Elements, el: BimElement): FireBlockingRead {
         for (const d of read.dependsOn) deps.add(d);
         if (!read.members.length || read.duplicateOf) { find({ code: "framing-incomplete", severity: "error", ids: [el.id, id], message: `Wall framing ${id} has no members to read${read.duplicateOf ? `: it repeats ${read.duplicateOf}` : ""}. Its stud spaces are not checked.` }); continue; }
         if (!read.complete) find({ code: "framing-incomplete", severity: "warning", ids: [el.id, id], message: `The framing of wall ${read.wallId} is incomplete: stud spaces where it is missing are not checked.` });
+        typeOf(read.wallId);
         walls.push({ set, read, z });
       } else if (set && isFloorFraming(set)) {
         const read = floorFramingOf(elements, set);
@@ -240,6 +243,7 @@ function readSet(elements: Elements, el: BimElement): FireBlockingRead {
         if (!read || slab?.kind !== "slab" || read.joistTopMm === null || !read.members.length) { find({ code: "framing-incomplete", severity: "error", ids: [el.id, id], message: `Floor framing ${id} has no joists to read: the walls beside it are not checked at its level.` }); continue; }
         for (const d of read.dependsOn) deps.add(d);
         const joists = read.members.filter((m) => /joist/.test(m.role));
+        typeOf(slab.id);
         structuralBlocking += read.members.filter((m) => m.role === "blocking" || m.role === "bridging").length;
         floors.push({ set, read, outline: slab.outline, holes: planHostHoles(elements, slab), top: read.joistTopMm, under: Math.min(read.joistTopMm, ...joists.map((m) => z + m.zBottom)) });
       } else if (set && isRoofFraming(set)) { const read = roofFramingOf(elements, set); for (const d of read?.dependsOn ?? []) deps.add(d); if (read) roofs.push({ id, read }); }
@@ -383,10 +387,22 @@ function readSet(elements: Elements, el: BimElement): FireBlockingRead {
         // On its own plan, and on the plan of each floor it passes through.
         const between = Number.isFinite(top) ? elementsOfKind(elements, "level").flatMap((l) => (l.kind === "level" && l.elevationMm > base && l.elevationMm < top - 300 ? [l.elevationMm] : [])) : [];
         for (const z of new Set([base, ...between, ...rises.map((fl) => levelOf(elements, fl.set)?.elevationMm ?? base)])) outlines.push({ word: s.kind.toUpperCase(), outline: shape, z });
+        /** The ceilings it goes up through, but for one on the underside of a floor it is closed at already. */
+        const ceilingsMet = elementsOfKind(elements, "ceiling").flatMap((c) => {
+          if (c.kind !== "ceiling") return [];
+          const z = (levelOf(elements, c)?.elevationMm ?? 0) + ceilingHeightAtPoint(c, at);
+          if (z < base + 300 || z > top || !overlaps(shape, c.outline) || rises.some((fl) => Math.abs(fl.under - z) < 300)) return [];
+          deps.add(c.id);
+          return [{ c, z }];
+        });
         if (s.kind === "chase") {
-          if (!rises.length) find({ code: "space-meets-nothing", severity: "warning", ids: [el.id], at, z: base, message: `Chase ${s.id} passes through no listed floor framing. Check its outline and height.` });
-          for (const fl of rises) {
-            const p: Place = { key: `chase:${s.id}/${fl.set.id}`, kind: "chase", section: "R302.11(1.1)", ids: [fl.set.id], at, z: fl.under, text: `Chase ${s.id} runs through floor framing ${fl.set.id}, ${areaBoth(ringArea(shape))} open from one story into the next` };
+          const met = [
+            ...rises.map((fl) => ({ id: fl.set.id, z: fl.under, text: `runs through floor framing ${fl.set.id}, ${areaBoth(ringArea(shape))} open from one story into the next` })),
+            ...ceilingsMet.map(({ c, z }) => ({ id: c.id, z, text: `runs up through ceiling ${c.id}, ${areaBoth(ringArea(shape))} open into the space over it` })),
+          ].sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : 1));
+          if (!met.length) find({ code: "space-meets-nothing", severity: "warning", ids: [el.id], at, z: base, message: `Chase ${s.id} passes through no listed floor framing or ceiling. Check its outline and height.` });
+          for (const m of met) {
+            const p: Place = { key: `chase:${s.id}/${m.id}`, kind: "chase", section: "R302.11(1.1)", ids: [m.id], at, z: m.z, text: `Chase ${s.id} ${m.text}` };
             if (s.rating) {
               const rated: Place = { ...p, closure: "rated", section: "R302.4", text: `${p.text}. The project rates it ${s.rating.text} (${s.rating.source})` };
               const a = settings.assemblies.find((x) => x.covers.includes(p.key) || x.covers.includes(`chase:${s.id}`));
@@ -395,7 +411,7 @@ function readSet(elements: Elements, el: BimElement): FireBlockingRead {
               if (a) assembliesUsed.add(a.id);
               // A note can't stand in for a listing: only a documented, compared assembly settles a rated shaft.
               if (a && !open.length) put({ ...rated, text: `${rated.text}: ${assemblyName(a)}, compared by ${a.matched?.source ?? "-"}. Limits: ${a.limits}` }, "noted");
-              else { put(rated, "input"); find({ code: "input-chase", severity: "warning", ids: [el.id, fl.set.id], at, z: fl.under, message: `${rated.text}. A rated shaft is a tested assembly, not fireblocking, and is unverified: ${open.join("; ")}.` }); }
+              else { put(rated, "input"); find({ code: "input-chase", severity: "warning", ids: [el.id, m.id], at, z: m.z, message: `${rated.text}. A rated shaft is a tested assembly, not fireblocking, and is unverified: ${open.join("; ")}.` }); }
               continue;
             }
             if (ask(p, "Say how it is closed at the floor and ceiling levels, or have the material counted there.", true)?.do !== "block") continue;
@@ -430,13 +446,7 @@ function readSet(elements: Elements, el: BimElement): FireBlockingRead {
           if (worst) find({ code: "chimney-clearance", severity: "warning", ids: [el.id, ...new Set(close.map((m) => m.id))], at, z: Math.max(base, worst.z0), message: `${by} ${s.id} needs ${both(need.mm)} clear of framing (${need.section}): ${close.length} member${close.length === 1 ? " is" : "s are"} nearer, a ${worst.role.replace(/_/g, " ")} of ${worst.id} at ${both(worst.gap)}. Nothing is moved.` });
         }
         const through: { id: string; what: string; z: number; hole: readonly Vec2[] | null }[] = rises.map((fl) => ({ id: fl.set.id, what: `floor framing ${fl.set.id}`, z: fl.under, hole: holeRound(fl.holes, shape) }));
-        for (const c of elementsOfKind(elements, "ceiling")) {
-          if (c.kind !== "ceiling") continue;
-          const cz = (levelOf(elements, c)?.elevationMm ?? 0) + ceilingHeightAtPoint(c, at);
-          if (cz < base + 300 || cz > top || !overlaps(shape, c.outline) || rises.some((fl) => Math.abs(fl.under - cz) < 300)) continue;
-          deps.add(c.id);
-          through.push({ id: c.id, what: `ceiling ${c.id}`, z: cz, hole: holeRound((c as { readonly holes?: readonly (readonly Vec2[])[] }).holes ?? [], shape) });
-        }
+        for (const { c, z } of ceilingsMet) through.push({ id: c.id, what: `ceiling ${c.id}`, z, hole: holeRound((c as { readonly holes?: readonly (readonly Vec2[])[] }).holes ?? [], shape) });
         if (!through.length && s.stands === "interior") find({ code: "space-meets-nothing", severity: "warning", ids: [el.id], at, z: base, message: `${by} ${s.id} passes through no listed floor framing or ceiling. Check its outline and height.` });
         for (const t of through) {
           const ring = t.hole ? ringArea(t.hole) - ringArea(shape) : null;
@@ -604,17 +614,20 @@ function readSet(elements: Elements, el: BimElement): FireBlockingRead {
       for (const g of group) joined.add(g);
       const mine = sizes.filter((x) => group.includes(x.fl));
       const total = mine.reduce((t, x) => t + x.ft2, 0);
-      if (group.length < 2 || total <= DRAFTSTOP_FT2 || mine.some((x) => x.ft2 > DRAFTSTOP_FT2)) continue;
+      if (group.length < 2 || total <= DRAFTSTOP_FT2) continue;
       const names = group.map((g) => g.set.id).sort();
-      ask({ key: `${names.join("+")}/draftstop`, kind: "draftstop", closure: "draftstopping", section: "R302.12", ids: names, at: fl.outline[0] ?? { x: 0, y: 0 }, z: fl.top, text: `Floor framings ${names.join(", ")} stand side by side, ${Math.round(total)} sq ft together` }, "Say what divides the joist spaces between them, or why R302.12 doesn't ask for draftstops there.");
+      const p: Place = { key: `${names.join("+")}/draftstop`, kind: "draftstop", closure: "draftstopping", section: "R302.12", ids: names, at: fl.outline[0] ?? { x: 0, y: 0 }, z: fl.top, text: `Floor framings ${names.join(", ")} stand side by side, ${Math.round(total)} sq ft together` };
+      // The same two conditions as one floor's: with none of them met anywhere in the group, nothing is asked for.
+      if (group.every((g) => { const said = settings.floors.find((x) => x.framing === g.set.id); return said?.members === "solid" && said.ceiling === "direct"; })) { put({ ...p, text: `${p.text}: all solid members with the ceiling fixed to them, so R302.12's two conditions are not met` }, "met"); continue; }
+      ask(p, "Say what divides the joist spaces between them, or why R302.12 doesn't ask for draftstops there.");
     }
 
     for (const s of settings.spaces) if (!stated.has(s)) find({ code: "space-lost", severity: "warning", ids: [el.id], message: s.kind === "stringers" || s.kind === "under_stair" ? `${s.kind === "stringers" ? "Stringers are" : "The space under it is"} stated for stair ${s.stair}, which is not in this house.` : s.kind === "unit_separation" ? "A dwelling units' separation is stated, and the dwelling is not two-family: R302.11 item 6 doesn't apply." : `The ${s.kind === "soffit" ? s.what.replace("_", " ") : s.kind} ${s.id} is stated on ${s.level}, which is not a level in the model.` });
     for (const d of settings.decisions) if (!used.has(d.at) && !d.at.startsWith("service:")) find({ code: "decision-lost", severity: "warning", ids: [el.id], message: `The decision at ${d.at} is about a place the model no longer has. Take it out, or restate it.` });
     // One for a service is matched by the model check, which reads the services' bodies.
-    for (const a of settings.assemblies) if (!assembliesUsed.has(a.id) && !a.covers.some((c) => elements[c])) find({ code: "assembly-lost", severity: "warning", ids: [el.id], message: `Listed assembly ${a.id} covers ${a.covers.slice(0, 3).join(", ")}, which is not a rated chase of this set or an element in the model. Restate it.` });
+    for (const a of settings.assemblies) if (!assembliesUsed.has(a.id) && !a.covers.some((c) => elements[coveredId(c)])) find({ code: "assembly-lost", severity: "warning", ids: [el.id], message: `Listed assembly ${a.id} covers ${a.covers.slice(0, 3).join(", ")}, which is not a rated chase of this set or an element in the model. Restate it.` });
     // A rated chase says so at its own place. This is for the ones that cover services.
-    for (const a of settings.assemblies) if (!assembliesUsed.has(a.id)) for (const why of assemblyStale(a, scope.asOf)) find({ code: "assembly-stale", severity: "warning", ids: [el.id, ...a.covers.filter((c) => elements[c])], message: `Listed assembly ${a.id} (${a.design}) is out of date: ${why}.` });
+    for (const a of settings.assemblies) if (!assembliesUsed.has(a.id)) for (const why of assemblyStale(a, scope.asOf)) find({ code: "assembly-stale", severity: "warning", ids: [el.id, ...a.covers.map(coveredId).filter((c) => elements[c])], message: `Listed assembly ${a.id} (${a.design}) is out of date: ${why}.` });
     if (!scope.amendments) find({ code: "amendments-unstated", severity: "info", ids: [el.id], message: "Local amendments to IRC R302.7, R302.11 and R302.12 are not stated: only the model code's text is applied." });
     if (!walls.length) find({ code: "no-walls", severity: "warning", ids: [el.id], message: "No wall framing is listed: stud spaces are not checked." });
     // Walls of the same storeys with no framing listed: said, not looked into.

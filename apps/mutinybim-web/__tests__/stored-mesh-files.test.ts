@@ -294,6 +294,40 @@ describe("in the app", () => {
     const kept = async () => (await readdir(path.join(dataDir, "assistant-files", "model-content"), { recursive: true, withFileTypes: true }).catch(() => []))
       .filter((entry) => entry.isFile()).map((entry) => path.basename(entry.parentPath));
 
+    test("company template retries copy only the original meshes, even after a member edits the model", async () => {
+      const template = idIn(await post("/models/templates", {
+        name: "Personal", from: source, keeps: "everything", creation_key: randomUUID(),
+      }, cookie))!;
+      const db = app!.db;
+      const custodian = await signUp("custodian@example.com");
+      const owner = (await db.userByEmail("custodian@example.com"))!.id;
+      await db.confirmEmail(owner, "custodian@example.com");
+      await db.confirmEmail(userId, "owner@example.com");
+      const change = db.organizations.change;
+      const team = "design";
+      expect(await change(owner, { action: "create", team, name: "Design" })).toBe(true);
+      expect(await change(owner, { action: "invite", team, invitations: [{ id: "invite", email: "owner@example.com" }] })).toBe(true);
+      expect(await change(userId, { action: "accept", id: "invite" })).toBe(true);
+      const form = { name: "Office", start: `template:${template}`, creation_key: randomUUID(), audience: `company:${team}` };
+      const keep = jest.spyOn(storage.content!, "keep").mockResolvedValueOnce("busy");
+      try {
+        expect((await post("/models", form, cookie)).status).toBe(503);
+        const copy = (await db.modelsOf(owner))[0]!.id;
+        expect(ownerOf(copy)).toBe(owner);
+        expect(await placeReed(copy, "new-mesh")).toMatchObject({ status: "committed" });
+        // An added record cannot cause any further reads from the private template.
+        const read = jest.spyOn(storage.content!, "read");
+        try {
+          expect(idIn(await post("/models", form, cookie))).toBe(copy);
+          expect(read).not.toHaveBeenCalledWith(template, reed.info.digest);
+        } finally { read.mockRestore(); }
+        expect(keep).toHaveBeenCalledWith(userId, copy, expect.any(Array));
+        expect((await db.modelsOf(owner)).map(model => model.id)).toEqual([copy]);
+        await post(`/models/${template}/delete`, {}, cookie);
+        for (const { info } of [stone, bench]) expect((await fileOf(copy, info.digest, custodian)).status).toBe(200);
+      } finally { keep.mockRestore(); }
+    }, 60_000);
+
     test("a stored file is served to who may open the model, a copy has its own, and each goes with its model", async () => {
       const got = await fileOf(source, stone.info.digest, cookie);
       expect(Buffer.from(await got.arrayBuffer()).equals(Buffer.from(stone.bytes))).toBe(true);

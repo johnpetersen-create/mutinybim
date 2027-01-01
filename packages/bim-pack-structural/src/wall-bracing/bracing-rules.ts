@@ -25,7 +25,9 @@ export const MIN_TOTAL_IN = 48;
 /** R602.10.3 items 1 to 4. */
 export const seismicTableApplies = (b: WallBracingBasis): boolean => isSdcD(b.seismic.sdc) || (b.seismic.sdc === "C" && b.dwelling.kind === "townhouse");
 
-/** The most spacing allowed, and the most without the seismic spacing factor. */
+/** The largest room that may take its two lines past `unadjusted` in SDC D0 to D2 (Table R602.10.1.3). */
+export const WIDE_ROOM_SQFT = 900;
+/** The most spacing allowed, and the most without the seismic spacing factor or, in SDC D0 to D2, a stated wide room. */
 export function spacingLimit(b: WallBracingBasis): { readonly most: number; readonly unadjusted: number } {
   if (isSdcD(b.seismic.sdc)) return { most: 35, unadjusted: 25 };
   if (b.seismic.sdc === "C" && b.dwelling.kind === "townhouse") return { most: 50, unadjusted: 35 };

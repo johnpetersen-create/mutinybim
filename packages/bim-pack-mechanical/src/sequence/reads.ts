@@ -51,16 +51,19 @@ export const SEQUENCE_READ: MechanicalPackRead = {
   },
 };
 
+const starterInput = input.extend({ requested: z.array(z.string()).optional() });
+
 export const SEQUENCE_STARTER_READ: MechanicalPackRead = {
   id: "mechanical.sequence_starter",
   label: "Starter sequence of operation",
   run: (model, raw, scope) => {
     const short = partial(scope);
     if (short) return short;
-    const parsed = input.safeParse(raw);
-    const part = parsed.success ? model.elements[parsed.data.unitId] : undefined;
+    const parsed = starterInput.safeParse(raw);
+    if (!parsed.success) return { refused: "name a placed unit" };
+    const part = model.elements[parsed.data.unitId];
     if (part?.kind !== "part") return { refused: "name a placed unit" };
-    return starterSequenceOf(model.elements, part.id) ?? { refused: `${part.mark || part.id}'s type has no sections, so what the unit has can't be read. Give the type sections first (parts.unitAirPath)` };
+    return starterSequenceOf(model.elements, part.id, parsed.data.requested) ?? { refused: `${part.mark || part.id}'s type has no sections, so what the unit has can't be read. Give the type sections first (parts.unitAirPath)` };
   },
 };
 

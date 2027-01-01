@@ -26,6 +26,8 @@
  * service (`docker compose up`; services/bim-authority/src/local-stack). `/demo-config.json` tells
  * the page which.
  */
+import { configuredRoomStudy, roomStudyRequest } from "../../bim-editor/demo/room-study";
+import { releasedRoomField } from "../../bim-editor/demo/room-field-store";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -230,6 +232,7 @@ if (!["eager", "lazy", "off"].includes(editorMode)) {
 }
 
 const externalAuthority = process.env.BIM_DEV_AUTHORITY_URL ?? null;
+const roomStudy = externalAuthority ? null : configuredRoomStudy();
 const signInUrl = process.env.BIM_DEV_SIGNIN_URL ?? null;
 const nativeSignIn = process.env.BIM_DEV_NATIVE_SIGNIN === "1";
 if (nativeSignIn && (!externalAuthority || signInUrl)) throw new Error("Native sign-in needs BIM_DEV_AUTHORITY_URL and its own OIDC provider");
@@ -508,6 +511,26 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     return send(res, 200, "application/json", JSON.stringify({ ok: true }));
   }
   if (await proposalQueueHandler(req, res, url)) return;
+  if (url.pathname === "/api/thermal/room-study") {
+    const reply = (code: number, body: unknown) => send(res,code,"application/json",JSON.stringify(body),{"cache-control":"private, no-store"});
+    if (!roomStudy) return reply(404,{error:"The host has not enabled room studies."});
+    if (!roomStudyRequest(req,url.origin,true)) return reply(403,{error:"Open the local editor on localhost."});
+    const copyId = url.searchParams.get("model");
+    const bytes = await readRequestBody(req,4096);
+    if (!copyId || !Buffer.isBuffer(bytes)) return reply(400,{error:"Check the model and study request."});
+    let data: unknown;
+    try { data = JSON.parse(bytes.toString("utf8")); } catch { return reply(400,{error:"Check the study request."}); }
+    const current = async () => (await models.open(copyId))?.sequencer.head();
+    const answer = await roomStudy.dispatch({owner:"local",copyId,current},data,req.headers["x-mutiny-room-operator"]);
+    return reply(answer.code,answer.body);
+  }
+  if (req.method === "GET" && url.pathname === "/api/thermal/room-field") {
+    const copyId = url.searchParams.get("model");
+    const served = copyId && await models.open(copyId);
+    const field = served && copyId && await releasedRoomField(await served.sequencer.head(),copyId);
+    return send(res, field ? 200 : 204, "application/json", field ?? "", { "cache-control":"private, no-store" });
+  }
+
   if (req.method === "POST" && url.pathname === "/api/thermal/run") {
     const targetModelId = url.searchParams.get("model") ?? mainModelId;
     const served = await models.open(targetModelId);
@@ -794,6 +817,7 @@ async function main() {
   // The WebSocket server re-emits listen errors; the http server handler above reports them.
   wss.on("error", (err) => console.error("[bim-devserver] websocket server error", err.message));
 
+  server.on("close", () => roomStudy?.close());
   server.on("close", () => firmParts?.close());
   // Docker forwards the host's loopback port to the editor's container interface.
   const listenHost = process.env.BIM_DEV_BIND_HOST ?? (nativeSignIn || firmParts ? "127.0.0.1" : undefined);

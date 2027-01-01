@@ -214,7 +214,7 @@ export function formTable(model: Pick<ModelState, "elements">, def: FormSchedule
   const totalsLabelWidth = Math.max(0, ...form.totals.map((x) => measure(x.label, t, true))) + pad * 2;
   const totalsValueWidth = Math.max(0, ...form.totals.map((x) => measure(x.value, t, false))) + pad * 2;
   const totalsWidth = form.totals.length > 0 ? totalsLabelWidth + totalsValueWidth : 0;
-  const notesWidth = Math.max(0, ...form.notes.map((n) => measure(n, t, false) + pad * 2));
+  const notesWidth = Math.max(0, ...form.notes.map((n, i) => measure(form.provenance?.[i] ?? n, t, false) + pad * 2));
   const footerWidth = form.footer ? measure(form.footer, t * 0.85, false) + pad * 2 : 0;
   const problemWidth = form.problem ? measure(form.problem, t, false) + pad * 2 : 0;
   const titleWidth = measure(form.title, t * 1.4, true) + pad * 2;
@@ -440,7 +440,7 @@ export function drawFormTable(prims: Primitive[], ft: FormTable, topLeft: Vec2):
   if (heights.notes > 0) {
     y += pad / 2;
     form.notes.forEach((n, i) => {
-      prims.push({ kind: "text", at: { x: x0 + pad, y: y + rowH * 0.85 * i + rowH * 0.6 }, text: fit(n, W, t, false, pad), size: t, anchor: "start" });
+      prims.push({ kind: "text", at: { x: x0 + pad, y: y + rowH * 0.85 * i + rowH * 0.6 }, text: fit(n, W, t, false, pad), size: t, anchor: "start", ...(form.provenance?.[i] === undefined ? {} : { comparedAs: form.provenance[i] }) });
     });
     y += heights.notes + pad / 2;
   }

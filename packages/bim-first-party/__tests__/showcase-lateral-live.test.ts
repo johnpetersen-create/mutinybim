@@ -7,12 +7,12 @@
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { commandSchema, executeCommand, withUpgradePolicy, type Command, type ElementId, type ModelState } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine, activeLintRules, type Finding } from "@permitzip/bim-lint";
 import { LATERAL_BLOCK_DEPENDENCY, lateralSettingValues, lateralSystemOf, readLateralSettings } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
 import { LATERAL_SHOWCASE_IDS } from "../src/seed/showcase-lateral";
 
-const model = createShowcaseDemoModel("showcase-s612-live");
+const model = copyOfShowcase("showcase-s612-live");
 const ids = LATERAL_SHOWCASE_IDS;
 const FT = 304.8;
 const IN = 25.4;
@@ -22,8 +22,15 @@ const run = (m: ModelState, ...cmds: Command[]): ModelState => withUpgradePolicy
   return r.model;
 }, m));
 const lateral = (fs: readonly Finding[]) => fs.filter((f) => f.rule.startsWith("struct.lateral_")).map((f) => `${f.rule}|${f.subject}`).sort();
+// Index the whole campus. Each edit compares all active lateral rules, without also
+// running every other trade's unrelated checks on every before-and-after state.
+const lateralEngine = () => {
+  const rules = activeLintRules().filter((rule) => rule.id.startsWith("struct.lateral_"));
+  expect(rules.map((rule) => rule.id)).toEqual(expect.arrayContaining(["struct.lateral_load_path", "struct.lateral_review"]));
+  return new LintEngine(rules);
+};
 const fresh = (m: ModelState) => withModelStatePacks(m, () => {
-  const engine = new LintEngine();
+  const engine = lateralEngine();
   engine.build(m, []);
   return lateral(engine.check({ config: DEFAULT_LINT_CONFIG }));
 });
@@ -42,7 +49,7 @@ const sheetDeps = (m: ModelState) => withModelStatePacks(m, () => {
 
 /** Build on `before`, advance to `after` with only what changed, and run on that. */
 function live(before: ModelState, after: ModelState) {
-  const engine = new LintEngine();
+  const engine = withModelStatePacks(before, lateralEngine);
   withModelStatePacks(before, () => engine.build(before, []));
   const changed = changedBetween(before, after);
   engine.advance(after, changed);

@@ -12,6 +12,7 @@ import { Separator } from '../ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { feetInches } from './placement'
 import { pipeFieldText, readPipeMm, readSizeMm, runSizeUnit, sizeFieldText } from './run-size-text'
+import { RunLineCode } from './RunLineCode'
 import { RunPipeInsulation } from './plumbing/RunPipeInsulation'
 import { RunMoveForm, RunTopHeightForm } from './RunMoveForm'
 import { RunLoadPoints } from './plumbing/RunLoadPoints'
@@ -103,7 +104,7 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
       {(el.kind === 'run_segment' ? Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) >= 0.01 : !el.host && el.ports.length === 2) && (
         <RunMoveForm key={`move:${el.id}:${el.version}:${units}`} units={units} element={el} canEdit={canEdit} onCommand={onCommand} />
       )}
-      <RunSections props={sectionProps} own={[{ order: 30, node: <RunPipeInsulation key="insulation" element={el} model={model} canEdit={canEdit} onCommand={onCommand} /> }]} />
+      <RunSections props={sectionProps} own={[{ order: 30, node: <RunPipeInsulation key="insulation" element={el} model={model} canEdit={canEdit} onCommand={onCommand} /> }, ...(el.kind === 'run_segment' ? [{ order: 31, node: <RunLineCode key={`line-code:${el.id}:${el.version}`} element={el} model={model} canEdit={canEdit} onCommand={onCommand} /> }] : [])]} />
       <Separator />
       <Tooltip>
         <TooltipTrigger asChild>

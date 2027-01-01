@@ -9,6 +9,7 @@ import type { TrussReactionCase, WoodTrussData } from "../wood-truss";
 import { readWoodTruss } from "../wood-truss-part";
 import { runWoodCutSection } from "./cut-section";
 import { runWoodFastenerGroup } from "./fastener-group";
+import { runWoodMemberSplice } from "./member-splice";
 import { runWoodTrussAnalysis, type WoodTrussAnalysisResult } from "./truss-analysis";
 import { runWoodTrussFabrication } from "./truss-fabrication";
 
@@ -25,13 +26,13 @@ import { runWoodTrussFabrication } from "./truss-fabrication";
  */
 export const WOOD_ENGINEERING_CLASS = "struct.wood_engineering";
 export const WOOD_ENGINEERING_CATEGORY = "wood_engineering";
-export const ENGINEERING_KINDS = { cut_section: "Member at a hole or notch", fastener_group: "Group of fasteners", truss_analysis: "Truss analysis", truss_fabrication: "Truss fabrication handoff" } as const;
+export const ENGINEERING_KINDS = { cut_section: "Member at a hole or notch", fastener_group: "Group of fasteners", member_splice: "Splice in a member", truss_analysis: "Truss analysis", truss_fabrication: "Truss fabrication handoff" } as const;
 export type EngineeringKind = keyof typeof ENGINEERING_KINDS;
 
 const id = z.string().trim().min(1).max(200);
 const text = (max: number) => z.string().trim().min(1).max(max);
 const record = z.strictObject({
-  kind: z.enum(["cut_section", "fastener_group", "truss_analysis", "truss_fabrication"]),
+  kind: z.enum(["cut_section", "fastener_group", "member_splice", "truss_analysis", "truss_fabrication"]),
   name: text(80),
   /** cut_section: the member, in its framing set. Its size, length and the services' cuts are read from there. */
   member: z.strictObject({ framing: id, key: text(120) }).optional(),
@@ -44,7 +45,7 @@ const record = z.strictObject({
 export type EngineeringRecord = z.output<typeof record>;
 export type EngineeringInput = Readonly<Record<string, unknown>>;
 
-const RECORD: JsonField<EngineeringRecord> = { key: "struct.wood_engineering_record", max: 2000, label: "Wood engineering check", property: "Record", schema: record, description: "JSON: kind (cut_section | fastener_group | truss_analysis | truss_fabrication), name, member?: { framing, key }, feeds?: [{ truss, set, bearings }], revision, digest." };
+const RECORD: JsonField<EngineeringRecord> = { key: "struct.wood_engineering_record", max: 2000, label: "Wood engineering check", property: "Record", schema: record, description: "JSON: kind (cut_section | fastener_group | member_splice | truss_analysis | truss_fabrication), name, member?: { framing, key }, feeds?: [{ truss, set, bearings }], revision, digest." };
 const INPUT: JsonField<Record<string, unknown>> = { key: "struct.wood_engineering_input", max: 24000, label: "Stated input", property: "Input", schema: z.record(z.string(), z.unknown()), description: "JSON: what the engineer stated for the calc, without what the model gives (the NDS edition; for a cut, the member and the services' cuts)." };
 
 export const woodEngineeringParameters = (): PackParameterSet["parameters"] => jsonParameters([RECORD, INPUT], { classId: WOOD_ENGINEERING_CLASS, group: "Wood engineering", pset: "MutinyBIM_WoodEngineering" });
@@ -54,10 +55,10 @@ type Elements = Readonly<Record<string, BimElement>>;
 type Output = CalcOutput<unknown>;
 /** Given by the model: refused in what is stated. */
 export const MODEL_GIVES: Readonly<Record<EngineeringKind, readonly string[]>> = {
-  cut_section: ["nds", "length_in", "nominal", "plies", "thickness_in", "depth_in", "cut_source"], fastener_group: ["nds"], truss_analysis: ["nds"], truss_fabrication: ["nds"],
+  cut_section: ["nds", "length_in", "nominal", "plies", "thickness_in", "depth_in", "cut_source"], fastener_group: ["nds"], member_splice: ["nds"], truss_analysis: ["nds"], truss_fabrication: ["nds"],
 };
-const RUN: Readonly<Record<EngineeringKind, (raw: unknown, units: UnitSystem) => Output>> = { cut_section: runWoodCutSection, fastener_group: runWoodFastenerGroup, truss_analysis: runWoodTrussAnalysis, truss_fabrication: runWoodTrussFabrication };
-export const ENGINEERING_CALCS: Readonly<Record<EngineeringKind, string>> = { cut_section: "struct.wood_cut_section", fastener_group: "struct.wood_fastener_group", truss_analysis: "struct.wood_truss_analysis", truss_fabrication: "struct.wood_truss_fabrication" };
+const RUN: Readonly<Record<EngineeringKind, (raw: unknown, units: UnitSystem) => Output>> = { cut_section: runWoodCutSection, fastener_group: runWoodFastenerGroup, member_splice: runWoodMemberSplice, truss_analysis: runWoodTrussAnalysis, truss_fabrication: runWoodTrussFabrication };
+export const ENGINEERING_CALCS: Readonly<Record<EngineeringKind, string>> = { cut_section: "struct.wood_cut_section", fastener_group: "struct.wood_fastener_group", member_splice: "struct.wood_member_splice", truss_analysis: "struct.wood_truss_analysis", truss_fabrication: "struct.wood_truss_fabrication" };
 
 export interface EngineeringFinding { readonly severity: "error" | "warning"; readonly code: "unreadable" | "fails" | "incomplete" | "stale" | "reactions"; readonly message: string; readonly ids: readonly string[] }
 export interface WoodEngineeringRead {

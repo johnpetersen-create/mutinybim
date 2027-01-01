@@ -125,7 +125,7 @@ function evaluateSub(sub: LocalSub, getModel: () => ModelState | null): void {
     sub.cached = { model, viewId: resolved.viewId, definition: resolved.definition, session }
     const sliced = sanitizeRowSet(session.window(sub.window.offset, sub.window.limit))
     sub.rows = sliced
-    sub.listener({ type: 'rows', rows: sliced })
+    sub.listener({ type: 'rows', rows: sliced, total: sliced.window?.totalRows ?? sliced.rowCount, window: sub.window })
   } catch (err) {
     sub.rows = null
     sub.cached = null

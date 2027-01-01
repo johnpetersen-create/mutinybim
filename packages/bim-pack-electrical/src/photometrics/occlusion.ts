@@ -9,7 +9,6 @@ import {
   type SpatialWallOccluder,
   type BimElement,
   type ModelState,
-  type PartInstance,
 } from "@permitzip/bim-kernel";
 import { extractPartPhotometrics, type OrientedPartBox } from "./materials";
 import { extractStairs3D, type ResolvedStairFlight, type ResolvedStairLanding } from "./stairs";
@@ -100,7 +99,7 @@ const WAIST_MM = 215;
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-const INDEX_CACHE = new WeakMap<Elements, OcclusionIndex>();
+const INDEX_CACHE = new WeakMap<Elements, { arch: SpatialOcclusionIndex; index: OcclusionIndex }>();
 
 const NON_OCCLUDING_PART_CATEGORIES = new Set([
   "lighting_fixture",
@@ -112,40 +111,20 @@ const NON_OCCLUDING_PART_CATEGORIES = new Set([
   "sensor",
 ]);
 
-function affectsElectricalOcclusion(elements: Elements, el: BimElement | undefined): boolean {
+function affectsAddedObstacles(elements: Elements, el: BimElement | undefined): boolean {
   if (!el) return false;
   const k = el.kind as string;
-  if (
-    k === "wall" ||
-    k === "opening" ||
-    k === "column" ||
-    k === "slab" ||
-    k === "ceiling" ||
-    k === "level" ||
-    k === "element_type" ||
-    k === "architecture.roof" ||
-    k === "stair" ||
-    k === "architecture.stair" ||
-    k === "part_type"
-  ) {
-    return true;
-  }
-  if (k === "part") {
-    const part = el as PartInstance;
-    const pt = elements[part.typeId];
-    if (pt?.kind === "part_type" && NON_OCCLUDING_PART_CATEGORIES.has(pt.definition.category)) {
-      return false;
-    }
-    return true;
-  }
-  return false;
+  if (k === "stair" || k === "architecture.stair") return true;
+  if (el.kind !== "part") return false;
+  const pt = elements[el.typeId];
+  return pt?.kind !== "part_type" || !NON_OCCLUDING_PART_CATEGORIES.has(pt.definition.category);
 }
 
 registerRevisionCarry("electrical.photometrics-occlusion", (from, to, changedIds) => {
   const prev = INDEX_CACHE.get(from);
   if (!prev) return;
   for (const id of changedIds) {
-    if (affectsElectricalOcclusion(from, from[id]) || affectsElectricalOcclusion(to, to[id])) {
+    if (affectsAddedObstacles(from, from[id]) || affectsAddedObstacles(to, to[id])) {
       return;
     }
   }
@@ -195,9 +174,7 @@ function rayHitsStairFlight(occ: StairFlightOccluder, ax: number, ay: number, az
   return Math.abs(wHit) <= fl.widthMm * 0.5;
 }
 
-function buildOcclusionIndex(model: ModelState): OcclusionIndex {
-  const arch: SpatialOcclusionIndex = spatialOcclusionOf(model);
-
+function buildOcclusionIndex(model: ModelState, arch: SpatialOcclusionIndex): OcclusionIndex {
   // Furniture, casework, kitchen counters & equipment oriented bounding boxes
   const { occluders: furniture } = extractPartPhotometrics(model);
   const furnGrid = new Map<number, { readonly idx: number; readonly box: OrientedPartBox }[]>();
@@ -473,9 +450,12 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
 }
 
 export function occlusionIndexOf(model: ModelState): OcclusionIndex {
+  // The ray functions close over this exact kernel index. Let the kernel
+  // decide when it can be reused, including across project material edits.
+  const arch = spatialOcclusionOf(model);
   const cached = INDEX_CACHE.get(model.elements);
-  if (cached) return cached;
-  const built = buildOcclusionIndex(model);
-  INDEX_CACHE.set(model.elements, built);
-  return built;
+  if (cached?.arch === arch) return cached.index;
+  const index = buildOcclusionIndex(model, arch);
+  INDEX_CACHE.set(model.elements, { arch, index });
+  return index;
 }

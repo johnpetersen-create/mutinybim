@@ -6,7 +6,7 @@ import { elementViewCategory, organizationOf, VIEW_CATEGORY_LABELS, type Command
 import type { ModelEditBridge } from '../../view-input/bridge'
 import { OpeningMarkDialog } from '../OpeningMarkDialog'
 import { DrawingContextMenu } from './DrawingContextMenu'
-import { drawingMenuItems, elementTitle, hideElementInViewPatch, hideInViewPatch, likeThisIds, menuElementOf, type DrawingMenu, type DrawingMenuAction, type DrawingMenuTarget } from './drawing-menu-items'
+import { drawingMenuItems, elementTitle, fullInkInViewPatch, hideElementInViewPatch, hideInViewPatch, likeThisIds, menuElementOf, type DrawingMenu, type DrawingMenuAction, type DrawingMenuTarget } from './drawing-menu-items'
 
 export interface DrawingContextMenuOptions {
   readonly model: ModelState
@@ -140,6 +140,17 @@ export function useDrawingContextMenu(opts: DrawingContextMenuOptions): { open: 
           console.error('[DrawingContextMenu] Hide element in view was refused', { viewId: view.id, refusal })
           toast.error(refusal)
         }
+      } else opts.send(command, label)
+      return
+    }
+    if (action === 'full_ink_in_view' && view) {
+      const patch = fullInkInViewPatch(view, el)
+      const command: Command = { type: 'set_view_properties', viewId: view.id, props: { fullInkElementIds: [...patch.fullInkElementIds] } }
+      const inked = patch.fullInkElementIds.includes(el.id)
+      const label = `${inked ? 'full ink for' : 'normal ink for'} ${elementTitle(model, el)} in ${view.name}`
+      if (modelEdit) {
+        const refusal = modelEdit.submit(command, label)
+        if (refusal) toast.error(refusal)
       } else opts.send(command, label)
       return
     }

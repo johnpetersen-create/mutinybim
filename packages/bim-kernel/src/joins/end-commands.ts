@@ -4,7 +4,7 @@ import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "../comma
 import { dot, roundVec, sub } from "../geometry";
 import type { TrackedReader } from "../model";
 import { networkOf } from "../network";
-import { openingHoleSpan } from "../hosting/rows";
+import { JAMB_AT_END_MM, openingHoleSpan, openingStationInWall } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { MIN_WALL_MM } from "../validate";
@@ -73,12 +73,16 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
   for (const id of hostedIds(model.elements, el.id)) {
     const o = reader.get(asElementId(id));
     if (o.kind !== "opening") continue;
-    const s = Math.round(dot(sub(o.position, after.start), u));
+    // Test the actual projection first: rounding it to whole millimetres
+    // could double the jamb tolerance. Keep whole-mm stations away from an end.
+    const projected = dot(sub(o.position, after.start), u);
+    const at = openingStationInWall(projected, o.width, length);
     const what = openingNameOf(o);
-    if (s - o.width / 2 < 0 || s + o.width / 2 > length) refuse("invalid_value", `${what} would no longer fit in ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
+    if (at === null) refuse("invalid_value", `${what} would no longer fit in ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
+    const s = openingStationInWall(Math.round(at), o.width, length) ?? at;
     // Its hole can reach past it (`OPENING_CUT_KEYS`): that must stay in the wall too.
     const hole = openingHoleSpan(o, working, { offset: s });
-    if (hole.a < -0.5 || hole.b > length + 0.5) refuse("invalid_value", `The hole around ${what} would run past the end of ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
+    if (hole.a < -JAMB_AT_END_MM || hole.b > length + JAMB_AT_END_MM) refuse("invalid_value", `The hole around ${what} would run past the end of ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
     if (s !== o.offset) {
       working[o.id] = { ...o, offset: s };
       touched.add(o.id);

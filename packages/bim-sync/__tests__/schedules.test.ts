@@ -111,6 +111,32 @@ async function setup(store?: InMemoryCommitStore | GroupCommitMemoryStore) {
 const WHOLE = { offset: 0, limit: 2000 };
 
 describe("schedule subscriptions", () => {
+  it("distinguishes windows across a policy refresh at the same model revision", async () => {
+    const { hub, net, evaluator } = await setup();
+    const original = evaluator.open.bind(evaluator);
+    const spy = jest.spyOn(evaluator, "open").mockImplementation((model, target) => {
+      const opened = original(model, target);
+      if (opened.ok) jest.spyOn(opened.instance, "apply").mockReturnValue({ kind: "reset" });
+      return opened;
+    });
+    const a = connect(net, hub, human("Priya"), "a");
+    await net.settle();
+    const rec = recorder();
+    const sub = a.schedules.open({ viewId: TERMINAL_VIEW }, rec.listener);
+    await net.settle();
+    const first = rec.of("rows").at(-1);
+    expect(first).toBeDefined();
+    hub.refreshSchedulePolicy();
+    sub.requestWindow({ offset: 1, limit: 1 });
+    await net.settle();
+    const page = rec.of("rows").at(-1);
+    expect(page?.rows.revision).toBe(first?.rows.revision);
+    expect(page?.window.offset).toBe(1);
+    expect(page?.policyRevision).toBe(1);
+    a.schedules.dispose();
+    spy.mockRestore();
+  });
+
   it("a person who loaded one zone opens a whole-building schedule and gets every row", async () => {
     const { sequencer, hub, net } = await setup();
     const a = connect(net, hub, human("Priya"), "a", L1Z1);

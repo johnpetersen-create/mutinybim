@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type PartTypeDefinition, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { measuredRuns, type PartTypeDefinition, type Command, type ModelState } from "@permitzip/bim-kernel";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -10,30 +10,33 @@ const SHEET = "sheet-p161";
 const GROUP = "group-p161-equipment-connectors";
 export const EQUIPMENT_CONNECTORS_SYSTEM = "sys-p161-drain";
 const HALF = 1.5 * FT;
+const PIT_DEPTH = 4 * FT;
+const SHALLOW_DEPTH = 2 * FT;
+const STUB_LENGTH = 10 * IN;
 const MID = { formula: "0 - depth / 2" };
 
 /** A plain 3 ft square pit; its depth is set where it is placed, and its inlet stays halfway down. Not any maker's sump. */
 const pit = (typeName: string, inletX: number, more: PartTypeDefinition["geometry"] = []): PartTypeDefinition => ({
   familyName: "Synthetic pit", typeName, category: "mechanical_equipment", typeParams: [], typeValues: {},
-  instanceParams: [{ name: "depth", label: "Depth", kind: "length", default: 4 * FT }],
+  instanceParams: [{ name: "depth", label: "Depth", kind: "length", default: PIT_DEPTH }],
   connectors: [{ id: "in", label: "Inlet", domain: "pipe", systemKind: "sanitary", position: [inletX, 0, MID], direction: [-1, 0, 0], shape: "round", diameter: 4 * IN, flowDirection: "in" }],
   geometry: [{ kind: "box", center: [0, 0, MID], size: [2 * HALF, 2 * HALF, { param: "depth" }] }, ...more],
   symbol: [{ kind: "rect", center: [0, 0], size: [2 * HALF, 2 * HALF] }], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "demo" },
 });
 const FACE = { id: "p161:pit-face@1", type: pit("Inlet on its face", -HALF) };
-const STUB = { id: "p161:pit-stub@1", type: pit("Inlet on a 10 in. stub", -HALF - 10 * IN, [{ kind: "cylinder", center: [-HALF - 5 * IN, 0, MID], radius: 2.25 * IN, height: 10 * IN, axis: "x" }]) };
+const STUB = { id: "p161:pit-stub@1", type: pit("Inlet on a 10 in. stub", -HALF - STUB_LENGTH, [{ kind: "cylinder", center: [-HALF - STUB_LENGTH / 2, 0, MID], radius: 2.25 * IN, height: STUB_LENGTH, axis: "x" }]) };
 
 /** P-161 (#409): three pits piped at their own inlets: one at its catalogue depth, one shallower, one on a drawn stub. */
 export function showcaseEquipmentConnectorRuns(): readonly Command[] {
   const pits = [
-    { mark: "a", x: 0, depth: 4, reach: 1.5, ...FACE },
-    { mark: "b", x: 9, depth: 2, reach: 1.5, ...FACE },
-    { mark: "c", x: 18, depth: 4, reach: 1.5 + 10 / 12, ...STUB },
+    { mark: "a", x: 0, depth: PIT_DEPTH, reach: 1.5, ...FACE },
+    { mark: "b", x: 9, depth: SHALLOW_DEPTH, reach: 1.5, ...FACE },
+    { mark: "c", x: 18, depth: PIT_DEPTH, reach: (HALF + STUB_LENGTH) / FT, ...STUB },
   ];
   return pits.flatMap((p): Command[] => [
-    { type: "place_part", partId: `p161-${p.mark}`, typeId: p.id, partType: p.type, levelId: "L1", position: pt(p.x), offsetMm: 0, rotationDeg: 0, mark: `P-161${p.mark.toUpperCase()}`, values: { depth: p.depth * FT } },
+    { type: "place_part", partId: `p161-${p.mark}`, typeId: p.id, partType: p.type, levelId: "L1", position: pt(p.x), offsetMm: 0, rotationDeg: 0, mark: `P-161${p.mark.toUpperCase()}`, values: { depth: p.depth } },
     {
-      type: "route_run", idPrefix: `p161-${p.mark}-run`, levelId: "L1", domain: "pipe", elevationMm: (-p.depth / 2) * FT,
+      type: "route_run", idPrefix: `p161-${p.mark}-run`, levelId: "L1", domain: "pipe", elevationMm: -p.depth / 2,
       system: { id: EQUIPMENT_CONNECTORS_SYSTEM, kind: "sanitary", name: "Drain (P-161 demo)" }, size: { shape: "pipe", nominalMm: 4 * IN, material: "pvc" },
       from: { kind: "part", partId: `p161-${p.mark}`, connectorId: "in" }, points: [pt(p.x - p.reach), pt(p.x - 5)],
     },
@@ -56,7 +59,7 @@ export function showcaseEquipmentConnectorSheet(model: ModelState): readonly Com
       type: "create_text_note", itemId: "note-p161-equipment-connectors", ownerId: SHEET, at: { x: 45, y: 55 }, width: 520,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: EQUIPMENT PIPED AT ITS OWN INLET (SECTION BELOW)", bold: true }] },
-        { runs: [{ text: "Three synthetic pits from the left: 4 ft deep, the same type 2 ft deep with its inlet still halfway down, and one with its inlet out on a 10 in. stub it draws." }] },
+        { runs: measuredRuns`Three synthetic pits from the left: ${PIT_DEPTH} deep, the same type ${SHALLOW_DEPTH} deep with its inlet still halfway down, and one with its inlet on a ${STUB_LENGTH} stub.` },
         { runs: [{ text: "The connector check lists an inlet that is outside its pit, points along its wall or faces into it. One outside can't be piped. Synthetic pipe and equipment, not a design." }] },
       ],
     },

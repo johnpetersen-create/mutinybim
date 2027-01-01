@@ -2,11 +2,12 @@
 /** @jest-environment jsdom */
 // @mutinybim-bare-kernel Document links must also work in hosts without discipline add-ons.
 import '@testing-library/jest-dom'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   asElementId, contentDigestOf, DEFAULT_SETTINGS, executeCommand, pdfMarkupOf,
   type Command, type ModelState, type PdfMarkupSpec, type Revision,
 } from '@permitzip/bim-kernel'
+import type { PdfTabMemory } from '../src/editor/questions/CutsheetPage'
 import { ModelStore } from '../src/editor/model-store'
 import { PdfCutsheets, PdfFileReview } from '../src/editor/questions/PdfCutsheets'
 import { checkCutsheet, cutsheetEdit, regionOf } from '../src/editor/questions/pdf-cutsheet'
@@ -29,7 +30,7 @@ function fixture(data = bytes) {
   return file
 }
 
-async function open(canEdit = true, read = jest.fn(async () => fixture()), fromFiles = false, allowed = true) {
+async function open(canEdit = true, read = jest.fn(async () => fixture()), fromFiles = false, allowed = true, memory: PdfTabMemory = {}, branchName = 'Review copy', useTab = false) {
   const store = new ModelStore()
   const id = asElementId('level')
   let model: ModelState = {
@@ -53,10 +54,11 @@ async function open(canEdit = true, read = jest.fn(async () => fixture()), fromF
   const files = { list: jest.fn(async () => [{ id: 'fixture', name: 'Fixture.pdf' }]), read,
     lookupPdf: jest.fn(async () => allowed ? { name: 'Fixture.pdf', audience: 'editors' as const } : null), uploadPdf: jest.fn(async () => 'uploaded') }
   const submit = jest.fn(apply)
-  const props = { store, projectId: 'model', canEdit, submit, files, close: jest.fn() }
-  const view = render(fromFiles ? <PdfFileReview fileId="fixture" branchName="Review copy" {...props} /> : <PdfCutsheets ids={[id]} {...props} />)
-  const link = fromFiles ? await screen.findByRole('dialog') : await screen.findByRole('button', { name: /Fixture.pdf Page 2/ })
-  return { ...view, submit, read, files, link, apply, spec, current: () => model }
+  const props = { store, projectId: 'model', canEdit, submit, files, close: jest.fn(), onOpenFile: jest.fn() }
+  const onName = jest.fn()
+  const view = render(fromFiles ? <PdfFileReview fileId="fixture" branchName={branchName} memory={memory} onName={onName} {...props} /> : <PdfCutsheets ids={[id]} {...props} onOpenFile={useTab ? props.onOpenFile : undefined} />)
+  const link = fromFiles ? await screen.findByRole('region', { name: 'PDF review' }) : await screen.findByRole('button', { name: /Fixture.pdf Page 2/ })
+  return { ...view, ...props, onName, read, link, apply, spec, current: () => model }
 }
 
 test('a linked PDF opens at its page, live edits refresh without another download, and an old draft cannot overwrite them', async () => {
@@ -177,9 +179,133 @@ test('Files hides marks on changed bytes and offers no edits to viewers', async 
 })
 
 test('a hidden upload exposes no title, mark or bytes from the file link', async () => {
-  const { read } = await open(false, undefined, true, false)
+  const { read, onName } = await open(false, undefined, true, false)
+  expect(onName).not.toHaveBeenCalled()
   expect(await screen.findByRole('alert')).toHaveTextContent('unavailable')
   expect(read).not.toHaveBeenCalled()
   expect(screen.queryByText('Fixture.pdf')).toBeNull()
   expect(screen.queryByText('Check clearance')).toBeNull()
+})
+
+test('Files reviews inline, navigates without another download and keeps canvas keys out of notes', async () => {
+  const memory = { page: 2 }
+  const { read, submit, onName, close } = await open(true, undefined, true, true, memory)
+  await screen.findByLabelText('PDF markup regions')
+  expect(onName).toHaveBeenCalledWith('Fixture.pdf')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  const number = screen.getByLabelText('Page number')
+  expect(number).toHaveValue('2')
+  fireEvent.change(number, { target: { value: '3' } })
+  fireEvent.keyDown(number, { key: 'Enter' })
+  expect(number).toHaveValue('2')
+  fireEvent.change(number, { target: { value: '1' } })
+  fireEvent.keyDown(number, { key: 'Enter' })
+  await screen.findByLabelText('PDF markup regions')
+  expect(memory.page).toBe(1)
+  fireEvent.keyDown(screen.getByLabelText('New markup'), { key: 'PageDown' })
+  expect(memory.page).toBe(1)
+  fireEvent.keyDown(screen.getByLabelText('PDF canvas'), { key: 'PageDown' })
+  await screen.findByLabelText('PDF markup regions')
+  expect(memory.page).toBe(2)
+  expect(read).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Close PDF review' }))
+  expect(close).toHaveBeenCalledTimes(1)
+  expect(submit).not.toHaveBeenCalled()
+})
+
+test('sheet controls fit a portrait page, preserve zoom and never draw during a pan', async () => {
+  const bounds = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 832, 632))
+  try {
+    const memory = { zoom: 2 }
+    const { submit } = await open(true, undefined, true, true, memory)
+    const overlay = await screen.findByLabelText('PDF markup regions')
+    const viewer = screen.getByLabelText('PDF canvas')
+    viewer.setPointerCapture = jest.fn()
+    const paper = screen.getByLabelText('PDF page 1').parentElement!
+    expect(paper.style.width).toBe('900px')
+    fireEvent.click(screen.getByRole('button', { name: 'Fit page' }))
+    expect(paper.style.width).toBe('450px')
+    fireEvent.click(screen.getByRole('button', { name: 'Fit width' }))
+    expect(paper.style.width).toBe('800px')
+    fireEvent.keyDown(viewer, { key: '+' })
+    await waitFor(() => expect(memory.zoom).toBeCloseTo(800 * 1.25 / 450))
+    expect(screen.getByRole('button', { name: 'Pan' })).toHaveAttribute('aria-pressed', 'true')
+    for (const [type, clientX] of [['pointerdown', 100], ['pointermove', 150], ['pointerup', 150]] as const) {
+      const event = new MouseEvent(type, { bubbles: true, clientX, clientY: clientX })
+      Object.defineProperty(event, 'pointerId', { value: 3 })
+      fireEvent(overlay, event)
+    }
+    expect(paper.style.transform).toContain('translate(50px, 50px)')
+    expect(overlay.querySelector('rect')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Box' }))
+    expect(screen.getByRole('button', { name: 'Box' })).toHaveAttribute('aria-pressed', 'true')
+    expect(submit).not.toHaveBeenCalled()
+  } finally {
+    bounds.mockRestore()
+  }
+})
+
+test('selection preview opens the verified page in a tab', async () => {
+  const { link, close, onOpenFile, spec, read } = await open(true, undefined, false, true, {}, 'Review copy', true)
+  fireEvent.click(link)
+  expect(read).not.toHaveBeenCalled()
+  expect(onOpenFile).toHaveBeenCalledWith('fixture', 2, spec.evidence.digest)
+  expect(close).toHaveBeenCalledTimes(1)
+})
+
+test('a new PDF markup keeps its page, element ID and region across tab switches, then clears on save', async () => {
+  const memory: PdfTabMemory = {}
+  const first = await open(true, undefined, true, true, memory)
+  await screen.findByLabelText('PDF markup regions')
+  fireEvent.click(screen.getByRole('button', { name: 'Use element ID' }))
+  fireEvent.change(screen.getByLabelText('Link to element ID'), { target: { value: 'level' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Mark whole page' }))
+  fireEvent.change(screen.getByLabelText('New markup'), { target: { value: 'Check plenum' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  expect(await screen.findByLabelText('New markup')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('New markup'), { target: { value: 'Second page' } })
+  expect(first.submit).not.toHaveBeenCalled()
+  first.unmount()
+
+  const second = await open(true, undefined, true, true, memory)
+  expect(await screen.findByLabelText('New markup')).toHaveValue('Second page')
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+  expect(await screen.findByLabelText('New markup')).toHaveValue('Check plenum')
+  expect(screen.getByLabelText('Link to element ID')).toHaveValue('level')
+  fireEvent.click(screen.getByRole('button', { name: 'Link markup' }))
+  expect(second.submit).toHaveBeenCalledTimes(1)
+  expect(memory.drafts).toBeUndefined()
+  expect(Object.values(second.current().elements).map(pdfMarkupOf).find(m => m?.note === 'Check plenum')).toMatchObject({
+    elementIds: ['level'], style: 'rect', evidence: { locator: { page: 1, region: { left: 0, top: 0, right: 1, bottom: 1 } } },
+  })
+})
+
+test('existing question edits never persist as new notes or overwrite a previous new note', async () => {
+  const memory: PdfTabMemory = { page: 2 }
+  const first = await open(true, undefined, true, true, memory)
+  fireEvent.change(await screen.findByLabelText('New markup'), { target: { value: 'New note' } })
+  fireEvent.click(screen.getByRole('button', { name: /rect .* Check clearance/ }))
+  fireEvent.change(screen.getByLabelText('Edit markup'), { target: { value: 'Unsaved edit' } })
+  first.unmount()
+  const second = await open(true, undefined, true, true, memory)
+  expect(await screen.findByLabelText('New markup')).toHaveValue('New note')
+  expect(screen.queryByLabelText('Edit markup')).toBeNull()
+  expect(second.submit).not.toHaveBeenCalled()
+})
+
+test.each(['branch', 'bytes', 'view only', 'denied'])('drops pending notes on a change of %s', async change => {
+  const memory: PdfTabMemory = {}
+  const first = await open(true, undefined, true, true, memory)
+  fireEvent.change(await screen.findByLabelText('New markup'), { target: { value: 'Private note' } })
+  expect(memory.drafts?.pages.size).toBe(1)
+  first.unmount()
+  const changed = jest.fn(async () => fixture(new TextEncoder().encode('%PDF-1.7 revised')))
+  const next = await open(change !== 'view only', change === 'bytes' ? changed : undefined, true, change !== 'denied',
+    memory, change === 'branch' ? 'Different branch' : 'Review copy')
+  if (change === 'denied') await screen.findByRole('alert')
+  else await screen.findByLabelText('PDF markup regions')
+  expect(screen.queryByDisplayValue('Private note')).toBeNull()
+  expect(memory.drafts).toBeUndefined()
+  expect(next.submit).not.toHaveBeenCalled()
 })

@@ -4,6 +4,7 @@ import {
   evaluateAnnualMaintenanceDelta,
   evaluateEmbodiedCarbonDelta,
   isDeterminationRecord,
+  phaseWorkScope,
   quantityDeltasBetween,
   readEmbodiedCarbonSource,
   readMaintenanceCostSource,
@@ -39,7 +40,8 @@ import type { CompareScenariosOptions } from "./epjson/annual-and-scenarios";
  * `ScenarioOverlay` on it. Every figure is an existing read: energy is
  * `thermal.compareScenarios`, quantities are `quantityDeltasBetween`, first
  * cost is the caller's own price book on both sides, carbon is the caller's
- * own A1–A3 factor source over layers/takeoff, and maintenance is the caller's
+ * own A1–A3 factor source over layers/takeoff for what the job builds (as
+ * first cost is: what was there before the job is neither), and maintenance is the caller's
  * own service rates over handover `maintenance_tasks`. Energy prices, cost
  * books and maintenance rates are private to the caller and never stored in
  * the model by default.
@@ -163,6 +165,8 @@ export interface DesignValueCarbon {
   readonly unfactoredShare: number;
   readonly unfactored: readonly EmbodiedCarbonUnfactored[];
   readonly factorsUsed: readonly EmbodiedCarbonFactorRef[];
+  /** Changed elements that were there before the job: they add no carbon, and are in no other figure here. Absent when there are none. */
+  readonly existingElementCount?: number;
 }
 
 export interface DesignValueMaintenanceCost {
@@ -372,6 +376,8 @@ export function designValueLedger(model: ModelState, input: DesignValueLedgerInp
   const warnings: string[] = [];
   const digests: Record<string, string> = Object.create(null) as Record<string, string>;
   const changedBy = new Map<string, ReadonlySet<string>>();
+  // An overlay can't move an element to another phase, so one read serves every side. Null: everything is new.
+  const built = carbonSource ? phaseWorkScope(model)?.built ?? null : null;
 
   const rows = decisions.map((d): DesignValueRow => {
     const notCompared: DesignValueNotCompared[] = [];
@@ -470,10 +476,14 @@ export function designValueLedger(model: ModelState, input: DesignValueLedgerInp
     if (!carbonSource) {
       skip("carbon", input.carbonNotGivenReason ?? CARBON_NOT_GIVEN);
     } else {
-      const c = evaluateEmbodiedCarbonDelta(fromElements, toElements, changedIds, carbonSource);
+      const c = evaluateEmbodiedCarbonDelta(fromElements, toElements, built ? changedIds.filter((id) => built.has(id)) : changedIds, carbonSource);
+      const existing = built ? changedIds.filter((id) => !built.has(id)).length : 0;
+      if (existing > 0) {
+        warnings.push(`Decision "${label}" embodied carbon leaves out ${existing} changed element${existing === 1 ? " that was" : "s that were"} there before the job.`);
+      }
       if (c.compared) {
         const { compared: _ok, ...rest } = c;
-        carbon = rest;
+        carbon = existing > 0 ? { ...rest, existingElementCount: existing } : rest;
         if (c.coverage === "partial") {
           warnings.push(`Decision "${label}" embodied carbon covers ${c.factoredCount} of ${c.factoredCount + c.unfactoredCount} evaluated items (${Math.round(c.unfactoredShare * 100)}% unfactored, identical on both sides).`);
         }

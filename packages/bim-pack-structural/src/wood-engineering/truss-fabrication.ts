@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalBytes, convexIntersectionArea, sha384Digest } from "@permitzip/bim-kernel";
+import { csvField } from "@permitzip/bim-kernel/csv-field";
 import { z } from "zod";
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import type { WordSystem } from "../calc-words";
@@ -37,6 +38,8 @@ export const woodTrussFabricationInputSchema = z.strictObject({
     source: words("the plate layout drawing"), width_in: size, height_in: size,
     dx_in: z.number().finite().min(-120).max(120), dy_in: z.number().finite().min(-120).max(120), angle_deg: z.number().finite().min(-180).max(180),
   })).max(160).default([]),
+  /** The longest stick the shop can get. A cut from a longer one has to be spliced, and a splice is the designer's. */
+  stock: z.strictObject({ longest_in: z.number().finite().positive().max(1_200), source: words("where the longest stock length comes from") }).optional(),
   verification: z.strictObject({
     basis_digest: z.string().regex(/^sha384:[0-9a-f]{96}$/),
     source: words("the external truss design and revision"),
@@ -53,8 +56,19 @@ export interface TrussCutRow {
   readonly depthIn: number; readonly centreLengthIn: number; readonly stockLengthIn: number;
   readonly startInsetIn: number; readonly endInsetIn: number; readonly startAngleDeg: number; readonly endAngleDeg: number;
 }
+/** Bracing the lumber check counts on, in one length of a member between two joints. It is put on where the truss stands, not in the shop. */
+export interface TrussBraceRow {
+  readonly member: string; readonly from: string; readonly to: string; readonly rows: number;
+  /** The unbraced length the check used: no two rows, and no row and joint, may be further apart. */
+  readonly atMostIn: number;
+  /** Equal spaces, inches along the centre line from the member's first joint. */
+  readonly atIn: readonly number[];
+  readonly compressionLb: number;
+  /** On each row; null where the analysis states no share of the compression. */
+  readonly forceLb: number | null;
+}
 export interface WoodTrussFabricationResult {
-  readonly basisDigest: string; readonly cuts: readonly TrussCutRow[];
+  readonly basisDigest: string; readonly cuts: readonly TrussCutRow[]; readonly bracing: readonly TrussBraceRow[];
   readonly plates: z.output<typeof woodTrussFabricationInputSchema>["plates"];
   /** Joint coordinates from the same parsed design as the checked stock and plate schedules. */
   readonly layout: Pick<z.output<typeof woodTrussAnalysisInputSchema>, "mark" | "joints">;
@@ -193,8 +207,21 @@ function fabrication(i: z.output<typeof woodTrussFabricationInputSchema>): Worke
   for (const j of a.joints) for (const face of ["near", "far"] as const) {
     if (!faces[face].has(j.id)) open.push(`No ${face} plate at ${j.id}; this workflow requires a plate on both faces.`);
   }
+  if (i.stock) for (const c of cuts) if (c.stockLengthIn > i.stock.longest_in + 1e-6)
+    open.push(`${c.member} needs a ${c.stockLengthIn} in. stick, and the longest there is ${i.stock.longest_in} in. (${i.stock.source}). It needs a splice from the truss designer, as separate pieces.`);
+  const restraints = analysis.detail?.restraints ?? [];
+  // Limit generated stations across the drawing and CSV before expanding any arrays.
+  // This is an output budget only. The analysis can still report the full row count.
+  if (restraints.reduce((sum, r) => sum + r.rows, 0) > 10_000)
+    return "More than 10,000 bracing locations on one truss. Check the unbraced lengths and their units.";
+  const bracing = restraints.flatMap((r) => r.panels.map((p): TrussBraceRow => ({
+    member: r.member, from: p.from, to: p.to, rows: p.rows, atMostIn: r.unbracedIn,
+    atIn: Array.from({ length: p.rows }, (_, n) => p.startIn + p.lengthIn * (n + 1) / (p.rows + 1)),
+    compressionLb: r.compressionLb, forceLb: r.forceLb,
+  })));
   let basisDigest: string;
-  try { basisDigest = digestOf({ analysis: a, pieces: i.pieces, plates: i.plates }); }
+  // The stock length is in the digest only where it is stated, so a record made before it could be still matches.
+  try { basisDigest = digestOf({ analysis: a, pieces: i.pieces, plates: i.plates, ...(i.stock ? { stock: i.stock } : {}) }); }
   catch { return "The analysis or layout contains text that cannot be included in the input digest."; }
   const v = i.verification;
   if (!v) open.push("External joint, bearing, deflection, bracing and handling records are not supplied.");
@@ -224,7 +251,7 @@ function fabrication(i: z.output<typeof woodTrussFabricationInputSchema>): Worke
     ],
     values: [{ key: "fabrication_basis", label: "Fabrication input digest", value: basisDigest, unit: null, cite: [stated("Input digest", "not a signature or proof of approval")] }],
     steps: cuts.map((c) => ({ label: `Cut ${c.member}`, detail: `${c.size}, ${c.stockLengthIn} in stock, cuts at ${c.startAngleDeg}° and ${c.endAngleDeg}°`, cite: [stated("Cut layout", "straight member geometry and stated end cuts")] })),
-    detail: { basisDigest, cuts, plates: i.plates, layout: { mark: a.mark, joints: a.joints }, analysis: analysis.detail },
+    detail: { basisDigest, cuts, bracing, plates: i.plates, layout: { mark: a.mark, joints: a.joints }, analysis: analysis.detail },
   };
 }
 
@@ -270,17 +297,15 @@ export const WOOD_TRUSS_FABRICATION_EXAMPLE = {
   },
 } satisfies WoodTrussFabricationInput;
 export const WOOD_TRUSS_FABRICATION_CALC = defineCalc({
-  id: WOOD_TRUSS_FABRICATION_CALC_ID, version: "1.0.0", domain: "struct",
+  id: WOOD_TRUSS_FABRICATION_CALC_ID, version: "1.1.0", domain: "struct",
   title: "Wood truss fabrication handoff",
   summary: "Checks straight single-ply cut geometry and prepares cut and plate schedules using a matching externally supplied design record. It does not design metal plates or authorize production.",
   codeFamily: null, needsModel: false, input: woodTrussFabricationInputSchema, example: WOOD_TRUSS_FABRICATION_EXAMPLE,
   run: (input) => runWoodTrussFabrication(input),
 });
 
-const cell = (v: string | number): string => {
-  const s = typeof v === "string" && /^[\s]*[=+\-@]/.test(v) ? "'" + v : String(v);
-  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-};
+// Preserve negative-looking string identifiers as text, while numeric cut dimensions stay numeric.
+const cell = (v: string | number): string => csvField(typeof v === "string" && v.trimStart().startsWith("-") ? "'" + v : String(v), typeof v === "string");
 const csv = (rows: readonly (readonly (string | number)[])[]): string => rows.map((r) => r.map(cell).join(",")).join("\n");
 
 const xml = (s: string): string => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -304,20 +329,37 @@ function drawingOf(result: WoodTrussFabricationResult): string {
   const minX = Math.min(...points.map((p) => p.x)), maxX = Math.max(...points.map((p) => p.x));
   const minY = Math.min(...points.map((p) => p.y)), maxY = Math.max(...points.map((p) => p.y));
   const font = Math.max(maxX - minX, maxY - minY) / 85;
-  const pad = font * 3, width = maxX - minX + 2 * pad, height = maxY - minY + 2 * pad;
+  const pad = font * 3, width = maxX - minX + 2 * pad, height = maxY - minY + 2 * pad + font * 3;
   const polygons = shapes.map((s) => `<polygon points="${s.points.map((p) => `${p.x},${p.y}`).join(" ")}" fill="${s.plate ? "none" : "#f4dfb6"}" stroke="${s.plate ? "#28618c" : "#423b30"}" stroke-width="${font / 12}"${s.far ? ' stroke-dasharray="' + font / 2 + ' ' + font / 3 + '"' : ""}/>`).join("");
   const labels = shapes.filter((s) => !s.plate).map((s) => {
-    const x = s.points.reduce((n, p) => n + p.x, 0) / s.points.length;
-    const y = s.points.reduce((n, p) => n + p.y, 0) / s.points.length;
+    // A fifth of the way along: joints and bracing are usually at halves, thirds and quarters.
+    const [a, b, c, d] = s.points as [Point, Point, Point, Point];
+    const x = (0.8 * (a.x + d.x) + 0.2 * (b.x + c.x)) / 2, y = (0.8 * (a.y + d.y) + 0.2 * (b.y + c.y)) / 2 - font / 3;
     return `<text x="${x}" y="${-y}" font-size="${font}" text-anchor="middle">${xml(s.label)}</text>`;
   }).join("");
+  const text = (at: Point, words: string, more = "") => `<text x="${at.x}" y="${-at.y}" font-size="${font}"${more}>${xml(words)}</text>`;
+  // Beside its joint, not on the members' marks.
+  const names = result.layout.joints.map((j) => text({ x: j.x_in + font * 0.6, y: j.y_in + font * 0.6 }, j.id, ` font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="${font / 3}"`)).join("");
+  const braces = result.bracing.flatMap((b) => {
+    const c = result.cuts.find((x) => x.member === b.member), from = c && joints.get(c.from), to = c && joints.get(c.to);
+    if (!c || !from || !to) return [];
+    const l = Math.hypot(to.x - from.x, to.y - from.y), h = c.depthIn / 2;
+    return b.atIn.map((s) => {
+      const x = from.x + (to.x - from.x) * s / l, y = -(from.y + (to.y - from.y) * s / l);
+      return `<path d="M ${x - h} ${y - h} L ${x + h} ${y + h} M ${x - h} ${y + h} L ${x + h} ${y - h}" fill="none" stroke="#a3341f" stroke-width="${font / 5}"/>`;
+    });
+  });
   const dimY = -minY + font * 1.3;
   const dimension = `<path d="M ${minX} ${dimY - font / 3} v ${font * 2 / 3} m 0 ${-font / 3} H ${maxX} m 0 ${-font / 3} v ${font * 2 / 3}" fill="none" stroke="#172b3a" stroke-width="${font / 12}"/><text x="${(minX + maxX) / 2}" y="${dimY + font}" font-size="${font}" text-anchor="middle">Layout width ${round(maxX - minX)} in</text>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX - pad} ${-maxY - pad} ${width} ${height}" role="img"><title>Truss ${xml(result.layout.mark ?? "layout")} — stated cuts and plates, inches</title><g transform="scale(1,-1)">${polygons}</g><g fill="#172b3a" font-family="sans-serif">${labels}${dimension}</g></svg>`;
+  const under = [
+    `Truss ${result.layout.mark ?? "layout"}, revision ${result.analysis.revision}. Input digest ${result.basisDigest.slice(7, 23)}`,
+    ...(braces.length ? ["X: row of bracing the lumber check counts on, put on where the truss stands. See the bracing schedule"] : []),
+  ].map((line, k) => text({ x: minX, y: -(dimY + font * (2.6 + 1.4 * k)) }, line)).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX - pad} ${-maxY - pad} ${width} ${height}" role="img"><title>Truss ${xml(result.layout.mark ?? "layout")} — stated cuts and plates, inches</title><g transform="scale(1,-1)">${polygons}</g><g fill="#172b3a" font-family="sans-serif">${labels}${names}${dimension}${under}</g>${braces.join("")}</svg>`;
 }
 
 /** Export schedules and a planar layout only when the current checks pass. */
-export function woodTrussFabricationCsv(raw: unknown, units: WordSystem = "imperial"): { readonly cuts: string; readonly plates: string; readonly drawingSvg: string } | { readonly refused: string } {
+export function woodTrussFabricationCsv(raw: unknown, units: WordSystem = "imperial"): { readonly cuts: string; readonly plates: string; readonly bracing: string; readonly drawingSvg: string } | { readonly refused: string } {
   const out = runWoodTrussFabrication(raw, units);
   if (!out.detail || out.values.find((v) => v.key === "status")?.value !== "passes") {
     return { refused: "Complete the truss analysis, cut layout and matching external verification before exporting." };
@@ -327,6 +369,8 @@ export function woodTrussFabricationCsv(raw: unknown, units: WordSystem = "imper
       ...out.detail.cuts.map((c) => [c.member, c.size, c.from, c.to, c.depthIn, c.centreLengthIn, c.stockLengthIn, c.startInsetIn, c.endInsetIn, c.startAngleDeg, c.endAngleDeg])]),
     plates: csv([["Joint", "Face", "Product", "Source", "Width (in)", "Height (in)", "X offset (in)", "Y offset (in)", "Angle (deg)"],
       ...out.detail.plates.map((p) => [p.joint, p.face, p.product, p.source, p.width_in, p.height_in, p.dx_in, p.dy_in, p.angle_deg])]),
+    bracing: csv([["Member", "From", "To", "Rows", "No further apart than (in)", "At, from the member's first joint (in)", "Compression in the member (lb)", "Force on each row (lb)"],
+      ...out.detail.bracing.map((b) => [b.member, b.from, b.to, b.rows, b.atMostIn, b.atIn.join("; "), Math.round(b.compressionLb), b.forceLb === null ? "not stated" : Math.round(b.forceLb)])]),
     drawingSvg: drawingOf(out.detail),
   };
 }

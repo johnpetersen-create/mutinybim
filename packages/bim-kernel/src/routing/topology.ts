@@ -324,6 +324,16 @@ export function collectBranchElements(
   };
 }
 
+/** The straight pieces of one continuous run. A change of system starts a new
+ * run. Two branches sharing a double takeoff are also separate runs. */
+export function connectedRunPieces(elements: Elements, seed: RunSegment): RunSegment[] {
+  const branch = collectBranchElements(elements, seed.id, { includeSubBranches: false, keepTakeoffs: true });
+  return branch.segmentIds.flatMap((id) => {
+    const piece = elements[id];
+    return piece?.kind === "run_segment" && piece.systemId === seed.systemId ? [piece] : [];
+  });
+}
+
 /**
  * An in-line fitting (not hosted on a trunk, not a cap) that loses at least one
  * side to `removed` and keeps at most one side joined to something (a piece, a

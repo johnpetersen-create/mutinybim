@@ -262,6 +262,26 @@ function checkedOutline(raw: readonly SectionPoint[]): CheckedOutline | null {
   return out;
 }
 
+/** True only when the stored beam or column fills its section box. A malformed
+ * explicit profile cannot fall back to the implicit solid rectangle. */
+export function hasSolidRectangularSection(el: Beam | Column): boolean {
+  if (el.sectionHole !== undefined) return false;
+  if (el.sectionOutline === undefined) {
+    const w = el.kind === "beam" ? el.widthMm : el.size?.x;
+    const d = el.kind === "beam" ? el.depthMm : el.size?.y;
+    return typeof w === "number" && Number.isFinite(w) && w > 0 && typeof d === "number" && Number.isFinite(d) && d > 0;
+  }
+  const outline = memberSectionOutline(el);
+  if (!outline) return false;
+  const { minX, maxX, minY, maxY } = sectionOutlineBox(outline);
+  // A simple ring entirely on the perimeter may include redundant vertices.
+  return outline.every((p, i) => {
+    const q = outline[(i + 1) % outline.length];
+    return !!q && ((p.x === q.x && (p.x === minX || p.x === maxX)) ||
+      (p.y === q.y && (p.y === minY || p.y === maxY)));
+  });
+}
+
 /** Cross-section area of a beam or column with its own outline, mm², or null when it has none. */
 export function memberSectionAreaMm2(el: BimElement): number | null {
   const outline = memberSectionOutline(el);

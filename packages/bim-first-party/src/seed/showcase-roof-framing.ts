@@ -2,7 +2,7 @@
 import { commandSchema, type Command, type ModelState } from "@permitzip/bim-kernel";
 import {
   ndsBasisOf, ndsCodeOfRecord, isRefused, ROOF_FRAMING_CATEGORY, ROOF_FRAMING_CLASS, ROOF_FRAMING_SHEET_ID, roofMemberGeometryOf, roofSettingValues, SAMPLE_SAWN_VALUES, saveWoodDesignCommand,
-  WOOD_DESIGN_SHEET_ID,
+  WOOD_DESIGN_SHEET_ID, GRAVITY_TRANSFER_CATEGORY, GRAVITY_TRANSFER_CLASS, GRAVITY_TRANSFER_SHEET_ID, transferSettingValues,
 } from "@permitzip/bim-pack-structural";
 
 /**
@@ -33,6 +33,9 @@ export const ROOF_FRAMING_IDS = {
   beam: "s610-eave-beam",
   posts: ["s610-eave-west", "s610-eave-east"],
   strip: "s610-eave-footing",
+  ridgeStrip: "s610-ridge-strip",
+  northStrip: "s610-north-strip",
+  transfer: "s610-transfer",
   framing: "s610-roof-framing",
   plan: "view-s610-plan",
   section: "view-s610-section",
@@ -47,7 +50,7 @@ const at = (xIn: number, yIn: number) => ({ x: Math.round(X0 + xIn * IN), y: Mat
 /** The engineer's rafter inputs: 12 psf dead and 20 psf roof live on plan, at 16 in. */
 export const S610_RAFTER_LOADS = {
   load_basis: "horizontal",
-  load_source: "Synthetic: 12 psf dead and 20 psf roof live on plan, 16 in. spacing",
+  load_source: "Synthetic: 12 psf dead and 20 psf roof live on plan at scheduled rafter spacing",
   material: "sawn_lumber",
   dead_plf: 16,
   live_plf: 26.67,
@@ -66,7 +69,7 @@ export const S610_RAFTER_LOADS = {
  */
 export const S610_RIDGE_LOADS = {
   ...S610_RAFTER_LOADS,
-  load_source: "Synthetic: 12 ft of roof each side at 12 psf dead and 20 psf roof live on plan, on all three plies",
+  load_source: "Synthetic: half each roof run at 12 psf dead and 20 psf roof live on plan, shared by three plies",
   dead_plf: 144,
   live_plf: 240,
   size_factor: 1.0,
@@ -83,6 +86,15 @@ export function showcaseRoofFraming(): readonly Command[] {
     blockingAtSupports: true,
   });
   if ("refused" in encoded) throw new Error(`S-610: ${encoded.refused}`);
+  const transfer = transferSettingValues({
+    framing: [ids.framing],
+    floorLoads: {},
+    roofLoads: {
+      dead: { psf: 12, source: "Synthetic roof dead load on plan, matching the rafter and ridge" },
+      roof_live: { psf: 20, source: "Synthetic roof live load on plan, matching the rafter and ridge" },
+    },
+  });
+  if ("refused" in transfer) throw new Error(`S-610: ${transfer.refused}`);
   const wall = (elementId: string, yIn: number, heightIn = WALL_H_IN): Command => ({
     type: "create_element", elementId, levelId: "L1", kind: "wall",
     placement: { kind: "line", start: at(elementId === south ? 5.5 : 0, yIn), end: at(elementId === south ? 354.5 : 360, yIn) },
@@ -95,6 +107,11 @@ export function showcaseRoofFraming(): readonly Command[] {
       placement: { kind: "point", position: at(180, 2.75) }, size: { widthMm: 384 * IN, depthMm: 24 * IN },
       values: { mark: "S610-F1", "struct.footing_thickness_mm": 10 * IN },
     },
+    ...([[ids.ridgeStrip, 144], [ids.northStrip, 285.25]] as const).map(([elementId, y], i): Command => ({
+      type: "create_element", elementId, levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad",
+      placement: { kind: "point", position: at(180, y) }, size: { widthMm: 384 * IN, depthMm: 24 * IN },
+      values: { mark: `S610-F${i + 2}`, "struct.footing_thickness_mm": 10 * IN },
+    })),
     ...ids.posts.map((elementId, i): Command => ({
       type: "create_element", elementId, levelId: "L1", kind: "column", material: "timber",
       placement: { kind: "point", position: at(i === 0 ? 2.75 : 357.25, 2.75) },
@@ -118,6 +135,12 @@ export function showcaseRoofFraming(): readonly Command[] {
       placement: { kind: "point", position: at(180, 144), rotationDeg: 0 }, size: { widthMm: Math.round(30 * FT), depthMm: Math.round(26 * FT) },
       values: Object.fromEntries(Object.entries(encoded.values).filter(([, v]) => v !== null)),
     } as Command,
+    commandSchema.parse({
+      type: "create_element", elementId: ids.transfer, levelId: "L1", kind: "component",
+      category: GRAVITY_TRANSFER_CATEGORY, classId: GRAVITY_TRANSFER_CLASS,
+      placement: { kind: "point", position: at(180, -30) }, size: { widthMm: FT, depthMm: FT },
+      values: Object.fromEntries(Object.entries(transfer.values).filter(([, v]) => v !== null)),
+    }),
   ];
 }
 
@@ -141,7 +164,7 @@ export function showcaseRoofFramingSheet(model: ModelState): readonly Command[] 
     design(S610_RAFTER, { ...S610_RAFTER_LOADS, bearing_seat_in: 2 }),
     design(S610_RIDGE, S610_RIDGE_LOADS),
     { type: "create_group", groupId: ROOF_FRAMING_GROUP, name: "S-610 Wood Roof Framing", description: "A synthetic gable roof, its eave beam and walls and its derived wood roof framing; shown only on S-610.", defaultVisibility: "hide" },
-    { type: "assign_elements_to_group", groupId: ROOF_FRAMING_GROUP, ids: [ids.roof, ...ids.walls, ids.beam, ...ids.posts, ids.strip, ids.framing] },
+    { type: "assign_elements_to_group", groupId: ROOF_FRAMING_GROUP, ids: [ids.roof, ...ids.walls, ids.beam, ...ids.posts, ids.strip, ids.ridgeStrip, ids.northStrip, ids.framing, ids.transfer] },
     { type: "create_view", viewId: ids.plan, name: "Roof Framing Plan", viewType: "floor_plan", crop: { min: at(-24, -36), max: at(384, 324) }, props: { ...show, discipline: "structure", level: "Level 1", scale: 48, detailLevel: "fine" } },
     {
       // Across the ridge between two rafters' lines: the rafters' seats on the beam and wall, the ridge beam and its middle post.
@@ -167,10 +190,14 @@ export function showcaseRoofFramingSheet(model: ModelState): readonly Command[] 
       block: { template: "Ridge beam check (NDS 2018 ASD)", subjectId: ids.framing, title: "RIDGE BEAM CHECK", calc: { template: WOOD_DESIGN_SHEET_ID, options: { member: S610_RIDGE } } },
     },
     {
+      type: "add_field_block", itemId: "calc-s610-transfer", sheetId: ROOF_FRAMING_SHEET, at: { x: 330, y: 184 }, textSize: 1.5,
+      block: { template: "Gravity load path schedule", subjectId: ids.transfer, title: "ROOF REACTIONS AT POSTS AND FOOTINGS", calc: { template: GRAVITY_TRANSFER_SHEET_ID, options: { memberRows: 0 } } },
+    },
+    {
       type: "create_text_note", itemId: "note-s610-basis", ownerId: ROOF_FRAMING_SHEET, at: { x: 30, y: 450 }, width: 290, textSize: 2.3,
       paragraphs: [
         { runs: [{ text: "WOOD ROOF FRAMING WORKED OUT FROM THE ROOF", bold: true }] },
-        { runs: [{ text: "1. THE FRAMING SET STORES ONLY THE ENGINEER'S INPUTS: 2x8 RAFTERS AT 16 IN., THE SOUTH EAVE BEAM AND NORTH WALL, A 3-2x12 RIDGE BEAM ON 6x6 POSTS AT BOTH GABLES AND TWO BETWEEN, BLOCKING OVER SUPPORTS. NOTHING IS INFERRED." }] },
+        { runs: [{ text: "1. THE FRAMING SET STORES ONLY THE ENGINEER'S INPUTS: 2x8 RAFTERS AT SCHEDULED SPACING, THE SOUTH EAVE BEAM AND NORTH WALL, A 3-2x12 RIDGE BEAM ON 6x6 POSTS AT BOTH GABLES AND TWO BETWEEN, BLOCKING OVER SUPPORTS. NOTHING IS INFERRED." }] },
         { runs: [{ text: "2. RAFTERS, THEIR SEATS AND HEELS, THE RIDGE BEAM'S PIECES AND THE POSTS ARE DERIVED FROM THE ROOF'S PLANES ON EVERY READ. HIPS AND JACKS ARE FRAMED ON HIP ROOFS; A SHED OR FLAT ROOF'S HOLES GET HEADERS, TRIMMERS AND TAILS. A RAFTER END OVER NO SUPPORT, A SUPPORT THAT LEAVES NO SEAT, A VALLEY OR A NON-CONVEX ROOF IS REPORTED, NEVER GUESSED." }] },
         { runs: [{ text: "3. THE FRAMING IS CHECKED FOR CLASHES WITH STRUCTURE, WALLS AND SERVICES, NOT WITH ITS OWN ROOF, SUPPORTS OR PARTS. CLASHES ARE REPORTED; NOTHING IS CUT OR MOVED." }] },
         { runs: [{ text: "4. R5 AND THE WHOLE THREE-PLY RIDGE BEAM ARE CHECKED WITH struct.wood_roof_member UNDER THE PROJECT'S NDS 2018 CODE OF RECORD: THE MEMBER AS A BEAM ALONG ITS SLOPE, SPAN, SLOPE AND SEAT FROM THE FRAMING, LOADS ON PLAN AND VALUES AS STATED. AXIAL FORCE, RAFTERS ON A RIDGE BOARD, HIPS, JACKS AND TRUSSES ARE NOT DESIGNED; TRUSSES ARE CHECKED FOR FIT ONLY." }] },

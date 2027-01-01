@@ -1172,13 +1172,13 @@ export function foundationCandidates(footings: readonly FrameFooting[], column: 
  * column rule, for a post or a wall's station): a pad or strip footing, or, through a pedestal, the pad under it.
  * Equal matches are all returned, never one picked by element order.
  */
-export function foundationsUnder(footings: readonly FrameFooting[], point: Vec2, z: number): readonly FrameFooting[] {
+export function foundationsUnder(footings: readonly FrameFooting[], point: Vec2, z: number, accepts?: (id: string) => boolean): readonly FrameFooting[] {
   const matches: FrameFooting[] = [];
   const index = footingBuckets(footings);
-  const only = bearingAt(index.near(point), point, z, matches);
+  const only = bearingAt(index.near(point).filter(f => !accepts || accepts(f.id)), point, z, matches);
   if (!only?.pedestal) return matches.filter((f) => !f.pedestal);
   const pads: FrameFooting[] = [];
-  bearingAt(index.near(only.position).filter((f) => !f.pedestal), only.position, only.pedestal.baseZMm, pads);
+  bearingAt(index.near(only.position).filter((f) => !f.pedestal && (!accepts || accepts(f.id))), only.position, only.pedestal.baseZMm, pads);
   return pads;
 }
 

@@ -1,7 +1,7 @@
 import { withDefaultModelStatePacks } from "../packs/scope";
 import { cropIsOn } from "../crop";
 import { elementInCrop } from "./element-in-crop";
-import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
+import { classesHiddenAboveCut, elementClass, elementLook, fullInkById } from "../categories/element";
 import { elementMarkText } from "../annotation/annotations";
 import { documentIndex } from "../commands/views";
 import { disciplineLabel } from "../disciplines/registry";
@@ -118,7 +118,7 @@ function explainInScope(model: ModelState, viewId: string): PlanVisibilityReport
       discipline,
       drawnFor: drawnDisciplinesOf(model.elements, el),
       drawn: isDrawn,
-      tone: isDrawn ? (isUnderlay(el) ? "halftone" : tone(el)) : null,
+      tone: isDrawn ? (isUnderlay(el) && !fullInkById(props, el.id) ? "halftone" : tone(el)) : null,
       fromOtherLevel,
       reason: isDrawn ? "drawn" : passesFilters ? "outside the view crop" : hiddenReason(model, view, el, outside, aboveCut, fromOtherLevel),
     });

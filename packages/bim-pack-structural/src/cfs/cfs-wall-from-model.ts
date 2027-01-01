@@ -5,14 +5,15 @@ import { inputDigest } from "../json-parts";
 import { Asked, KeptFraming, sameAnswer } from "./cfs-kept";
 import { otherWallMaterial } from "../wall-material";
 import { framingMemberId, framingSetsOfWall, joinsOf, openingsOf } from "../wood-framing/wall-framing-from-model";
-import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-members";
+import { isComplete, type FramingFinding, type FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { canRoll, selectedProduct, twiceSelected, type CfsRolling } from "./cfs-catalog";
 import { productConflicts } from "./cfs-product-check";
 import { designationKey } from "./cfs-section";
 import { cautionFinding } from "./cfs-check";
 import { cfsCodes, editionMarks, type CfsEditions } from "./cfs-edition";
-import { designCfsWall, type CfsCoverage, type CfsDesignRow, type CfsOpenItem, type CfsWallDesignRead } from "./cfs-wall-design";
-import { type CfsAssembledHeader, headersPressedAcross, type CfsPanel } from "./cfs-wall-systems";
+import { cfsWallDemand, takedownOf, type CfsWallDemand, type LayWall } from "./cfs-takedown";
+import { designCfsWall, loadUprights, type CfsCoverage, type CfsDesignRow, type CfsOpenItem, type CfsWallDesignRead } from "./cfs-wall-design";
+import { type CfsAssembledHeader, headersPressedAcross, jacksBearMore, ownLoadsBear, type CfsPanel } from "./cfs-wall-systems";
 import { frameCfsWall, type CfsBox, type CfsServicePassage, type CfsWallMember } from "./cfs-wall-members";
 import { cfsWallFramingIndex, drawnSection, isCfsWall, readCfsWallSettings, trialCfsWallSettings, type CfsWallSettings, type CfsWallSettingsInput } from "./cfs-wall-settings";
 
@@ -37,6 +38,8 @@ export interface CfsWallRead {
   /** Its headers checked as assembled, each with what it was checked from. */
   readonly assembled: readonly CfsAssembledHeader[];
   readonly coverage: readonly CfsCoverage[];
+  /** What a gravity path brings it, where its design takes its loads from one. */
+  readonly demand: CfsWallDemand | null;
   /** What an acceptance would leave unsettled, in words. */
   readonly unresolved: readonly string[];
   readonly bracedMm: number;
@@ -78,15 +81,21 @@ export function cfsWallTrialLayout(elements: Elements, el: BimElement, settings:
   return "refused" in trial ? trial : compute(new Asked(elements), el, units, undefined, { settings: trial, problems: [] }, "layout").read;
 }
 
+/** A steel wall over another, laid out as the model has it. */
+export const layWall: LayWall = (elements, set) => {
+  const { read, laid } = compute(new Asked(elements), set, undefined, undefined, undefined, "layout");
+  return laid ? { members: laid.members, openings: laid.openings, complete: read.complete } : null;
+};
+
 /** The design is most of the work. It is kept with all it was worked out from besides the set itself: an edit that lays the wall again and changes none of that keeps it. */
 const designs = new WeakMap<BimElement, { readonly from: unknown; readonly designed: ReturnType<typeof designCfsWall> }>();
 /** Reads the model only by asking, so that all of what it depends on is kept with it. */
-function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?: Laid, trial?: ReturnType<typeof readCfsWallSettings>, scope?: "layout"): { readonly read: CfsWallRead; readonly laid?: Laid } {
+function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?: Laid, trial?: ReturnType<typeof readCfsWallSettings>, scope?: "layout"): { readonly read: CfsWallRead; readonly laid?: Laid & { readonly openings: readonly FramingOpeningInput[] } } {
   const { settings, problems } = trial ?? readCfsWallSettings(el);
   const { code, seismicReason, editions, records, unavailable } = ask.of((m) => cfsCodes(m, !!settings.systems?.panels.some((p) => p.basis === "seismic")));
   const findings: FramingFinding[] = problems.map((p, i) => ({ code: "bad-setting", severity: "error", subject: String(i), message: `A stored steel framing setting can't be read: ${p}.` }));
   const base = {
-    id: el.id, wallId: settings.wallId, settings, code, editions, members: [], design: [], items: [], panels: [], assembled: [], coverage: [], unresolved: ["the wall is not framed"], engineering: "none" as const, choice: "none" as const, despite: null, digest: "", rolling: [], passages: [], bracedMm: 0, studMm: 0, baseMm: 0,
+    id: el.id, wallId: settings.wallId, settings, code, editions, members: [], design: [], items: [], panels: [], assembled: [], coverage: [], demand: null, unresolved: ["the wall is not framed"], engineering: "none" as const, choice: "none" as const, despite: null, digest: "", rolling: [], passages: [], bracedMm: 0, studMm: 0, baseMm: 0,
     toPlan: (u: number, v: number): Vec2 => ({ x: u, y: v }), dependsOn: [...(settings.wallId ? [settings.wallId] : []), ...records],
   };
   const fail = (why: string, message: string, more: readonly string[] = []): { readonly read: CfsWallRead } => {
@@ -130,24 +139,41 @@ function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?
   const cos = dx / length;
   const sin = dy / length;
   const members = result.members.map((m) => ({ ...m, id: framingMemberId(el.id, m.key) }));
-  if (scope === "layout") return { read: { ...base, members, findings, complete: isComplete(findings), baseMm, bracedMm: result.bracedMm, studMm: result.studMm } };
+  if (scope === "layout") return { read: { ...base, members, findings, complete: isComplete(findings), baseMm, bracedMm: result.bracedMm, studMm: result.studMm }, laid: { ...result, openings } };
 
   // Everything the members, their loads and what they stand between are worked out from, and the editions.
-  const basis = [settings.layout, { ...settings.design, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, settings.fasteners, length, heightMm, baseMm, wall.thickness, openings, joins.start, joins.end, joins.tees, code.ok ? code.record.edition : code.state, ...(settings.systems ? [settings.systems] : []), ...(seismicReason ? ["no S400"] : []), ...editionMarks(editions), ...unavailable];
+  const down = settings.design?.takedown;
+  // The wall as framed here, which may be an option being tried, under the walls the model frames over it.
+  const demand = down ? ask.of((m) => cfsWallDemand(m, wall.id, { members: result.members, openings, complete: isComplete(findings) }, { path: down.path, edition: down.asce7, method: settings.design?.method ?? "ASD", ownWeight: !!down.ownWeight, bearing: layout.bearing === "bearing", leastDead: down.leastDead?.fraction ?? null }, layWall)) : null;
+  const onPath = down ? ask.of((m) => [down.path, ...(takedownOf(m, down.path, layWall)?.read.dependsOn ?? [])].filter((id) => !!m[id])) : [];
+  const basis = [settings.layout, { ...settings.design, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, settings.fasteners, length, heightMm, baseMm, wall.thickness, openings, joins.start, joins.end, joins.tees, code.ok ? code.record.edition : code.state, ...(settings.systems ? [settings.systems] : []), ...(seismicReason ? ["no S400"] : []), ...editionMarks(editions), ...unavailable, ...(demand ? [demand] : [])];
   // Until 2026-12-30 these headers read stronger at a jack (CFS-P4-02). Said here, an acceptance from before then goes out of date, and no other does.
   const pressed = headersPressedAcross(settings, result.members, openings);
-  const digest = inputDigest([...basis, ...(pressed.length ? ["G5 both flanges"] : [])]);
+  // Until 2026-12-31 what these openings' jacks bear on went unchecked where loads are stated by hand (CFS-P6-12). The same goes for them.
+  const jacks = settings.design && settings.systems?.anchors ? jacksBearMore(settings, result.members, openings, Math.max(0, ...loadUprights(result.members, openings, settings.design, settings.layout.spacingMm, null).map((x) => x.axialLb))) : [];
+  // From the same day, a stud with loads of its own bears with all of them, not with its share of the wall (CFS-P6-13).
+  const taken = demand && !("refused" in demand) ? demand : null;
+  const alone = settings.design && settings.systems?.anchors && Object.keys(settings.design.members).length ? ownLoadsBear(settings, result.members, openings, loadUprights(result.members, openings, settings.design, settings.layout.spacingMm, taken), taken) : [];
+  const marks = [...(pressed.length ? ["G5 both flanges"] : []), ...(jacks.length ? ["jacks bear"] : []), ...(alone.length ? ["own loads bear"] : [])];
+  const digest = inputDigest([...basis, ...marks]);
   const codeReason = code.ok ? null : code.reason;
-  const from = [result.members, openings, result.rowsMm, codeReason, seismicReason, length, heightMm, editions];
+  const from = [result.members, openings, result.rowsMm, codeReason, seismicReason, length, heightMm, editions, demand];
   const before = trial ? undefined : designs.get(el);
-  const designed = before && sameAnswer(before.from, from) ? before.designed : designCfsWall(settings, result.members, openings, result.rowsMm, codeReason, seismicReason, { lengthMm: length, heightMm, editions });
+  const designed = before && sameAnswer(before.from, from) ? before.designed : designCfsWall(settings, result.members, openings, result.rowsMm, codeReason, seismicReason, { lengthMm: length, heightMm, editions, demand });
   if (!trial) designs.set(el, { from, designed });
   const design = designed.rows;
   for (const key of designed.orphans) findings.push({ code: "orphan-member", severity: "warning", subject: key, message: `The steel design names member ${key}, which this wall no longer has.` });
   const accepted = settings.design?.acceptedFor;
   const choice = !accepted ? "none" : accepted === digest ? "current" : "stale";
-  const corrected = choice === "stale" && pressed.length > 0 && accepted === inputDigest(basis);
-  if (corrected) findings.push({ code: "choice-corrected", severity: "warning", message: `Accepted before a header strength was corrected. Check the steel headers at ${pressed.join(", ")} again and accept wall ${wall.id} again. A cripple stands within 1.5 webs of a jack there, and the two squeeze the header's web between them (S100 G5), so it holds less than it showed.` });
+  // The marks are in the order the corrections came, so an acceptance from before either one holds the first few of them, or none.
+  const held = choice === "stale" ? marks.findIndex((_, n) => accepted === inputDigest([...basis, ...marks.slice(0, n)])) : -1;
+  const since = held < 0 ? [] : marks.slice(held);
+  if (since.length) findings.push({ code: "choice-corrected", severity: "warning", message: [
+    `Accepted before a check was corrected. Check wall ${wall.id} again and accept it again.`,
+    ...(since.includes("G5 both flanges") ? [`Steel headers at ${pressed.join(", ")}: a cripple stands within 1.5 webs of a jack there, and the two squeeze the header's web between them (S100 G5), so it holds less than it showed.`] : []),
+    ...(since.includes("jacks bear") ? [`Jacks at ${jacks.join(", ")}: they press on what the wall bears on harder than its studs do, or their load isn't stated, and only the studs were checked there (systems.anchors.bearingLb).`] : []),
+    ...(since.includes("own loads bear") ? [`${alone.join(", ")}: loads stated for one member press on what the wall bears on, and only its share of the wall's was checked there (systems.anchors.bearingLb).`] : []),
+  ].join(" ") });
   else if (choice === "stale") findings.push({ code: "choice-stale", severity: "warning", message: `The steel sizes of wall ${wall.id} were accepted for other loads, geometry or editions. Check them again.` });
   const framed = isComplete(findings);
   for (const row of design) {
@@ -186,11 +212,11 @@ function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?
   }
   const neighbours = ask.of((m) => joins.met.flatMap((id) => [id, ...framingSetsOfWall(m, id).map((s) => s.id), ...(cfsWallFramingIndex(m).get(id)?.setIds ?? [])]));
   const read: CfsWallRead = {
-    ...base, members, findings, complete: framed, design, items: designed.items, panels: designed.panels, assembled: designed.assembled, coverage: designed.coverage, engineering: designed.engineering === "complete" && unresolved.length ? "open" : designed.engineering, unresolved, choice, despite, digest, rolling, passages: result.passages, bracedMm: result.bracedMm, studMm: result.studMm, baseMm,
-    dependsOn: [...new Set([...base.dependsOn, ...openings.map((o) => o.id), ...neighbours])].filter((id) => id !== el.id),
+    ...base, members, findings, complete: framed, design, items: designed.items, panels: designed.panels, assembled: designed.assembled, coverage: designed.coverage, demand: demand && !("refused" in demand) ? demand : null, engineering: designed.engineering === "complete" && unresolved.length ? "open" : designed.engineering, unresolved, choice, despite, digest, rolling, passages: result.passages, bracedMm: result.bracedMm, studMm: result.studMm, baseMm,
+    dependsOn: [...new Set([...base.dependsOn, ...openings.map((o) => o.id), ...neighbours, ...onPath])].filter((id) => id !== el.id),
     toPlan: (u, v) => ({ x: wall.start.x + cos * u - sin * v, y: wall.start.y + sin * u + cos * v }),
   };
-  return { read, laid: result };
+  return { read, laid: { ...result, openings } };
 }
 
 export interface CfsStrapSolid { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0: { readonly at: Vec2; readonly rise: Vec2 }; readonly tilt1: { readonly at: Vec2; readonly rise: Vec2 } }

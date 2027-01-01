@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, measureElement, signedPolygonArea, type BimElement, type UnitSystem } from "@permitzip/bim-kernel";
+import { elementsOfKind, lengthText, measureElement, signedPolygonArea, type BimElement, type UnitSystem } from "@permitzip/bim-kernel";
 import { connectorSetOf } from "../connectors/connectors-from-model";
 import { isConnectorSet } from "../connectors/connector-settings";
 import { fireBlockingOf } from "../fire-blocking/fire-blocking-from-model";
@@ -12,9 +12,11 @@ import { wallFramingOf } from "../wood-framing/wall-framing-from-model";
 import { isWallFraming } from "../wood-framing/wall-framing-settings";
 import { woodOrderOf } from "../wood-order/wood-order";
 import { roofFramingOf } from "../wood-roof/roof-framing-from-model";
-import { woodPanelsOf } from "../wood-panels/panels-from-model";
+import { readRoofSettings } from "../wood-roof/roof-framing-settings";
+import { readFramingSettings } from "../wood-framing/wall-framing-settings";
+import { woodPanelsFor, woodPanelsOf } from "../wood-panels/panels-from-model";
 import { isWoodPanels } from "../wood-panels/panel-settings";
-import { fasteningOf } from "../wood-purchase/fastening";
+import { fasteningForLists } from "../wood-purchase/fastening";
 import { isWoodPurchase, readWoodPurchase } from "../wood-purchase/purchase-settings";
 import { isWoodSet, type Elements } from "./house-scope";
 
@@ -37,6 +39,8 @@ export const TAKEOFF_GROUP_LABELS: Readonly<Record<TakeoffGroup, string>> = {
 export interface TakeoffLine {
   readonly group: TakeoffGroup;
   readonly item: string;
+  /** What tells it apart where `item` is not enough: a truss's mark, supplier, span and plies, the same in either unit system. */
+  readonly key?: string;
   readonly unit: "ea" | "mm" | "mm2" | "bd ft";
   readonly quantity: number;
   /** The sets and elements it is counted from. */
@@ -66,7 +70,8 @@ export function woodTakeoffOf(elements: Elements, framing: readonly string[], un
   const dep = (list: readonly string[] | undefined) => { for (const d of list ?? []) deps.add(d); };
   const house = new Set(ids);
   const faces: Record<"wall" | "floor" | "roof", { ids: string[]; mm2: number }> = { wall: { ids: [], mm2: 0 }, floor: { ids: [], mm2: 0 }, roof: { ids: [], mm2: 0 } };
-  const trusses = new Map<string, { n: number; from: Set<string> }>();
+  const trusses = new Map<string, { n: number; item: string; from: Set<string> }>();
+  const placedTrusses = new Set<string>();
   const seen = new Set<string>();
 
   const face = (kind: keyof typeof faces, hostId: string | null, key: string) => {
@@ -94,8 +99,10 @@ export function woodTakeoffOf(elements: Elements, framing: readonly string[], un
     if (roof) {
       face("roof", roof.roofId, "qto.area_surface");
       for (const t of roof.trusses) {
-        const k = `${t.mark}, ${t.supplier ?? "no supplier stated"}`;
-        const row = trusses.get(k) ?? { n: 0, from: new Set<string>() };
+        placedTrusses.add(t.partId);
+        const who = `${t.mark}, ${t.supplier ?? "no supplier stated"}`, plies = plural(t.plies, "ply").replace("plys", "plies");
+        const k = JSON.stringify([who, Math.round(t.spanMm), t.plies]);
+        const row = trusses.get(k) ?? { n: 0, item: `${who}, span ${lengthText(t.spanMm, units)}, ${plies}`, from: new Set<string>() };
         row.n += 1; row.from.add(id); trusses.set(k, row);
       }
     }
@@ -151,15 +158,17 @@ export function woodTakeoffOf(elements: Elements, framing: readonly string[], un
   const sawn = new Set(cut.cuts.map((c) => c.size));
   for (const p of cut.pieces) if (!sawn.has(p.size) && !planned.has(`${p.source}|${p.key}`)) { const s = made.get(p.size) ?? { n: 0, mm: 0 }; s.n += 1; s.mm += p.lengthMm; made.set(p.size, s); }
   for (const [k, s] of made) lines.push({ group: "engineered_wood", item: k, unit: "mm", quantity: s.mm, from: ids, basis: `net length of ${plural(s.n, "piece")}` });
-  for (const [k, t] of trusses) lines.push({ group: "trusses", item: k, unit: "ea", quantity: t.n, from: [...t.from], basis: "placed trusses. Their supplier lists the lumber and plates" });
+  for (const [k, t] of trusses) lines.push({ group: "trusses", item: t.item, key: k, unit: "ea", quantity: t.n, from: [...t.from], basis: "placed trusses. Their supplier lists the lumber and plates" });
 
   const where = { wall: ["Framed walls", "one face, less doors and windows"], floor: ["Framed floors", "plan area, less openings"], roof: ["Framed roofs", "along the slope, less openings"] } as const;
   for (const k of ["wall", "floor", "roof"] as const) if (faces[k].ids.length) lines.push({ group: "sheathing", item: where[k][0], unit: "mm2", quantity: faces[k].mm2, from: faces[k].ids, basis: where[k][1] });
   const fasteners = new Map<string, { n: number; from: Set<string>; where: Set<string> }>();
   const nail = (name: string, n: number, where: string, from: readonly string[]) => { if (n <= 0) return; const f = fasteners.get(name) ?? { n: 0, from: new Set<string>(), where: new Set<string>() }; f.n += n; f.where.add(where); for (const x of from) f.from.add(x); fasteners.set(name, f); };
   const laid = new Set<string>();
-  const layouts = sets(isWoodPanels, (el) => woodPanelsOf(elements, el, units));
-  for (const { id, r } of layouts) {
+  const listed = new Set(ids);
+  const layouts = woodPanelsFor(elements, sets(isWoodPanels, (el) => woodPanelsOf(elements, el, units)).flatMap(({ id }) => elements[id] ?? []), listed, units);
+  for (const { id, r, repeats } of layouts) {
+    if (repeats.length) missing.push({ group: "panels", why: `${id} lays panels an earlier layout already lays on ${repeats.slice(0, 3).join(", ")}${repeats.length > 3 ? ` and ${repeats.length - 3} more` : ""}. They are counted once, in the first layout by ID.` });
     for (const f of r.faces) laid.add(f.host);
     for (const b of r.buy) lines.push({ group: "panels", item: [b.panel.name, b.panel.grade, b.panel.treatment, `${b.panel.thicknessIn} x ${b.panel.widthIn} x ${b.panel.lengthIn} in.`].filter(Boolean).join(", "), unit: "ea", quantity: b.sheets + b.spare, from: [id], basis: `cutting plan of ${plural(b.pieces, "piece")}, ${b.spare ? `${b.spare} spare included` : "no spare stated"}` });
     for (const n of r.nails) nail(n.fastener, n.edge + n.boundary + n.field, "panels", [id]);
@@ -173,14 +182,22 @@ export function woodTakeoffOf(elements: Elements, framing: readonly string[], un
   const connectorFasteners: ConnectorFasteners[] = [];
   const products = new Map<string, { n: number; from: Set<string>; what: string }>();
   let anchors = 0;
+  // A connector set can serve framing this list doesn't have. What stands on other framing is that list's to count.
+  const others = elementsOfKind(elements, "component").filter((el) => isWoodSet(el) && !listed.has(el.id));
+  const elsewhere = new Set(others.flatMap((el) => [el.id, ...(isWallFraming(el) ? [readFramingSettings(el).wallId ?? ""] : isFloorFraming(el) ? [] : readRoofSettings(el).settings.trusses)]).filter((x) => x && !house.has(x) && !placedTrusses.has(x)));
+  const here = (p: { readonly host: string }) => !elsewhere.has(p.host);
+  const spotOf = (p: { readonly kind: string; readonly id: string; readonly at: { readonly x: number; readonly y: number }; readonly z: number }) => `${p.kind}|${p.id}|${Math.round(p.at.x)}|${Math.round(p.at.y)}|${Math.round(p.z)}`;
+  const anchored = new Map<string, string>();
   // Two sets can hold the same joist end or chord, to check it another way: one piece of hardware goes there.
   const placed = new Map<string, { readonly set: string; readonly model: string }>();
   for (const { id, r } of connected) {
     for (const c of r.connections) {
-      if (!c.product || !c.productId) { missing.push({ group: "connectors", why: `No product is chosen for ${c.id} in ${id} (${plural(c.points.length, "place")}).` }); continue; }
+      const points = c.points.filter(here);
+      if (c.points.length && !points.length) continue;
+      if (!c.product || !c.productId) { missing.push({ group: "connectors", why: `No product is chosen for ${c.id} in ${id} (${plural(points.length, "place")}).` }); continue; }
       const { model } = c.product;
-      const fresh = c.points.filter((p) => {
-        const at = `${p.kind}|${p.id}|${Math.round(p.at.x)}|${Math.round(p.at.y)}|${Math.round(p.z)}`;
+      const fresh = points.filter((p) => {
+        const at = spotOf(p);
         const had = placed.get(at);
         if (had && had.model !== model) missing.push({ group: "connectors", why: `${p.label} has ${had.model} in ${had.set} and ${model} in ${id}: only the first is counted.` });
         if (!had) placed.set(at, { set: id, model });
@@ -195,12 +212,22 @@ export function woodTakeoffOf(elements: Elements, framing: readonly string[], un
       if (own.length === 0) missing.push({ group: "fasteners", why: `${k} at ${c.id} in ${id} states no fasteners.` });
       for (const f of own) { connectorFasteners.push({ type: f.type, count: f.count * fresh.length, with: k, from: [id] }); nail(f.type, f.count * fresh.length, "connectors", [id]); }
     }
-    if (r.unconnected.length) missing.push({ group: "connectors", why: `${r.unconnected.length} hung ends or lifted chords have no connection in ${id}.` });
+    const open = r.unconnected.filter((x) => !elsewhere.has(x.slice(0, x.indexOf("/")))).length;
+    if (open) missing.push({ group: "connectors", why: `${open} hung ends or lifted chords have no connection in ${id}.` });
     for (const a of r.anchorages) {
-      anchors += 1;
       const i = a.input;
-      const at = r.connections.find((c) => c.id === a.connection)?.points.length;
-      const groups = a.connection === null ? 1 : at;
+      const at = r.connections.find((c) => c.id === a.connection)?.points;
+      const mine = at?.filter(here);
+      if (at?.length && !mine?.length) continue;
+      anchors += 1;
+      // One group of anchors goes at a chord, however many sets check it.
+      const held = [...new Set((mine ?? []).flatMap((p) => { const had = anchored.get(spotOf(p)); return had && had !== a.id ? [had] : []; }))];
+      const fresh = (mine ?? []).filter((p) => { const spot = spotOf(p); if (anchored.has(spot)) return false; anchored.set(spot, a.id); return true; });
+      if (mine && fresh.length < mine.length) {
+        missing.push({ group: "anchors", why: `${a.id} in ${id} anchors ${plural(mine.length - fresh.length, "place")} already anchored${held.length ? ` by ${held.join(", ")}` : ""}: counted once, as first listed.` });
+        if (!fresh.length) continue;
+      }
+      const groups = a.connection === null ? 1 : fresh.length;
       if (!i || !groups) { missing.push({ group: "anchors", why: `${a.id}'s anchors are not fully stated, or have no place in the model.` }); continue; }
       const each = (i.anchors.along?.count ?? 1) * (i.anchors.across?.count ?? 1);
       lines.push({ group: "anchors", item: `${i.anchors.diameter_in} in. anchor, embedded ${i.anchors.embedment_in} in.`, unit: "ea", quantity: each * groups, from: [id], basis: a.connection === null ? `${a.id}: as stated for its sill` : `${a.id}: ${each} at each of ${plural(groups, "place")}` });
@@ -211,13 +238,12 @@ export function woodTakeoffOf(elements: Elements, framing: readonly string[], un
   if (anchors === 0) missing.push({ group: "anchors", why: "No anchorage is stated on a connector set, so no anchor bolt is counted." });
 
   const lists = elementsOfKind(elements, "component").filter(isWoodPurchase).sort((a, b) => (a.id < b.id ? -1 : 1)).flatMap((el) => { const s = readWoodPurchase(el).settings; return s && s.framing.some((x) => house.has(x)) ? [{ id: el.id, s }] : []; });
-  for (const { id, s } of lists) {
-    deps.add(id);
-    const f = fasteningOf(elements, { ...s, framing: s.framing.filter((x) => house.has(x) || fire.some((y) => y.id === x)) }, units);
-    dep(f.dependsOn);
-    for (const c of f.counts) nail(c.row.fastener, c.count, "framing", [id]);
-    for (const u of f.unstated) missing.push({ group: "fasteners", why: `${id} states no fastening for ${u.members} ${u.role.replace(/_/g, " ")}.` });
-  }
+  for (const { id } of lists) deps.add(id);
+  const { read, repeats, byList } = fasteningForLists(elements, lists.map(({ id, s }) => ({ id, s: { ...s, framing: s.framing.filter((x) => scope.has(x)) } })), units);
+  dep(read.dependsOn);
+  for (const id of repeats) missing.push({ group: "fasteners", why: `${id} states nailing for a joint which another purchase list already does. The first list by ID supplies the count for that joint, framing set and role.` });
+  for (const { id, entry } of byList) nail(entry.row.fastener, entry.count, "framing", [id]);
+  for (const u of read.unstated) missing.push({ group: "fasteners", why: `No list states fastening for ${u.members} ${u.role.replace(/_/g, " ")}.` });
   if (lists.length === 0) missing.push({ group: "fasteners", why: "No purchase list states the nailing between framing members (structural.woodPurchase)." });
   for (const [k, f] of [...fasteners].sort((a, b) => (a[0] < b[0] ? -1 : 1))) lines.push({ group: "fasteners", item: k, unit: "ea", quantity: f.n, from: [...f.from], basis: `counted one by one in ${[...f.where].sort().join(", ")}; no allowance` });
 

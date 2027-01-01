@@ -170,6 +170,20 @@ describe("two stories with a linked gravity transfer: each dead load once", () =
     expect((M / d) - D / 2 - (FACTOR * roofDead) / 2).toBeLessThan(T - 200);
   });
 
+  it("a floor with a neck says where its shear is greatest", async () => {
+    // The stair's floor keeps 8 ft of its depth from 20 to 22 ft up the plan, near the north line: less than the 24 ft its lines have.
+    const floor = Object.values(built.elements).find((e) => e.kind === "slab")!;
+    const corner = (k: "x" | "y") => Math.min(...(floor as BimElement & { kind: "slab" }).outline.map((p) => p[k]));
+    const at = (x: number, y: number) => ({ x: corner("x") + x * FT, y: corner("y") + y * FT });
+    const necked: ModelState = { ...built, elements: { ...built.elements, [floor.id]: { ...floor, outline: [at(0, 0), at(24, 0), at(24, 20), at(8, 20), at(8, 22), at(24, 22), at(24, 24), at(0, 24)] } as BimElement } };
+    // The floor's own 26,000 lb, and next to nothing from the roof: a load handed down right at a line crosses no neck.
+    const sole = spec(null, { wx: 100 });
+    const loaded: LateralSystemSpec = { ...sole, diaphragms: sole.diaphragms.map((d) => (d.id === floor.id ? { ...d, forces: { x: { wind: { lb: 26_000, source: SAMPLE } } } } : d)) };
+    const said = (m: ModelState) => run(m, (ctx) => { structural.lateralSystem(ctx, loaded); }).then((x) => readOf(x).findings.filter((f) => f.code === "diaphragm-section" && f.ids.includes(floor.id)).map((f) => f.message));
+    expect(await said(necked)).toEqual([expect.stringMatching(/where it is 8'-0" deep: [\d.,]+ plf/)]);
+    expect(await said(built)).toEqual([]);
+  });
+
   it("every dead load that comes down the walls is in the footings' reactions exactly once, both ways", async () => {
     const r = await system(true);
     // Every piece counts (no aspect limit), so every load a wall carries is taken: what the transfer's walls hand to

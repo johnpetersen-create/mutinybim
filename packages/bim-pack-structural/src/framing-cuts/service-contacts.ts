@@ -48,6 +48,8 @@ export interface ServiceContact {
   /** Who made the truss, and its drawing. */
   readonly supplier?: string;
   readonly gapMm?: number;
+  /** The cut it makes, where it goes through a framing member that isn't a truss's. */
+  readonly cut?: Pick<FramingCut, "shape" | "inMember" | "axes">;
 }
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -132,7 +134,7 @@ export function serviceContactsOf(elements: Elements, hostIds: readonly string[]
     for (const d of read.dependsOn) dependsOn.add(d);
     if (read.stale) notChecked.push(`${id} was saved as parts and has changed since: this reads the framing as it would be now, not the saved parts`);
     for (const g of read.groups) for (const o of g.options) advice.push({ serviceId: g.runId, hostId: id, ...o });
-    for (const g of read.groups) for (const c of g.cuts) contacts.push({ serviceId: g.runId, systemId: g.systemId, hostId: id, member: c.member, role: c.role, size: c.size, class: classOfCut(c), clause: c.clause, why: c.shieldPlate ? `${c.why}; under ${shieldEdgeWords(units)} from its edge, so a steel shield plate unless cast iron or galvanized (P2603.2.1)` : c.why, at: c.at, ...(c.missing ? { missing: c.missing } : {}), ...(c.approximation ? { approximation: c.approximation } : {}) });
+    for (const g of read.groups) for (const c of g.cuts) contacts.push({ serviceId: g.runId, systemId: g.systemId, hostId: id, member: c.member, role: c.role, size: c.size, class: classOfCut(c), cut: { shape: c.shape, inMember: c.inMember, axes: c.axes }, clause: c.clause, why: c.shieldPlate ? `${c.why}; under ${shieldEdgeWords(units)} from its edge, so a steel shield plate unless cast iron or galvanized (P2603.2.1)` : c.why, at: c.at, ...(c.missing ? { missing: c.missing } : {}), ...(c.approximation ? { approximation: c.approximation } : {}) });
     contacts.push(...besideMembers(elements, host, units, services, new Set([...read.groups.map((g) => g.runId), ...read.folded]), clear, options.holeRules ?? readHoleRules(host).rules));
   }
   for (const contact of contacts) dependsOn.add(contact.serviceId);

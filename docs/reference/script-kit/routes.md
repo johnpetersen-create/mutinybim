@@ -68,6 +68,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.branchOptions`](#routesbranchoptions): The ways a pipe can join a trunk from a point: straight into a 45° wye or a square takeoff, or with one elbow.
 - [`routes.planLRoute`](#routesplanlroute): Computes a clean in-plane orthogonal route (1 straight leg, 2-leg L-bend, or 3-leg Z-jog) between two plan points, optionally honoring connector exit/entry directions.
 - [`routes.setSystemGraphics`](#routessetsystemgraphics): Single-line service codes move along a run to clear fittings, crossings, labels and pinned leader dots.
+- [`routes.setLineCode`](#routessetlinecode): Print a line code of its own on chosen runs ("CD" on a condensate leg drawn on a sanitary system).
+- [`routes.lineCode`](#routeslinecode): What a straight piece prints on drawings, whether that is a code of its own (`own`), the code its system gives (`systemCode`), and the system it is on.
 - [`routes.reachableFrom`](#routesreachablefrom): Every part, segment and fitting reachable from `seeds`, and the segments and fittings (of `system`, when given) none of them reaches.
 - [`routes.fittingTypes`](#routesfittingtypes): For a vertical tailpiece turning into a graded plastic drain arm, choose dwv.fixture_p_trap in drain_turn_vh (example dwv-fitting-rules).
 - [`routes.fittingSlots`](#routesfittingslots): The `fittings` slots a route of `domain` on a system of `systemKind` fills, so `routes.along`, `routes.branch` and `routes.drop` name one the kernel will use.
@@ -707,13 +709,13 @@ export default defineScript({
 
 ## routes.anchorPoints
 
-List where to drill for each hanger, trapeze or rack that carries a run, plus per-run support spacing. Each rod (a vertical cylinder up to 1-1/2 in. in the part type's geometry, else the insertion point) is projected up to the underside of the slab or deck above (deeper under a thickened slab edge), or to the bottom of a beam whose square-ended footprint holds it. Each point gives the support, its run, the host slab and modeled slab thickness, optional anchorType and embedment / embedmentMm read from the support or its type (anchor_type, anchor_embedment; omitted when unstated, never guessed), the hole in model and shared site coordinates, the drop, and the distance to the slab edge, beams and openings. Flags: on_beam, near_beam, slab_edge, opening (default zone 6 in.), and over_embedment when a stated embedment reaches or exceeds the host slab's modeled thickness or leaves less than minSlabCover (geometric slab-thickness check only, not anchor capacity design). runSpacing reports consecutive support gaps and end distances along each carried straight run segment, flagging any exceeding caller-supplied maxSpacing, maxSpacingByRun or maxEndDistance (never defaulted to a code table). Points with nothing above go in unhosted, never in points. Needs reads: { all: true }. To print the same points live on a sheet, use routes.placeAnchorPoints.
+List where to drill for each hanger, trapeze or rack that carries a run, plus per-run support spacing. Each rod (a vertical cylinder up to 1-1/2 in. in the part type's geometry, else the insertion point) is projected up to the underside of the slab or deck above (deeper under a thickened slab edge), or to the bottom of a beam whose square-ended footprint holds it. Each point gives the support, its run, the host slab and modeled slab thickness, optional anchorType and embedment / embedmentMm read from the support or its type (anchor_type, anchor_embedment; omitted when unstated, never guessed), the hole in model and shared site coordinates, the drop, and the distance to the slab edge, beams and openings. Flags: on_beam, near_beam, slab_edge, opening (default zone 6 in.), and over_embedment when a stated embedment reaches or exceeds the host slab's modeled thickness or leaves less than minSlabCover (geometric slab-thickness check only, not anchor capacity design). runSpacing reports consecutive support gaps and end distances along each carried straight run segment, flagging any exceeding caller-supplied maxSpacing, maxSpacingByRun or maxEndDistance (never defaulted to a code table). A run with no supports gets findings only when maxSpacingByRun names it; with maxSpacing or maxEndDistance set, runsNotChecked gives the count of the others and up to ten ids, longest first: not checked, so neither passed nor failed. Points with nothing above go in unhosted, never in points. Needs reads: { all: true }. To print the same points live on a sheet, use routes.placeAnchorPoints.
 
 ```ts
 anchorPoints(ctx: ScriptContext, options?: AnchorPointsOptions): AnchorPointSet
 ```
 
-Topics: anchor points, drill points, hanger anchors, ceiling anchors, drilling robot, layout points, trapeze rods, hanger rods, slab underside, insert layout, point file, overhead drilling, beam hit, slab edge distance, anchor points on a sheet, live anchor list, anchor type, anchor embedment, embedment depth, over embedment, slab thickness, hanger spacing, support spacing, anchor spacing, maxSpacing, runSpacing
+Topics: anchor points, drill points, hanger anchors, ceiling anchors, drilling robot, layout points, trapeze rods, hanger rods, slab underside, insert layout, point file, overhead drilling, beam hit, slab edge distance, anchor points on a sheet, live anchor list, anchor type, anchor embedment, embedment depth, over embedment, slab thickness, hanger spacing, support spacing, anchor spacing, maxSpacing, runSpacing, runsNotChecked, runs with no hangers
 
 <details><summary>Example script</summary>
 
@@ -781,6 +783,10 @@ export default defineScript({
         endGaps_mm: r.endGaps,
         overMaxSpacing: r.overMaxSpacing.map((f) => f.message),
       })));
+      const bare = anchors.runsNotChecked;
+      if (bare && bare.count > 0) {
+        ctx.report("Runs with no supports, spacing not checked", { count: bare.count, longest: bare.runIds });
+      }
     }
     if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
     const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);
@@ -873,6 +879,10 @@ export default defineScript({
         endGaps_mm: r.endGaps,
         overMaxSpacing: r.overMaxSpacing.map((f) => f.message),
       })));
+      const bare = anchors.runsNotChecked;
+      if (bare && bare.count > 0) {
+        ctx.report("Runs with no supports, spacing not checked", { count: bare.count, longest: bare.runIds });
+      }
     }
     if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
     const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);
@@ -3785,7 +3795,7 @@ export default defineScript({
 
 ## routes.connectInto
 
-Join open ends (part connectors, run segment ends, or open fitting ports) to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name the run or vertical riser/stack to cross levels — true heights are compared, nothing moves or changes level, including a multi-story stack cut at floor boundaries (cross-level-branch, riser-datum-taps, pumped-condensate-outfall). An outlet that faces up goes up, turns and goes over, and joins the open foot of a riser that starts above it (upward-outlets). Nearest stays on the source level, and never joins one outlet into another's riser; name that riser to do it. An end level with the trunk goes into its side. Above or below, change height with square elbows or, on pressure pipe short of room, two 45° bends (horizontal-branches). A gravity branch cannot rise into a drain. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.
+Join open ends (part connectors, run segment ends, or open fitting ports) to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name the run or vertical riser/stack to cross levels — true heights are compared, nothing moves or changes level, including a multi-story stack cut at floor boundaries (cross-level-branch, riser-datum-taps, pumped-condensate-outfall). An outlet that faces up goes up, turns and goes over, and joins the open foot of a riser that starts above it (upward-outlets). A pipe drawn to a stack’s centreline is cut back for the fitting (stack-tie-ins). Nearest stays on the source level, and never joins one outlet into another's riser; name that riser to do it. An end level with the trunk goes into its side. Above or below, change height with square elbows or, on pressure pipe short of room, two 45° bends (horizontal-branches). A gravity branch cannot rise into a drain. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.
 
 ```ts
 connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string
@@ -3912,6 +3922,60 @@ export default defineScript({
   run(ctx) {
     routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });
     routes.setSystemGraphics(ctx, "san-1", { pattern: "solid", weight: "medium", lineCode: "SAN" });
+  },
+});
+```
+
+</details>
+
+## routes.setLineCode
+
+Print a line code of its own on chosen runs ("CD" on a condensate leg drawn on a sanitary system). Only the label changes, in plans, sheets, PDF, tags and stacked callouts: the runs stay on their system, with its slope, sizing and connections, and the system's other runs print as before. Name pieces with `segments`, a drawn run with `handle`, or a connected run with `run` (branches off it are left alone). `null` goes back to the system's code; "" prints none. Draw condensate on a condensate system where you can: it prints CD by itself. To change a whole system use routes.setSystemGraphics. Read run_segment, run_fitting and mep_system. See the run-line-codes example.
+
+```ts
+setLineCode(ctx: ScriptContext, spec: LineCodeSpec): readonly string[]
+```
+
+Topics: condensate label, SAN, CD, line code, inline code, override label, relabel pipe, one run, wrong label, service code, reset label
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const leg = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(8), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });
+    routes.setLineCode(ctx, { handle: leg, lineCode: "CD" });
+  },
+});
+```
+
+</details>
+
+## routes.lineCode
+
+What a straight piece prints on drawings, whether that is a code of its own (`own`), the code its system gives (`systemCode`), and the system it is on. Read run_segment and mep_system.
+
+```ts
+lineCode(ctx: ScriptContext, segmentId: string): LineCodeReadout
+```
+
+Topics: line code, inline code, label, condensate label, what does it print
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const leg = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(8), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });
+    ctx.report("printed", routes.lineCode(ctx, leg.segment(1)));
   },
 });
 ```

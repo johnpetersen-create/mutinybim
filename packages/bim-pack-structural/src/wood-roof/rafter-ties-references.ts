@@ -10,7 +10,7 @@ export const RAFTER_TIES_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: "struct.rafter_ties",
     // Pin this independently so a new calc version requires a new check.
-    version: "1.1.0",
+    version: "1.2.0",
     label: "12 ft symmetric runs, 72 in ridge, tie at plate, 32 psf at 16 in o.c.",
     inputs: {
       pair: "R5",
@@ -48,7 +48,7 @@ export const RAFTER_TIES_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: "struct.rafter_ties",
     // Pin this independently so a new calc version requires a new check.
-    version: "1.1.0",
+    version: "1.2.0",
     label: "Raised tie at 36 in (half ridge height -> 2× thrust, heel fails)",
     edge: true,
     inputs: {

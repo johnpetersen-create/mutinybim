@@ -69,6 +69,12 @@ describe("routes.placeAnchorPoints", () => {
         const h1 = routes.placeHanger(ctx, { segment: pipe.segment(1), at: units.ft(4), rods: "to_structure", mark: "H-1", id: "h1" });
         routes.placeHanger(ctx, { segment: pipe.segment(1), at: units.ft(18), rods: "to_structure", mark: "H-2", id: "h2" });
         routes.placeHanger(ctx, { segment: pipe.segment(1), at: units.ft(26), rods: "to_structure", mark: "H-3", id: "h3" });
+        // A second pipe with no hangers: maxSpacing can't check it, so the read has to say so.
+        routes.along(ctx, {
+          id: "bare", level: l1, domain: "pipe", size: routes.pipe(units.in(4), "copper"),
+          system: { id: "cw-sys", kind: "domestic_cold_water", name: "CW" }, height: units.ft(9),
+          points: [p(0, 8), p(30, 8)],
+        });
         // Set anchor_type and anchor_embedment on the pinned builtin clevis type.
         ctx.edit({ type: "set_parameters", id: h1.typeId, scope: "type", values: { anchor_type: '1/2" wedge anchor', anchor_embedment: 127 } });
         ctx.edit({ type: "set_site_crs", crs: { crsCode: "EPSG:25832", linearUnit: "m" } });
@@ -109,6 +115,7 @@ describe("routes.placeAnchorPoints", () => {
           maxGapMm: r.maxGapMm,
           overKinds: r.overMaxSpacing.map((f) => [f.kind, f.supportIds]),
         })));
+        ctx.report("notChecked", set.runsNotChecked);
         const lp = documents.layoutPoints(ctx, { level: "Level 1", include: ["anchors"] });
         ctx.report("layoutPoints", lp.points.map((r) => ({ name: r.name, anchorType: r.anchorType, embedmentMm: r.embedmentMm })));
         documents.exportModel(ctx, { format: "layout-points-csv", points: lp, fileName: "anchors.csv" });
@@ -127,6 +134,7 @@ describe("routes.placeAnchorPoints", () => {
     expect(reports.spacing).toEqual([
       { segmentId: "cw-s1", supportCount: 3, maxGapMm: 4267.2, overKinds: [["between_supports", ["h1", "h2"]]] },
     ]);
+    expect(reports.notChecked).toEqual({ count: 1, runIds: ["bare-s1"] });
     expect(reports.layoutPoints).toEqual([
       { name: "H-1-A1", anchorType: '1/2" wedge anchor', embedmentMm: 127 },
       { name: "H-2-A1", anchorType: '1/2" wedge anchor', embedmentMm: 127 },

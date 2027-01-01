@@ -9,6 +9,7 @@ import { API, ModuleKind, ScriptTarget } from "@typescript/native/sync";
 import { kitExampleSource } from "../src/example-source";
 import { DEFAULT_SETTINGS, PART_HOSTING_MODES, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { bindModelPacks, installedFirstPartyPacks, modelPackSet, PackSet, unbindModelPacks } from "@permitzip/bim-kernel/packs";
+import { GEOTECH_PACK } from "../../bim-pack-geotech/src/pack";
 import { OHDOOR_PACK } from "../../bim-pack-ohdoor/src/pack";
 import * as kit from "@permitzip/bim-script";
 // Hosts load the IFC writer onto the kernel's export point; ifc.exportReport's example reads it.
@@ -336,10 +337,11 @@ describe("kit reference declarations and examples", () => {
     const api = new API();
     for (const e of [...KIT_ENTRIES, ...KIT_RECIPES]) {
       if (NEEDS_MODEL_CONTENT.has(e.name) || ("needsModelContent" in e && e.needsModelContent)) continue;
-      // The overhead door entry is a runnable example for a host that selected the add-on.
+      // These entries are runnable examples for a host that selected the add-on.
       // Only this model gets its extra classes, during both recording and replay.
-      const packs = e.name === "building.overheadDoor" ? PackSet.create([...installedFirstPartyPacks(), OHDOOR_PACK]) : undefined;
-      const model = packs ? { ...m, modelId: "kit-ref-guard-overhead-door" } : m;
+      const addOn = e.name === "building.overheadDoor" ? OHDOOR_PACK : /^civil\.((revise)?soilBoring|readDiggs)$/i.test(e.name) ? GEOTECH_PACK : undefined;
+      const packs = addOn && PackSet.create([...installedFirstPartyPacks(), addOn]);
+      const model = packs ? { ...m, modelId: `kit-ref-guard-${addOn.manifest.id}` } : m;
       if (packs) bindModelPacks(model.modelId, packs);
       try {
         const slot: { default?: kit.ScriptDefinition } = {};
@@ -355,7 +357,7 @@ describe("kit reference declarations and examples", () => {
         const check = kit.checkScriptOutput(model, output, { features, pictures: false });
         if (packs) {
           expect(output.kind).toBe("edits");
-          expect(kit.sliceModel(m, definition.manifest.reads, [], features).addOns?.map((a) => a.id)).not.toContain(OHDOOR_PACK.manifest.id);
+          expect(kit.sliceModel(m, definition.manifest.reads, [], features).addOns?.map((a) => a.id)).not.toContain(addOn.manifest.id);
         }
         if (!check.ok) {
           failures.push({

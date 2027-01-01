@@ -216,7 +216,7 @@ export interface RoofMember {
   /** Continuous members: the supports between its ends, and how far each bearing's centre is from `a` in plan, mm. */
   readonly between?: readonly { readonly on: string; readonly atMm: number }[];
   /** Ties: the two rafters it joins, each one's plan run from its seat's centre to the ridge, and heights above the plates to the ridge (the middle of the rafters' plumb cut) and to the tie's centre. */
-  readonly pair?: { readonly rafters: readonly [string, string]; readonly runsMm: readonly [number, number]; readonly ridgeAbovePlateMm: number; readonly tieAbovePlateMm: number };
+  readonly pair?: { readonly ridgeKey: string; readonly rafters: readonly [string, string]; readonly runsMm: readonly [number, number]; readonly ridgeAbovePlateMm: number; readonly tieAbovePlateMm: number };
   /** Posts: world z of the base and top. */
   readonly zBottom?: number;
   readonly zTop?: number;
@@ -830,7 +830,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
       const plate = Math.max(sx?.z ?? 0, sy?.z ?? 0);
       members.push({
         ...memberOf({ key: `${prefix}${lab(x.n)}-${x.ridge}`, role, stock: { ...ties.stock, plies: 1 }, a: pt(a), b: pt(b), top: { at: pt(a), z: zTop, rise: { x: 0, y: 0 } } }),
-        ...(sx && sy ? { pair: { rafters: [x.m.key, y.m.key] as const, runsMm: [run(x, sx), run(y, sy)] as const, ridgeAbovePlateMm: peak - x.m.dropMm / 2 - plate, tieAbovePlateMm: zTop - depth / 2 - plate } } : {}),
+        ...(sx && sy ? { pair: { ridgeKey: x.ridge, rafters: [x.m.key, y.m.key] as const, runsMm: [run(x, sx), run(y, sy)] as const, ridgeAbovePlateMm: peak - x.m.dropMm / 2 - plate, tieAbovePlateMm: zTop - depth / 2 - plate } } : {}),
       });
     }
     if (low) findings.push(finding("tie-height", "error", `${low} ${role.replace("_", " ")}${low === 1 ? "" : "s"} would be below the plates or above the ridge: change the height.`, { incomplete: true }));

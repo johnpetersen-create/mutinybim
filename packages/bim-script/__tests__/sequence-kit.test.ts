@@ -88,13 +88,29 @@ describe("sequence kit", () => {
     expect(await economizer(later)).toContain("at or below 65 °F and 28 Btu/lb, open");
     // A new one: `ehh` is offered, and added when it has a value.
     const bare = await run(base, (ctx) => sequence.removeSteps(ctx, sequence.review(ctx, unitId).steps.map((s) => s.id)));
-    await run(bare, (ctx) => void ctx.report("Offered", expect(sequence.starter(ctx, unitId).optional.map((s) => [s.name_in_text, s.units])).toEqual([["ehh", "Btu/lb"]])));
+    await run(bare, (ctx) => void ctx.report("Offered", expect(sequence.starter(ctx, unitId).optional.map((s) => [s.name_in_text, s.units])).toEqual([["ehh", "Btu/lb"], ["urhsp", "% RH"], ["dryoatmin", "°F"]])));
     const [without, given] = [await run(bare, (ctx) => void sequence.addStarter(ctx, unitId)), await run(bare, (ctx) => void sequence.addStarter(ctx, unitId, { setpoints: { ehh: "26" } }))];
     expect(purposes(without)).not.toContain("economizer.high_limit_enthalpy");
     expect(await economizer(given)).toContain("at or below 65 °F and 26 Btu/lb, open");
     // With no economizer step there is nothing for it to limit.
     expect(await refused(bare, (ctx) => void sequence.addStarter(ctx, unitId, { skip: ["economizer"], setpoints: { ehh: "26" } }))).toMatch(/no new setting "ehh"/);
   });
+
+  it("prints only the optional drying settings supplied and keeps their points live", async () => {
+    const bare = await run(base, (ctx) => sequence.removeSteps(ctx, sequence.review(ctx, unitId).steps.map((s) => s.id)));
+    const drying = async (m: ModelState) => (await review(m)).steps.find((s) => s.starter === "dehumidification")!;
+    const limits = await run(bare, (ctx) => void sequence.addStarter(ctx, unitId, { setpoints: { dryoatmin: "40" } }));
+    const cutoff = await drying(limits);
+    expect(cutoff.text).toContain("40 °F");
+    expect(cutoff.refs.urhsp).toBeUndefined();
+    const night = await run(bare, (ctx) => void sequence.addStarter(ctx, unitId, { setpoints: { urhsp: "65" } }));
+    const target = await drying(night);
+    expect(target.refs.dryoatmin).toBeUndefined();
+    expect(target.text).toContain("65% RH");
+    const changed = await run(night, (ctx) => controls.setPoint(ctx, target.refs.urhsp!, { setpoint: "68" }));
+    expect((await drying(changed)).text).toContain("68% RH");
+    expect(await refused(bare, (ctx) => void sequence.addStarter(ctx, unitId, { skip: ["dehumidification"], setpoints: { urhsp: "65" } }))).toMatch(/no new setting "urhsp"/);
+  }, 60_000);
 
   it("asks for no dry bulb limit when the enthalpy limit given is the only one, and still asks when neither is", async () => {
     const limitless = { ...base, elements: Object.fromEntries(Object.entries(base.elements).map(([id, e]) => [id, e.kind === "part_type" ? { ...e, definition: { ...e.definition, sections: (e.definition.sections ?? []).map((s) => ({ ...s, params: Object.fromEntries(Object.entries(s.params ?? {}).filter(([k]) => k !== "economizer_high_limit_f")) })) } } : e])) } as ModelState;

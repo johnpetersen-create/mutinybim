@@ -5,7 +5,7 @@ import { slopeInPerFt } from "../routing/pipe/gravity";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { pipeDims } from "../routing/pipe/specs";
 import { nominalSizeText, sizeLabel, systemRules } from "../routing/rules";
-import { systemLineCode } from "../routing/service-line-code";
+import { runLineCode } from "../routing/service-line-code";
 import type { RunSegment } from "../routing/types";
 import type { BimElement } from "../types";
 import type { FieldPathInfo, FieldScalar } from "./resolver";
@@ -27,7 +27,7 @@ export const PIPE_FIELD_PATHS: readonly FieldPathInfo[] = [
   { path: "pipe.size_full", label: "Pipe size, spec and material", on: "pipe", example: '1½" Type L Copper' },
   { path: "pipe.material", label: "Pipe material", on: "pipe", example: "copper" },
   { path: "pipe.material_code", label: "Pipe material code", on: "pipe", example: "C" },
-  { path: "pipe.system_code", label: "Pipe system code", on: "pipe", example: "CW" },
+  { path: "pipe.system_code", label: "Pipe code, as drawn", on: "pipe", example: "CW" },
   { path: "pipe.direction", label: "Vertical rise/drop direction (UP or DN)", on: "pipe", example: "DN" },
   { path: "pipe.length_ft", label: "Pipe length (ft)", on: "pipe", example: "93.4" },
   { path: "pipe.length_lf", label: "Pipe length, as tagged", on: "pipe", example: "94 LF" },
@@ -123,7 +123,7 @@ export function resolvePipingField(elements: Elements, elementId: string, path: 
       return out(code, code);
     }
     case "system_code": {
-      const code = systemLineCode(elements, seg.systemId) ?? "";
+      const code = runLineCode(elements, seg) ?? "";
       return code ? out(code, code) : out(null, "");
     }
     case "direction": {

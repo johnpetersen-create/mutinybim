@@ -4,12 +4,23 @@ import { methodCite, defineCalc, round } from "@permitzip/bim-calc";
 import type { CalcIssue, CalcValue, Citation } from "@permitzip/bim-calc";
 import { acidNeutralizationCalc } from "./acid-neutralization";
 import { PLUMBING_CODE_CALCS } from "./code-calcs";
+import { compressedAirReceiverCalc } from "./compressed-air-receiver";
 import { DRAINAGE_CALCS } from "./drainage-checks";
 import { fireHydraulicsCalc } from "./fire-hydraulics";
 import { gasSystemCalc } from "./gas-system";
+import { medgasPipeSizingCalc } from "./medgas-pipe-sizing";
+import { oilInterceptorCalc } from "./oil-interceptor";
 import { sizeSystemCalc } from "./system-sizing";
 import { serviceDemandCalc } from "./service-demand";
+import { expansionTankSizingCalc } from "./expansion-tank-sizing";
+import { boosterPumpSizingCalc } from "./booster-pump-sizing";
+import { firePumpNfpa20Calc } from "./fire-pump-nfpa20";
+import { rainwaterHarvestingCalc } from "./rainwater-harvesting";
+import { prvWaterHammerCalc } from "./prv-water-hammer";
+import { dhwRecirculationLoopCalc } from "./dhw-recirc";
+import { sumpEjectorPumpCalc } from "./sump-ejector-pump";
 import { WATER_FRICTION_REFERENCES } from "./water-friction-references";
+import { waterHeaterSizingCalc } from "./water-heater-sizing";
 
 /**
  * Pipe calcs on the plugin interface, calling the kernel's hydraulics
@@ -104,4 +115,25 @@ export const pipeSystemCalc = defineCalc({
   },
 });
 
-export const PLUMBING_CALCS = [waterFrictionCalc, pipeSystemCalc, acidNeutralizationCalc, fireHydraulicsCalc, ...PLUMBING_CODE_CALCS, gasSystemCalc, sizeSystemCalc, serviceDemandCalc, ...DRAINAGE_CALCS] as const;
+export const PLUMBING_CALCS = [
+  waterFrictionCalc,
+  pipeSystemCalc,
+  acidNeutralizationCalc,
+  fireHydraulicsCalc,
+  expansionTankSizingCalc,
+  waterHeaterSizingCalc,
+  boosterPumpSizingCalc,
+  firePumpNfpa20Calc,
+  medgasPipeSizingCalc,
+  rainwaterHarvestingCalc,
+  prvWaterHammerCalc,
+  dhwRecirculationLoopCalc,
+  sumpEjectorPumpCalc,
+  oilInterceptorCalc,
+  compressedAirReceiverCalc,
+  ...PLUMBING_CODE_CALCS,
+  gasSystemCalc,
+  sizeSystemCalc,
+  serviceDemandCalc,
+  ...DRAINAGE_CALCS,
+] as const;

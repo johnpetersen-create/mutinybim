@@ -12,6 +12,7 @@
 import type { PackReadDef, PackRefusal, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { hasFootingReaction, missingLoadPathReadKinds, structuralLoadPath } from "./load-path";
+import { SHEAR_PLATE_FABRICATION_READ } from "./fabrication";
 
 export const LOAD_PATH_READ_ID = "struct.load_path";
 
@@ -43,4 +44,5 @@ export const STRUCTURAL_READS: readonly PackReadDef[] = [
       };
     },
   },
+  SHEAR_PLATE_FABRICATION_READ,
 ];

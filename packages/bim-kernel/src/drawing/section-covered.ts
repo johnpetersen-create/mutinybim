@@ -18,7 +18,7 @@ import { seenCut } from "../section-cut";
 import { drawsCentreline } from "./runs";
 import { ceilingInSection, sectionFrame, slabSectionCuts } from "./section-cuts";
 import { BUILDING_ROLE, elementSolid, viewSolid3d, type ElementSolid } from "./solids";
-import { levelElements, organizationStanding, ownFloor, viewFloor, visibleViewLevelElements } from "./view-visibility";
+import { levelElements, organizationDisplay, organizationStanding, ownFloor, viewFloor, visibleViewLevelElements } from "./view-visibility";
 
 /** Showing by less than this, mm, is not showing. */
 const SLIVER_MM = 1;
@@ -277,7 +277,8 @@ function shownInSection(model: ModelState, view: ViewElement, candidates: readon
   const solidOf = (el: BimElement) => elementSolid(model, el, ownFloor(model, el, floor), "display", standing, detailOf(el));
   /** How much of an element the view draws inside what it cuts. */
   const embeddedOf = (el: BimElement): EmbeddedShown => (elementIsEmbedded(model.elements, el) ? embeddedShown(props, printedAt, detailOf(el)) : "none");
-  const { classGraphics, context, graphics } = sectionFrame(stored, 0, model, printedAt, props.detailLevel ?? "medium");
+  const shownAs = organizationDisplay(model, view);
+  const { classGraphics, context, graphics } = sectionFrame(stored, 0, model, printedAt, props.detailLevel ?? "medium", (el) => elementLook(model, view, el).visible && shownAs(el).visible);
   /** What stands round an embedded body: a cut body's cut, whole solid and the marks its class draws in it, or the faces of anything else. */
   interface Round { readonly cuts: readonly (readonly Vec2[])[]; readonly solid: () => ElementSolid | null; readonly marks: readonly Box[]; readonly faces: readonly Face[] }
   const roundRead = new Map<string, Round>();

@@ -1,6 +1,6 @@
 # Reviewed room heat exchange
 
-An agent can request a study with `thermal.planRoomExchange` in a complete read. The `room-exchange` example illustrates the request. Its label is illustrative. The host must already have a trusted single-zone export for the chosen space. Use the [EnergyPlus contract](energyplus-exchange.md) and the [OpenFOAM worker](thermal-foam.md). See [the window protocol](coupled-window.md) for timing and signs.
+An agent can request a study with `thermal.planRoomExchange` in a complete read. The `room-exchange` example illustrates the request. In model HVAC mode the host compiles the case from the current BIM. [Detailed air loops](live-hvac.md#detailed-air-loops-from-the-bim-model) keep other native EnergyPlus zones while exchanging heat with one CFD room. Manual bindings need a trusted single-zone export. Use the [EnergyPlus contract](energyplus-exchange.md) and the [OpenFOAM worker](thermal-foam.md). See [the window protocol](coupled-window.md) for timing and signs.
 
 Run this module with Node and tsx on an isolated host with no write access to a BIM model. Use one worker per job and restrict CPU, disk, process count and network access. Never run a script-supplied export. The trusted service owns both callbacks below.
 
@@ -25,11 +25,35 @@ If a room run fails its numerical checks, use the original EnergyPlus parent and
 
 Run `node --import tsx --test tools/room-cfd/reviewed-exchange.test.mjs` for the host checks. With both engines available, set RUN_ROOM_REFINEMENT=1 for the slower synthetic occupied-room regression. Its approval stub is only for tests.
 
+## Irregular rooms and fixed obstructions
+
+For a supported polygonal footprint or a room with solid obstructions,
+inspect the derived `domain` and `domainReview` in the approval receipt.
+Check element IDs, footprint, solid extents, thermal surface IDs and
+exposed areas in m². The reported `cells` bounds storage. The number of
+air cells in the final mesh is `domainReview.fluidCells`. Check the net
+air volume in m³ and the count of omitted grid probes. Changing geometry
+invalidates approval even when the outer dimensions stay the same.
+
+For detailed air loops, verify `domainReview.zone` against the selected
+space and its serving equipment. The worker requires matching world
+coordinates on the fitted room, even when another zone has the same shape.
+Check the other zones' controls and sizing assumptions before approval.
+
+The fitted worker defaults to one dry room with laminar air, a flat
+floor and ceiling, and fixed insulated no-slip obstructions. Review
+passive or terminal-driven cases. [Scheduled openings](dynamic-openings.md#fitted-openings)
+require detailed modeled air loops in a fitted room. See the
+[study options](editor-study.md#request-other-operating-conditions) for
+turbulent flow, zone humidity and solar gains with live air loops. Keep radiant probes,
+turbulent jet calibration and multi-room loops separate. See the
+[grid and heat accounting](thermal-foam.md#fitted-room-grid).
+
 ## Per-face evidence
 
 After approval and qualification, read result.ledger through the same authorized job read. Group by stepId and inspect review first. Match each entry to its interval and patch. The EnergyPlus surface ID and its full-face centre in model metres identify which boundary to revisit. Times are seconds from the start of the coupled window. A face average cannot locate a jet or a sensor.
 
-Positive toAirJ enters air. The measured toSolidJ is its opposite. Their sum is the interface discrepancy. For the air control volume compute gainsJ plus wallInJ minus wallOutJ minus storedJ. This unexplainedJ is the negative of the worker's storage residual. Do not add both sides of an internal transfer to the zone.
+Positive toAirJ enters air. The measured toSolidJ is its opposite. Their sum is the interface discrepancy. For the air control volume add gainsJ, wallInJ and signed terminalJ and windowJ when present, then subtract wallOutJ and storedJ. This unexplainedJ is the negative of the worker's storage residual. Do not add both sides of an internal transfer to the zone.
 
 The mesh and time fields compare each signed transfer with the previous resolution. Divide the absolute difference by the larger of the current magnitude or 0.05 W times duration. Flag local changes above the corresponding room threshold. A local warning remains visible even if the aggregate study passes. The engineer should refine the case before relying on the affected surface. The host withholds this ledger on fallback, refusal or lost access.
 
@@ -40,6 +64,9 @@ at 0.1, 0.6, 1.1 and 1.7 m above the floor. Each plan location is the centre
 of an equal subdivision of the room. Heights at or above the ceiling are
 omitted. If none fit, the grid uses half the room height. Check these
 illustrative locations against actual occupancy, furniture and wall clearances.
+A fitted room omits generated points outside the air or touching a solid.
+Explicit seat positions in those locations fail the review. Every grid
+must retain at least one point.
 
 To change them, the trusted host may supply one of these `occupied` values
 on the record returned by `current()` or in the operator's `current.json`.

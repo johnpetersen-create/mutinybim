@@ -1,12 +1,16 @@
 /** @jest-environment node */
 import { activeLintRules } from "@permitzip/bim-lint";
+import { activePackSet, PackSet, withPackSet } from "@permitzip/bim-pack/runtime";
+import { addOnPack as geotech } from "@permitzip/bim-pack-geotech";
 import examples from "../rule-examples.json";
 import exceptions from "../rule-exceptions.json";
 
 // Each shard has the whole registry and manifest. The suites themselves check
 // the findings, so this test never has to run another suite or collect results.
 it("gives every shipped check one suite that reports it or an explicit exception", () => {
-  const registered = activeLintRules().map(rule => rule.id);
+  // Include the optional pack only while enumerating the rules covered by this manifest.
+  const packs = PackSet.create([...activePackSet().packs, geotech]);
+  const registered = withPackSet(packs, () => activeLintRules().map(rule => rule.id));
   const declared = [...Object.values(examples).flat(), ...Object.keys(exceptions)];
   const missing = registered.filter(id => !declared.includes(id));
   if (missing.length) throw new Error(

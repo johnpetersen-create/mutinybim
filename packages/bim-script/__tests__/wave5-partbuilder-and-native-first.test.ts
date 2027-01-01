@@ -130,6 +130,25 @@ describe("Wave 5 PartBuilder vertical origin, unknown-key validation, and instan
     ).toThrow(/unknown .*option/i);
   });
 
+  it("keeps heating supply distinct from heating intake and checks both against the fan", () => {
+    const build = (heatingAirflowCfm?: number, heatingOutdoorAirCfm?: number) => parts.part("Rooftop unit", { type: "Test", category: "mechanical_equipment" })
+      .box({ length: units.mm(600), width: units.mm(600), height: units.mm(600) })
+      .hvacRatings({ heating: "gas", airflowCfm: 1500, outdoorAirCfm: 320, heatingAirflowCfm, heatingOutdoorAirCfm }).build();
+    expect(build().typeValues).not.toHaveProperty("heating_supply_cfm");
+    expect(build(1400, 400).typeValues).toMatchObject({ supply_airflow_cfm: 1500, heating_supply_cfm: 1400, heating_outdoor_cfm: 400 });
+    expect(build(1500, 0).typeValues).toMatchObject({ heating_supply_cfm: 1500, heating_outdoor_cfm: 0 });
+    for (const value of [0, -1, NaN, Infinity, 319, 1501]) expect(() => build(value)).toThrow(/heatingAirflowCfm/);
+    expect(() => build(1400, 1401)).toThrow(/heatingAirflowCfm/);
+  });
+
+  it("accepts a separate low fan outdoor flow including zero and rejects invalid settings", () => {
+    const build = (lowFanOutdoorAirCfm: number) => parts.part("Rooftop unit", { type: "Test", category: "mechanical_equipment" })
+      .box({ length: units.mm(600), width: units.mm(600), height: units.mm(600) })
+      .hvacRatings({ heating: "gas", airflowCfm: 1500, outdoorAirCfm: 320, lowFanOutdoorAirCfm }).build();
+    for (const value of [0, 370]) expect(build(value).typeValues).toMatchObject({ outdoor_cfm: 320, low_fan_outdoor_cfm: value });
+    for (const value of [-1, NaN, Infinity, 1600]) expect(() => build(value)).toThrow(/lowFanOutdoorAirCfm/);
+  });
+
   it("records economizer installation independently of the control limits", () => {
     const unit = () => parts.part("AHU", { type: "Test", category: "mechanical_equipment" })
       .box({ length: units.mm(600), width: units.mm(600), height: units.mm(600) });

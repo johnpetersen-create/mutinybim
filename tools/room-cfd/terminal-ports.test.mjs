@@ -2,9 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compilePorts, seriesValues } from "./terminal-ports.mjs";
+import { compilePorts, portTemperature, seriesValues, terminalBudget } from "./terminal-ports.mjs";
 import { patches, thermalRoom } from "./thermal-foam.mjs";
+import { apertureFlow } from "./dynamic-openings.mjs";
 import { solveWindow } from "./coupled-window.mjs";
 
 const dimensionsM = [3,3,2.5];
@@ -34,7 +38,73 @@ test("align each port, preserve axes and reject ambiguous or unbalanced cases",(
   }
 });
 
+test("pressure inlets exchange heat with the reservoir in proportion to actual mass flow",()=>{
+  const p = {kind:"supply",band:"low",flowM3s:0.01,areaM2:2,temperatureK:294};
+  assert.equal(portTemperature(p),"type externalTemperature; Ta constant 294; h uniform 6.03; value uniform 294;");
+  assert.match(portTemperature({...p,areaM2:1}),/h uniform 12.06;/);
+  assert.match(portTemperature({...p,flowM3s:0.005}),/h uniform 3.015;/);
+  assert.equal(portTemperature({...p,flowM3s:0}),"type zeroGradient;");
+  assert.equal(portTemperature({...p,kind:"exhaust"}),"type zeroGradient;");
+  assert.equal(portTemperature(terminals[0]),"type fixedValue; value uniform 292;");
+  assert.throws(()=>portTemperature({...p,temperatureK:"294"}),/temperature/);
+  assert.throws(()=>portTemperature({...p,areaM2:0}),/area/);
+});
+
+test("opposing heat errors across substeps cannot qualify an inlet",async t=>{
+  const root = await mkdtemp(join(tmpdir(),"inlet-meter-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const ports = [];
+  async function sample(key,first,last=first) {
+    const dir = join(root,"postProcessing",key,"0");
+    await mkdir(dir,{recursive:true});
+    await writeFile(join(dir,"surfaceFieldValue.dat"),"# Area : 1\n1 "+first+"\n2 "+last+"\n");
+  }
+  for (const [name,kind,kgS] of [["low","supply",-0.01],["high","exhaust",0.01]]) {
+    ports.push({id:name,name,kind,band:name,areaM2:1,flowM3s:0.01/1.2,temperatureK:294});
+    await sample(name+"mass",kgS);
+    await sample(name+"thermal",295*kgS);
+  }
+  // 295 K at the face and 294 K upstream require 10.05 W of outward diffusion.
+  await sample("highq",0);
+  await sample("lowq",10.05);
+  const {openingJ} = await terminalBudget(root,ports,0,1,2);
+  assert.ok(Math.abs(openingJ+20.1)<1e-9);
+  await sample("lowq",10.11,9.99);
+  await assert.rejects(terminalBudget(root,ports,0,1,2),/inlet band sensible heat/);
+});
+
 const native = process.env.WM_PROJECT_VERSION==="14";
+test("a closing door carries the same inlet enthalpy on both grids, including flow reversal",
+  {skip:!native},async ()=>{
+    const schedule = [[0.006,294],[0.00006,294],[0,294],[0.006,298]]
+      .map(([fraction,temperatureK])=>({fraction,temperatureK,pressurePa:0}));
+    const openings = [{elementId:"door",patch:"yMin",fromM:[1,0],toM:[2,2],dischargeCoefficient:0.6,schedule}];
+    const trial = {temperatureK:Object.fromEntries(patches.map(x=>[x,296])),durationS:1,steps:10,internalW:0};
+    const grids = [];
+    for (const layers of [4,6]) {
+      const room = await thermalRoom({dimensionsM,initialK:296,maxCellM:0.5,layers,openings});
+      const heat = [];
+      try {
+        for (const [i,state] of schedule.entries()) {
+          const flow = apertureFlow(openings,i,296);
+          const {ventilation:v} = await room.trial({...trial,openingFlow:flow});
+          if (!state.fraction) {
+            assert.ok(v.records.every(p=>p.heatJ===0 && p.massKg===0));
+            continue;
+          }
+          const inlet = v.records[i===3 ? 1 : 0];
+          const expectedJ = -inlet.massKg*1005*(state.temperatureK-293.15);
+          assert.ok(expectedJ>0 && Math.abs(inlet.heatJ-expectedJ)<0.001);
+          assert.ok(Math.abs(inlet.advectiveJ+inlet.diffusiveJ-inlet.heatJ)<1e-9);
+          heat.push(inlet.heatJ);
+        }
+      } finally { await room.dispose(); }
+      assert.ok(Math.abs(heat[1]/heat[0]-0.01)<0.0001);
+      grids.push(heat);
+    }
+    assert.ok(grids[0].every((value,i)=>Math.abs(value-grids[1][i])<0.001));
+  });
+
 test("OpenFOAM meters supply, return and exhaust even across retries and restart",{skip:!native},async () => {
   const room = await thermalRoom({dimensionsM,initialK:293,maxCellM:0.5,terminals});
   try {

@@ -3,9 +3,9 @@ import type { CalcReferenceCase } from "@permitzip/bim-calc";
 import { PLATE_HEAT_EXCHANGER_CALC_ID, PLATE_HEAT_EXCHANGER_VERSION } from "./plate-heat-exchanger-id";
 
 /**
- * Four hand-worked AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 /
- * ASHRAE 90.1 §6.5.1.2 plate-and-frame liquid-to-liquid heat exchanger sizing
- * reference cases, pinned to version `1.0.0`:
+ * Four hand-worked AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44
+ * plate-and-frame liquid-to-liquid heat exchanger sizing
+ * reference cases, pinned to version `1.1.0`:
  *
  * 1. Waterside economizer (500 tons = 6,000 MBH, CHW 56 -> 44 °F vs open
  *    cooling tower condenser water 42 -> 54 °F, 2.0 °F approach, LMTD = 2.0 °F,
@@ -29,7 +29,7 @@ export const PLATE_HEAT_EXCHANGER_REFERENCES: readonly CalcReferenceCase[] = [
     inputs: {
       application: "waterside_economizer",
       mark: "HX-1",
-      basis: "500-ton waterside economizer per ASHRAE 90.1 §6.5.1.2 (2.0 °F approach, open tower Rf = 0.00025, closed CHW Rf = 0.00010)",
+      basis: "500-ton waterside economizer (2.0 °F cold-end approach, open tower Rf = 0.00025, closed CHW Rf = 0.00010)",
       duty_tons: 500,
       hot_fluid: "water",
       hot_entering_temp_f: 56,
@@ -75,7 +75,7 @@ export const PLATE_HEAT_EXCHANGER_REFERENCES: readonly CalcReferenceCase[] = [
         "Duty: Q = 500 tons × 12,000 = 6,000,000 Btu/hr (6,000 MBH).",
         "Hot CHW (56 -> 44 °F, Tm = 50 °F): cp = 1.001715, SG = 1.0000 -> GPM_h = 6,000,000 / (500 × 1.0000 × 1.001715 × 12) = 998.29 GPM.",
         "Cold CW (42 -> 54 °F, Tm = 48 °F): cp = 1.001986, SG = 1.000115 -> GPM_c = 997.90 GPM.",
-        "Terminal differences: dT1 = 56 - 54 = 2.0 °F, dT2 = 44 - 42 = 2.0 °F -> LMTD = 2.000 °F (L'Hopital limit); closest approach = 2.0 °F <= 3.0 °F (ASHRAE 90.1 §6.5.1.2).",
+        "Terminal differences: dT1 = 56 - 54 = 2.0 °F, dT2 = 44 - 42 = 2.0 °F -> LMTD = 2.000 °F (L'Hopital limit); cold end = 2.0 °F <= 3.0 °F, closest end = 2.0 °F >= 1.0 °F.",
         "Balanced capacity rates: C_h = C_c = 500,000 Btu/(hr·°F), Cr = 1.0000; effectiveness = 12 / (56 - 42) = 0.85714; NTU = epsilon / (1 - epsilon) = 6.0000.",
         "Fouled U-value: U_design = 1 / (1/1000 + 0.00010 + 0.00025) = 740.74 Btu/(hr·ft²·°F) (25.93% fouling derate).",
         "Plate area: A_clean = 3,000 ft², A_fouled = 4,050 ft², A_design (+10%) = 4,455 ft² -> ceil(4455 / 6.0) = 743 thermal plates (745 total plates with 2 end plates).",

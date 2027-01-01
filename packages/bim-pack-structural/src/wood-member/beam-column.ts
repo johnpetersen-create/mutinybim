@@ -9,7 +9,7 @@ import { ndsBasisSchema } from "../wood-design/nds-edition";
 import { bearingAreaFactor, columnStabilityFactor } from "../wood-design/stud-design";
 import { sawnValueSetSchema, sclValueSetSchema } from "../wood-design/wood-materials";
 import { ASCE7_EDITIONS, combine, LOAD_CASES, loadCombinations, type LoadCase, type LoadCombination } from "./load-combinations";
-import { adjustedValues, memberGlulamSchema, memberSourceLine, sectionOf, serviceProblems, serviceShape, type MemberSection } from "./member-material";
+import { adjustedValues, memberGlulamSchema, memberSourceLine, sectionOf, serviceProblems, serviceShape, tensionServiceProblems, wetTensionFactor, type MemberSection } from "./member-material";
 
 /**
  * `struct.wood_beam_column`: a wood stud, post, or built-up pack of studs that
@@ -20,11 +20,15 @@ import { adjustedValues, memberGlulamSchema, memberSourceLine, sectionOf, servic
  * built-up column rules of 15.3 when plies are free to buckle on their weak
  * axis. Bending with compression uses the general equations of 15.4.1, which
  * become Eq. 3.9-3 and 3.9-4 when nothing is eccentric. Net tension uses
- * 3.9.1. Every ASCE 7 basic combination is tried with the signs as given.
+ * 3.9.1: with the tension on the net section, Fb takes every factor but CL
+ * (so a glulam's volume factor counts), and on the compression edge every
+ * factor but CV. The NDS prints 3.9.1 for one axis of bending. A second axis
+ * adds its own share to both, magnified on the compression edge as Eq. 3.9-3
+ * magnifies it with no axial load. Every ASCE 7 basic combination is tried with the signs as given.
  */
 
 export const WOOD_BEAM_COLUMN_CALC_ID = "struct.wood_beam_column";
-export const WOOD_BEAM_COLUMN_VERSION = "1.1.0";
+export const WOOD_BEAM_COLUMN_VERSION = "1.2.0";
 
 const needed = (what: string) => ({ error: `State ${what}` });
 const positive = (what: string, max: number) => z.number(needed(what)).finite().positive().max(max);
@@ -82,6 +86,13 @@ const axialLoads = z.array(z.strictObject({ case: caseSchema, lb: z.number(neede
 const timberValueSetSchema = sawnValueSetSchema.omit({ family: true, size_factors: true }).extend({ family: z.literal("timber") });
 const TIMBER_MIN_IN = 4.5;
 
+/** NDS 3.6.3. Unknown cut locations use net area for stability too. */
+export const netSectionShape = {
+  /** The wood left at the worst section, where holes or notches take some of it. */
+  net_area_in2: z.number().finite().positive().max(1_000).optional(),
+  net_section_location: z.enum(["critical", "outside_critical"]).optional(),
+};
+
 export const woodBeamColumnInputSchema = z.strictObject({
   mark: z.string().trim().min(1).max(80).optional(),
   nds: ndsBasisSchema,
@@ -116,16 +127,19 @@ export const woodBeamColumnInputSchema = z.strictObject({
   compression_edge: braceEdge.optional(),
   /** Reference Ft with its size factor, needed where a combination pulls. */
   ft_psi: z.number().finite().positive().max(5_000).optional(),
-  net_area_in2: z.number().finite().positive().max(1_000).optional(),
+  /** The wet service factor on Ft. Needed in wet service where Ft is stated. */
+  cm_ft: wetTensionFactor,
+  ...netSectionShape,
   /** Bow under the side load alone: the limit L over, and the share of the wind the limit is checked at. */
   side_deflection: z.strictObject({ limit: z.number().finite().min(60).max(1_000), wind_share: z.number().finite().min(0.3).max(1), source: z.string().trim().min(3).max(300) }).optional(),
   bears_on: z.strictObject({ top: endBearing, bottom: endBearing }, needed("bears_on: what the top and bottom bear on")),
   ...serviceShape,
 }).superRefine((v, ctx) => {
   const bad = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+  if (v.net_section_location !== undefined && v.net_area_in2 === undefined) bad("net_area_in2", "Give the wood area left at the cut when stating its location.");
   const weakPush = v.weak_side_load.some((l) => l.plf !== 0);
   const bends = v.side_load.some((l) => l.plf !== 0) || v.eccentricity_in.strong > 0 || v.eccentricity_in.weak > 0 || weakPush;
-  for (const p of serviceProblems(v, v.values.family === "timber" ? "sawn_lumber" : v.values.family, ["cm_fc", "cm_e", ...(bends ? ["cm_fb", "cm_fv"] as const : [])])) bad(p.path, p.message);
+  for (const p of [...serviceProblems(v, v.values.family === "timber" ? "sawn_lumber" : v.values.family, ["cm_fc", "cm_e", ...(bends ? ["cm_fb", "cm_fv"] as const : [])]), ...tensionServiceProblems(v)]) bad(p.path, p.message);
   if (bends && v.compression_edge === undefined) bad("compression_edge", "The member bends: state how its compression edge is held, \"continuously_braced\" or { unbraced_length_in }");
   if (v.plies > 1 && v.weak_axis !== "braced_by_sheathing") {
     if (v.plies > 5) bad("plies", "A built-up column has two to five plies (15.3.1)");
@@ -191,8 +205,6 @@ export interface WoodBeamColumnResult {
   readonly source: string;
 }
 
-const KF_TENSION = 2.7 * 0.8;
-
 /** What a pack's fastening breaks in 15.3.3 or 15.3.4. */
 export function packFasteningProblems(f: z.output<typeof fasteningSchema>, plies: number, thicknessIn: number, depthIn: number): readonly string[] {
   const out: string[] = [];
@@ -235,6 +247,7 @@ export function woodBeamColumn(i: WoodBeamColumnParsed, edition: NdsEdition): { 
   if (!fcStarOf) return { ok: false, missing: [`values: set ${i.values.id} gives no ${i.values.family === "glulam" ? "Fc" : `size factor CF on Fc for ${section.nominal ?? "this size"}`}: state it, 1.0 where the table already includes it`] };
 
   const { breadthIn: b, thicknessIn: t, depthIn: d, plies, areaIn2: area } = section;
+  if (i.net_area_in2 !== undefined && i.net_area_in2 > area + 1e-6) return { ok: false, missing: [`net_area_in2: ${i.net_area_in2} in² is more than the whole section, ${area.toFixed(2)} in²`] };
   const braced = i.weak_axis === "braced_by_sheathing";
   const builtUp = plies > 1 && !braced;
   if (builtUp && t < 1.5 - 1e-9) return { ok: false, missing: ["thickness_in: each ply of a built-up column is at least 1-1/2 in. thick (15.3.1)"] };
@@ -279,7 +292,7 @@ export function woodBeamColumn(i: WoodBeamColumnParsed, edition: NdsEdition): { 
   const open: string[] = [];
   const L = i.length_in;
   const netArea = i.net_area_in2 ?? area;
-  // Bending values take the wood's own factors, but not CV with axial tension or compression beyond 5.3.6's rule: the smaller of CL and CV.
+  const bucklingArea = i.net_section_location === "outside_critical" ? area : netArea;
   const negative = adj.fbNeg;
   const check = (k: LoadCombination, axialLb: number): BeamColumnCase => {
     const w = combine(k.factors, sideByCase) / 12;
@@ -300,13 +313,18 @@ export function woodBeamColumn(i: WoodBeamColumnParsed, edition: NdsEdition): { 
     const side = momentLbIn / section.sxIn3;
     if (axialLb < 0) {
       const ft = -axialLb / netArea;
-      const fb2 = weakSide + (-axialLb * i.eccentricity_in.weak) / section.syIn3;
+      const weak = weakSide + (-axialLb * i.eccentricity_in.weak) / section.syIn3;
       const fb1 = side + (-axialLb * i.eccentricity_in.strong) / section.sxIn3;
-      const time = i.method === "LRFD" ? k.lambda * KF_TENSION : k.cd;
-      const ftAllow = i.ft_psi === undefined ? Number.NaN : i.ft_psi * time * (adj.factors.ctStrength ?? 1) * (adj.factors.ci ?? 1);
-      return { name: k.name, clause: k.clause, axialLb, momentLbIn, fc: -ft, fcAllow: -ftAllow, cp: 1, fb1, fb1Allow, fb2, interaction: ft / ftAllow + fb1 / fbStar + (fb2 > 0 ? fb2 / fb2Allow : 0), stability: Math.max(0, (fb1 - ft) / fb1Allow), shearLb };
+      const ftAllow = i.ft_psi === undefined ? Number.NaN : adj.ft(k, i.ft_psi, i.cm_ft);
+      // Fb* takes every factor but CL, Fb** every factor but CV. fbStar holds a CV over 1.0 and no smaller one.
+      const tensionSide = fbStar * Math.min(cv, 1);
+      const compressionSide = (fbStar / Math.max(cv, 1)) * (rb === 0 ? 1 : beamStabilityFactor(fbE, fbStar / Math.max(cv, 1)));
+      const roll = 1 - (fb1 / fbE) ** 2;
+      const weakShare = weak === 0 ? 0 : roll <= 0 ? 1 + (fb1 / fbE) ** 2 : weak / (fb2Allow * roll);
+      const interaction = ft / ftAllow + fb1 / tensionSide + (weak > 0 ? weak / fb2Allow : 0);
+      return { name: k.name, clause: k.clause, axialLb, momentLbIn, fc: -ft, fcAllow: -ftAllow, cp: 1, fb1, fb1Allow, fb2: weak, interaction, stability: Math.max(0, (fb1 - ft) / compressionSide) + weakShare, shearLb };
     }
-    const fc = axialLb / area;
+    const fc = axialLb / bucklingArea;
     const ecc1 = (fc * 6 * i.eccentricity_in.strong) / d;
     const ecc2 = (fc * 6 * i.eccentricity_in.weak) / t;
     const fb1 = side + ecc1;
@@ -338,10 +356,17 @@ export function woodBeamColumn(i: WoodBeamColumnParsed, edition: NdsEdition): { 
   const psi = (v: number) => measure(v, "psi", 0);
   const checks: Check[] = [];
   const worst = (rows: readonly BeamColumnCase[], of: (r: BeamColumnCase) => number) => rows.reduce<BeamColumnCase | null>((a, r) => (!a || of(r) > of(a) ? r : a), null);
+  const byName = new Map(combinations.map((k) => [k.name, k] as const));
   const pushed = cases.filter((r) => r.axialLb >= 0);
   const pulled = cases.filter((r) => r.axialLb < 0);
   const comp = worst(pushed, (r) => r.fc / r.fcAllow);
-  if (comp) checks.push({ key: "compression", label: "Compression parallel to grain", utilisation: comp.fc / comp.fcAllow, cite: [cite("3.6.3", "compression stress"), builtUp ? cite("15.3.2", "column stability of a built-up column") : cite("3.7.1", "column stability factor CP")], ...say((w) => w`fc ${psi(comp.fc)} psi vs Fc' ${psi(comp.fcAllow)} psi (${comp.name}, CP ${comp.cp.toFixed(3)}${builtUp ? `, Kf ${kf}` : ""})`) });
+  if (comp) checks.push({ key: "compression", label: "Compression parallel to grain", utilisation: comp.fc / comp.fcAllow, cite: [cite("3.6.3", "compression stress"), builtUp ? cite("15.3.2", "column stability of a built-up column") : cite("3.7.1", "column stability factor CP")], ...say((w) => w`fc ${psi(comp.fc)} psi vs Fc' ${psi(comp.fcAllow)} psi${bucklingArea < area ? " on the net section" : ""} (${comp.name}, CP ${comp.cp.toFixed(3)}${builtUp ? `, Kf ${kf}` : ""})`) });
+  if (netArea < area) {
+    // The local Fc* check applies even outside the part most susceptible to buckling.
+    const net = worst(pushed, (r) => { const k = byName.get(r.name); return k ? r.axialLb / fcStarOf(k) : 0; });
+    const k = net && byName.get(net.name);
+    if (net && k && net.axialLb > 0) checks.push({ key: "compression_net", label: "Compression on the net section", utilisation: net.axialLb / netArea / fcStarOf(k), cite: [cite("3.6.3", "compression on the net section where it is reduced")], ...say((w) => w`${psi(net.axialLb / netArea)} psi vs Fc* ${psi(fcStarOf(k))} psi (${net.name})`) });
+  }
   const bends = cases.some((r) => r.fb1 > 1e-9 || r.fb2 > 1e-9) || i.eccentricity_in.weak > 0;
   const eccentric = i.eccentricity_in.strong > 0 || i.eccentricity_in.weak > 0;
   if (bends) {
@@ -362,7 +387,6 @@ export function woodBeamColumn(i: WoodBeamColumnParsed, edition: NdsEdition): { 
   const slender = Math.max(strong, weak ?? 0);
   checks.push({ key: "slenderness", label: "Column slenderness", utilisation: slender / 50, cite: [cite("3.7.1.4", "le/d at most 50")], ...say(() => `le/d ${slender.toFixed(1)} vs 50 (${weak !== null && weak > strong ? "weak axis" : "strong axis"})`) });
   if (rb > 0 && bends) checks.push({ key: "beam_slenderness", label: "Slenderness in bending", utilisation: rb / 50, cite: [cite("3.3.3.7", "slenderness ratio at most 50")], ...say(() => `RB ${rb.toFixed(1)} vs 50`) });
-  const byName = new Map(combinations.map((k) => [k.name, k] as const));
   const shear = worst(cases, (r) => { const k = byName.get(r.name); return k ? r.shearLb / adj.fv(k) : 0; });
   const shearCombo = shear && byName.get(shear.name);
   if (shear && shearCombo && shear.shearLb > 0) {

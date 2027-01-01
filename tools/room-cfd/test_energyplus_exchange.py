@@ -86,6 +86,32 @@ class TestExchange(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "area"):
             prepare(room(width=1e200, depth=1e200), 0, [None])
 
+    def test_fitted_sources_only_in_air_loop_target(self):
+        source = room()
+        surfaces = source["BuildingSurface:Detailed"]
+        faces = {"face"+str(i): {"id": name, "areaM2": 7.5 if i < 4 else 9}
+                 for i, name in enumerate(surfaces)}
+        source["Zone"]["Other"] = {}
+        surfaces.update({"Adjacent "+name: dict(surface, zone_name="Other")
+                         for name, surface in surfaces.items()})
+        with self.assertRaisesRegex(ValueError, "compiled zone"):
+            prepare(source, 0, [None], faces=faces)
+        selected = {"zone": "Study", "airLoops": []}
+        with patch("energyplus_exchange.loop_variables"):
+            model, zone, _, _ = prepare(source, 0, [None], live_hvac=selected,
+                                        opening_loads=[None], faces=faces)
+            self.assertEqual(zone, "Study")
+            self.assertEqual(set(model["Zone"]), {"Study", "Other"})
+            sources = model["OtherEquipment"]
+            self.assertEqual(len(sources), 7)
+            self.assertTrue(all(s["zone_or_zonelist_or_space_or_spacelist_name"] == zone for s in sources.values()))
+            panels = model["SurfaceProperty:HeatBalanceSourceTerm"]
+            self.assertEqual({s["surface_name"] for s in panels.values()}, {f["id"] for f in faces.values()})
+            self.assertNotIn("OtherEquipment", source)
+            faces["face0"]["id"] = "Adjacent Panel 0"
+            with self.assertRaisesRegex(ValueError, "surface IDs"):
+                prepare(source, 0, [None], live_hvac=selected, opening_loads=[None], faces=faces)
+
     def trial(self, *, stale=False, disabled=False, warmup_error=False):
         # Mimic two metered zone intervals. The first uses +30 W on xMin.
         # The second is a native control and must restore convection without residual loads.

@@ -14,6 +14,8 @@
  * 5. Cut a 12 ft garage door into the lower south wall. The line still has the
  *    length, but its last panel is too far from the corner: the finding names
  *    the clause. Nothing is changed to fix it.
+ * 6. The same house in Seismic Design Category D1. Its end walls are 30 ft
+ *    apart, over the 25 ft allowed there, so the room between them is stated.
  *
  * It checks what the walls show, and for line 1A how its panels are joined to
  * the floor and the foundation, as stated. It doesn't check nailing, uplift or
@@ -65,7 +67,7 @@ export default defineScript({
     const joined = {
       bottom: { to: "foundation", anchoredByCode: true }, top: { to: "floor", joists: "perpendicular", member: "rim_or_band", platesByTable: true }, support: { on: "foundation" }, source: SAMPLE,
     } as const;
-    const set = structural.wallBracing(ctx, {
+    const spec: WallBracingSpec = {
       basis: {
         dwelling: { kind: "detached", source: SAMPLE }, wind: { mph: 115, exposure: "B", source: SAMPLE }, seismic: { sdc: "B", source: SAMPLE }, veneer: { kind: "none", source: SAMPLE },
         upliftPath: { text: "roof ties at each rafter, straps between stories", source: SAMPLE },
@@ -78,7 +80,8 @@ export default defineScript({
         { ...line("1A", "x", lower.south, 8, 24), walls: [{ wall: lower.south, method: "WSP", connection: joined }] }, line("1B", "x", lower.north, 8, 24), line("1C", "y", lower.west, 10, 30), line("1D", "y", lower.east, 10, 30),
         line("2A", "x", upper.south, 4.5, 24), line("2B", "x", upper.north, 4.5, 24), line("2C", "y", upper.west, 5.5, 30), line("2D", "y", upper.east, 5.5, 30),
       ],
-    });
+    };
+    const set = structural.wallBracing(ctx, spec);
 
     const words = (m: { readonly value: number } | null) => (m === null ? null : `${(m.value / 0.3048).toFixed(2)} ft`);
     const show = () => {
@@ -98,6 +101,14 @@ export default defineScript({
       panels: after.lines[0]?.panels.map((p) => ({ length: words(p.length), countsFor: words(p.countsFor), why: p.why })),
       findings: after.findings.filter((f) => f.line === "1A").map((f) => f.message),
     });
+
+    const inD1 = (wideRooms?: WallBracingSpec["basis"]["wideRooms"]) => {
+      structural.wallBracing(ctx, { ...spec, id: set, basis: { ...spec.basis, seismic: { sdc: "D1", source: SAMPLE }, ...(wideRooms ? { wideRooms } : {}) } });
+      return structural.wallBracingOf(ctx, set).findings.filter((f) => f.code === "spacing-room").map((f) => f.message);
+    };
+    const room = (a: string, b: string): { lines: [string, string]; areaSqFt: number; source: string } => ({ lines: [a, b], areaSqFt: 700, source: SAMPLE });
+    ctx.report("6. In SDC D1, lines over 25 ft apart", { nothingStated: inD1(), withTheRoomOnLevel1: inD1([room("1C", "1D")]) });
+    structural.wallBracing(ctx, { ...spec, id: set });
     ctx.label("Braced wall lines by IRC 2021 R602.10. SAMPLE table lengths, not for construction.");
   },
 });

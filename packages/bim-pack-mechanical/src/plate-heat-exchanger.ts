@@ -5,13 +5,12 @@ import { PLATE_HEAT_EXCHANGER_CALC_ID, PLATE_HEAT_EXCHANGER_VERSION } from "./pl
 import { PLATE_HEAT_EXCHANGER_REFERENCES } from "./plate-heat-exchanger-references";
 
 /**
- * AHRI Standard 400 / ASHRAE Handbook—HVAC Systems and Equipment Ch. 44 /
- * ASHRAE 90.1 §6.5.1.2 plate-and-frame liquid-to-liquid heat exchanger thermal
- * and hydraulic sizing calculator (`mech.plate_heat_exchanger`).
+ * AHRI Standard 400 / ASHRAE Handbook—HVAC Systems and Equipment Ch. 44
+ * plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing calculator (`mech.plate_heat_exchanger`).
  *
  * Covers:
  * - Application modes (`waterside_economizer`, `hydronic_isolation`,
- *   `district_energy`, `domestic_hot_water`, `custom`) with code-aligned defaults.
+ *   `district_energy`, `domestic_hot_water`, `custom`), each with its own default limits.
  * - Temperature- and concentration-adjusted specific heat `cp`, specific gravity
  *   `SG`, and dynamic viscosity for water, ethylene glycol, and propylene glycol
  *   (ASHRAE Fundamentals Ch. 31 secondary coolants).
@@ -21,11 +20,15 @@ import { PLATE_HEAT_EXCHANGER_REFERENCES } from "./plate-heat-exchanger-referenc
  * - Counterflow LMTD (smooth L'Hopital limit when `|dT1 - dT2| < 1e-6`),
  *   heat capacity ratio `Cr`, thermal effectiveness `epsilon`, and exact
  *   counterflow NTU (`epsilon / (1 - epsilon)` when `Cr -> 1`).
+ * - Approach check: no end closer than 1 °F, and a waterside economizer's cold end
+ *   (chilled water leaving minus tower water entering) within 3 °F by default. A
+ *   close hot end says nothing about how cold the chilled water gets, so it never
+ *   satisfies that limit. The other applications test the closest end.
  * - Clean vs fouled overall heat transfer coefficient (`U_clean`, `U_design`),
  *   AHRI 400 / TEMA fouling resistance, surface overdesign margin, thermal and
  *   total plate counts, and provided-area adequacy check.
  * - Chevron channel velocity, port nozzle sizing (`<= 15 fps`), and hydraulic
- *   head loss check (`<= 25 ft` default).
+ *   head loss check (`<= 25 ft` unless the caller sets a limit; a default, not a code limit).
  */
 
 export const PLATE_HX_APPLICATIONS = [
@@ -36,6 +39,9 @@ export const PLATE_HX_APPLICATIONS = [
   "custom",
 ] as const;
 export type PlateHxApplication = (typeof PLATE_HX_APPLICATIONS)[number];
+
+/** Which end `max_approach_f` is tested at: the cold end for a waterside economizer, else the closer end. */
+export type PlateHxApproachEnd = "cold_end" | "closest_end";
 
 export const PLATE_HX_FLUIDS = ["water", "ethylene_glycol", "propylene_glycol"] as const;
 export type PlateHxFluid = (typeof PLATE_HX_FLUIDS)[number];
@@ -284,7 +290,7 @@ export const plateHeatExchangerInputSchema = z
       .finite()
       .positive("Maximum allowable hydraulic head loss must be positive (ft).")
       .optional()
-      .describe("Maximum allowable hydraulic head loss per side in ft w.g. (default 25.0 ft / 10.8 psi)."),
+      .describe("Maximum allowable hydraulic head loss per side in ft w.g. Set the project's own limit here; the default 25.0 ft (10.8 psi) is not a code limit."),
     max_nozzle_velocity_fps: z
       .number()
       .finite()
@@ -296,7 +302,9 @@ export const plateHeatExchangerInputSchema = z
       .finite()
       .positive("Maximum allowable approach temperature must be positive (°F).")
       .optional()
-      .describe("Maximum allowable closest approach temperature in °F (default 3.0 °F for waterside_economizer per ASHRAE 90.1 §6.5.1.2)."),
+      .describe(
+        "Maximum allowable approach temperature in °F. For waterside_economizer it is tested at the cold end, chilled water leaving minus tower water entering (default 3.0 °F, a design guideline); every other application tests the closest approach and has no default.",
+      ),
     mark: trimmedText(80).optional().describe('Optional equipment mark for reporting (e.g. "HX-1").'),
     basis: trimmedText(400).optional().describe("Optional project design basis note."),
   })
@@ -528,6 +536,10 @@ export interface PlateHeatExchangerResult {
     readonly terminalDtColdEndF: number;
     readonly closestApproachF: number;
     readonly maxApproachF: number | null;
+    /** The end tested against `maxApproachF`. */
+    readonly limitedApproachEnd: PlateHxApproachEnd;
+    /** The approach at that end, °F. */
+    readonly limitedApproachF: number;
     readonly lmtdF: number;
     readonly lmtdUsedLimit: boolean;
     readonly cMinBtuhF: number;
@@ -564,7 +576,10 @@ export interface PlateHeatExchangerResult {
   };
   readonly compliance: {
     readonly secondLawOk: boolean;
+    /** `minApproachOk` and `maxApproachOk` together. */
     readonly approachOk: boolean;
+    readonly minApproachOk: boolean;
+    readonly maxApproachOk: boolean;
     readonly surfaceAreaOk: boolean;
     readonly headLossOk: boolean;
     readonly nozzleVelocityOk: boolean;
@@ -582,8 +597,15 @@ const CITE_ASHRAE_44 = [
 const CITE_ASHRAE_31 = [
   methodCite("ASHRAE Handbook—Fundamentals Ch. 31", "Temperature- and concentration-adjusted specific heat, specific gravity, and viscosity for water and glycol solutions"),
 ];
-const CITE_ASHRAE_901 = [
-  methodCite("ASHRAE 90.1 §6.5.1.2", "Waterside economizer close-approach guideline (<= 3.0 degF) and hydronic head-loss check"),
+const CITE_HEAD_LOSS_LIMIT = [
+  methodCite("Plate heat exchanger head loss limit", "The stated limit per side, or 25 ft w.g. by default. A default, not a code limit"),
+];
+
+const CITE_APPROACH = [
+  methodCite(
+    "Plate heat exchanger approach guideline",
+    "Closest end >= 1.0 degF; waterside economizer cold end <= 3.0 degF by default. Design guideline, not a code limit",
+  ),
 ];
 
 function roundTo(value: number, digits: number): number {
@@ -873,9 +895,11 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
   );
 
   // 5. Compliance flags.
-  const approachOk =
-    closestApproachF >= MIN_PRACTICAL_APPROACH_F - 1e-6 &&
-    (maxApproachF === null || closestApproachF <= maxApproachF + 1e-6);
+  const limitedApproachEnd: PlateHxApproachEnd = application === "waterside_economizer" ? "cold_end" : "closest_end";
+  const limitedApproachF = limitedApproachEnd === "cold_end" ? terminalDtColdEndF : closestApproachF;
+  const minApproachOk = closestApproachF >= MIN_PRACTICAL_APPROACH_F - 1e-6;
+  const maxApproachOk = maxApproachF === null || limitedApproachF <= maxApproachF + 1e-6;
+  const approachOk = minApproachOk && maxApproachOk;
   const surfaceAreaOk = providedAreaSf >= requiredDesignAreaSf - 1e-6;
   const headLossOk = hotHyd.totalHeadLossFt <= maxHeadLossFt + 1e-6 && coldHyd.totalHeadLossFt <= maxHeadLossFt + 1e-6;
   const nozzleVelocityOk =
@@ -884,20 +908,23 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
 
   // 6. Issues & engineering assumptions.
   const issues: CalcIssue[] = [];
-  if (!approachOk) {
-    if (closestApproachF < MIN_PRACTICAL_APPROACH_F) {
-      issues.push({
-        severity: "error",
-        message: `Closest approach temperature (${closestApproachF.toFixed(2)} °F) is below minimum practical plate-and-frame approach (${MIN_PRACTICAL_APPROACH_F.toFixed(1)} °F).`,
-        cite: CITE_ASHRAE_44,
-      });
-    } else if (maxApproachF !== null) {
-      issues.push({
-        severity: "error",
-        message: `Closest approach temperature (${closestApproachF.toFixed(2)} °F) exceeds maximum allowable approach (${maxApproachF.toFixed(1)} °F) for ${application}.`,
-        cite: CITE_ASHRAE_901,
-      });
-    }
+  if (!minApproachOk) {
+    issues.push({
+      severity: "error",
+      message: `Closest approach temperature (${closestApproachF.toFixed(2)} °F) is below minimum practical plate-and-frame approach (${MIN_PRACTICAL_APPROACH_F.toFixed(1)} °F).`,
+      cite: CITE_ASHRAE_44,
+    });
+  }
+  if (!maxApproachOk && maxApproachF !== null) {
+    const subject =
+      limitedApproachEnd === "cold_end"
+        ? `Cold-end approach (chilled water leaving at ${hotLeavingTempF.toFixed(1)} °F minus tower water entering at ${input.cold_entering_temp_f.toFixed(1)} °F = ${limitedApproachF.toFixed(2)} °F)`
+        : `Closest approach temperature (${limitedApproachF.toFixed(2)} °F)`;
+    issues.push({
+      severity: "error",
+      message: `${subject} exceeds maximum allowable approach (${maxApproachF.toFixed(1)} °F) for ${application}.`,
+      cite: CITE_APPROACH,
+    });
   }
   if (!surfaceAreaOk) {
     issues.push({
@@ -910,7 +937,7 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
     issues.push({
       severity: "error",
       message: `Estimated plate hydraulic head loss (hot ${hotHyd.totalHeadLossFt.toFixed(2)} ft, cold ${coldHyd.totalHeadLossFt.toFixed(2)} ft) exceeds limit (${maxHeadLossFt.toFixed(1)} ft w.g.). Increase plate count, plate size, or nozzle diameter.`,
-      cite: CITE_ASHRAE_901,
+      cite: CITE_HEAD_LOSS_LIMIT,
     });
   }
   if (!nozzleVelocityOk) {
@@ -956,7 +983,7 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
     {
       label: "Channel hydraulics, port nozzle sizing, and head loss",
       detail: `Hot: ${hotChannels} channels (${hotHyd.channelVelocityFps.toFixed(2)} fps), ${hotHyd.nozzleNominalIn} in nozzle (${hotHyd.nozzleVelocityFps.toFixed(2)} fps), head loss = ${hotHyd.totalHeadLossFt.toFixed(2)} ft (${hotHyd.totalHeadLossPsi.toFixed(2)} psi). Cold: ${coldChannels} channels (${coldHyd.channelVelocityFps.toFixed(2)} fps), ${coldHyd.nozzleNominalIn} in nozzle (${coldHyd.nozzleVelocityFps.toFixed(2)} fps), head loss = ${coldHyd.totalHeadLossFt.toFixed(2)} ft (${coldHyd.totalHeadLossPsi.toFixed(2)} psi) vs ${maxHeadLossFt.toFixed(1)} ft limit.`,
-      cite: CITE_ASHRAE_901,
+      cite: CITE_ASHRAE_44,
     },
   ];
 
@@ -964,9 +991,9 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
   const values: CalcValue[] = [
     { key: "overall_pass", label: "Overall plate heat exchanger sizing pass", value: overallPass, unit: null, cite: CITE_AHRI_400 },
     { key: "second_law_ok", label: "Second-Law thermodynamics check (no crossover)", value: secondLawOk, unit: null, cite: CITE_ASHRAE_44 },
-    { key: "approach_ok", label: "Approach temperature check", value: approachOk, unit: null, cite: CITE_ASHRAE_901 },
+    { key: "approach_ok", label: "Approach temperature check", value: approachOk, unit: null, cite: CITE_APPROACH },
     { key: "surface_area_ok", label: "Thermal surface area adequacy check", value: surfaceAreaOk, unit: null, cite: CITE_AHRI_400 },
-    { key: "head_loss_ok", label: "Hydraulic head loss check", value: headLossOk, unit: null, cite: CITE_ASHRAE_901 },
+    { key: "head_loss_ok", label: "Hydraulic head loss check", value: headLossOk, unit: null, cite: CITE_HEAD_LOSS_LIMIT },
     { key: "nozzle_velocity_ok", label: "Port nozzle velocity check", value: nozzleVelocityOk, unit: null, cite: CITE_AHRI_400 },
     { key: "duty_mbh", label: "Thermal duty (MBH)", value: roundTo(dutyMbh, 3), unit: "MBH", cite: CITE_AHRI_400 },
     { key: "duty_tons", label: "Thermal duty (tons)", value: roundTo(dutyTons, 3), unit: "ton_r", cite: CITE_AHRI_400 },
@@ -984,7 +1011,7 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
     { key: "cold_specific_gravity", label: "Cold-side specific gravity SG", value: roundTo(coldProps.specificGravity, 4), unit: "1", cite: CITE_ASHRAE_31 },
     { key: "terminal_dt_hot_end_f", label: "Hot-end terminal temperature difference", value: roundTo(terminalDtHotEndF, 3), unit: "delta_degF", cite: CITE_ASHRAE_44 },
     { key: "terminal_dt_cold_end_f", label: "Cold-end terminal temperature difference", value: roundTo(terminalDtColdEndF, 3), unit: "delta_degF", cite: CITE_ASHRAE_44 },
-    { key: "closest_approach_f", label: "Closest approach temperature", value: roundTo(closestApproachF, 3), unit: "delta_degF", cite: CITE_ASHRAE_901 },
+    { key: "closest_approach_f", label: "Closest approach temperature", value: roundTo(closestApproachF, 3), unit: "delta_degF", cite: CITE_ASHRAE_44 },
     { key: "lmtd_f", label: "Counterflow log mean temperature difference (LMTD)", value: roundTo(lmtdF, 3), unit: "delta_degF", cite: CITE_ASHRAE_44 },
     { key: "capacity_rate_ratio", label: "Heat capacity rate ratio Cr", value: roundTo(capacityRateRatio, 4), unit: "1", cite: CITE_ASHRAE_44 },
     { key: "effectiveness", label: "Thermal effectiveness epsilon", value: roundTo(effectiveness, 4), unit: "1", cite: CITE_ASHRAE_44 },
@@ -1008,10 +1035,10 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
     { key: "cold_nozzle_in", label: "Cold-side port nozzle nominal size", value: coldHyd.nozzleNominalIn, unit: "in", cite: CITE_AHRI_400 },
     { key: "hot_nozzle_velocity_fps", label: "Hot-side port nozzle velocity", value: roundTo(hotHyd.nozzleVelocityFps, 2), unit: "ft/s", cite: CITE_AHRI_400 },
     { key: "cold_nozzle_velocity_fps", label: "Cold-side port nozzle velocity", value: roundTo(coldHyd.nozzleVelocityFps, 2), unit: "ft/s", cite: CITE_AHRI_400 },
-    { key: "hot_head_loss_ft", label: "Hot-side hydraulic head loss (ft w.g.)", value: roundTo(hotHyd.totalHeadLossFt, 2), unit: "ft", cite: CITE_ASHRAE_901 },
-    { key: "cold_head_loss_ft", label: "Cold-side hydraulic head loss (ft w.g.)", value: roundTo(coldHyd.totalHeadLossFt, 2), unit: "ft", cite: CITE_ASHRAE_901 },
-    { key: "hot_head_loss_psi", label: "Hot-side hydraulic head loss (psi)", value: roundTo(hotHyd.totalHeadLossPsi, 2), unit: "psi", cite: CITE_ASHRAE_901 },
-    { key: "cold_head_loss_psi", label: "Cold-side hydraulic head loss (psi)", value: roundTo(coldHyd.totalHeadLossPsi, 2), unit: "psi", cite: CITE_ASHRAE_901 },
+    { key: "hot_head_loss_ft", label: "Hot-side hydraulic head loss (ft w.g.)", value: roundTo(hotHyd.totalHeadLossFt, 2), unit: "ft", cite: CITE_ASHRAE_44 },
+    { key: "cold_head_loss_ft", label: "Cold-side hydraulic head loss (ft w.g.)", value: roundTo(coldHyd.totalHeadLossFt, 2), unit: "ft", cite: CITE_ASHRAE_44 },
+    { key: "hot_head_loss_psi", label: "Hot-side hydraulic head loss (psi)", value: roundTo(hotHyd.totalHeadLossPsi, 2), unit: "psi", cite: CITE_ASHRAE_44 },
+    { key: "cold_head_loss_psi", label: "Cold-side hydraulic head loss (psi)", value: roundTo(coldHyd.totalHeadLossPsi, 2), unit: "psi", cite: CITE_ASHRAE_44 },
   ];
 
   const detail: PlateHeatExchangerResult = {
@@ -1060,6 +1087,8 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
       terminalDtColdEndF,
       closestApproachF,
       maxApproachF,
+      limitedApproachEnd,
+      limitedApproachF,
       lmtdF,
       lmtdUsedLimit,
       cMinBtuhF,
@@ -1097,6 +1126,8 @@ export function solvePlateHeatExchanger(input: PlateHeatExchangerInput): CalcOut
     compliance: {
       secondLawOk,
       approachOk,
+      minApproachOk,
+      maxApproachOk,
       surfaceAreaOk,
       headLossOk,
       nozzleVelocityOk,
@@ -1114,14 +1145,14 @@ export const plateHeatExchangerCalc = defineCalc({
   domain: "mechanical",
   title: "Plate-and-frame liquid-to-liquid heat exchanger sizing (AHRI 400 / ASHRAE Ch. 44)",
   summary:
-    "Counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing per AHRI Standard 400, ASHRAE HVAC Systems & Equipment Ch. 44, and ASHRAE 90.1 §6.5.1.2: solves hydronic energy balance with water/ethylene-glycol/propylene-glycol property derating, Second-Law crossover guard, exact counterflow LMTD and epsilon-NTU effectiveness, clean vs fouled overall U-value, required thermal plate count, port nozzle sizing, and channel hydraulic head loss.",
+    "Counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing per AHRI Standard 400 and ASHRAE HVAC Systems & Equipment Ch. 44: solves hydronic energy balance with water/ethylene-glycol/propylene-glycol property derating, Second-Law crossover guard, exact counterflow LMTD and epsilon-NTU effectiveness, clean vs fouled overall U-value, required thermal plate count, port nozzle sizing, and channel hydraulic head loss.",
   codeFamily: null,
   needsModel: false,
   input: plateHeatExchangerInputSchema,
   example: {
     application: "waterside_economizer",
     mark: "HX-1",
-    basis: "500-ton waterside economizer, 2.0 °F close approach (ASHRAE 90.1 §6.5.1.2)",
+    basis: "500-ton waterside economizer, 2.0 °F cold-end approach",
     duty_tons: 500,
     hot_fluid: "water",
     hot_entering_temp_f: 56,

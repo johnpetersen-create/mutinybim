@@ -95,6 +95,7 @@ export interface SurfaceRailProps {
   readonly canEdit: boolean
   readonly blockedReason: string
   readonly open: ViewsSheetsProps['open']
+  readonly fileTree?: ViewsSheetsProps['fileTree']
   readonly onOpen: ViewsSheetsProps['onOpen']
   readonly playbackForView?: ViewsSheetsProps['playbackForView']
   readonly onOpenPlayback?: ViewsSheetsProps['onOpenPlayback']
@@ -245,11 +246,11 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
             <LayoutSection
               surface={RAIL_SURFACE}
               id={RAIL_SECTIONS.viewsSheets}
-              title="Views and sheets"
+              title={props.fileTree ? 'Views, sheets and files' : 'Views and sheets'}
               testId="views-sheets-panel"
               action={<NewViewOrSheetMenu onRequest={props.onRequest} canEdit={canEdit} blockedReason={blockedReason} />}
             >
-              <ViewsSheetsPanel headerless playbackForView={props.playbackForView} onOpenPlayback={props.onOpenPlayback} model={documents} canEdit={canEdit} blockedReason={blockedReason} open={props.open} onOpen={props.onOpen} onRequest={props.onRequest} onRenameView={props.onRenameView} userId={props.userId} />
+              <ViewsSheetsPanel headerless fileTree={props.fileTree} playbackForView={props.playbackForView} onOpenPlayback={props.onOpenPlayback} model={documents} canEdit={canEdit} blockedReason={blockedReason} open={props.open} onOpen={props.onOpen} onRequest={props.onRequest} onRenameView={props.onRenameView} userId={props.userId} />
             </LayoutSection>
           </TabsContent>
           <TabsContent value="display" forceMount className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-4 [scrollbar-width:thin] data-[state=inactive]:hidden">

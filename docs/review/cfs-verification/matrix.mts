@@ -320,6 +320,9 @@ un("Braces between back-to-back pairs; restraint by bridging against twist and m
 un("Transverse stiffeners for shear, and holes under a load on both flanges", "cfs-stiffener.ts, cfs-strength.ts", `${S100} G2.2, G4, G6`, "UNSUPPORTED", "Refused or not offered, CFS-P4-03 and -04");
 un("L-shaped headers", "-", "S240-15 and -20 B3.3.3 to B3.3.5", "UNSUPPORTED", "CFS-P4-09");
 un("Lighter framing: the search itself, on a building someone else has designed", "cfs-optimize.ts", "no equation of its own", "NOT VERIFIED", "Compared only with the same framing drawn from the start and with checking every choice, in cfs-optimize.test.ts. FRAMING-OPTIONS.md");
+un("Loads carried down a steel building to each stud, jack and header, on a building someone else has designed", "cfs-takedown.ts, transfer-from-model.ts", "statics; ASCE 7-16 and -22 combinations", "NOT VERIFIED", "Compared only with the agent's own hand counts, in cfs-takedown.test.ts and S-661. BUILDING-FRAMING.md, CFS-P6-01 to -04");
+un("Several sets chosen together, on a building someone else has designed", "cfs-building.ts", "no equation of its own", "NOT VERIFIED", "Compared only with trying every combination on the model, in cfs-building.test.ts. BUILDING-FRAMING.md, CFS-P6-05");
+un("Diaphragms, collectors, torsion and a building's lateral system", "-", "S240, S400, ASCE 7", "UNSUPPORTED", "Said in every comparison. BUILDING-FRAMING.md");
 const q = (x: string) => (/[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x);
 writeFileSync(join(import.meta.dirname, "matrix.csv"), [cols, ...rows].map((r) => r.map(q).join(",")).join("\n") + "\n");
 const by: Record<string, number> = {}; rows.forEach((r) => (by[r[14]!] = (by[r[14]!] ?? 0) + 1)); console.log(rows.length, by);

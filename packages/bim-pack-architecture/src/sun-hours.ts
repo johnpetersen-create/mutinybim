@@ -68,7 +68,7 @@ const validMm = (n: number) => Number.isFinite(n) && Number.isSafeInteger(Math.t
 export const SUN_HOURS_NOT_COUNTED: readonly string[] = [
   "Trees, ground, neighbouring buildings and linked models cast no shade here.",
   "Furniture, stairs and placed parts cast no shade here.",
-  "A pitched roof is taken as flat, halfway up.",
+  "Roofs shade with their own slopes. A roof whose shape can't be read casts no shade.",
   "Clouds are left out: this is the most sun a clear day gives.",
 ];
 
@@ -84,6 +84,14 @@ function notCountedWith(context: SunContext): string[] {
     ...(has("ground") ? ["Ground past the edge of the surface casts no shade, and a ridge narrower than the looks along a ray can be missed."] : []),
     ...SUN_HOURS_NOT_COUNTED.slice(1),
   ];
+}
+
+const MAX_NAMED_ROOFS = 10;
+/** The roofs this count left out, by id. */
+function leftOutRoofs(ids: readonly string[], partial = false): string {
+  const more = ids.length - MAX_NAMED_ROOFS;
+  const reason = partial ? "Some faces left out. The others still shade" : `Left out, ${ids.length === 1 ? "its shape" : "their shapes"} can't be read`;
+  return `${reason}: ${ids.length === 1 ? "roof" : "roofs"} ${ids.slice(0, MAX_NAMED_ROOFS).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
 }
 
 function dayOf(date: string): number | null {
@@ -227,9 +235,14 @@ export function sunHours(model: ModelState, options: SunHoursOptions): SunHours 
     };
   });
   const hourly = Array.from({ length: 25 }, (_, h) => h).filter((h) => h >= from && h <= to && h < 24).map((hour) => ({ hour, sun: sunAt(hour) })).filter((h) => h.sun.altitudeDeg > 0);
+  const listed = context ? notCountedWith(context) : SUN_HOURS_NOT_COUNTED;
   return {
     date: options.date, site: { latitudeDeg: where.latitudeDeg, longitudeDeg: where.longitudeDeg, timeZoneOffsetHours: zone, timeZoneAssumed: where.timeZoneOffsetHours === undefined, trueNorthDeg },
     possibleHours: steps.length * each, sun: hourly.map(({ hour, sun }) => ({ hour, altitudeDeg: sun.altitudeDeg, azimuthDeg: sun.azimuthTrueDeg })), places,
-    notCounted: context ? notCountedWith(context) : SUN_HOURS_NOT_COUNTED, ...(context ? { context: { counted: context.counted, notAssessed: context.notAssessed } } : {}),
+    notCounted: !shade.unreadRoofs.length && !shade.partiallyReadRoofs.length ? listed : [
+      ...listed,
+      ...(shade.unreadRoofs.length ? [leftOutRoofs(shade.unreadRoofs)] : []),
+      ...(shade.partiallyReadRoofs.length ? [leftOutRoofs(shade.partiallyReadRoofs, true)] : []),
+    ], ...(context ? { context: { counted: context.counted, notAssessed: context.notAssessed } } : {}),
   };
 }

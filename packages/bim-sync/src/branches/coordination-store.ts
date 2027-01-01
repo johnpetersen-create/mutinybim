@@ -274,6 +274,10 @@ export function applyRecordDependency(
 
   let saved: CoordinationDependency;
   if (existing) {
+    // The service captures the accepted values from the caller's current branch.
+    if (existing.branchId !== input.branchId) {
+      throw new BranchRefusal("Switch to the branch that recorded this dependency before updating it.");
+    }
     // Accepted values belong to the item and fields they were read from.
     const { baseline: kept, ...rest } = existing;
     const watched = (t: CoordinationDependency["target"]) => canonicalJson([t.elementId, t.fields ?? []]);

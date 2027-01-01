@@ -40,6 +40,7 @@
       "@permitzip/bim-kernel/basis": ["../../packages/bim-kernel/src/basis/index.ts"],
       "@permitzip/bim-kernel/calc-sheets": ["../../packages/bim-kernel/src/calc-sheets/index.ts"],
       "@permitzip/bim-kernel/policy": ["../../packages/bim-kernel/src/policy/index.ts"],
+      "@permitzip/bim-kernel/csv-field": ["../../packages/bim-kernel/src/csv-field.ts"],
       "@permitzip/bim-kernel/schedules": ["../../packages/bim-kernel/src/schedules/engine/index.ts"],
       "@permitzip/bim-kernel/intake": ["../../packages/bim-kernel/src/propose/intake.ts"],
       "@permitzip/bim-kernel/rated-routes": ["../../packages/bim-kernel/src/routing/rated-routes.ts"],

@@ -1068,6 +1068,59 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
         </>
       )}
 
+      {view.viewType !== 'detail' && (props.fullInkElementIds?.length ?? 0) > 0 && (
+        <>
+          <Separator />
+          <LayoutSection
+            surface={PROPERTIES_SURFACE}
+            id="vp-full-ink-elements"
+            title="Full ink elements"
+            meta={props.fullInkElementIds?.length ?? 0}
+            action={
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-xs"
+                disabled={!canEdit}
+                onClick={() => setQuick({ fullInkElementIds: [] }, 'use normal ink for every element in this view')}
+              >
+                Reset all
+              </Button>
+            }
+            testId="view-full-ink-elements"
+          >
+            <FieldDescription className="text-xs">Drawn in full ink in this view, whatever would grey them (right-click › Full ink in view). Reset one to follow the view&apos;s own rules again.</FieldDescription>
+            <div className="flex max-h-36 flex-col gap-1 overflow-y-auto pt-1">
+              {(props.fullInkElementIds ?? []).map((id) => {
+                const label = hiddenElementLabel(elements, id)
+                return (
+                  <div key={id} className="flex items-center justify-between gap-2 rounded border px-2 py-1 text-xs">
+                    <span className="truncate font-medium" title={label === id ? id : `${label} (${id})`}>
+                      {label}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 px-1.5 text-xs"
+                      disabled={!canEdit}
+                      aria-label={`Reset ink for ${label}`}
+                      onClick={() =>
+                        setQuick(
+                          { fullInkElementIds: (props.fullInkElementIds ?? []).filter((x) => x !== id) },
+                          `normal ink for ${label} in this view`,
+                        )
+                      }
+                    >
+                      Reset
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          </LayoutSection>
+        </>
+      )}
+
       {view.viewType !== 'detail' && hiddenLinkedCount > 0 && (
         <>
           <Separator />

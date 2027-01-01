@@ -25,7 +25,10 @@ export interface WoodPieceInfo {
   readonly seats: readonly { readonly on: string; readonly alongIn: number; readonly seatIn: number; readonly heelIn: number; readonly leftPlumbIn: number; readonly leftSquareIn: number }[];
   readonly backing: { readonly deg: readonly number[]; readonly dropIn: number } | null;
   readonly wood: string | null; readonly hardware: readonly string[]; readonly joints: readonly string[];
-  readonly services: readonly { readonly member: string; readonly service: string; readonly class: string }[];
+  /** Holes and notches for services, to the middle of each: along the member from the end that fromEnd names, before a slanted cut, and across its depth from the edge that fromEdge names (bottom, low, or a side of the plan). */
+  readonly services: readonly { readonly set: string; readonly member: string; readonly service: string; readonly class: string; readonly hole: { readonly shape: "hole" | "notch" | "cut_through"; readonly fromEnd: string; readonly alongIn: number; readonly fromEdge: string; readonly upIn: number; readonly lengthIn: number; readonly heightIn: number; readonly diameterIn: number | null } | null }[];
+  /** They aren't the ones issued. */
+  readonly holesChanged: boolean;
   readonly design: PieceDesign; readonly designWhy: string; readonly revision: PieceRevision; readonly drawn: boolean;
   readonly members: readonly { readonly set: string; readonly key: string }[];
   readonly open: readonly string[];
@@ -90,7 +93,7 @@ export const woodFabrication = {
         mark: p.mark, role: p.role, size: p.size, plyOf: p.assembly, count: p.count, cutFromIn: inch(p.cuts.stickMm), longestIn: inch(p.cuts.longMm), ends: [endInfo(p.cuts.ends[0], true), endInfo(p.cuts.ends[1], false)] as const,
         seats: p.cuts.seats.map((s) => ({ on: s.on, alongIn: inch(s.atMm), seatIn: inch(s.seatMm), heelIn: inch(s.heelMm), leftPlumbIn: inch(s.overPlumbMm), leftSquareIn: inch(s.overSquareMm) })),
         backing: p.cuts.backing ? { deg: p.cuts.backing.deg.map(deg), dropIn: inch(p.cuts.backing.dropMm) } : null,
-        wood: p.wood, hardware: p.hardware, joints: p.nailing, services: p.holes, design: p.design, designWhy: p.designWhy, revision: p.revision, drawn: drawn.has(p.mark), members: p.where, open: p.cuts.open,
+        wood: p.wood, hardware: p.hardware, joints: p.nailing, services: p.holes.map(({ place: h, ...x }) => ({ ...x, hole: h && { shape: h.shape, fromEnd: h.fromEnd, alongIn: inch(h.alongMm), fromEdge: h.fromEdge, upIn: inch(h.upMm), lengthIn: inch(h.lengthMm), heightIn: inch(h.heightMm), diameterIn: h.diameterMm === null ? null : inch(h.diameterMm) } })), holesChanged: p.holesChanged, design: p.design, designWhy: p.designWhy, revision: p.revision, drawn: drawn.has(p.mark), members: p.where, open: p.cuts.open,
       })),
       gone: r.gone, trusses: r.trusses.map((t) => ({ mark: t.mark, count: t.count, spanIn: inch(t.spanMm), plies: t.plies, supplier: t.supplier })),
       findings: r.findings.map((f) => ({ severity: f.severity, code: f.code, message: f.message, ids: f.ids })),

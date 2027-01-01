@@ -1,4 +1,8 @@
 {
+  "packages/bim-pack-geotech/__tests__/geotech-pack.test.ts": [
+    "geotech.boring_name_shared",
+    "geotech.boring_not_placed"
+  ],
   "packages/bim-script/__tests__/linked-ifc-fixture-converter-834.test.ts": [
     "linked-copy-delta"
   ],
@@ -473,6 +477,9 @@
   ],
   "packages/bim-pack-structural/__tests__/c5x-two-bay-frame.test.ts": [
     "struct.footing_unsupported"
+  ],
+  "packages/bim-pack-structural/__tests__/cfs-building-kit.test.ts": [
+    "struct.cfs_wall_path_loads"
   ],
   "packages/bim-pack-structural/__tests__/cfs-floor-framing.test.ts": [
     "struct.cfs_deck_clash"

@@ -2036,6 +2036,76 @@ test("the quote button appears only when the deployment sets it", async () => {
   expect((await fetch(`${base}/quote`, { headers: { cookie } })).status).toBe(200);
 });
 
+// The real controller starts a dedicated process group on Linux. Only the
+// native solver is replaced here. Sessions, grants, head reads and IPC are real.
+if (process.platform === "linux") test("room studies require the same signed-in editing session and a separate operator approval", async () => {
+  const origin = "https://editor.example.test";
+  const operator = randomToken();
+  const settings = {
+    MUTINYBIM_ROOM_WORKER: path.resolve(__dirname, "../__fixtures__/room-study-worker.mjs"),
+    MUTINYBIM_ROOM_RELEASES: dataDir,
+    MUTINYBIM_ROOM_OPERATOR: operator,
+    MUTINYBIM_ROOM_INPUTS: "",
+  };
+  const prior = Object.keys(settings).map(key => [key, process.env[key]] as const);
+  try {
+    Object.assign(process.env, settings);
+    await start({ origin });
+  } finally {
+    for (const [key, value] of prior) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  if (!app) throw Error("Missing hosted test app");
+  const owner = await signUp("study-owner@example.test");
+  const editor = await signUp("study-editor@example.test");
+  const modelId = await makeModel(owner, "Room study");
+  const ownerRow = (await app.db.userByEmail("study-owner@example.test"))!;
+  const editorRow = (await app.db.userByEmail("study-editor@example.test"))!;
+  const share = {modelId, userId: editorRow.id, invitedBy: ownerRow.id};
+  const host = await app.models.host(modelId);
+  const spaceId = "room-review";
+  const created = await host.main.sequencer.submit({
+    idempotencyKey: "add-test-space", baseRevision: (await host.main.sequencer.head()).revision,
+    actor: {id: ownerRow.id, name: "Study owner", kind: "human"},
+    command: {type: "create_space", spaces: [{spaceId, number: "101", name: "Office"}]},
+  });
+  if (created.status !== "committed") throw Error("The test room was not committed");
+  const request = { action: "prepare", plan: { modelId, spaceId, revision: created.revision } };
+  const sendStudy = (cookie: string, body: object, headers: Record<string,string> = {}) =>
+    fetch(base + "/api/thermal/room-study?model=" + modelId, {
+      method: "POST", headers: { cookie, origin, "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+  expect((await sendStudy("", request)).status).toBe(401);
+  expect((await sendStudy(editor, request)).status).toBe(404);
+  expect(await app.db.share({...share, role: "view"})).toBe(true);
+  expect((await sendStudy(editor, request)).status).toBe(403);
+  expect(await app.db.share({...share, role: "edit"})).toBe(true);
+  expect((await sendStudy(editor, request, {origin:"https://unrelated.example.test"})).status).toBe(403);
+  expect((await sendStudy(editor, request, {authorization:"Bearer assistant"})).status).toBe(403);
+  // The test worker only prepares minutes 0 and 1. Never ask for approval
+  // of that result when the editor requested a different time window.
+  const study = {start: 60, intervals: 2, withTurbulence: false, withHumidity: false, withSolar: false};
+  expect((await sendStudy(editor, {...request, plan: {...request.plan, study}})).status).toBe(422);
+  const result = await sendStudy(editor, request);
+  expect(result.status).toBe(200);
+  expect(result.headers.get("cache-control")).toContain("no-store");
+  const job = await result.json() as {status: string; jobId: string; fingerprint: string};
+  expect(job.status).toBe("review");
+  expect(JSON.stringify(job)).not.toContain(operator);
+  const approval = {action:"approve", jobId:job.jobId, fingerprint:job.fingerprint};
+  expect((await sendStudy(editor, approval)).status).toBe(403);
+  expect((await sendStudy(editor, approval, {"x-mutiny-room-operator": randomToken()})).status).toBe(403);
+  expect((await sendStudy(owner, approval, {"x-mutiny-room-operator": operator})).status).toBe(404);
+  expect(await app.db.share({...share, role:"view"})).toBe(true);
+  expect((await sendStudy(editor, approval, {"x-mutiny-room-operator": operator})).status).toBe(403);
+  await app.db.deleteSessionsOf(editorRow.id);
+  expect((await sendStudy(editor, request)).status).toBe(401);
+  expect((await sendStudy(editor, approval, {"x-mutiny-room-operator": operator})).status).toBe(401);
+});
+
 describe("models made from the sample starter", () => {
   // These tests use the built sample. Build its template once, as the server
   // does before it listens, instead of inside whichever test runs first.
@@ -2065,6 +2135,13 @@ describe("models made from the sample starter", () => {
     // Signed-out caller gets 401; stranger without share gets 404
     expect((await fetch(`${base}/api/thermal/run?model=${id}`, { method: "POST", headers: { origin: base } })).status).toBe(401);
     expect((await fetch(`${base}/api/thermal/envelope?model=${id}`, { headers: { cookie: strangerCookie } })).status).toBe(404);
+
+    const room = `${base}/api/thermal/room-field?model=${id}`;
+    expect((await fetch(room)).status).toBe(401);
+    expect((await fetch(room, { headers: { cookie: strangerCookie } })).status).toBe(404);
+    const absent = await fetch(room, { headers: { cookie: ownerCookie } });
+    expect(absent.status).toBe(204);
+    expect(absent.headers.get("cache-control")).toContain("no-store");
 
     // Envelope summary returns ASHRAE 90.1 assemblies & space internal loads
     const envResp = await fetch(`${base}/api/thermal/envelope?model=${id}`, { headers: { cookie: ownerCookie } });

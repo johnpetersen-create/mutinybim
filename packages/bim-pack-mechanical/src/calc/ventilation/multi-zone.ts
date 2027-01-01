@@ -4,6 +4,7 @@ import {
   to,
   type Quantity,
 } from "@permitzip/bim-units";
+import { appendixAEfficiency, appendixAFactors } from "./efficiency";
 import {
   orderedPartSections,
   elementsOfKind,
@@ -837,9 +838,7 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
           cite: [citesMap.methodCite],
         });
       } else {
-        const faRaw = z.ep + (1 - z.ep) * z.er;
-        const fbRaw = z.ep;
-        const fcRaw = 1 - (1 - z.ez) * (1 - z.er) * (1 - z.ep);
+        const { fa: faRaw, fb: fbRaw, fc: fcRaw } = appendixAFactors(z.ep, z.er, z.ez);
         fa = round6(faRaw);
         fb = round6(fbRaw);
         fc = round6(fcRaw);
@@ -852,7 +851,7 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
           });
         } else if (xsRaw !== null && zdzRaw !== null) {
           // Appendix A Eq. A-2: Evz = (Fa + Xs·Fb − Zdz·Fc) / Fa (where Zdz = Voz / Vdz = Zpz·Ep).
-          evzRaw = (faRaw + xsRaw * fbRaw - zdzRaw * fcRaw) / faRaw;
+          evzRaw = appendixAEfficiency(faRaw, fbRaw, fcRaw, xsRaw, zdzRaw);
           evz = round6(evzRaw);
         }
         const dischargePart = Math.abs(z.vdz - z.vpz) > 1e-6 ? `, Vdz = ${fmtCfm(z.vdz)} cfm, Zdz = ${fmtRatio(zdz)}` : "";

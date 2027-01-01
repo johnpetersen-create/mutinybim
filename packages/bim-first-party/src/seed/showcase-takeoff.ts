@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ASSET_INTAKE } from "./showcase-asset-intake";
+import { OPENINGS_AT_ENDS } from "./showcase-openings-at-ends";
 import { NOZZLE_SIZE_GROUP } from "./showcase-nozzle-size";
 import { RUN_PARTS_GROUP } from "./showcase-run-parts";
 import { STRUCTURAL_PART_CLASH_GROUP } from "./showcase-structural-part-clashes";
@@ -11,6 +12,7 @@ import { ROUTE_COMPARE_GROUP } from "./showcase-route-compare";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
 import { DRAINAGE_ANGLES_GROUP } from "./showcase-drainage-angles";
+import { LINE_CODES_GROUP } from "./showcase-line-codes";
 import { UNEQUAL_DRAINS_GROUP } from "./showcase-unequal-drains";
 import { PIPE_PLAN_HEADINGS_GROUP } from "./showcase-pipe-plan-headings";
 import { CSV_FILL_GROUP } from "./showcase-csv-fill";
@@ -46,6 +48,7 @@ import { FOUNDATION_LAYOUT_GROUP } from "./showcase-foundation-layout";
 import { MASONRY_GROUP } from "./showcase-masonry";
 import { STEEL_FRAMING_GROUP } from "./showcase-steel-framing";
 import { SLAB_ON_DECK_GROUP } from "./showcase-slab-on-deck";
+import { STEEL_BUILDING_GROUP } from "./showcase-steel-building";
 import { STEEL_DECKS_GROUP } from "./showcase-steel-decks";
 import { FEEDBACK_LOG_GROUP } from "./showcase-finding-trace";
 import { WALL_RECESS_GROUP } from "./showcase-wall-recesses";
@@ -96,6 +99,7 @@ import { RING_GRID_GROUP } from "./showcase-ring-grid";
 import { EXCLUDE_STRUCTURAL_ANNOTATION } from "./showcase-structural-annotation";
 import { EXCLUDE_ANCHORAGE } from "./showcase-anchorage";
 import { MASSING_OPTIONS } from "./showcase-massing-options";
+import { SHEAR_PLATE_GROUP } from "./showcase-shear-plate-fabrication";
 import { OWN_SECTION_GROUP } from "./showcase-own-sections";
 import { SHOWCASE_STEEL_GROUP } from "./showcase-steel-connectivity";
 import { EXCLUDE_SECONDARY_GIRDER } from "./showcase-secondary-girder";
@@ -105,6 +109,7 @@ import { BUILDING_STARTER_GROUP } from "./showcase-building-starter";
 import { PLAN_READ_GROUP } from "./showcase-plan-read";
 import { DOOR_CLEARANCE_GROUP } from "./showcase-door-clearance";
 import { EXCLUDE_TAG_AUDIT } from "./showcase-tag-audit";
+import { EXCLUDE_SCHEDULE_REVIEW } from "./showcase-schedule-review";
 import { GATE_COMPARE_GROUP } from "./showcase-gate-compare";
 import { TIMED_VEHICLE_PAIR_GROUP } from "./showcase-timed-vehicle-pair";
 import { OPENING_MARKS } from "./showcase-opening-marks";
@@ -148,6 +153,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
     STEEL_FRAMING_GROUP,
     STEEL_DECKS_GROUP,
     SLAB_ON_DECK_GROUP,
+    STEEL_BUILDING_GROUP,
     FEEDBACK_LOG_GROUP,
     MASONRY_GROUP,
     FOUNDATION_LAYOUT_GROUP,
@@ -160,6 +166,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
     EXCLUDE_STRUCTURAL_ANNOTATION.value,
     ...MASSING_OPTIONS,
     OWN_SECTION_GROUP,
+    SHEAR_PLATE_GROUP,
     SHOWCASE_STEEL_GROUP,
     EXCLUDE_SECONDARY_GIRDER.value,
     CONDUIT_ROUTES_GROUP,
@@ -176,6 +183,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   PONDING_GROUP,
   PIPE_PLAN_HEADINGS_GROUP,
   DRAINAGE_ANGLES_GROUP,
+  LINE_CODES_GROUP,
   UNEQUAL_DRAINS_GROUP,
   CSV_FILL_GROUP,
   DEFAULT_CROP_GROUP,
@@ -216,6 +224,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   GIVEN_STAIR_GROUP,
   EXCLUDE_WALK_GAME.value,
   EXCLUDE_TAG_AUDIT.value,
+  EXCLUDE_SCHEDULE_REVIEW.value,
   EXCLUDE_CHASE_GAME.value,
   EXCLUDE_FINDING_GAME.value,
   EXCLUDE_DRIVABLE_PARTS.value,
@@ -236,6 +245,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   GATE_COMPARE_GROUP,
   RUN_PARTS_GROUP,
   "group-g057-hall",
+  OPENINGS_AT_ENDS.groupId,
   NOZZLE_SIZE_GROUP,
 ] as const;
 export const EXCLUDE_SHOWCASE_STUDIES = scheduleExclusions("group_id", SHOWCASE_STUDY_GROUPS);

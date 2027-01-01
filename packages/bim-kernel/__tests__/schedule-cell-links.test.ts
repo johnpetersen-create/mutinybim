@@ -16,6 +16,7 @@ import {
   formTable,
   freezeElements,
   isCutSheetColumn,
+  isLiteralScheduleCell,
   isUnsafeUriScheme,
   parseScheduleCellLink,
   resolveScheduleHref,
@@ -35,6 +36,18 @@ const LONG_URL =
   "https://manufacturer.example.org/products/commercial/water-heaters/2026/submittals/model-g100-200-commercial-cut-sheet-rev-4.pdf?download=1&utm_source=spec";
 
 describe("schedule cell link parsing, sanitization, and host-neutral resolution", () => {
+  it("protects plain schedule values even when only a host can resolve their targets", () => {
+    expect(formatScheduleCell("L1|north")).toEqual({ text: "L1|north" });
+    const resolved = { resolveDocumentUrl: () => "https://example.test/file" };
+    expect(formatScheduleCell("L1|north", resolved)).toEqual({ text: "L1", href: "https://example.test/file" });
+    for (const raw of ["L1|north", "[L1](north)", "doc:zone-1", "https://example.test", "file:x", "javascript:x"]) {
+      expect(isLiteralScheduleCell(raw)).toBe(false);
+    }
+    for (const raw of ["", "Level 1", "A/B", "Zone:1", "a.pdf", "[z]", "1/2", "3.5"]) {
+      expect(isLiteralScheduleCell(raw)).toBe(true);
+    }
+  });
+
   it("formats raw http/https URLs into a short Cut Sheet label while keeping the full sanitized href", () => {
     expect(parseScheduleCellLink(LONG_URL)).toEqual({
       label: "Cut Sheet",

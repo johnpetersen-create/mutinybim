@@ -4,6 +4,7 @@ import type { BlockDependencyDef } from "@permitzip/bim-pack/runtime";
 import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import { printableCalcText } from "../calc-words";
 import { forceSum, TRANSFER_CASES, type CaseForces, type Target } from "./transfer-engine";
+import { patternedSupports } from "./transfer-patterns";
 import { FLOOR_ZONE_MM, gravityTransferOf, type GravityTransferRead } from "./transfer-from-model";
 import { TRANSFER_SUPPORT_KINDS } from "./transfer-checks";
 import { isGravityTransfer } from "./transfer-settings";
@@ -39,7 +40,10 @@ export function gravityTransferReportSections(read: GravityTransferRead, units: 
   const row = (v: CaseForces) => shown.map((c) => f(v[c]));
   const heads = shown.map((c) => CASE_HEAD[c]);
   const loaded = read.result.spans.filter((s) => forceSum(s.applied) > 0 || s.pointLoads.length > 0);
+  const interior = loaded.slice(0, Math.max(0, memberRows)).flatMap(s => s.between.map(m =>
+    [s.label, lengthText(m.station, units), targetText(m.target), ...row(m.reaction)]));
   const eq = read.result.equilibrium;
+  const patterned = patternedSupports(read.result, read.heaviest);
   const reviewed = read.review.state === "current" ? `reviewed by ${read.review.by} on ${read.review.date} (${read.review.source})` : read.review.state === "stale" ? `review by ${read.review.by} is STALE: ${read.review.changed.join(", ")} changed` : "not reviewed: every bearing is geometric only";
   return [
     { title: "Stated loads (horizontal projection)", headers: ["Load", "Stated", "Source"], rows: read.loads.map((l) => [`${l.applies} ${l.loadCase === "floor_live" ? "live" : l.loadCase.replace("_", " ")}`, quantityText(units, "area_load", l.psf, "psf"), printableCalcText(l.source)]) },
@@ -48,6 +52,9 @@ export function gravityTransferReportSections(read: GravityTransferRead, units: 
       headers: ["Member", "Span", "On (start / end)", ...heads.map((h) => `${h} start / end`)],
       rows: loaded.slice(0, memberRows).map((s) => [s.label, lengthText(s.spanMm, units), `${targetText(s.supports[0])} / ${targetText(s.supports[1])}`, ...shown.map((c) => `${f(s.reactionA[c])} / ${f(s.reactionB[c])}`)]),
     }]),
+    ...(interior.length ? [{
+      title: "Interior bearing reactions", headers: ["Member", "From first bearing", "On", ...heads], rows: interior,
+    }] : []),
     {
       title: "Bearing walls (what each carries down)",
       headers: ["Wall", "Point loads", ...heads],
@@ -64,6 +71,10 @@ export function gravityTransferReportSections(read: GravityTransferRead, units: 
     }] : []),
     ...(read.result.walls.some((w) => w.packs.length) ? [{ title: "Stud packs under concentrated loads", headers: ["Wall", "Pack", "From", ...heads], rows: read.result.walls.flatMap((w) => w.packs.map((k) => [w.label, k.label, k.from.join(", "), ...row(k.load)])) }] : []),
     { title: "Posts", headers: ["Post", ...heads], rows: read.result.posts.filter((p) => forceSum(p.load) > 0).map((p) => [p.label, ...row(p.load)]) },
+    ...(patterned.length ? [{
+      title: "Heaviest with live load left off other spans (these don't act together)", headers: ["Support", ...heads.map((h) => `${h} all spans / heaviest`)],
+      rows: patterned.slice(0, ROWS).map((p) => [p.label, ...shown.map((c) => `${f(p.full[c])} / ${f(p.heaviest[c])}`)]),
+    }] : []),
     { title: "Foundation reactions", headers: ["Foundation", "From", ...heads], rows: read.result.foundations.map((x) => [x.label, x.from.slice(0, 4).join(", ") + (x.from.length > 4 ? ` +${x.from.length - 4}` : ""), ...row(x.load)]) },
     ...(read.result.handoffs.length ? [{ title: "Left to another analysis (beams and columns)", headers: ["Member", "From", ...heads], rows: read.result.handoffs.map((x) => [x.label, x.from.join(", "), ...row(x.load)]) }] : []),
     ...(read.result.missing.length ? [{ title: "Reaching NO support", headers: ["From", "Why", ...heads], rows: read.result.missing.slice(0, ROWS).map((m) => [m.from, printableCalcText(m.why), ...row(m.load)]) }] : []),

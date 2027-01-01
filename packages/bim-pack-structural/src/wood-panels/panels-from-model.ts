@@ -77,6 +77,28 @@ export function woodPanelsOf(elements: Elements, el: BimElement, units: UnitSyst
   return read;
 }
 
+/** One panel on one side of one wall, floor or roof plane: laid once, whichever layout lists it. */
+const panelPlace = (f: Pick<PanelledFace, "host" | "side" | "application">): string => `${f.host}|${f.side}|${f.application.panel.name}|${f.application.panel.thicknessIn}`;
+
+/**
+ * Several layouts read for one list of framing: only its faces, each panel on
+ * a face once, in the first layout given. What is left is cut again from its
+ * own sheets. `repeats` names what an earlier layout already lays.
+ */
+export function woodPanelsFor(elements: Elements, layouts: readonly BimElement[], framing: ReadonlySet<string>, units: UnitSystem = "imperial"): readonly { readonly id: string; readonly r: WoodPanelsRead; readonly repeats: readonly string[]; readonly others: readonly string[] }[] {
+  const laid = new Set<string>();
+  return layouts.flatMap((el) => {
+    const full = woodPanelsOf(elements, el, units);
+    if (!full) return [];
+    const own = full.faces.filter((f) => framing.has(f.set));
+    const repeats = [...new Set(own.filter((f) => laid.has(panelPlace(f))).map((f) => f.host))];
+    const others = [...new Set((full.settings?.applications ?? []).flatMap((a) => a.sets).filter((id) => !framing.has(id)))];
+    const r = repeats.length || others.length ? compute(elements, el, units, { framing, laid: new Set(laid) }) : full;
+    for (const f of own) laid.add(panelPlace(f));
+    return [{ id: el.id, r, repeats, others }];
+  });
+}
+
 type Find = (code: string, severity: PanelFinding["severity"], ids: readonly string[], message: string) => void;
 interface Bare { readonly face: PanelFace; readonly side: string; readonly place: (p: Vec2) => PanelPlace }
 
@@ -250,7 +272,7 @@ function onFraming(face: PanelFace, grid: Parameters<typeof layPanels>[1]): numb
   return best.at;
 }
 
-function compute(elements: Elements, el: BimElement, units: UnitSystem): WoodPanelsRead {
+function compute(elements: Elements, el: BimElement, units: UnitSystem, only?: { readonly framing: ReadonlySet<string>; readonly laid: ReadonlySet<string> }): WoodPanelsRead {
   const { settings: s, problems } = readWoodPanelsSettings(el);
   const findings: PanelFinding[] = [];
   const find: Find = (code, severity, ids, message) => findings.push({ code, severity, ids: [el.id, ...ids], message });
@@ -261,6 +283,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem): WoodPan
   const faces: PanelledFace[] = [];
   const held = new Map<string, string>();
   for (const app of s?.applications ?? []) for (const id of app.sets) {
+    if (only && !only.framing.has(id)) continue;
     deps.add(id);
     const set = elements[id];
     const read = !set ? null : isWallFraming(set) ? { kind: "wall" as const, r: wallFramingOf(elements, set, units) } : isFloorFraming(set) ? { kind: "floor" as const, r: floorFramingOf(elements, set, units) } : isRoofFraming(set) ? { kind: "roof" as const, r: roofFramingOf(elements, set, units) } : null;
@@ -274,7 +297,8 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem): WoodPan
     if (!host) continue;
     if (bare.length === 0 && read.kind !== "wall" && read.r.complete) find("no-face", "error", [id], `${app.id}: no face of ${host} can be read, so nothing is laid on it.`);
     for (const b of bare) {
-      const where = `${host}|${b.side}|${app.panel.name}|${app.panel.thicknessIn}`;
+      const where = panelPlace({ host, side: b.side, application: app });
+      if (only?.laid.has(where)) continue;
       const had = held.get(where);
       if (had !== undefined) { find("laid-twice", "error", [id, host], `${app.id} and ${had} both lay ${app.panel.name} on the ${b.side} of ${host}: only the first is counted.`); continue; }
       held.set(where, app.id);
@@ -285,7 +309,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem): WoodPan
   }
   for (const other of woodPanelSets(elements)) {
     if (other.id === el.id || !s) continue;
-    const mine = new Set(s.applications.flatMap((a) => a.sets.map((x) => `${x}|${a.face}|${a.panel.name}`)));
+    const mine = new Set(s.applications.flatMap((a) => a.sets.filter((x) => !only || only.framing.has(x)).map((x) => `${x}|${a.face}|${a.panel.name}`)));
     const twice = (readWoodPanelsSettings(other).settings?.applications ?? []).flatMap((a) => a.sets.filter((x) => mine.has(`${x}|${a.face}|${a.panel.name}`)));
     if (twice.length) { deps.add(other.id); find("in-two-sets", "warning", [other.id, ...twice], `${twice.slice(0, 3).join(", ")} ${twice.length === 1 ? "is" : "are"} sheathed with the same panel in ${other.id}: it would be bought twice.`); }
   }

@@ -275,7 +275,8 @@ describe("one index for many trial copies", () => {
     const about = expected.map(([, , found]) => found.filter((f) => f.linked?.length).length > 0);
     expect(about).toEqual([true, true, false, true, false]);
     const built = jest.spyOn(LintEngine.prototype, "buildSteps");
-    const trials: TrialClashIndex = {};
+    // Holding answers for repeated questions must still observe a changed link on the same host.
+    const trials: TrialClashIndex = { keepAnswers: true };
     for (const [model, links, found] of expected) expect(withModelStatePacks(model, () => evaluateTrialClashes(model, options(model), trials, links))).toEqual(found);
     expect(built).toHaveBeenCalledTimes(1);
   });

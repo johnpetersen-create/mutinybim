@@ -35,6 +35,7 @@ export type FireBlockingSpace =
   | (Stated<"chase", "outline" | "topMm"> & { readonly outline: readonly SpacePoint[]; readonly top?: Measure })
   | (Stated<"unit_separation", "from" | "to"> & { readonly from: SpacePoint; readonly to: SpacePoint });
 export interface FireBlockingSpec extends FireBlockingScope {
+  /** At a place's key, or `service:<id>` for how a pipe's or duct's openings are sealed. In a chimney's clearance, a stair's lining or a draftstop: `service:<id>@<place>`, as the check's hint gives it. A linked file's service is `linked:<link>/<GlobalId>`, where the check includes linked models. */
   readonly decisions?: readonly FireBlockingDecision[];
   readonly floors?: readonly FireBlockingFloor[];
   /** Soffits, stringers, the space under a stair, chimneys, chases and the line between two dwelling units. */

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { durationRatingSource } from "@permitzip/bim-kernel/rated-routes";
 import type { BimElement } from "@permitzip/bim-kernel";
 import { wallCornerReach } from "./wall-corner";
 import { framingSetsOfWall, wallFramingOf } from "./wall-framing-from-model";
@@ -35,12 +36,12 @@ export function wallContactOf(elements: Elements, supports: readonly string[]): 
 /** What to do about a girder, a post or a rafter that runs into a framed wall's studs or plates. */
 export const FRAMED_WALL_HINT = "open the wall's studs and plates for it (post or stud pack under it, tie across the plates), or stop it short";
 
-/** The fire rating a wall states, whatever it is stated in. */
-export const WALL_RATING_KEY = "arch.fire_resistance";
-export const isRatedWall = (wall: BimElement): boolean => {
-  const stated = wall.kind === "wall" ? wall.values?.[WALL_RATING_KEY] : undefined;
-  return typeof stated === "string" ? stated !== "" && !/^(0|none|non-rated|nr)\b/i.test(stated) : stated !== undefined && stated !== null && stated !== 0;
-};
+/** Use the same effective parameter as the architecture schedule, preserving unresolved wording. */
+export function statedRating(elements: Elements, host: BimElement): string | null {
+  const source = durationRatingSource(elements, host, "arch.fire_resistance", "arch.fire_rating", 4);
+  return source?.numeric ? source.raw + " hour" : source?.raw ?? null;
+}
+export const isRatedWall = (elements: Elements, wall: BimElement): boolean => wall.kind === "wall" && statedRating(elements, wall) !== null;
 /** The one framing set that stands in this wall, worked out in full and still as it was saved. Its studs and plates then speak for the wall's solid. */
 export function standingFramingOf(elements: Elements, wallId: string): BimElement | null {
   const [set, second] = framingSetsOfWall(elements, wallId);

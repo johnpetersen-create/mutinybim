@@ -47,6 +47,14 @@ export function signedPolygonArea(points: readonly PlanPoint[]): number {
   return twice / 2;
 }
 
+/** Reject missing, nonfinite and collapsed plan boundaries before measuring or indexing surfaces. */
+export function hasSurfaceArea(outline: readonly PlanPoint[] | null | undefined): boolean {
+  if (!outline || outline.length < 3) return false;
+  for (const p of outline) if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
+  const area = signedPolygonArea(outline);
+  return Number.isFinite(area) && Math.abs(area) >= 1e-9;
+}
+
 /** Keep the nonnegative side of a line in a convex ring. A vertex on the
  * line is emitted once. Callers can supply a crossing to keep a known coordinate exact. */
 export function clipConvexHalfPlane(

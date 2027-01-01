@@ -1,5 +1,7 @@
 'use client'
 
+import type { EditorFileTree } from '@permitzip/bim-editor-host'
+import { ModelFiles } from './ModelFiles'
 import { useCallback, useMemo, useState } from 'react'
 import { ArrowUpDown, Box, ChartColumn, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Play, Plus, Printer, Scissors, Search, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
 import { MAY_BE_ON_SEVERAL_SHEETS, canonicalViewLevel, compareSheetNumbers, compareViews, compareViewsByLevel, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
@@ -71,6 +73,7 @@ interface Props {
   /** Why editing is off, said the way the person can act on it. */
   readonly blockedReason: string
   readonly open: OpenItem
+  readonly fileTree?: { tree: EditorFileTree; scope: string; writable: boolean }
   readonly onOpen: (item: OpenItem) => void
   readonly onRequest: (request: PanelRequest) => void
   /** Inline rename on double-click of a view row; returns refusal reason or null. Falls back to `rename_view` dialog when omitted. */
@@ -228,7 +231,7 @@ const VIEW_CATEGORY_ORDER: Readonly<Record<string, number>> = {
   Diagrams: 60,
 }
 
-export function ViewsSheetsPanel({ playbackForView, onOpenPlayback, model, canEdit, blockedReason, open, onOpen, onRequest, onRenameView, userId, headerless = false }: Props) {
+export function ViewsSheetsPanel({ fileTree, playbackForView, onOpenPlayback, model, canEdit, blockedReason, open, onOpen, onRequest, onRenameView, userId, headerless = false }: Props) {
   const host = useOptionalEditorHost()
   // Where the host prints no sets, say so on the buttons before anyone presses them.
   const setsUnavailable = host ? drawingSetsUnavailableReason(host.data, host.capabilities) : null
@@ -501,8 +504,8 @@ export function ViewsSheetsPanel({ playbackForView, onOpenPlayback, model, canEd
           <Search aria-hidden className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" />
           <Input
             type="search"
-            aria-label="Search views and sheets"
-            placeholder="Search views and sheets"
+            aria-label={fileTree ? 'Search views, sheets and files' : 'Search views and sheets'}
+            placeholder={fileTree ? 'Search views, sheets and files' : 'Search views and sheets'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -706,6 +709,9 @@ export function ViewsSheetsPanel({ playbackForView, onOpenPlayback, model, canEd
           )}
         </>
       )}
+      {fileTree && <ModelFiles key={fileTree.scope} tree={fileTree.tree} query={query}
+        writable={fileTree.writable} activeId={open.kind === 'pdf' ? open.id : undefined}
+        open={id => onOpen({ kind: 'pdf', id })} />}
     </section>
   )
 }

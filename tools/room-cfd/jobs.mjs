@@ -11,6 +11,7 @@ export function prepareBox(model, spec) {
   const { spaceId, maxCellM, maxCells, speedMps, iterations } = spec;
   const { mesh, refused } = roomMesh(model, { spaceId, maxCellM, maxCells });
   if (!mesh) throw Error(refused);
+  if (mesh.domain) throw Error("Use a coupled study for an irregular or obstructed room.");
   if (!Number.isFinite(speedMps) || speedMps <= 0 || speedMps > 5 || !Number.isInteger(iterations) ||
       iterations < 1 || iterations > 500 || maxCells > 50000) throw Error("Check the benchmark speed and worker limits.");
   const { originM, dimensionsM, counts } = mesh;

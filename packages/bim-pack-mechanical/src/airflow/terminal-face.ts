@@ -3,7 +3,7 @@
 import {
   areaConvexPieces, asElementId, ceilingHeightAtPoint, ceilingPlanPieces, clipPolygonToConvex,
   isLiveElement, isPlaced, partToWorld, planRings, pointInPolygon,
-  resolveGeometry, signedPolygonArea,
+  localBounds, mountPoint, resolveConnectors, resolveGeometry, rotatePlanVector, signedPolygonArea,
   type BimElement, type ElementId, type PartInstance, type PartTypeDefinition, type Vec2, type Vec3,
 } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
@@ -36,6 +36,11 @@ export type CeilingDiffuserMatch =
   | { readonly status: "blocked"; readonly issue: TerminalFaceIssue };
 
 const DIFFUSER_TYPE = "builtin:supply-diffuser-24@1";
+const ceilingServices = new Map([
+  [DIFFUSER_TYPE, "supply_air"],
+  ["builtin:return-grille-24@1", "return_air"],
+  ["builtin:exhaust-grille-12@1", "exhaust_air"],
+]);
 // Match the shell compiler's ceiling tolerance. Probe beyond it, just inside the room.
 // The same 1e-12 m of unit conversion noise applies to a drawn panel and the shell plane.
 const PLANE_TOL_MM = 1 + 1e-9;
@@ -48,25 +53,38 @@ function planMm([x, y]: Point3M): Vec2 {
   return { x: to(x, "mm"), y: to(y, "mm") };
 }
 
-/** The generic square diffuser's first box is the face plate. Its underside is at local Z=0. */
+/** A unique rectangular plate touches local Z=0, with the neck behind it.
+ * A linked view, an imported fallback box or a model's coarse extents cannot
+ * identify the face. Apply the instance mount before its plan rotation. */
 function underside(part: PartInstance, def: PartTypeDefinition, z: number): Vec3[] | null {
-  let plate;
   try {
-    [plate] = resolveGeometry(def, part.values);
+    const geometry = resolveGeometry(def, part.values);
+    const plate = geometry.filter(p => localBounds([p]).min[2] <= 1e-6);
+    const first = plate[0];
+    if (plate.length !== 1 || first?.kind !== "box" || def.model) return null;
+    const [width, depth, height] = first.size;
+    const [cx, cy, cz] = first.center;
+    if (!first.size.every(n => Number.isFinite(n) && n > 0) || (ceilingServices.has(part.typeId) && width !== depth) ||
+        cx !== 0 || cy !== 0 || cz !== height / 2) return null;
+    const [neck] = resolveConnectors(def, part.values);
+    if (!neck || neck.direction[0] !== 0 || neck.direction[1] !== 0 || neck.direction[2] !== 1 ||
+        !neck.position.every(Number.isFinite) || neck.position[2] < height ||
+        Math.abs(neck.position[0]) > width/2 || Math.abs(neck.position[1]) > depth/2) return null;
+    const u = width/2, v = depth/2;
+    const vertices = ([[-u,-v],[-u,v],[u,v],[u,-v]] as const).map(([x,y]): Vec3 => {
+      const [a,b,c] = mountPoint(part.mount,[x,y,0]);
+      const p = partToWorld(part,{x:a,y:b});
+      return [p.x,p.y,z+c];
+    });
+    return vertices.every(p => p.every(Number.isFinite)) ? vertices : null;
   } catch {
     return null;
   }
-  if (plate?.kind !== "box") return null;
-  const [width, depth, height] = plate.size;
-  const [cx, cy, cz] = plate.center;
-  if (!plate.size.every(n => Number.isFinite(n) && n > 0) || width !== depth || cx !== 0 || cy !== 0 || cz !== height / 2) return null;
-  const r = width / 2;
-  const corners = [[-r, -r], [-r, r], [r, r], [r, -r]] as const;
-  const vertices = corners.map(([x, y]): Vec3 => {
-    const p = partToWorld(part, { x, y });
-    return [p.x, p.y, z];
-  });
-  return vertices.every(v => v.every(Number.isFinite)) ? vertices : null;
+}
+
+/** The ordered tangent axes are the same on the two opposing patches. */
+export function tangentAxes(normal: UnitVector3): readonly [0 | 1, 1 | 2] {
+  return Math.abs(normal[0]) > 0.5 ? [1,2] : Math.abs(normal[1]) > 0.5 ? [0,2] : [0,1];
 }
 
 function overlapMm2(ring: readonly Vec2[], face: readonly Vec2[]): number {
@@ -82,10 +100,11 @@ function onPlane([x, y, z]: Point3M, surface: RoomShellSurface): boolean {
 
 // With a horizontal top and vertical space walls, the inward probe must be above
 // a floor of this outline. A bounding box would also accept the notch of an L.
-function probeInside(shell: RoomShell, center: Point3M): boolean {
-  const probeZ = center[2] - PROBE_M;
-  return shell.surfaces.some(s => s.category.startsWith("floor_") &&
-    s.verticesM.every(v => v[2] < probeZ) && pointInPolygon(planMm(center), s.verticesM.map(planMm)));
+function probeInside(shell: RoomShell, center: Point3M, inward: UnitVector3): boolean {
+  const probeZ = center[2] + PROBE_M * inward[2];
+  const probe = { x:to(center[0],"mm") + 2*inward[0], y:to(center[1],"mm") + 2*inward[1] };
+  return probeZ < shell.verticalBounds.heightM && shell.surfaces.some(s => s.category.startsWith("floor_") &&
+    s.verticesM.every(v => v[2] < probeZ) && pointInPolygon(probe, s.verticesM.map(planMm)));
 }
 
 /**
@@ -98,6 +117,31 @@ export function matchCeilingDiffuserFace(
   elements: Readonly<Record<string, BimElement>>,
   elementId: string,
   candidates: readonly RoomShellResult[],
+): CeilingDiffuserMatch {
+  const part = elements[elementId];
+  if (part?.kind !== "part" || part.typeId !== DIFFUSER_TYPE) {
+    return { status: "blocked", issue: { code: "unsupported_terminal", elementIds: [asElementId(elementId)],
+      surfaceIds: [], message: "Select a local, placed 24-inch square supply diffuser." } };
+  }
+  return matchCeilingTerminalFace(elements, elementId, candidates);
+}
+
+/** The three generic square ceiling terminals share the same underside and ownership rules. */
+export function matchCeilingTerminalFace(
+  elements: Readonly<Record<string, BimElement>>,
+  elementId: string,
+  candidates: readonly RoomShellResult[],
+): CeilingDiffuserMatch {
+  return matchRoomTerminalFace(elements,elementId,candidates,true);
+}
+
+/** Resolve a single duct terminal against the actual occupied side of a
+ * ceiling, wall or floor. The ceiling-only API retains its narrower contract. */
+export function matchRoomTerminalFace(
+  elements: Readonly<Record<string, BimElement>>,
+  elementId: string,
+  candidates: readonly RoomShellResult[],
+  ceilingOnly = false,
 ): CeilingDiffuserMatch {
   const id = asElementId(elementId);
   function blocked(
@@ -112,22 +156,34 @@ export function matchCeilingDiffuserFace(
   }
 
   const part = live(id);
-  if (part?.kind !== "part" || !isPlaced(part) || part.phaseDemolished || part.typeId !== DIFFUSER_TYPE || part.provenance?.linkedCopy) {
-    return blocked("unsupported_terminal", "Select a local, placed 24-inch square supply diffuser.");
+  if (part?.kind !== "part" || !isPlaced(part) || part.phaseDemolished || part.provenance?.linkedCopy ||
+      (ceilingOnly && !ceilingServices.has(part.typeId))) {
+    return blocked("unsupported_terminal", "Use a local placed supply diffuser, return grille or exhaust grille.");
   }
   const type = live(part.typeId);
-  if (type?.kind !== "part_type" || type.definition.category !== "air_terminal" || type.definition.source.kind !== "builtin") {
-    return blocked("unsupported_terminal", "Restore the diffuser type before matching its face.", [part.typeId]);
+  if (type?.kind !== "part_type" || type.definition.category !== "air_terminal") {
+    return blocked("unsupported_terminal", "Restore the terminal type before matching its face.", [part.typeId]);
   }
   const def = type.definition;
+  const builtin = ceilingServices.get(part.typeId);
+  if ((builtin && def.source.kind !== "builtin") || (!builtin && def.source.kind !== "cut_sheet" &&
+      def.source.kind !== "script" && !(def.source.kind === "revit" && def.source.boundingBoxGeometry === false))) {
+    return blocked("unsupported_terminal", "Use a verified face plate. A bounding box cannot identify the air opening.", [part.typeId]);
+  }
   const neck = def.connectors[0];
-  if (def.connectors.length !== 1 || neck?.id !== "neck" || neck.domain !== "duct" || neck.systemKind !== "supply_air") {
-    return blocked("unsupported_terminal", "Use a diffuser with one supply neck.", [part.typeId]);
+  if (def.connectors.length !== 1 || !neck?.id || neck.domain !== "duct" ||
+      (builtin ? neck.id !== "neck" || neck.systemKind !== builtin :
+        !["supply_air","return_air","exhaust_air"].includes(neck.systemKind))) {
+    return blocked("unsupported_terminal", "Check the service of the single terminal neck.", [part.typeId]);
   }
-  // Only the as-drawn underside is supported. Unknown future mounts cannot establish ownership.
-  if (part.mount !== undefined) {
-    return blocked("invalid_face_orientation", "Mount the diffuser facing down into the room.");
+  if (part.mount !== undefined && (ceilingOnly || (part.mount !== "on_side" && part.mount !== "turned_over"))) {
+    return blocked("invalid_face_orientation", "Check the terminal mounting orientation.");
   }
+  const [nx,ny,nz] = mountPoint(part.mount,[0,0,-1]);
+  const turn = rotatePlanVector({x:nx,y:ny},part.rotationDeg);
+  const inward: UnitVector3 = nz ? [0,0,nz] : [turn.x,turn.y,0];
+  const [u,v] = tangentAxes(inward);
+  const project = (p: Point3M): Vec2 => ({x:to(p[u],"mm"),y:to(p[v],"mm")});
   const level = live(part.levelId);
   if (level?.kind !== "level") {
     return blocked("invalid_terminal_geometry", "Restore the diffuser's placement level.", [part.levelId]);
@@ -156,16 +212,19 @@ export function matchCeilingDiffuserFace(
   for (const shell of rooms.values()) {
     const verticesM = corners.map(p => modelMmToRoomLocalM(shell.originM, p));
     const center = modelMmToRoomLocalM(shell.originM, [part.position.x, part.position.y, zMm]);
-    // Clip the possibly concave host against the convex CCW square, including cuts between corners.
-    const square = verticesM.map(planMm).reverse();
+    // Clip in the tangent plane, including openings between the plate corners.
+    const square = verticesM.map(project);
+    if (signedPolygonArea(square) < 0) square.reverse();
     const area = signedPolygonArea(square);
     if (!(area > AREA_TOL_MM2)) {
       return blocked("invalid_terminal_geometry", "Check the diffuser face size.", [part.typeId]);
     }
     for (const surface of shell.surfaces) {
-      if (surface.category !== "ceiling" && surface.category !== "roof") continue;
+      if (nz < 0 && surface.category !== "ceiling" && surface.category !== "roof") continue;
+      if (nz > 0 && !surface.category.startsWith("floor_")) continue;
+      if (!nz && Math.abs(surface.normal[2]) > 1e-6) continue;
       if (!onPlane(center, surface)) continue;
-      const covered = overlapMm2(surface.verticesM.map(planMm), square);
+      const covered = overlapMm2(surface.verticesM.map(project), square);
       if (covered <= AREA_TOL_MM2) continue;
       hits.push({ shell, surface, verticesM, center, partial: Math.abs(covered - area) > AREA_TOL_MM2 });
     }
@@ -174,25 +233,31 @@ export function matchCeilingDiffuserFace(
   const hit = hits[0];
   if (!hit) return { status: "excluded" };
   if (hit.partial || hits.length > 1) {
-    return blocked("ambiguous_terminal_face", "Place the whole diffuser face inside one room ceiling.",
+    return blocked("ambiguous_terminal_face", "Place the whole terminal plate on one room surface.",
       hits.map(h => h.shell.spaceId), hits.map(h => h.surface.id));
   }
   const { shell, surface, verticesM, center } = hit;
   const { spaceId } = shell;
-  if (surface.normal[2] < 1 - 1e-6 || !verticesM.every(p => onPlane(p, surface)) ||
+  if (surface.normal.some((n,i) => Math.abs(n + (inward[i] ?? NaN)) > 1e-6) || !verticesM.every(p => onPlane(p, surface)) ||
       surface.adjacency.kind === "air_boundary" || surface.boundaryOverride === "air_boundary") {
-    return blocked("invalid_face_orientation", "Check for a solid horizontal ceiling above the room.", [spaceId], [surface.id]);
+    return blocked("invalid_face_orientation", "Aim the face into the room and check the solid mounting surface.", [spaceId], [surface.id]);
   }
-  if (!probeInside(shell, center)) {
+  if (!probeInside(shell, center, inward)) {
     return blocked("invalid_room_probe", "Check that the room has a floor beneath the diffuser.", [spaceId], [surface.id]);
   }
 
-  const localFace = verticesM.map(planMm).reverse();
+  const localFace = verticesM.map(project);
+  if (signedPolygonArea(localFace) < 0) localFace.reverse();
   const opening = surface.subSurfaces.find(s =>
-    overlapMm2(s.verticesM.map(planMm), localFace) > AREA_TOL_MM2);
+    overlapMm2(s.verticesM.map(project), localFace) > AREA_TOL_MM2);
   if (opening) {
-    return blocked("obstructed_terminal_face", "Move the diffuser clear of the ceiling opening.", [spaceId, opening.elementId], [surface.id]);
+    return blocked("obstructed_terminal_face", "Move the terminal clear of the opening.", [spaceId, opening.elementId], [surface.id]);
   }
+
+  const matched: CeilingDiffuserMatch = {status:"matched",face:{
+    elementId:id,connectorId:neck.id,spaceId,surfaceId:surface.id,verticesM,normal:inward,
+  }};
+  if (nz >= 0) return matched;
 
   // Drawn ceiling and roof cutouts use absolute model millimeters.
   const face = corners.map(([x, y]) => ({ x, y })).reverse();
@@ -232,7 +297,5 @@ export function matchCeilingDiffuserFace(
       }
     }
   }
-  return { status: "matched", face: {
-    elementId: id, connectorId: neck.id, spaceId, surfaceId: surface.id, verticesM, normal: [0, 0, -1],
-  } };
+  return matched;
 }

@@ -47,21 +47,20 @@ const SIDE_SIGNS: Readonly<Record<KeySide, Vec2>> = { up_left: { x: -1, y: 1 }, 
 
 const chosenSide = (el: BimElement): KeySide | null => KEY_SIDES.find((s) => s === own(el, KEY_SIDE_KEY)) ?? null;
 
-/** Every way this element's key can be drawn, the usual one first. Empty when it prints none. */
-function keyChoices(el: BimElement, ctx: PlanGraphicsContext): (readonly PlanGraphic[])[] {
+/** Every way this element's key can be drawn, the usual one first, each made only when it is asked for. None when it prints no key. */
+function* keyChoices(el: BimElement, ctx: PlanGraphicsContext): Generator<readonly PlanGraphic[]> {
   const chosen = chosenSide(el);
   const pick = (usual: readonly KeySide[]) => (chosen ? [chosen] : usual);
-  const found = el.kind === "column"
-    ? pick(["up_left", "up_right", "down_left", "down_right"]).map((side) => columnKeyAt(el, ctx, side))
-    : el.kind === "component"
-      ? foundationChoices(el, ctx, pick(foundationStands(el) && onFooting(ctx, el) ? ["down_right", "down_left", "up_right", "up_left"] : ["up_right", "up_left", "down_right", "down_left"]))
-      : [];
-  return found.filter((k): k is readonly PlanGraphic[] => k !== null && k.length > 0);
+  if (el.kind === "column") {
+    for (const side of pick(["up_left", "up_right", "down_left", "down_right"])) {
+      const key = columnKeyAt(el, ctx, side);
+      if (key?.length) yield key;
+    }
+  } else if (el.kind === "component") {
+    const sides = pick(foundationStands(el) && onFooting(ctx, el) ? ["down_right", "down_left", "up_right", "up_left"] : ["up_right", "up_left", "down_right", "down_left"]);
+    yield* foundationChoices(el, ctx, sides);
+  }
 }
-
-/** Each side in turn from each spot along its edge; then the same with a longer leader, for a crowded plan. */
-const foundationChoices = (el: Extract<BimElement, { kind: "component" }>, ctx: PlanGraphicsContext, sides: readonly KeySide[]) =>
-  [1, 2, 3].flatMap((k) => sides.flatMap((side) => EDGE_SPOTS.map((spot) => foundationKeyAt(el, ctx, side, spot, k * FOOTING_RISE_MM))));
 
 type Quad = readonly Vec2[];
 
@@ -103,12 +102,21 @@ interface KeyLayout { readonly keys: ReadonlyMap<string, readonly PlanGraphic[]>
 const coversOf = (key: readonly PlanGraphic[], s: number): Cover[] => coverOf(key, s).map((quad) => ({ quad, box: boundsOf(quad) }));
 
 /** The choice that runs into the fewest other keys, then the fewest columns and footings; the first of equals, so a clear plan keeps the usual side. */
-function clearest(el: BimElement, choices: readonly (readonly PlanGraphic[])[], covers: readonly Cover[], solids: KeyLayout["solids"], s: number): readonly PlanGraphic[] | null {
+function clearest(el: BimElement, choices: Iterable<readonly PlanGraphic[]>, covers: readonly Cover[], solids: KeyLayout["solids"], s: number): readonly PlanGraphic[] | null {
   let best: { readonly key: readonly PlanGraphic[]; readonly cost: number } | null = null;
-  for (const key of choices) {
-    const mine = coversOf(key, s);
-    const hits = (list: readonly Cover[]) => mine.reduce((n, m) => n + list.filter((c) => boxesMeet(m.box, c.box) && quadsMeet(m.quad, c.quad)).length, 0);
-    const cost = 100 * hits(covers) + hits(solids.filter((x) => x.id !== el.id));
+  // Each hit only adds cost. An equal cost already loses to the earlier choice.
+  choice: for (const key of choices) {
+    let cost = 0;
+    for (const m of coversOf(key, s)) {
+      for (const c of covers) {
+        if (boxesMeet(m.box, c.box) && quadsMeet(m.quad, c.quad)) cost += 100;
+        if (best && cost >= best.cost) continue choice;
+      }
+      for (const c of solids) {
+        if (c.id !== el.id && boxesMeet(m.box, c.box) && quadsMeet(m.quad, c.quad)) cost++;
+        if (best && cost >= best.cost) continue choice;
+      }
+    }
     if (!best || cost < best.cost) best = { key, cost };
     if (cost === 0) break;
   }
@@ -307,23 +315,29 @@ function foundationSides(el: Extract<BimElement, { kind: "component" }>, ctx: Pl
   return footprint ? [...footprint.outlines.flatMap(loop), ...footprint.edges] : [];
 }
 
-function foundationKeyAt(el: Extract<BimElement, { kind: "component" }>, ctx: PlanGraphicsContext, side: KeySide, spot: number, rise = FOOTING_RISE_MM): readonly PlanGraphic[] | null {
+/** Each side in turn from each spot along its edge; then the same with a longer leader, for a crowded plan. */
+function* foundationChoices(el: Component, ctx: PlanGraphicsContext, sides: readonly KeySide[]): Generator<readonly PlanGraphic[]> {
   const mark = foundationDisplayMark(ctx.elements, el);
-  const sign = SIDE_SIGNS[side];
-  const from = mark ? edgePoint(foundationSides(el, ctx), el.position, sign, spot) : null;
-  if (!mark || !from) return null;
+  if (!mark) return;
+  const outline = foundationSides(el, ctx);
   const top = foundationTopMm(ctx, el, foundationStands(el));
   const elevation = top === null ? "" : elevationText(top, unitsOf(ctx));
   const s = ctx.scale;
-  const knee = add(from, mul(sign, rise * s));
-  const shoulder = sign.x * (width([mark, elevation]) + 2) * s;
-  const mid = { x: knee.x + shoulder / 2, y: knee.y };
-  return [
-    { form: "line", a: from, b: knee, pen: "thin" },
-    { form: "line", a: knee, b: { x: knee.x + shoulder, y: knee.y }, pen: "thin" },
-    text({ x: mid.x, y: mid.y + GAP_MM * s }, mark),
-    ...(elevation ? [text({ x: mid.x, y: mid.y - (GAP_MM + TEXT_MM) * s }, elevation)] : []),
-  ];
+  const length = (width([mark, elevation]) + 2) * s;
+  for (const k of [1, 2, 3]) for (const side of sides) for (const spot of EDGE_SPOTS) {
+    const sign = SIDE_SIGNS[side];
+    const from = edgePoint(outline, el.position, sign, spot);
+    if (!from) continue;
+    const knee = add(from, mul(sign, k * FOOTING_RISE_MM * s));
+    const shoulder = sign.x * length;
+    const mid = { x: knee.x + shoulder / 2, y: knee.y };
+    yield [
+      { form: "line", a: from, b: knee, pen: "thin" },
+      { form: "line", a: knee, b: { x: knee.x + shoulder, y: knee.y }, pen: "thin" },
+      text({ x: mid.x, y: mid.y + GAP_MM * s }, mark),
+      ...(elevation ? [text({ x: mid.x, y: mid.y - (GAP_MM + TEXT_MM) * s }, elevation)] : []),
+    ];
+  }
 }
 
 /** A footing, pile, pedestal or pier: a leader off its own edge, its mark over the elevation of its top. A pedestal on a footing usually leads down, clear of the footing's own. */

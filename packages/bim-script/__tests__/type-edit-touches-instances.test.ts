@@ -30,6 +30,7 @@ import {
   checks,
   defineScript,
   evaluateClashReport,
+  evaluateVerificationCoverage,
   previewDuplicateReport,
   evaluateOpenEnds,
   evaluateSelfClashes,
@@ -320,7 +321,10 @@ describe("a part type edit touches its placed parts", () => {
     const reach = withTypeInstances(big.elements, [TYPE_ID]);
     expect(reach).toMatchObject({ added: TYPE_INSTANCE_REACH_LIMIT, omitted: 2 });
     expect(reach.ids.slice(1, 3)).toEqual(["open", "zz-0"]);
-    const report = evaluateClashReport(big, { scope: "touched", types: ["hard"], detail: "summary" }, [TYPE_ID]);
+    const report = evaluateClashReport(big, { scope: "touched", types: ["hard"], detail: "summary", verificationCoverage: true }, [TYPE_ID]);
+    const incomplete = { partial: true, summary: { complete: false, certified: false } };
+    expect(report.verification_coverage).toMatchObject(incomplete);
+    expect(evaluateVerificationCoverage(big, { scope: "touched" }, [TYPE_ID])).toMatchObject(incomplete);
     expect(report.warning).toContain(`This edit reaches ${TYPE_INSTANCE_REACH_LIMIT + 2} placed elements`);
     expect(report.warning).toContain("other 2");
     expect(report.total).toBe(0);

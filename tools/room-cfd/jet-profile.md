@@ -8,7 +8,7 @@ ID with `withTerminals: true`. A trusted case publisher can add `jets` to
 the local binding alongside `terminals`. Only the local operator can approve
 the resulting fingerprint. A change to the observations, flow, placement
 rotation, type or profile invalidates approval. Without `jets`, the existing
-laminar cases are unchanged. Use the fixed-flow example below for prescribed
+laminar cases are unchanged unless [BIM turbulence](room-rans.md) is requested. Use the fixed-flow example below for prescribed
 discharge. A [live HVAC supply](#live-hvac-supply) requires measurements
 at multiple flows.
 

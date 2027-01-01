@@ -58,7 +58,8 @@ export function lateralReportSections(read: LateralSystemRead, units: UnitSystem
     { title: "Diaphragms (geometry and demand)", headers: ["Diaphragm", "Distribution", "Area", "Greatest unit shear", "Greatest chord force (span)"], rows: read.diaphragms.map((d) => {
       const sp = read.spans.filter((s) => s.diaphragmId === d.id).sort((a, b) => b.chord - a.chord)[0];
       const us = maxOf(read.lineResults.filter((r) => read.lines.find((l) => l.id === r.lineId)?.diaphragmId === d.id).map((r) => r.diaphragmShear));
-      return [d.id, d.distribution === "semi_rigid" ? "semi-rigid (envelope)" : d.distribution, quantityText(units, "area", d.areaMm2 / 1e6), v(us), sp ? `${f(sp.chord)} (${sp.from ?? "edge"} to ${sp.to ?? "edge"}, ${sp.caseId})` : "-"];
+      const cut = read.sections.filter((s) => s.diaphragmId === d.id).sort((a, b) => b.unitShear - a.unitShear)[0];
+      return [d.id, d.distribution === "semi_rigid" ? "semi-rigid (envelope)" : d.distribution, quantityText(units, "area", d.areaMm2 / 1e6), cut && cut.unitShear > us * 1.01 ? `${v(cut.unitShear)} (where it is ${lengthText(cut.depth, units)} deep, ${cut.caseId})` : v(us), sp ? `${f(sp.chord)} (${sp.from ?? "edge"} to ${sp.to ?? "edge"}, ${sp.caseId})` : "-"];
     }) },
     ...(read.openings.length ? [{ title: "Openings through diaphragms (greatest over the cases, by statics)", headers: ["Opening", "Load", "Length", "Sheathing left beside it", "Unit shear beside it", "Tie at its corners", "Case"], rows: [...openingRows.values()].slice(0, ROWS).map((o) => [`${o.diaphragmId} opening ${o.opening}`, o.dir, lengthText(o.lengthMm, units), lengthText(o.netMm, units), v(o.shear), f(o.tie), o.caseId]) }] : []),
     { title: "Shear wall lines (demand by case)", headers: ["Line", "Dir", "Supports", "Stands on", "Counted length", ...caseIds], rows: read.lines.map((l) => [

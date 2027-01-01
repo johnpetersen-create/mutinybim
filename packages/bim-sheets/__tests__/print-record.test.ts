@@ -1,5 +1,6 @@
 import { buildSheetSceneFor, commandSchema, executeCommand, sheetBaseSceneStats, type ModelState } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { compareWithPrint, describePrintComparison, sheetDigests, type SetPrintRecord } from "../src/print-record";
 
 function run(model: ModelState, command: Record<string, unknown> & { type: string }): ModelState {
@@ -52,6 +53,14 @@ describe("set print records", () => {
     const c = compareWithPrint(sheetDigests(later, ["s-g", "s-601"], opts), print);
     expect(c).toMatchObject({ status: "changed_since_print", changed: ["G-001"], unprinted: ["M-601"] });
     expect(describePrintComparison(c)).toBe(`G-001 draws differently than in the set printed at Rev ${m.revision} (a schedule, tag or view changed); M-601 wasn't in that print. Print the set again and check it before issuing.`);
+  });
+
+  it("a printed receipt of the whole model is not a change to the sheet, and a new result is", () => {
+    const m = createShowcaseDemoModel("receipt");
+    const digest = (model: ModelState) => sheetDigests(model, ["sheet-fp606"], opts)[0]?.digest;
+    expect(digest(run(m, { type: "create_view", viewId: "v-x", name: "Unplaced", viewType: "floor_plan", props: { level: "L1" } }))).toBe(digest(m));
+    const resized = run(m, { type: "set_fitting_coefficient", fittingId: "t606-valve", role: "body", c: 4, by: "Synthetic", at: "2026-01-01T00:00:00Z" });
+    expect(digest(resized)).not.toBe(digest(m));
   });
 
   it("no print at all", () => {

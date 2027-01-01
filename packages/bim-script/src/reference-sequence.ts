@@ -31,15 +31,15 @@ const TOPICS = ["sequence of operation", "sequence of operations", "SOO", "contr
 export const SEQUENCE_ENTRIES: readonly KitEntry[] = [
   {
     name: "sequence.starter",
-    summary: "What a starting sequence of operation for a unit would be, from the sections its type has: gas or electric heat, compressor stages, economizer, reheat, barometric or powered relief, CO2 control, exhaust interlock and smoke shutdown each give a step only when the unit has them. `settings` lists the setpoints and times the text reads that have no point yet, and `missing` the device points. `optional` lists more the unit takes and runs without, such as an outdoor enthalpy limit (`ehh`) beside an economizer's dry bulb limit. It adds nothing.",
+    summary: "What a starting sequence of operation for a unit would be, from the sections its type has: gas or electric heat, compressor stages, economizer, reheat, barometric or powered relief, CO2 control, exhaust interlock and smoke shutdown each give a step only when the unit has them. `settings` lists the setpoints and times the text reads that have no point yet, and `missing` the device points. `optional` lists more the unit takes and runs without, such as an outdoor enthalpy limit (`ehh`) beside an economizer's dry bulb limit. Units with reheat also offer a night humidity setpoint (`urhsp`) and an outdoor low limit for drying (`dryoatmin`). It adds nothing.",
     topics: [...TOPICS, "starter sequence", "electric heat", "gas heat", "economizer", "hot gas reheat", "demand control ventilation"],
     signature: "starter(ctx: ScriptContext, unit: ControlDevice): StarterSequencePlan",
     example: script(`${SETUP}    const plan = sequence.starter(ctx, unit);\n    ctx.report("Steps", plan.steps.map((s) => [s.key, s.text]));\n    ctx.report("Settings", plan.settings.map((s) => [s.name_in_text, s.name]));\n    ctx.report("No point yet", plan.missing);`),
   },
   {
     name: "sequence.addStarter",
-    summary: "Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads. Give their values with `setpoints`, by the name in the text; one left out prints MISSING and is a finding, never a typical value. A setting in the plan's `optional` list is added only when you give it: `ehh` is the outdoor enthalpy (Btu/lb) above which free cooling stops, read by the energy model and printed in the economizer step with the dry bulb limit. In a sequence that is already there, add a point with the purpose `economizer.high_limit_enthalpy` (`controls.addPoints`); the step prints it where its text has `{unit.economizer_limit}`. Leave steps out with `skip` and change their words with `set`, by key. Add the unit's own points first (`controls.starterPoints`, `controls.addPoints`). Refused when the unit already has one. Edit the words for the project.",
-    topics: [...TOPICS, "add sequence", "setpoints", "economizer high limit", "enthalpy limit", "ehh", "BA-102", "write a sequence"],
+    summary: "Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads. Give their values with `setpoints`, by the name in the text; one left out prints MISSING and is a finding, never a typical value. A setting in the plan's `optional` list is added only when you give it: `ehh` is the outdoor enthalpy (Btu/lb) above which free cooling stops, read by the energy model and printed in the economizer step with the dry bulb limit. In a sequence that is already there, add a point with the purpose `economizer.high_limit_enthalpy` (`controls.addPoints`); the step prints it where its text has `{unit.economizer_limit}`. With reheat, `urhsp` sets unoccupied humidity (% RH) and `dryoatmin` sets the outdoor drying cutoff (°F). Give either or both. Their point purposes are `space.unoccupied_humidity_setpoint` and `dehumidification.outdoor_low_limit`. Leave steps out with `skip` and change their words with `set`, by key. Add the unit's own points first (`controls.starterPoints`, `controls.addPoints`). Refused when the unit already has one. Edit the words for the project.",
+    topics: [...TOPICS, "add sequence", "setpoints", "economizer high limit", "enthalpy limit", "ehh", "urhsp", "dryoatmin", "unoccupied dehumidification", "BA-102", "write a sequence"],
     signature: "addStarter(ctx: ScriptContext, unit: ControlDevice, options?: StarterSequenceOptions): AddedSequence",
     example: script(`${STARTED}    ctx.report("Added", { steps: Object.keys(added.steps), missing: added.missing });`),
   },
@@ -130,7 +130,7 @@ export interface StarterSequencePlan {
     readonly sectionIds: readonly string[]; readonly uses: readonly string[];
   }[];
   readonly settings: readonly SequenceSetting[];
-  /** More the unit takes and runs without: a second economizer limit, such as outdoor enthalpy (\`ehh\`). \`addStarter\` adds one only when \`setpoints\` gives it a value. */
+  /** More the unit takes and runs without: outdoor enthalpy (\`ehh\`), unoccupied RH (\`urhsp\`) or minimum outdoor temperature for drying (\`dryoatmin\`). \`addStarter\` adds one only when \`setpoints\` gives it a value. */
   readonly optional: readonly SequenceSetting[];
   /** Names the unit already has a point for. */
   readonly refs: Readonly<Record<string, string>>;

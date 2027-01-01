@@ -7,5 +7,5 @@
  */
 
 export const PLATE_HEAT_EXCHANGER_CALC_ID = "mech.plate_heat_exchanger" as const;
-export const PLATE_HEAT_EXCHANGER_VERSION = "1.0.0" as const;
+export const PLATE_HEAT_EXCHANGER_VERSION = "1.1.0" as const;
 export const PLATE_HEAT_EXCHANGER_SHEET_ID = PLATE_HEAT_EXCHANGER_CALC_ID;

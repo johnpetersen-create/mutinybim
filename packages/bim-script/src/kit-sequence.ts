@@ -62,7 +62,7 @@ export interface StarterSequencePlan {
     readonly sectionIds: readonly string[]; readonly uses: readonly string[];
   }[];
   readonly settings: readonly SequenceSetting[];
-  /** More the unit takes and runs without: a second economizer limit, such as outdoor enthalpy (`ehh`). `addStarter` adds one only when `setpoints` gives it a value. */
+  /** More the unit takes and runs without: outdoor enthalpy (`ehh`), unoccupied RH (`urhsp`) or minimum outdoor temperature for drying (`dryoatmin`). `addStarter` adds one only when `setpoints` gives it a value. */
   readonly optional: readonly SequenceSetting[];
   /** Names the unit already has a point for. */
   readonly refs: Readonly<Record<string, string>>;
@@ -161,7 +161,8 @@ export const sequence = {
    * words are a start for the engineer to edit, and no setpoint is supplied for you.
    */
   addStarter(ctx: ScriptContext, unit: ControlDevice, options: StarterSequenceOptions = {}): AddedSequence {
-    const plan = sequence.starter(ctx, unit);
+    const requested = Object.entries(options.setpoints ?? {}).filter(([, value]) => value.trim()).map(([name]) => name);
+    const plan = ctx.read<StarterSequencePlan>("mechanical.sequence_starter", { unitId: idOf(unit), requested });
     const keys = new Set(plan.steps.map((s) => s.key));
     for (const k of [...(options.skip ?? []), ...Object.keys(options.set ?? {})]) {
       if (!keys.has(k)) throw new ScriptRunError(`sequence.addStarter: ${plan.mark} has no starter step "${k}"; it has ${[...keys].join(", ")}.`);

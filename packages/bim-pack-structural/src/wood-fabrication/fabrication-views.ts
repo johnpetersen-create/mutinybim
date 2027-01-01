@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { lengthText, levelOf, unitSystemOf, type ClassPlanGraphicsRow, type ClassSolidsRow, type ModelState, type PlanGraphic, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { fineLengthText, lengthText, levelOf, unitSystemOf, type ClassPlanGraphicsRow, type ClassSolidsRow, type ModelState, type PlanGraphic, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import type { BlockDependencyDef, RuleContext, RuleDef } from "@permitzip/bim-pack/runtime";
 import { printableCalcText as print } from "../calc-words";
-import { WOOD_FABRICATION_NOT_COVERED, woodFabricationOf, type FabricatedPiece, type WoodFabricationRead } from "./fabrication-from-model";
+import { WOOD_FABRICATION_NOT_COVERED, woodFabricationOf, type FabricatedPiece, type HolePlace, type WoodFabricationRead } from "./fabrication-from-model";
 import { isWoodFabrication, WOOD_FABRICATION_CLASS } from "./fabrication-settings";
 import { DESIGN_LABELS, REVISION_LABELS } from "./fabrication-labels";
 import { WOOD_SCHEDULE_KINDS, WOOD_SCHEDULE_LABELS, woodSchedulesOf } from "./schedules";
@@ -73,7 +73,9 @@ function drawPiece(out: PlanGraphic[], p: FabricatedPiece, at: Vec2, scale: numb
   const back = backingWords(c, units);
   if (back) text(back);
   if (p.hardware.length) text(`Hardware: ${p.hardware.join(", ")}.`);
-  if (p.revision === "new" || p.revision === "changed_count") text(`${REVISION_LABELS[p.revision]} since the last issue.`, true);
+  const drilled = new Set(p.holes.map((h) => `${h.set}|${h.member}`)).size;
+  if (drilled) text(`Holes or notches in ${drilled} of ${p.count}: see the list.`, true);
+  if (p.revision !== "issued" && p.revision !== "not_issued") text(`${REVISION_LABELS[p.revision]} since the last issue.`, true);
   return down;
 }
 
@@ -103,6 +105,9 @@ export const WOOD_FABRICATION_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   onLevels: (el, elements) => { const level = levelOf(elements, el); return level ? [level.id] : []; },
 };
 
+const holeWords = (h: HolePlace, len: (mm: number) => string): string =>
+  h.shape === "cut_through" ? "cuts it through" : h.shape === "hole" ? (h.diameterMm !== null ? `${len(h.diameterMm)} round hole` : `${len(h.lengthMm)} by ${len(h.heightMm)} hole`) : `notch ${len(h.heightMm)} deep, ${len(h.lengthMm)} long`;
+
 export const WOOD_FABRICATION_SHEET_ID = "struct.wood_fabrication_schedule";
 const REFUSED = "Pick a wood piece list for this block.";
 export function woodFabricationSheet(model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | { readonly refused: string } {
@@ -111,8 +116,10 @@ export function woodFabricationSheet(model: ModelState, request: CalcSheetBuildR
   const r = el ? woodFabricationOf(model.elements, el, units) : null;
   if (!r) return { refused: REFUSED };
   const len = (mm: number) => lengthText(mm, units);
+  const fine = (mm: number) => fineLengthText(mm, units);
+  const holes = r.pieces.flatMap((p) => p.holes.map((h) => ({ p, h })));
   const cut = r.pieces.filter(shaped);
-  // One sheet may show the list and the cuts as two blocks: `{ show: "list" }` and `{ show: "cuts" }`.
+  // One sheet may show the list and the cuts as two blocks: `{ show: "list" }` and `{ show: "cuts" }`. `{ show: "holes" }` gives the holes alone.
   const show = request.options?.show;
   const cuts = ["Ends not cut square", "Seats", "Hips: top edge"];
   return {
@@ -120,7 +127,7 @@ export function woodFabricationSheet(model: ModelState, request: CalcSheetBuildR
     title: `Wood pieces to cut: ${!r.complete ? "INCOMPLETE" : r.stale ? `CHANGED SINCE REVISION ${r.issued?.revision ?? ""}` : r.issued ? `as issued, revision ${r.issued.revision}` : "not issued"}`,
     inputs: [{ key: "pieces", label: "Pieces", unit: "1", bind: { from: "typed", value: r.pieces.reduce((n, p) => n + p.count, 0) }, basis: `${r.pieces.length} marks` }], lookups: [], steps: [], checks: [],
     citations: [
-      { section: "How it is worked out", note: "Lengths and saw angles come from where each member stands and what it meets. A mark covers only pieces with the same cuts." },
+      { section: "How it is worked out", note: "Lengths and angles follow the framing. Marks group like saw cuts. Check service holes and notches by member." },
       { section: "Lengths", note: "Cut from is the shortest square-ended stick that holds the piece, sloped and angled ends included." },
       { section: "Not covered", note: WOOD_FABRICATION_NOT_COVERED },
     ],
@@ -129,11 +136,12 @@ export function woodFabricationSheet(model: ModelState, request: CalcSheetBuildR
       { title: "Ends not cut square", headers: ["Mark", "First end", "Last end"], rows: cut.length ? cut.map((p) => [p.mark, endWords(p.cuts.ends[0], true), endWords(p.cuts.ends[1], false)]) : [["-", "none", ""]] },
       { title: "Seats", headers: ["Mark", "On", "Along", "Seat", "Heel", "Left over it"], rows: r.pieces.flatMap((p) => p.cuts.seats.map((s) => [p.mark, print(s.on), len(s.atMm), len(s.seatMm), len(s.heelMm), len(s.overSquareMm)])) },
       ...(r.pieces.some((p) => p.cuts.backing) ? [{ title: "Hips: top edge", headers: ["Mark", "Cut"], rows: r.pieces.flatMap((p) => { const b = backingWords(p.cuts, units); return b ? [[p.mark, b]] : []; }) }] : []),
-      { title: "Hardware, nailing and holes", headers: ["Mark", "Hardware", "Joints in the schedule", "Services through"], rows: r.pieces.filter((p) => p.hardware.length + p.nailing.length + p.holes.length).map((p) => [p.mark, print(p.hardware.join(", ") || "-"), print(p.nailing.join(", ") || "-"), p.holes.length ? print([...new Set(p.holes.map((h) => `${h.service} (${words(h.class)})`))].join(", ")) : "-"]) },
+      { title: "Hardware and nailing", headers: ["Mark", "Hardware", "Joints in the schedule"], rows: r.pieces.filter((p) => p.hardware.length + p.nailing.length).map((p) => [p.mark, print(p.hardware.join(", ") || "-"), print(p.nailing.join(", ") || "-")]) },
+      ...(holes.length ? [{ title: holes.length > 60 ? `Holes and notches for services, the first 60 of ${holes.length}` : "Holes and notches for services", headers: ["Mark", "Member", "Service", "Cut", "To its middle", "Across", "Allowed"], rows: holes.slice(0, 60).map(({ p, h }) => [p.mark, print(h.member), print(h.service), h.place ? holeWords(h.place, fine) : "not through it", h.place ? `${fine(h.place.alongMm)} from its ${h.place.fromEnd} end` : "-", h.place ? `${fine(h.place.upMm)} from its ${h.place.fromEdge} edge` : "-", words(h.class)]) }] : []),
       ...(r.trusses.length ? [{ title: "Trusses, by their supplier", headers: ["Mark", "No.", "Span", "Plies", "Supplier and drawing"], rows: r.trusses.map((t) => [print(t.mark), String(t.count), len(t.spanMm), String(t.plies), print(t.supplier ?? "NOT STATED")]) }] : []),
       ...(r.gone.length ? [{ title: "Issued and no longer used", headers: ["Mark", "No."], rows: r.gone.map((g) => [g.mark, String(g.count)]) }] : []),
       { title: "Open items", headers: ["Severity", "Item"], rows: r.findings.length ? r.findings.slice(0, 20).map((f) => [f.severity, print(f.message)]) : [["-", "none"]] },
-    ].filter((s) => s.rows.length > 0 && (show === "list" ? !cuts.includes(s.title) : show === "cuts" ? cuts.includes(s.title) : true)),
+    ].filter((s) => s.rows.length > 0 && (show === "list" ? !cuts.includes(s.title) : show === "cuts" ? cuts.includes(s.title) : show === "holes" ? s.title.startsWith("Holes") : true)),
     result: { key: "pieces", label: "Pieces (a list to check, not an approval to cut)" },
   };
 }

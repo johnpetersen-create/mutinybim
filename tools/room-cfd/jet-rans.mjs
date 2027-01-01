@@ -3,29 +3,32 @@
 export const foamHeader = (object, kind="dictionary") =>
   `FoamFile { version 2.0; format ascii; class ${kind}; object ${object}; }\n`;
 
-export function inletTurbulence({ velocityMps, turbulenceIntensity, lengthScaleM }) {
+// Area-averaged room inlets include slow flows below measured diffuser
+// ranges. Keep their k at least the RAS floor, including near closure.
+const kMin = 1e-5;
+export function inletTurbulence({ velocityMps, turbulenceIntensity, lengthScaleM },areaAverage=false) {
   if (!Array.isArray(velocityMps) || velocityMps.length !== 3 || !Array.from(velocityMps).every(Number.isFinite) ||
       !Number.isFinite(turbulenceIntensity) || turbulenceIntensity < 0.001 || turbulenceIntensity > 0.5 ||
       !Number.isFinite(lengthScaleM) || lengthScaleM < 1e-5 || lengthScaleM > 2) {
     throw Error("Check the jet velocity, turbulence intensity fraction and length scale in meters.");
   }
   const speed = Math.hypot(...velocityMps);
-  if (speed < 0.01 || speed > 50) throw Error("Use a discharge speed of 0.01 to 50 m/s.");
-  const k = 1.5*(speed*turbulenceIntensity)**2;
+  if ((areaAverage!==true && speed<0.01) || speed>50) throw Error("Check the discharge speed for this turbulence model.");
+  const k = Math.max(areaAverage===true ? kMin : 0,1.5*(speed*turbulenceIntensity)**2);
   return { k, epsilon: 0.09**0.75*k**1.5/lengthScaleM };
 }
 
 /** Positive low background turbulence in initially still air and any reversed outlet flow. */
-export function jetRans({ supplies, returns, walls, symmetry = [], wedges = [], empty = [] }) {
+export function jetRans({ supplies, returns, walls, symmetry = [], wedges = [], empty = [], areaAverage = false }) {
   const names = [...supplies.map(s => s.name),...returns,...walls,...symmetry,...wedges,...empty];
   if (!supplies.length || !returns.length || new Set(names).size !== names.length ||
       names.some(n => typeof n !== "string" || !/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(n))) {
     throw Error("Use unique, generated inlet, outlet and wall patch names.");
   }
-  const inlets = supplies.map(p => p.flowM3s===0 ? null : inletTurbulence(p));
+  const inlets = supplies.map(p => p.flowM3s===0 ? null : inletTurbulence(p,areaAverage));
   const files = {
     "constant/momentumTransport": foamHeader("momentumTransport")+
-      "simulationType RAS; RAS { model realizableKE; turbulence on; kMin 1e-5; }",
+      `simulationType RAS; RAS { model realizableKE; turbulence on; kMin ${kMin}; }`,
   };
   for (const [field,units,initial,wallType] of [
     ["k","turbulentKineticEnergy",1e-4,"kqRWallFunction"],

@@ -254,6 +254,14 @@ describe("#1062 rectangular vertical riser branching and RouteJoin face", () => 
     const elbow = Object.values(m.elements).find((e): e is RunFitting => e.kind === "run_fitting" && e.fittingType === "elbow")!;
     expect(elbow).toBeDefined();
 
+    // The same offset can be on the body in Y, but outside the body in X.
+    // Do not bridge a three-inch air gap just because the duct's other side is wider.
+    expect(refused(m, {
+      type: "route_run", idPrefix: "br-gap", levelId: "L1", domain: "duct", size: BRANCH_10x8,
+      elevationMm: 9 * FT, system: SA, from: { kind: "run_branch", segmentId: "r-s2" },
+      points: [{ x: 16 * FT + 9 * IN, y: 0 }, { x: 24 * FT, y: 0 }],
+    })).toMatch(/centreline/);
+
     // Branch leaving +X (wide face, 24" span; face sits at height/2 = 6" from centerline).
     m = commit(m, {
       type: "route_run",

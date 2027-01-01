@@ -8,7 +8,7 @@ export async function localInterzone(planFile,files,signal) {
   if (files.length<2 || files.length>4) throw Error("Supply two to four case files in plan order.");
   const plan = load(planFile,65536);
   const job = reviewedInterzone(plan,{
-    current:()=>files.map(currentCase),
+    current:()=>files.map(file=>currentCase(file)),
     review:(receipt,active)=>confirmSummary(receipt,active,({rooms,...summary})=>
       ({...summary,rooms:rooms.map(roomSummary)})),
   },signal);

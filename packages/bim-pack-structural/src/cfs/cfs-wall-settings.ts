@@ -76,6 +76,22 @@ const design = z.strictObject({
     perStudLb: z.number().finite().positive(), anchorLb: z.number().finite().positive(), stiffnessLbPerIn: z.number().finite().positive(),
     anchored: z.array(z.string().trim().min(1).max(80)).min(1).max(40), studsPerAnchor: z.number().int().positive().max(200).optional(), source: words,
   }).optional(),
+  /**
+   * Take the vertical load on each stud, header and jack from a gravity path in place of stating it: `studAxialLb` is
+   * then 0 and `headerPlf`, `systems.landing` and the uplift's own loads are left out. The side load stays as stated.
+   */
+  takedown: z.strictObject({
+    path: z.string().trim().min(1).max(80), asce7: z.enum(["2016", "2022"]),
+    /** Of the wall, on its face. The path carries it down from here, so it is stated nowhere else. */
+    ownWeight: z.strictObject({ psf: z.number().finite().nonnegative().max(200), source: words }).optional(),
+    /**
+     * The share of the dead load over this wall that is surely there to hold it down, and why. A dead load stated high is safe for
+     * a stud pressed down and not for one lifted, so without this none of it is counted against uplift.
+     */
+    leastDead: z.strictObject({ fraction: z.number().finite().min(0).max(1), source: words }).optional(),
+    /** What passes one stud's load through the floor from a wall above: blocking, stiffeners or squash blocks, and any tie. */
+    throughFloor: z.strictObject({ availableLb: z.number().finite().positive().max(1e6), upliftLb: z.number().finite().positive().max(1e6).optional(), source: words }).optional(),
+  }).optional(),
   /** Loads on one member that the wall's own don't describe, by member key. */
   members: z.record(z.string(), z.strictObject({
     axialLb: z.number().finite(), uniformPlf: z.number().finite().nonnegative(), servicePlf: z.number().finite().nonnegative().optional(), momentLbFt: z.number().finite().nonnegative().optional(), netAreaIn2: inches.optional(), source: words,
@@ -107,7 +123,7 @@ const LAYOUT: JsonField<CfsStoredLayout> = {
 };
 const DESIGN: JsonField<CfsWallDesign> = {
   key: "struct.cfs_design", max: 4800, label: "Steel framing loads", property: "DesignLoads", schema: design,
-  description: "JSON: the method, material and loads the wall is checked for, each with its source: seat, bracing evidence, loads on single members, and where the rest is worked out (separately). Anything left out is reported as not checked.",
+  description: "JSON: the method, material and loads the wall is checked for, each with its source, or takedown to take the vertical ones from a gravity path: seat, bracing evidence, loads on single members, and where the rest is worked out (separately). Anything left out is reported as not checked.",
 };
 const PRODUCTS: JsonField<CfsProduct[]> = {
   key: "struct.cfs_products", max: 3200, label: "Steel framing products", property: "Products", schema: z.array(cfsProductSchema).max(20),

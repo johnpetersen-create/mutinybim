@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { announceCalls, IdlePace } from "../src/idle-pace";
 import { ModelViewer3D, READS } from "../src/viewer";
+import { WalkMotion } from "../src/walk";
 import { WalkFlashlight } from "../src/walk-light";
 
 const FRAME = 1000 / 60;
@@ -23,7 +24,7 @@ function still() {
   const view = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
   Object.assign(view, {
     mode: "3d", visualStyle: "shaded", activeBackend: null, realisticStyle: null, pace, renderDirty: false, referenceMaterialFrames: 0, bareDraws: [],
-    controls: { update: noop, getTarget: noop }, stepWalk: noop, walkFrames: new Set(), camera: () => camera, size: () => ({ width: 800, height: 600 }),
+    controls: { update: noop, getTarget: noop, enabled: true }, walk: new WalkMotion(), walkFrames: new Set(), camera: () => camera, size: () => ({ width: 800, height: 600 }),
     origin: { visible: false, position: new THREE.Vector3() }, originAxes: {}, cropOutline: { object: { visible: false } }, planarReflectionController: { activePlaneCount: () => 0 },
     lastRenderedCamPos: camera.position.clone(), lastRenderedCamQuat: camera.quaternion.clone(), lastRenderedZoom: camera.zoom,
     toneNewReferenceMaterials: noop, fpsWindow: [], frameCount: 0, options: {}, renderer: { render, info: { reset: noop } },
@@ -85,6 +86,32 @@ test("changes nobody touched the page for are drawn in the next frame", () => {
   view.hearWalker("peer");
   view.updateWalker("peer", { id: "b", name: "Bea", pose: { x: 0, y: 0, z: 8, yaw: 0, pitch: 0, eyeHeight: 1.65 } });
   expect(frame()).toBe(0);
+});
+
+test("a held arrow key is drawn in every frame, and the view rests again once it is let go", () => {
+  const { view, frame, rest } = still();
+  const walk = new WalkMotion();
+  const turned = new THREE.OrthographicCamera(-1, 1, 1, -1);
+  Object.assign(view, { walk, camera: () => turned, controls: { update: noop, getTarget: noop, enabled: true, turnBy: () => { turned.rotateY(0.01); } } });
+  rest();
+  walk.look.add("left");
+  expect([frame(), frame(), frame()]).toEqual([1, 1, 1]);
+  walk.look.clear();
+  rest();
+});
+
+test("a temperature cloud rests too, though it hides a moving door while each picture is drawn", () => {
+  const { view, frame, rest } = still();
+  const hidden = jest.fn();
+  Object.assign(view, {
+    toneMaterials: new Map(), materials: new Map(), referenceRoot: new THREE.Group(), scene: new THREE.Scene(), nativeEntriesByElement: new Map(), piecesByElement: new Map(), behind: { restore: noop },
+    cloud: { scene: new THREE.Scene(), openings: { draw: (c: { hide(id: string): unknown }, draw: () => void) => { hidden(c.hide("door")); draw(); } } },
+  });
+  Object.assign((view as unknown as { renderer: object }).renderer, { clearDepth: noop });
+  rest();
+  expect(hidden).toHaveBeenCalledWith([]);
+  view.requestRedraw();
+  expect(frame()).toBeGreaterThan(0);
 });
 
 test("a change that takes a while is drawn when it starts and again when it is done, also when it fails", async () => {

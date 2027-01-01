@@ -2,6 +2,7 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asElementId, computeSolarPosition, findImpactedSheets, withUpgradePolicy, type Command, type ModelState, type Room, type Space } from "@permitzip/bim-kernel";
+import { ROOF_SURFACE_FACE_ROW } from "../src/kinds";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { SUN_HOURS_SHEET, SUN_HOURS_SHEET_ID, parseSunPoints, sunHours, type SunHours, type SunHoursOptions } from "../src";
 
@@ -50,6 +51,71 @@ describe("sunHours", () => {
     expect(out.possibleHours).toBeLessThan(15.2);
     expect(out.places[0]?.hours).toBeCloseTo(out.possibleHours, 9);
     expect(out.places[0]?.periods).toHaveLength(1);
+  });
+
+  // An 8 m deep roof, 100 m long, its eaves 3 m up and rising 2 in 1, under a noon sun near 26.6° on 21 December.
+  const roof = (form: string): object => ({ type: "create_element", kind: "architecture.roof", elementId: "R", levelId: "G", placement: { kind: "area", outline: [{ x: -50_000, y: 0 }, { x: 50_000, y: 0 }, { x: 50_000, y: 8000 }, { x: -50_000, y: 8000 }] }, values: { "architecture.roof_form": form, "architecture.slope_rise": 2, "architecture.slope_direction_deg": 90, "architecture.base_offset_mm": 3000 } });
+  const winterNoon = { date: "2027-12-21", from: "12:00", to: "12:10" };
+
+  it.each([
+    // The ridge is 11.1 m up at y = 4 m, so its shadow ends near 26 m. Flat at half height it would end near 22 m.
+    ["gable", 24_000, 27_500],
+    ["hip", 24_000, 27_500],
+    // The high edge is 19.1 m up at y = 8 m, so its shadow ends near 46 m. Flat at half height it would end near 30 m.
+    ["shed", 42_000, 48_500],
+  ])("shades with a %s roof's own slopes, and says so", (form, inShade, inSun) => {
+    const out = read(model(SITE, roof(form)), { ...winterNoon, places: [at("in the shadow", 0, inShade), at("past it", 0, inSun)] });
+    expect(out.places.map((p) => p.hours > 0)).toEqual([false, true]);
+    expect(out.notCounted).toContain("Roofs shade with their own slopes. A roof whose shape can't be read casts no shade.");
+    expect(out.notCounted.join(" ")).not.toMatch(/taken as flat|Left out/);
+  });
+
+  it("keeps the usable faces in the shade count and distinguishes partial from empty geometry", () => {
+    const original = ROOF_SURFACE_FACE_ROW.planarFacets!;
+    const facets = jest.spyOn(ROOF_SURFACE_FACE_ROW, "planarFacets");
+    const options = { ...winterNoon, places: [at("in the shadow", 0, 24_000)] };
+    try {
+      facets.mockImplementation((el, elements, whole) => [...(original(el, elements, whole) ?? []), []]);
+      const partial = read(model(SITE, roof("gable")), options);
+      expect(partial.places[0]?.hours).toBe(0);
+      expect(partial.notCounted.at(-1)).toBe("Some faces left out. The others still shade: roof R.");
+      facets.mockReturnValue([]);
+      const empty = read(model(SITE, roof("gable")), options);
+      expect(empty.places[0]?.hours).toBeGreaterThan(0);
+      expect(empty.notCounted.at(-1)).toBe("Left out, its shape can't be read: roof R.");
+    } finally {
+      facets.mockRestore();
+    }
+  });
+
+  it("names a roof it leaves out because its shape can't be read", () => {
+    const m = model(SITE, roof("gable"));
+    const lost = { ...m, elements: { ...m.elements, R: { ...m.elements.R, levelId: "gone" } } } as unknown as ModelState;
+    const options = { ...winterNoon, places: [at("in the shadow", 0, 24_000)] };
+    const out = read(lost, options);
+    expect(out.places[0]?.hours).toBeGreaterThan(0);
+    expect(out.notCounted).toContain("Left out, its shape can't be read: roof R.");
+    const bare = { ...m, elements: { ...m.elements, R: { ...m.elements.R, outline: [] }, R2: { ...m.elements.R, id: "R2", levelId: "gone" } } } as unknown as ModelState;
+    expect(read(bare, options).notCounted.at(-1)).toBe("Left out, their shapes can't be read: roofs R, R2.");
+    // With shade from round the building asked for, too.
+    expect(read(lost, { ...options, context: {} }).notCounted).toContain("Left out, its shape can't be read: roof R.");
+  });
+
+  it("names collapsed roofs in both the answer and sheet even when their elevations are readable", () => {
+    const m = model(SITE, roof("shed"));
+    const outline = [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 2000, y: 0 }];
+    const damaged = { ...m, elements: {
+      ...m.elements,
+      R: { ...m.elements.R, outline },
+      R2: { ...m.elements.R, kind: "other.roof", id: "R2", outline },
+    } } as unknown as ModelState;
+    const warning = "Left out, their shapes can't be read: roofs R, R2.";
+    const out = read(damaged, { ...winterNoon, places: [at("Test", 0, 24_000)] });
+    expect(out.places[0]?.hours).toBeGreaterThan(0);
+    expect(out.notCounted).toContain(warning);
+    const sheet = SUN_HOURS_SHEET.build(damaged, { options: { ...winterNoon, points: "Test = 0, 24000", levelId: "G" } });
+    if ("refused" in sheet) throw new Error(sheet.refused);
+    expect(sheet.citations?.[0]?.note).toContain(warning);
   });
 
   it("turns with true north", () => {

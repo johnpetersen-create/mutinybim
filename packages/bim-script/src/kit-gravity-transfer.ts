@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement, UnitSystem } from "@permitzip/bim-kernel";
 import {
-  forceSum, GRAVITY_TRANSFER_CATEGORY, GRAVITY_TRANSFER_CLASS, gravityTransferOf, gravityTransferPlacement, gravityTransferSets, isFloorFraming, isGravityTransfer, isRoofFraming, LOAD_SOURCE_MAX, readTransferSettings, reviewValues,
+  forceSum, GRAVITY_TRANSFER_CATEGORY, GRAVITY_TRANSFER_CLASS, gravityTransferOf, gravityTransferPlacement, gravityTransferSets, isFloorFraming, isGravityTransfer, isRoofFraming, cfsDeckKind, LOAD_SOURCE_MAX, patternedSupports, readTransferSettings, reviewValues,
   transferSettingValues, type CaseForces, type StatedAddedLoad, type Target, type TransferCase,
 } from "@permitzip/bim-pack-structural";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -47,6 +47,8 @@ export interface AddedLoadSpec {
   readonly from?: Measure;
   readonly to?: Measure;
   readonly at?: Measure;
+  /** On a dead plf along a cold-formed steel wall that states its own weight: this is something else, such as brick. Without it, the weight may be in twice, which is an error finding. */
+  readonly notOwnWeight?: true;
   /** On a floor or roof framing set: where in plan. The member under it takes it, or the two either side share it where there is deck between them. Over an opening nothing carries it, which is an error finding. */
   readonly point?: { readonly x: Measure; readonly y: Measure };
   readonly source: string;
@@ -87,6 +89,8 @@ export interface GravityTransferInfo {
   /** Trusses, with the reactions their supplier states. */
   readonly trusses: readonly { readonly part: string; readonly mark: string; readonly bearings: readonly { readonly id: string; readonly on: string; readonly reaction: TransferForces }[] }[];
   readonly posts: readonly { readonly id: string; readonly label: string; readonly carries: TransferForces }[];
+  /** Each support that carries more with live load left off another span of a continuous or cantilevered member. Designs use this load. Empty where there are none. */
+  readonly patterned: readonly { readonly kind: "wall" | "post" | "header" | "pack" | "foundation" | "handoff"; readonly id: string; readonly label: string; readonly heaviest: TransferForces }[];
   readonly foundations: readonly { readonly id: string; readonly reaction: TransferForces; readonly from: readonly string[] }[];
   readonly handedOff: readonly { readonly id: string; readonly load: TransferForces; readonly from: readonly string[] }[];
   readonly missing: readonly { readonly from: string; readonly why: string; readonly load: TransferForces }[];
@@ -99,7 +103,7 @@ export interface GravityTransferInfo {
 const SPEC_OPTIONS = knownOptionKeys<GravityTransferSpec>({ framing: true, floorLoads: true, roofLoads: true, addedLoads: true, id: true });
 const FLOOR_OPTIONS = knownOptionKeys<NonNullable<GravityTransferSpec["floorLoads"]>>({ dead: true, live: true });
 const ROOF_OPTIONS = knownOptionKeys<NonNullable<GravityTransferSpec["roofLoads"]>>({ dead: true, roofLive: true, snow: true, windDown: true, windUp: true });
-const ADDED_OPTIONS = knownOptionKeys<AddedLoadSpec>({ id: true, on: true, case: true, plf: true, lb: true, from: true, to: true, at: true, point: true, source: true });
+const ADDED_OPTIONS = knownOptionKeys<AddedLoadSpec>({ id: true, on: true, case: true, plf: true, lb: true, from: true, to: true, at: true, point: true, notOwnWeight: true, source: true });
 const LOAD_OPTIONS = knownOptionKeys<StatedLoad>({ psf: true, source: true });
 
 const fail = (call: string, message: string): never => { throw new ScriptRunError(`${call}: ${message}`); };
@@ -133,7 +137,7 @@ function addedLoad(call: string, i: number, l: AddedLoadSpec, elements: Readonly
     return { [`${k}_mm`]: Math.round(measureIn(m, "mm") * 10) / 10 };
   };
   if ((l.plf === undefined) === (l.lb === undefined)) fail(call, `${what} is a line load (plf) or a point load (lb), one of them.`);
-  return { id: l.id, on: l.on, case: l.case, ...(l.plf !== undefined ? { plf: l.plf } : {}), ...(l.lb !== undefined ? { lb: l.lb } : {}), ...mm("from"), ...mm("to"), ...mm("at"), source: l.source };
+  return { id: l.id, on: l.on, case: l.case, ...(l.plf !== undefined ? { plf: l.plf } : {}), ...(l.lb !== undefined ? { lb: l.lb } : {}), ...mm("from"), ...mm("to"), ...mm("at"), ...(l.notOwnWeight ? { not_own_weight: true as const } : {}), source: l.source };
 }
 
 function transferElement(ctx: ScriptContext, call: string, id: string): BimElement {
@@ -161,6 +165,7 @@ function info(call: string, elements: Readonly<Record<string, BimElement>>, el: 
     })),
     trusses: r.trusses.map((t) => ({ part: t.id, mark: t.label, bearings: t.bearings.map((b) => ({ id: b.id, on: targetName(b.target), reaction: forces(b.load) })) })),
     posts: r.posts.map((p) => ({ id: p.id, label: p.label, carries: forces(p.load) })),
+    patterned: patternedSupports(r, read.heaviest).map((p) => ({ kind: p.kind, id: p.id, label: p.label, heaviest: forces(p.heaviest) })),
     foundations: r.foundations.map((f) => ({ id: f.id, reaction: forces(f.load), from: f.from })),
     handedOff: r.handoffs.map((h) => ({ id: h.id, load: forces(h.load), from: h.from })),
     missing: r.missing.map((m) => ({ from: m.from, why: m.why, load: forces(m.load) })),
@@ -184,7 +189,7 @@ export const gravityTransfer = {
     if (!Array.isArray(spec.framing) || !spec.framing.length || spec.framing.some((s) => typeof s !== "string")) fail(call, "framing is a list of floor and roof framing set ids.");
     for (const f of spec.framing) {
       const set = elements[f];
-      if (!set || !(isFloorFraming(set) || isRoofFraming(set))) fail(call, `${f} is not a floor or roof framing set. Frame it with structural.frameFloor or structural.frameRoof, and read components.`);
+      if (!set || !(isFloorFraming(set) || isRoofFraming(set) || cfsDeckKind(set))) fail(call, `${f} is not a floor or roof framing set. Frame it with structural.frameFloor or structural.frameRoof, or in cold-formed steel with structural.steelFloor or structural.steelRoof, and read components.`);
     }
     if (new Set(spec.framing).size !== spec.framing.length) fail(call, "framing lists a set twice: its loads would be counted twice.");
     if (spec.floorLoads) assertKnownOptions(spec.floorLoads, FLOOR_OPTIONS, `${call} floorLoads`);

@@ -85,7 +85,7 @@ type Refused = { readonly refused: string };
 
 // ---------------------------------------------------------- one framing, read
 
-interface FramingRead {
+export interface FramingRead {
   readonly complete: boolean;
   readonly findings: readonly { readonly code: string; readonly severity: string; readonly message: string; readonly incomplete?: boolean | undefined }[];
   readonly rows: readonly { readonly target: string; readonly status: "ok" | "over" | "not_checked"; readonly why: string; readonly checks: readonly CfsCheck[] }[];
@@ -115,13 +115,13 @@ function ofDeck(r: CfsDeckRead): FramingRead {
     reactions: r.supportLoads.map((x) => ({ at: x.id, lb: x.mostLb, upliftLb: x.upliftLb })),
   };
 }
-function readNow(elements: Elements, el: BimElement, units?: UnitSystem): FramingRead | null {
+export function readNow(elements: Elements, el: BimElement, units?: UnitSystem): FramingRead | null {
   const wall = cfsWallOf(elements, el, units);
   if (wall) return ofWall(wall);
   const deck = cfsDeckOf(elements, el, units);
   return deck && ofDeck(deck);
 }
-function tried(elements: Elements, el: BimElement, input: CfsFramingInput, units: UnitSystem | undefined, scope?: "layout"): FramingRead | Refused {
+export function tried(elements: Elements, el: BimElement, input: CfsFramingInput, units: UnitSystem | undefined, scope?: "layout"): FramingRead | Refused {
   if (input.kind === "wall") { const r = (scope ? cfsWallTrialLayout : cfsWallTrial)(elements, el, input.wall, units); return "refused" in r ? r : ofWall(r); }
   const r = cfsDeckTrial(elements, el, input.deck, units, scope);
   return "refused" in r ? r : ofDeck(r);
@@ -202,9 +202,9 @@ function sectionsOf(r: FramingRead, settings: CfsFramingInput | CfsFramingSettin
 const spacingText = (mm: number, units?: UnitSystem) => (units === "metric" ? lengthText(mm, units) : fineLengthText(mm, units));
 /** A choice as it is read: "Spacing 24 in". */
 const reads = (key: string, v: CfsChange[string], units?: UnitSystem) => (key === "spacingMm" ? `at ${spacingText(Number(v), units)}` : key === "directionDeg" ? `running ${v} deg` : key === "continuous" ? (v ? "continuous" : "cut at each support") : /^(stud|joist|rafter)$/.test(key) ? choiceKey(v) : `${choiceName(key).toLowerCase()} ${choiceKey(v).replace(/_/g, " ")}`);
-const labelOf = (change: CfsChange, units?: UnitSystem) => Object.entries(change).map(([k, v]) => reads(k, v, units)).join(", ");
+export const labelOf = (change: CfsChange, units?: UnitSystem) => Object.entries(change).map(([k, v]) => reads(k, v, units)).join(", ");
 
-function judge(r: FramingRead, made: Pick<CfsMade, "unproven" | "carried"> & { readonly input: CfsFramingInput | CfsFramingSettings }, change: CfsChange, q: CfsSearch, s: CfsFramingSettings, units: UnitSystem | undefined, checked: boolean, asItIs = false): CfsFramingCandidate {
+export function judge(r: FramingRead, made: Pick<CfsMade, "unproven" | "carried"> & { readonly input: CfsFramingInput | CfsFramingSettings }, change: CfsChange, q: CfsSearch, s: CfsFramingSettings, units: UnitSystem | undefined, checked: boolean, asItIs = false): CfsFramingCandidate {
   const used = sectionsOf(r, made.input, machineOf(s, q), !!q.require?.verifiedProducts, q.carries?.steel ?? []);
   const base = { id: asItIs ? "current" : candidateId(change), change, label: labelOf(change, units), amounts: amountsOf(r), waste: q.stockLengthsMm ? stockWaste(r.members, q.stockLengthsMm, units) : null, governs: governing(r), sections: used.list, carried: [...used.carried, ...made.carried] };
   const as = (standing: CfsStanding, reasons: readonly string[]): CfsFramingCandidate => ({ ...base, standing, reasons: [...new Set(reasons)] });
@@ -234,16 +234,16 @@ export function judgeWallOption(elements: Elements, el: BimElement, s: CfsFramin
 
 // ----------------------------------------------------------------- the search
 
-const byWeight = (a: CfsFramingCandidate, b: CfsFramingCandidate): number => {
+export const byWeight = (a: CfsFramingCandidate, b: CfsFramingCandidate): number => {
   const [x, y] = [a.amounts.weightLb ?? Infinity, b.amounts.weightLb ?? Infinity];
   // Lighter, then fewer section sizes, fewer pieces, the lower ratio, and last the label, so that two runs never differ.
   return (Math.abs(x - y) > 0.01 ? x - y : 0) || a.amounts.sections - b.amounts.sections || a.amounts.members - b.amounts.members || (a.governs?.ratio ?? 9) - (b.governs?.ratio ?? 9) || (a.label < b.label ? -1 : a.label > b.label ? 1 : a.id < b.id ? -1 : 1);
 };
 const RANK: Readonly<Record<CfsStanding, number>> = { feasible: 0, incomplete: 1, failed: 2, unsupported: 3 };
-const pounds = (v: number) => `${v.toFixed(v < 100 ? 1 : 0)} lb`;
+export const pounds = (v: number) => `${v.toFixed(v < 100 ? 1 : 0)} lb`;
 
-interface Ready { readonly settings: CfsFramingSettings; readonly search: CfsSearch; readonly now: FramingRead; readonly host: string; readonly basis: string }
-function ready(elements: Elements, el: BimElement, input: CfsSearchInput | Readonly<Record<string, unknown>>, units?: UnitSystem): Ready | Refused {
+export interface Ready { readonly settings: CfsFramingSettings; readonly search: CfsSearch; readonly now: FramingRead; readonly host: string; readonly basis: string }
+export function ready(elements: Elements, el: BimElement, input: CfsSearchInput | Readonly<Record<string, unknown>>, units?: UnitSystem): Ready | Refused {
   const own = cfsFramingSettings(el);
   if (!own) return { refused: `${el.id} is not steel wall, floor or roof framing.` };
   const { settings, problems } = own;
@@ -275,33 +275,50 @@ export function compareCfsFraming(elements: Elements, el: BimElement, input: Cfs
   return result;
 }
 
-function search(elements: Elements, el: BimElement, { settings: s, search: q, now, host, basis }: Ready, units?: UnitSystem): CfsFramingComparison | Refused {
+export interface LaidChoices {
+  readonly keys: readonly string[];
+  readonly possible: number; readonly made: number; readonly same: number;
+  /** Ruled out by the layout or by what sections are asked for. */
+  readonly out: readonly CfsFramingCandidate[];
+  /** Laid out, weighed and not checked, lightest first. */
+  readonly waiting: readonly { readonly c: CfsFramingCandidate; readonly made: CfsMade }[];
+}
+/** Every combination a search makes, laid out and weighed. */
+export function layChoices(elements: Elements, el: BimElement, { settings: s, search: q }: Pick<Ready, "settings" | "search">, most: number, units?: UnitSystem): LaidChoices | Refused {
   const listed = cfsAxes(s, q);
   if ("refused" in listed) return listed;
   const { axes } = listed;
-  const limits = q.most ?? { combinations: 500, checked: 60 };
-  const possible = axes.reduce((n, [, v]) => n * v.length, 1);
-  const done: CfsFramingCandidate[] = [];
+  const out: CfsFramingCandidate[] = [];
   const waiting: { readonly c: CfsFramingCandidate; readonly made: CfsMade }[] = [];
   const seen = new Set<string>();
   let made = 0;
   let same = 0;
-  for (const raw of combinations(axes, limits.combinations)) {
+  for (const raw of combinations(axes, most)) {
     made += 1;
     const change = resolved(s, raw);
     const next = settingsFor(s, q, change);
     const none = { id: candidateId(change), change, label: labelOf(change, units), amounts: { weightLb: null, members: 0, cutLengthMm: 0, sections: 0, cuts: 0, screws: null }, waste: null, governs: null, sections: [], carried: [] };
-    if ("refused" in next) { done.push({ ...none, standing: "unsupported", reasons: [next.refused] }); continue; }
+    if ("refused" in next) { out.push({ ...none, standing: "unsupported", reasons: [next.refused] }); continue; }
     const key = JSON.stringify(next.input);
     if (seen.has(key)) { same += 1; continue; }
     seen.add(key);
     const laid = tried(elements, el, next.input, units, "layout");
-    if ("refused" in laid) { done.push({ ...none, standing: "unsupported", reasons: [laid.refused] }); continue; }
+    if ("refused" in laid) { out.push({ ...none, standing: "unsupported", reasons: [laid.refused] }); continue; }
     const c = judge(laid, next, change, q, s, units, false);
-    if (c.standing === "incomplete") waiting.push({ c, made: next }); else done.push(c);
+    if (c.standing === "incomplete") waiting.push({ c, made: next }); else out.push(c);
   }
-  // Lightest first, whole weight. Once one passes, only those as light or a little heavier are worth the work.
   waiting.sort((a, b) => byWeight(a.c, b.c));
+  return { keys: [...new Set(axes.map(([k]) => k))], possible: axes.reduce((n, [, v]) => n * v.length, 1), made, same, out, waiting };
+}
+
+function search(elements: Elements, el: BimElement, got: Ready, units?: UnitSystem): CfsFramingComparison | Refused {
+  const { settings: s, search: q, now, host, basis } = got;
+  const limits = q.most ?? { combinations: 500, checked: 60 };
+  const laid = layChoices(elements, el, got, limits.combinations, units);
+  if ("refused" in laid) return laid;
+  const { keys, possible, made, same, waiting } = laid;
+  const done: CfsFramingCandidate[] = [...laid.out];
+  // Lightest first, whole weight. Once one passes, only those as light or a little heavier are worth the work.
   let checked = 0;
   let lightest: number | null = null;
   let left = waiting.length;
@@ -318,7 +335,6 @@ function search(elements: Elements, el: BimElement, { settings: s, search: q, no
   }
   const stoppedShort = checked >= limits.checked && left > 0 && (lightest === null || (waiting[waiting.length - left]?.c.amounts.weightLb ?? Infinity) <= lightest * (1 + q.closePercent / 100) + 0.01);
   const candidates = done.sort((a, b) => RANK[a.standing] - RANK[b.standing] || byWeight(a, b));
-  const keys = [...new Set(axes.map(([k]) => k))];
   const current = judge(now, { unproven: [], carried: [], input: s }, asItStands(s, keys), q, s, units, true, true);
   const best = candidates.find((c) => c.standing === "feasible") ?? null;
   const [w, at] = [best?.amounts.weightLb ?? null, current.amounts.weightLb];
@@ -375,10 +391,10 @@ export interface CfsFramingPreview {
   readonly reactions: readonly { readonly at: string; readonly beforeLb: number; readonly afterLb: number; readonly upliftBeforeLb: number; readonly upliftAfterLb: number }[];
   readonly outstanding: readonly string[];
 }
-interface Picked { readonly got: Ready; readonly change: CfsChange; readonly made: CfsMade; readonly after: FramingRead; readonly judged: CfsFramingCandidate }
+export interface CfsPicked { readonly got: Ready; readonly change: CfsChange; readonly made: CfsMade; readonly after: FramingRead; readonly judged: CfsFramingCandidate }
 
 /** One combination by its id, worked out again. Its choices are taken from the search, never from what a caller sends. */
-function pick(elements: Elements, el: BimElement, input: CfsSearchInput | Readonly<Record<string, unknown>>, id: string, basis: string | undefined, units?: UnitSystem): Picked | Refused {
+function pick(elements: Elements, el: BimElement, input: CfsSearchInput | Readonly<Record<string, unknown>>, id: string, basis: string | undefined, units?: UnitSystem): CfsPicked | Refused {
   const got = ready(elements, el, input, units);
   if ("refused" in got) return got;
   if (basis !== undefined && basis !== got.basis) return { refused: "The framing, its loads or geometry, or the search has changed since this was compared. Compare again." };
@@ -396,18 +412,27 @@ function pick(elements: Elements, el: BimElement, input: CfsSearchInput | Readon
   return { refused: `The search has no combination ${id}. Take an id from the comparison.` };
 }
 
+/** What another choice changes: the settings it states, and the members they make. */
+export function framingChanges(s: CfsFramingSettings, now: FramingRead, after: FramingRead, change: CfsChange, units?: UnitSystem): Pick<CfsFramingPreview, "members"> & { readonly settings: { what: string; from: string; to: string }[] } {
+  const first = asItStands(s, Object.keys(change));
+  const [old, next] = [new Map(now.members.map((m) => [m.key, m])), new Map(after.members.map((m) => [m.key, m]))];
+  const size = (m: { readonly designation: string; readonly lengthMm: number }) => `${m.designation}, ${lengthText(m.lengthMm, units)}`;
+  const own = (m: FramingRead["members"][number]) => ({ key: m.key, role: m.role, designation: m.designation, lengthMm: m.lengthMm });
+  const changed = [...next.values()].flatMap((m) => { const o = old.get(m.key); return o && (o.designation !== m.designation || Math.abs(o.lengthMm - m.lengthMm) > 0.5) ? [{ key: m.key, role: m.role, from: size(o), to: size(m) }] : []; });
+  const added = [...next.values()].filter((m) => !old.has(m.key)).map(own);
+  return {
+    settings: Object.entries(change).flatMap(([k, v]) => { const was = first[k]; const [a, b] = [was === undefined ? "not stated" : reads(k, was, units), reads(k, v, units)]; return a === b ? [] : [{ what: choiceName(k), from: a, to: b }]; }),
+    members: { added, removed: [...old.values()].filter((m) => !next.has(m.key)).map(own), changed, same: next.size - changed.length - added.length },
+  };
+}
+
 export function previewCfsFraming(elements: Elements, el: BimElement, input: CfsSearchInput | Readonly<Record<string, unknown>>, id: string, units?: UnitSystem, basis?: string): CfsFramingPreview | Refused {
   const p = pick(elements, el, input, id, basis, units);
   if ("refused" in p) return p;
   const { got: { settings: s, search: q, now, basis: is }, change, after, judged } = p;
   const first = asItStands(s, Object.keys(change));
   const before = judge(now, { unproven: [], carried: [], input: s }, first, q, s, units, true, true);
-  const [old, next] = [new Map(now.members.map((m) => [m.key, m])), new Map(after.members.map((m) => [m.key, m]))];
-  const size = (m: { readonly designation: string; readonly lengthMm: number }) => `${m.designation}, ${lengthText(m.lengthMm, units)}`;
-  const own = (m: FramingRead["members"][number]) => ({ key: m.key, role: m.role, designation: m.designation, lengthMm: m.lengthMm });
-  const changed = [...next.values()].flatMap((m) => { const o = old.get(m.key); return o && (o.designation !== m.designation || Math.abs(o.lengthMm - m.lengthMm) > 0.5) ? [{ key: m.key, role: m.role, from: size(o), to: size(m) }] : []; });
-  const added = [...next.values()].filter((m) => !old.has(m.key)).map(own);
-  const settings = Object.entries(change).flatMap(([k, v]) => { const was = first[k]; const [a, b] = [was === undefined ? "not stated" : reads(k, was, units), reads(k, v, units)]; return a === b ? [] : [{ what: choiceName(k), from: a, to: b }]; });
+  const { members, settings } = framingChanges(s, now, after, change, units);
   const load = (r: FramingRead) => r.reactions.find((x) => x.at === "each common stud")?.lb;
   if (s.kind === "wall" && load(now) !== load(after)) settings.push({ what: "Stated load on each stud", from: `${load(now) ?? 0} lb`, to: `${load(after) ?? 0} lb` });
   const reactions = [...new Set([...now.reactions, ...after.reactions].map((r) => r.at))].map((at) => {
@@ -425,7 +450,7 @@ export function previewCfsFraming(elements: Elements, el: BimElement, input: Cfs
   ];
   return {
     set: el.id, id, basis: is, before, after: judged, settings,
-    members: { added, removed: [...old.values()].filter((m) => !next.has(m.key)).map(own), changed, same: next.size - changed.length - added.length },
+    members,
     weightLb: judged.amounts.weightLb === null || before.amounts.weightLb === null ? null : judged.amounts.weightLb - before.amounts.weightLb, reactions, outstanding: [...new Set(outstanding)],
   };
 }
@@ -448,6 +473,10 @@ export function cfsFramingChange(elements: Elements, el: BimElement, input: CfsS
   if (!basis) return { refused: "Give the basis from the framing comparison before applying a choice." };
   const p = pick(elements, el, input, id, basis, units);
   if ("refused" in p) return p;
+  return changeValues(p, input);
+}
+/** The same for a combination already worked out and judged. */
+export function changeValues(p: CfsPicked, input: CfsSearchInput | Readonly<Record<string, unknown>>): { readonly values: Record<string, string | null>; readonly keep: CfsKeptSearch; readonly carried: readonly string[] } | Refused {
   if (p.judged.standing !== "feasible") return { refused: `${p.judged.label} doesn't pass (${p.judged.standing}): ${p.judged.reasons.slice(0, 3).join(" | ")}. Only framing that passes is put on from a comparison.` };
   const encoded = p.made.input.kind === "wall" ? cfsWallValues(p.made.input.wall) : cfsDeckValues(p.made.input.deck);
   if ("refused" in encoded) return encoded;

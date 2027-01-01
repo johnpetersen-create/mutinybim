@@ -445,15 +445,24 @@ function lineBox(a: RunPoint, b: RunPoint, half: number): Aabb {
 
 /** A placed part's primitives, already mounted in its local frame, as world convex pieces. */
 export function partPieces(el: PartInstance, prims: readonly ResolvedPrimitive[], z: number): Convex[] {
+  return placedPieces(el, prims, z, { prism: prismConvex, cylinder: ringLoft, loft: loftConvex });
+}
+
+/** A placed part's primitives in world coordinates, each built by `make`: as clash pieces, or only their corners when a box is all that is needed. */
+function placedPieces<T>(el: PartInstance, prims: readonly ResolvedPrimitive[], z: number, make: {
+  prism(outline: readonly Vec2[], z0: number, z1: number): T;
+  cylinder(a: RunPoint, b: RunPoint, along: RunPoint, size: RunSize): T;
+  loft(a: readonly P3[], b: readonly P3[]): T;
+}): T[] {
   const world = (x: number, y: number) => partToWorld(el, { x, y });
-  const pieces: Convex[] = [];
+  const pieces: T[] = [];
   for (const prim of prims) {
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
       const [sx, sy, sz] = prim.size;
       if (!(sx > 0 && sy > 0 && sz > 0)) continue;
       const outline = [world(cx - sx / 2, cy - sy / 2), world(cx + sx / 2, cy - sy / 2), world(cx + sx / 2, cy + sy / 2), world(cx - sx / 2, cy + sy / 2)];
-      pieces.push(prismConvex(outline, z + cz - sz / 2, z + cz + sz / 2));
+      pieces.push(make.prism(outline, z + cz - sz / 2, z + cz + sz / 2));
     } else if (prim.kind === "cylinder") {
       const [cx, cy, cz] = prim.center;
       const h = prim.height / 2;
@@ -467,20 +476,20 @@ export function partPieces(el: PartInstance, prims: readonly ResolvedPrimitive[]
       const c1 = at(cx + axis.x * h, cy + axis.y * h, cz + axis.z * h);
       const along = sub3(c1, c0);
       const round: RunSize = { shape: "round", diameter: prim.radius * 2 };
-      pieces.push(ringLoft(c0, c1, along, round));
+      pieces.push(make.cylinder(c0, c1, along, round));
     } else if (prim.kind === "lying_extrusion") {
       // Stood on its side: a notched cross-section (an L, a Z) is split into convex pieces too, never more than its box.
       const at = (q: readonly [number, number, number]): P3 => {
         const w = world(q[0], q[1]);
         return p3(w.x, w.y, z + q[2]);
       };
-      for (const [r0, r1] of lyingConvexPieces(prim)) pieces.push(loftConvex(r0.map(at), r1.map(at)));
+      for (const [r0, r1] of lyingConvexPieces(prim)) pieces.push(make.loft(r0.map(at), r1.map(at)));
     } else {
       if (prim.profile.length < 3 || !(prim.height > 0)) continue;
       const outline = prim.profile.map((q) => world(q.x, q.y));
       // A notched outline (an L) is split into convex pieces, as a slab's is: its hull would fill the notch.
       const plan = isConvexRing(outline) ? [convexHull2(outline)] : areaConvexPieces(outline);
-      for (const ring of plan) pieces.push(prismConvex(ring, z + prim.z, z + prim.z + prim.height));
+      for (const ring of plan) pieces.push(make.prism(ring, z + prim.z, z + prim.z + prim.height));
     }
   }
   return pieces;
@@ -703,9 +712,12 @@ export function partPrimitives(type: PartTypeElement, part: PartInstance, onUnre
 }
 
 function primsBox(el: PartInstance, prims: readonly ResolvedPrimitive[], z: number): Aabb | null {
-  const pieces = partPieces(el, prims, z);
-  if (pieces.length === 0) return null;
-  return aabbOfPoints(pieces.flatMap((p) => p.points));
+  const rings = placedPieces(el, prims, z, {
+    prism: (outline, z0, z1) => [z0, z1].flatMap((h) => outline.map((p) => p3(p.x, p.y, h))),
+    cylinder: (a, b, along, size) => [...ring(a, along, size), ...ring(b, along, size)],
+    loft: (a, b) => [...a, ...b],
+  });
+  return rings.length ? aabbOfPoints(rings.flat()) : null;
 }
 
 function tiltedZAt(z: number, tilt: { readonly at: { readonly x: number; readonly y: number }; readonly rise: { readonly x: number; readonly y: number } } | undefined, q: { readonly x: number; readonly y: number }): number {

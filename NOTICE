@@ -79,6 +79,12 @@ shadcn/ui components
   Licensed under the MIT License. The full license is in
   packages/bim-ui/src/ui/LICENSE-shadcn.md.
 
+DetailCraft (steel shop drawings, NC1 files and lists)
+  Files: packages/bim-pack-structural/src/fabrication/third-party/app/
+  Copyright 2026 The Data Design Group, Inc.
+  Licensed under the Apache License, Version 2.0. The full license and the
+  project's own NOTICE are beside the files. Some files are changed.
+
 IFC 4.3 schema facts
   File: packages/bim-ifc/src/schema-ifc4x3.ts
   Entity attribute names and enumeration members of the IFC 4.3 ADD2 schema

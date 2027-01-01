@@ -21,6 +21,7 @@ import { DatabaseSync } from "node:sqlite";
 import { SQLITE_RECONCILIATION_REVIEWS, sqliteReconciliationReviews, type ReconciliationReviews } from "./reconciliation-reviews";
 import { SQLITE_PRIVATE_ESTIMATES, sqlitePrivateEstimates, type PrivateEstimates } from "./private-estimates";
 import { LIBRARY_SCHEMA, sqliteLibrary, type OrganizationLibrary } from "./organization-library-store";
+import { type CompanyModels, sqliteCompanyModels, SQLITE_COMPANY_SCHEMA, companyMembership } from "./company-models";
 import { ORGANIZATION_SCHEMA, sqliteOrganizations, type Organizations, type Audience } from "./organizations";
 import { matchesForkOrigin, mayReserveFork, recordFork, sqliteForks, SQLITE_FORK_SCHEMA, type ForkPermissions, type ForkPin } from "./fork-permissions";
 import { occupiedSlots, sqliteTransfers, SQLITE_TRANSFER_SCHEMA, type Transfers } from "./model-transfers";
@@ -458,6 +459,7 @@ export interface WebStore {
   readonly forks?: ForkPermissions;
   readonly transfers: Transfers;
   readonly invitations: Invitations;
+  readonly companyModels: CompanyModels;
   readonly organizations: Organizations;
   readonly organizationLibrary: OrganizationLibrary;
   readonly reconciliationReviews: ReconciliationReviews;
@@ -674,6 +676,7 @@ export function toModelCreation(row: unknown): ModelCreation {
   return { owner_id: str(row, "owner_id"), creation_key: str(row, "creation_key"), model_id: str(row, "model_id"),
     ...(row.organization_id == null ? {} : { audience: {
       organization_id: str(row, "organization_id"), organization_role: shareRole(row.organization_role),
+      ...(row.company_custodian == null ? {} : { company_owned: true }),
     } }),
     name: str(row, "name"), starter, starter_hash: str(row, "starter_hash"), state };
 }
@@ -903,6 +906,9 @@ export function openDb(file: string): WebStore {
     }
     // Needs the models and users tables only, so it doesn't take an upgrade number.
     db.exec(SQLITE_INVITATION_SCHEMA);
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='organization_co_owners'").get()) {
+      db.exec("DROP VIEW IF EXISTS organization_roster");
+    }
     db.exec(ORGANIZATION_SCHEMA);
     db.exec(LIBRARY_SCHEMA);
     db.exec(SQLITE_PRIVATE_ESTIMATES);
@@ -915,6 +921,11 @@ export function openDb(file: string): WebStore {
     db.exec(SQLITE_ISSUED_SHEET_SHARES_SCHEMA);
     db.exec(SQLITE_SHARE_EVENTS_SCHEMA);
     db.exec(SQLITE_FORK_SCHEMA);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('model_creations') WHERE name = 'company_custodian'").get()) {
+      db.exec("ALTER TABLE model_creations ADD COLUMN company_custodian TEXT");
+      db.exec("ALTER TABLE model_creations ADD COLUMN company_since TEXT");
+    }
+    db.exec(SQLITE_COMPANY_SCHEMA);
   });
 
   function creationByKey(ownerId: string, key: string): ModelCreation | null {
@@ -943,6 +954,7 @@ export function openDb(file: string): WebStore {
   return {
     forks: sqliteForks(db, writeTransaction),
     transfers: sqliteTransfers(db, writeTransaction),
+    companyModels: sqliteCompanyModels(db, writeTransaction),
     organizations: sqliteOrganizations(db, writeTransaction),
     organizationLibrary: sqliteLibrary(db, writeTransaction),
     privateEstimates: sqlitePrivateEstimates(db),
@@ -1196,21 +1208,25 @@ export function openDb(file: string): WebStore {
       return writeTransaction(() => {
         if (fork && (input.audience || input.starter !== "blank" || input.owner_id !== fork.recipientId ||
             !mayReserveFork(db, fork))) return "conflict";
+        const company = input.audience?.company_owned ? companyMembership(db, input.owner_id, input.audience.organization_id) : null;
+        if (input.audience?.company_owned && (!company || input.audience.organization_role !== "edit")) return "conflict";
         const prior = creationByKey(input.owner_id, input.creation_key);
         if (prior && fork && !matchesForkOrigin(db, prior.model_id, fork)) return "conflict";
         if (prior) return prior.name === input.name && prior.starter === input.starter &&
+          !!prior.audience?.company_owned === !!input.audience?.company_owned &&
           prior.audience?.organization_id === input.audience?.organization_id &&
           prior.audience?.organization_role === input.audience?.organization_role ? prior : "conflict";
-        if (occupiedSlots(db, input.owner_id) >= limit) return "quota";
+        if (occupiedSlots(db, company?.custodian ?? input.owner_id) >= limit) return "quota";
         const used = db.prepare(`SELECT 1 FROM models WHERE id = ?
           UNION ALL SELECT 1 FROM model_creations WHERE model_id = ?
           UNION ALL SELECT 1 FROM model_transfers WHERE model_id = ? LIMIT 1`)
           .get(input.model_id, input.model_id, input.model_id);
         if (used) return "id_used";
-        db.prepare(`INSERT INTO model_creations (owner_id, creation_key, model_id, name, starter, starter_hash, state, organization_id, organization_role)
-          VALUES (?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`)
+        db.prepare(`INSERT INTO model_creations (owner_id, creation_key, model_id, name, starter, starter_hash, state,
+          organization_id, organization_role, company_custodian, company_since)
+          VALUES (?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?)`)
           .run(input.owner_id, input.creation_key, input.model_id, input.name, input.starter, input.starter_hash,
-            input.audience?.organization_id ?? null, input.audience?.organization_role ?? null);
+            input.audience?.organization_id ?? null, input.audience?.organization_role ?? null, company?.custodian ?? null, company?.since ?? null);
         if (fork) recordFork(db, input.model_id, fork);
         return { ...input, state: "reserved" as const };
       });
@@ -1220,15 +1236,24 @@ export function openDb(file: string): WebStore {
         const row = creationByKey(ownerId, key);
         if (!row) throw new Error("Model creation request no longer exists");
         if (row.state !== "reserved") return row;
+        let custodian = ownerId;
+        if (state === "ready" && row.audience?.company_owned) {
+          const live = companyMembership(db, ownerId, row.audience.organization_id);
+          if (live && db.prepare("SELECT 1 FROM model_creations WHERE model_id=? AND company_custodian=? AND company_since=?")
+            .get(row.model_id, live.custodian, live.since)) custodian = live.custodian;
+          else state = "abandoned";
+        }
         if (state === "ready") {
           const at = now();
           db.prepare("INSERT INTO models (id, owner_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
-            .run(row.model_id, ownerId, row.name, at, at);
+            .run(row.model_id, custodian, row.name, at, at);
           // Publish once, even after recovery. A revoked membership leaves the new model private.
           if (row.audience) db.prepare(`INSERT INTO team_shares(model_id,team_id,role,shared_by,created_at)
             SELECT ?, r.team_id, ?, r.user_id, ? FROM organization_roster r JOIN users u ON u.id = r.user_id
             WHERE r.team_id = ? AND r.user_id = ? AND u.email_confirmed_at IS NOT NULL`)
             .run(row.model_id, row.audience.organization_role, at, row.audience.organization_id, ownerId);
+          if (row.audience?.company_owned) db.prepare("INSERT INTO company_models(model_id, team_id, created_by) VALUES (?,?,?)")
+            .run(row.model_id, row.audience.organization_id, ownerId);
         }
         db.prepare("UPDATE model_creations SET state = ? WHERE owner_id = ? AND creation_key = ?").run(state, ownerId, key);
         return { ...row, state };

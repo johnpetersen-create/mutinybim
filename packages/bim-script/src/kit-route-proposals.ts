@@ -3,7 +3,7 @@ import { canonicalJson, elbowFrame, isGravity, isPumpedSegment, sha256HexOf, str
 import { activeLintRules, type Finding } from "@permitzip/bim-lint";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { evaluateClashes, runClashCheck } from "./kit-checks";
+import { evaluateTrialClashes, runClashCheck, type TrialClashIndex } from "./kit-checks";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { routeLinkLimits } from "./route-link-coverage";
 import { onCompleteWorking, ScriptBuildError, sliceOf, withWorkingEdits } from "./working";
@@ -205,7 +205,7 @@ function readDrawn(ctx: ScriptContext, helper: string, before: ModelState, spec:
 
 /** Roll back every trial except the exact draw rechecked by useProposal.
  * Replaying a callback after validation could stage a different route or unrelated edits. */
-function reviewOne(ctx: ScriptContext, helper: string, spec: RouteReviewSpec, proposal: RouteProposal, chosen?: { readonly basis: string }): Omit<RouteProposalResult, "rank"> {
+function reviewOne(ctx: ScriptContext, helper: string, spec: RouteReviewSpec, proposal: RouteProposal, baseline: TrialClashIndex, chosen?: { readonly basis: string }): Omit<RouteProposalResult, "rank"> {
   const before = onCompleteWorking(ctx, helper, (model) => model);
   let drew = false;
   try {
@@ -214,7 +214,7 @@ function reviewOne(ctx: ScriptContext, helper: string, spec: RouteReviewSpec, pr
       if (back instanceof Promise) throw new ScriptBuildError(`${helper}: ${proposal.name}'s draw can't wait for anything. Read what it needs first.`);
       drew = true;
       const read = readDrawn(ctx, helper, before, spec, proposal.name);
-      const result = resultOf(ctx, before, spec, proposal, read);
+      const result = resultOf(ctx, before, spec, proposal, read, baseline);
       if (!chosen) throw new TrialDone(result);
       if (result.status === "fails") throw new ScriptRunError(`${helper}: ${proposal.name} can't be used. ${result.reasons[0] ?? ""}`.trim());
       if (result.basis !== chosen.basis) throw new ScriptRunError(`${helper}: ${proposal.name} doesn't read as it did when it was reviewed. The model, the proposal or a check has changed. Review it again.`);
@@ -230,15 +230,15 @@ function reviewOne(ctx: ScriptContext, helper: string, spec: RouteReviewSpec, pr
   }
 }
 
-function resultOf(ctx: ScriptContext, before: ModelState, spec: RouteReviewSpec, proposal: RouteProposal, read: Read): Omit<RouteProposalResult, "rank"> {
+function resultOf(ctx: ScriptContext, before: ModelState, spec: RouteReviewSpec, proposal: RouteProposal, read: Read, baseline: TrialClashIndex): Omit<RouteProposalResult, "rank"> {
   const { own, near, answers, linkedLimits } = read;
   const nearby = near.filter((f) => !f.elementIds.some((id) => own.has(id)));
   const named = [...new Set(nearby.flatMap((f) => f.elementIds))].filter((id) => before.elements[id]);
   // Compare against the snapshot from before this draw, in the same pack and link scope.
   const clearanceIn = measureIn(spec.clearance, "in");
-  const standing = new Set(named.length ? onCompleteWorking(ctx, "routes.reviewProposals", () => evaluateClashes(before, {
-    ...checkOptions(), ids: named, involving: true, softClearanceIn: clearanceIn, structureClearanceIn: clearanceIn,
-  }, [], sliceOf(ctx))).map((f) => f.id) : []);
+  const standing = new Set(named.length ? onCompleteWorking(ctx, "routes.reviewProposals", () => evaluateTrialClashes(before, {
+    ...checkOptions(), ids: named.sort(), involving: true, softClearanceIn: clearanceIn, structureClearanceIn: clearanceIn,
+  }, baseline, undefined, sliceOf(ctx))).map((f) => f.id) : []);
   const found = near.filter((f) => !standing.has(f.id));
   const findings = found.map((f): RouteProposalFinding => ({
     rule: f.rule, severity: f.severity === "error" ? "error" : "warning", message: f.message, with: [...f.elementIds.filter((id) => before.elements[id] && !own.has(id)), ...(f.linked ?? []).map((l) => l.globalId)],
@@ -289,7 +289,9 @@ function checkSpec(helper: string, spec: RouteReviewSpec): void {
 export function reviewRouteProposals(ctx: ScriptContext, spec: RouteReviewSpec): RouteProposalReview {
   const helper = "routes.reviewProposals";
   checkSpec(helper, spec);
-  const results = spec.proposals.map((p) => reviewOne(ctx, helper, spec, p));
+  // One index for the unedited model. The working index follows each trial separately.
+  const baseline: TrialClashIndex = { keepAnswers: true };
+  const results = spec.proposals.map((p) => reviewOne(ctx, helper, spec, p, baseline));
   const openCount = (r: (typeof results)[number]) => r.subjects.filter((s) => s.outcome !== "meets").length;
   const order = results.filter((r) => r.status === "open" || r.status === "checked")
     .sort((a, b) => openCount(a) - openCount(b) || a.findings.length - b.findings.length || measureIn(a.length, "mm") - measureIn(b.length, "mm") || a.bends - b.bends).map((r) => r.name);
@@ -304,5 +306,5 @@ export function useRouteProposal(ctx: ScriptContext, spec: RouteReviewSpec, chos
   checkSpec(helper, spec);
   const proposal = spec.proposals.find((p) => p.name === chosen?.name);
   if (!proposal) throw new ScriptRunError(`${helper}: no proposal is named "${String(chosen?.name)}".`);
-  return { ...reviewOne(ctx, helper, spec, proposal, chosen), rank: 1 };
+  return { ...reviewOne(ctx, helper, spec, proposal, {}, chosen), rank: 1 };
 }

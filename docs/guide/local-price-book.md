@@ -2,14 +2,25 @@
 
 In the hosted editor, ask your connected assistant to link a price book
 to the model and branch you are editing. Check the preview and approve
-the change. The **Add estimate** button in the ribbon shows the amount
-within a few seconds. You can leave the panel closed. The kernel prices
-live model quantities again as you edit.
+the change. When you open the model, **Loading estimate…** means the
+editor is checking your linked book and waiting for live quantities.
+The ribbon shows the amount automatically. **Add estimate** lets you
+start an estimate if you have no linked book. If you see **Check estimate**,
+open the panel to check access or pricing. The kernel prices live quantities
+again as you edit, even with the panel closed.
 
 Click the amount to see included trades, missing groups and warnings.
 Expand **Cost components** for known labor hours and costs. Expand
 **Construction stages and planned dates** for timing and totals by stage.
 Work without a stage appears under **Unassigned**.
+
+In **Project → 5D Pricing & Bids** or the takeoff schedule, **Price with**
+opens on the private linked book for the same account and branch. The price,
+cost components and stages use the same live takeoff as the ribbon. Check
+quantity, hours, material, unit price and amount on each line. The private
+book is separate from company books and never enters bid comparisons.
+You can choose another book to compare its prices without changing the
+ribbon. Return to **Private** to resume the linked estimate.
 
 The hosted service keeps this book for your account on this model and
 branch. Reloading restores the linked book. Select **Trade allowances**
@@ -55,6 +66,7 @@ unpriced groups are excluded. See G-953 for the related rate table exercise.
 | Light mode | Dark mode |
 | --- | --- |
 | ![The partial estimate for D104 in light mode](images/local-price-book-light.png) | ![The same estimate in dark mode](images/local-price-book-dark.png) |
+| ![The same door priced in 5D in light mode](images/linked-pricing-light.png) | ![The 5D takeoff and ribbon in dark mode](images/linked-pricing-dark.png) |
 
 ## Check the scope
 

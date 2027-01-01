@@ -6,4 +6,4 @@ export * from "./fabrication-settings";
 export * from "./fabrication-from-model";
 export * from "./fabrication-labels";
 export * from "./schedules";
-export { drawnPieces, WOOD_FABRICATION_PLAN_GRAPHICS, WOOD_FABRICATION_RULE_ID, WOOD_FABRICATION_SHEET_ID, WOOD_SCHEDULES_SHEET_ID } from "./fabrication-views";
+export { drawnPieces, WOOD_FABRICATION_PLAN_GRAPHICS, WOOD_FABRICATION_RULE_ID, WOOD_FABRICATION_SHEET_ID, woodFabricationSheet, WOOD_SCHEDULES_SHEET_ID } from "./fabrication-views";

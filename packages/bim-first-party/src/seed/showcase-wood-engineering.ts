@@ -2,7 +2,7 @@
 import type { Command, ModelState } from "@permitzip/bim-kernel";
 import {
   dressedLumber, framingCutsOf, LATERAL_SHEET_ID, LATERAL_SYSTEM_CATEGORY, LATERAL_SYSTEM_CLASS, lateralSettingValues, trussBearingCases, trussResultOf, withFeed, WOOD_ENGINEERING_CATEGORY, WOOD_ENGINEERING_CLASS,
-  WOOD_ENGINEERING_SHEET_ID, WOOD_FASTENER_GROUP_EXAMPLE, WOOD_TRUSS_ANALYSIS_EXAMPLE, WOOD_TRUSS_FABRICATION_EXAMPLE, woodEngineeringOf, woodEngineeringValues, woodTrussLayout, woodTrussPartType, type EngineeringRecord, type WoodTrussData,
+  WOOD_ENGINEERING_SHEET_ID, WOOD_FASTENER_GROUP_EXAMPLE, WOOD_MEMBER_SPLICE_EXAMPLE, WOOD_TRUSS_ANALYSIS_EXAMPLE, WOOD_TRUSS_FABRICATION_EXAMPLE, woodEngineeringOf, woodEngineeringValues, woodTrussLayout, woodTrussPartType, type EngineeringRecord, type WoodTrussData,
 } from "@permitzip/bim-pack-structural";
 import { SERVICE_COORDINATION_GROUP, SERVICE_COORDINATION_IDS } from "./showcase-service-coordination";
 
@@ -35,7 +35,7 @@ const T = 2.75;
 export const WOOD_ENGINEERING_SHEETS = { member: "sheet-s643-member-checks", truss: "sheet-s644-truss-analysis", lateral: "sheet-s645-floor-opening", fabrication: "sheet-s657-truss-fabrication" } as const;
 export const WOOD_ENGINEERING_GROUP = "group-s643-wood-engineering";
 export const WOOD_ENGINEERING_IDS = {
-  joist: "s643-joist-check", bolts: "s643-bolt-group", analysis: "s644-analysis", fabrication: "s657-fabrication", trussType: "s644-t3", truss: "s644-truss", trussWalls: ["s644-w1", "s644-w2"],
+  joist: "s643-joist-check", bolts: "s643-bolt-group", splice: "s643-joist-lap", analysis: "s644-analysis", fabrication: "s657-fabrication", trussType: "s644-t3", truss: "s644-truss", trussWalls: ["s644-w1", "s644-w2"],
   floor: "s645-floor", walls: ["s645-south", "s645-north", "s645-west", "s645-east"], lateral: "s645-lateral", footings: ["s645-f1", "s645-f2", "s645-f3", "s645-f4"],
   joistView: "view-s643-joist", trussView: "view-s644-truss", plan: "view-s645-plan",
 } as const;
@@ -138,6 +138,7 @@ export function showcaseWoodEngineeringChecks(model: ModelState): readonly Comma
       },
     }),
     check(ids.bolts, 24, { kind: "fastener_group", name: "Seat plate bolts", revision: "A", input: without(WOOD_FASTENER_GROUP_EXAMPLE, "nds", "mark") }),
+    check(ids.splice, 36, { kind: "member_splice", name: "Ceiling joist lap", revision: "A", input: without(WOOD_MEMBER_SPLICE_EXAMPLE, "nds", "mark") }),
     check(ids.analysis, 48, { kind: "truss_analysis", name: "Truss T3", revision: "A", input: king }),
     check(ids.fabrication, 72, { kind: "truss_fabrication", name: "T3 fabrication layout", revision: "A", input: {
       analysis: king,
@@ -145,7 +146,7 @@ export function showcaseWoodEngineeringChecks(model: ModelState): readonly Comma
       pieces: WOOD_TRUSS_FABRICATION_EXAMPLE.pieces.filter((p) => king.members.some((m) => m.id === p.member)),
       plates: WOOD_TRUSS_FABRICATION_EXAMPLE.plates.filter((p) => king.joints.some((j) => j.id === p.joint)),
     } }),
-    { type: "assign_elements_to_group", groupId: WOOD_ENGINEERING_GROUP, ids: [ids.joist, ids.bolts, ids.analysis, ids.fabrication] },
+    { type: "assign_elements_to_group", groupId: WOOD_ENGINEERING_GROUP, ids: [ids.joist, ids.bolts, ids.splice, ids.analysis, ids.fabrication] },
   ];
 }
 
@@ -183,7 +184,7 @@ export function showcaseWoodEngineeringSheets(model: ModelState): readonly Comma
       "3. METAL PLATES, BRACING AND ERECTION ARE DESIGNED OUTSIDE THIS HANDOFF. NOT FOR CONSTRUCTION.",
     ]),
     { type: "place_viewport", viewportId: "vp-s643-joist", sheetId: s.member, viewId: ids.joistView, center: { x: 180, y: 90 } },
-    block("calc-s643-joist", s.member, 400, 24, ids.joist, "JOIST AT ITS PIPES (SYNTHETIC)"), block("calc-s643-bolts", s.member, 24, 250, ids.bolts, "BOLTS LOADED BESIDE THEIR CENTRE (SYNTHETIC)"),
+    block("calc-s643-joist", s.member, 400, 24, ids.joist, "JOIST AT ITS PIPES (SYNTHETIC)"), block("calc-s643-bolts", s.member, 24, 250, ids.bolts, "BOLTS LOADED BESIDE THEIR CENTRE (SYNTHETIC)"), block("calc-s643-splice", s.member, 24, 420, ids.splice, "CEILING JOIST LAP IN TENSION (SYNTHETIC)"),
     note("note-s643-basis", s.member, 160, [
       "1. THE JOIST'S SIZE, LENGTH AND PIPES COME FROM S-627'S MODEL. ITS LOADS, SUPPORTS AND DESIGN VALUES ARE STATED.",
       "2. MOVE A PIPE AND THE CHECK IS RUN AGAIN AND SAYS IT CHANGED SINCE IT WAS SAVED.",

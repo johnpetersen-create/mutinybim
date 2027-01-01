@@ -36,6 +36,8 @@ const issue = z.strictObject({
   lastNumbers: z.record(z.string().regex(/^[A-Z]+$/), z.number().int().positive()).optional(),
   /** [mark, digest of its cuts, how many]. */
   marks: z.array(z.tuple([z.string().max(12), z.string().max(8), z.number().int().positive()])).max(700),
+  /** [mark, digest of its holes and notches], for marks that have any. Left out by an issue made before they were kept: then nothing is said of them. */
+  holes: z.array(z.tuple([z.string().max(12), z.string().max(8)])).max(700).optional(),
 });
 export type WoodFabricationIssue = z.output<typeof issue>;
 
@@ -45,7 +47,7 @@ const SETTINGS: JsonField<WoodFabricationSettings> = {
 };
 const ISSUED: JsonField<WoodFabricationIssue> = {
   key: "struct.wood_fabrication_issued", max: 16000, label: "Issued pieces", property: "WoodFabricationIssued", schema: issue,
-  description: "Written when a piece list is issued: { revision, date, note?, marks: [[mark, digest, count]] }. What the shop was given, to compare with the framing as it is now.",
+  description: "Written when a piece list is issued: { revision, date, note?, marks: [[mark, digest, count]], holes?: [[mark, digest]] }. What the shop was given, to compare with the framing as it is now.",
 };
 export const woodFabricationParameters = (): PackParameterSet["parameters"] => jsonParameters([SETTINGS, ISSUED], { classId: WOOD_FABRICATION_CLASS, group: "Wood pieces", pset: "MutinyBIM_WoodFabrication" });
 export const isWoodFabrication = (el: BimElement | undefined): boolean => el?.kind === "component" && el.classId === WOOD_FABRICATION_CLASS;

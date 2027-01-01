@@ -5,8 +5,9 @@ import { canonicalJson } from "@permitzip/bim-kernel";
 import { approvalIoFromRequest, type ApprovalGate } from "@permitzip/bim-mcp";
 import type { ModelAccess } from "./db";
 import type { modelAccessPreviews } from "./model-access-script";
-import { canReadUpload, folderChange, type FolderChange, type UploadFolder } from "./upload-folders";
-import type { Upload, WebUploads } from "./uploads";
+import { folderChange, type FolderChange, type UploadFolder } from "./upload-folders";
+import { catalogPage, fileInfo, visibleFolders } from "./upload-catalog";
+import type { WebUploads } from "./uploads";
 
 export interface UploadFolderHost {
   uploads: Pick<WebUploads, "list" | "find" | "folders">;
@@ -39,6 +40,7 @@ const help = {
   ],
   instructions: [
     "List on Main. Omit folderId for all visible folders and uploaded files, or pass a folder id for its direct contents. Use root for unfiled items and null parent IDs. Follow nextPage with the same filter.",
+    "For a file with canOpenPdf, open ?pdf=<file id> on the model or use markups.listPdf and markups.addPdf in a model script on the target branch. Files are shared. Review questions belong to the branch.",
     "Editors can change one item per preview. Use the listed name or parent as the expected value. Audience is all or editors and must match the destination folder. Moves preserve access. Only empty folders can be removed.",
     "These changes affect every branch. Show the preview and send apply_with.args unchanged to bim_apply_output for human approval each time. List again to verify.",
   ].join(" "),
@@ -59,21 +61,11 @@ const refuse = (message: string) => reply({ status: "refused", message, nothing_
 const stale = "The preview expired or the item, access or destination changed. List and preview again.";
 const unavailable = "Open Main on a native model with shared file folders enabled.";
 const unconfirmed = () => reply({ status: "not_saved_yet", message: "Could not confirm the change. Check Files before retrying." }, true);
-const fileInfo = (file: Upload) => ({
-  id: file.id, name: file.name, parentId: file.folder_id ?? null, audience: file.audience,
-  category: file.category, sizeBytes: file.size_bytes,
-});
-
 export function uploadFolderScript(host: UploadFolderHost, ctx: Session) {
   const { user, grantId, projectId, previews } = ctx;
   const { uploads } = host;
   const folders = uploads.folders;
   if (!folders) return;
-
-  async function visible(model: string, access: ModelAccess) {
-    const rows = await folders?.list(model, access);
-    return rows?.filter(f => canReadUpload(f.audience, access)).map(({ id, name, parentId, audience }) => ({ id, name, parentId, audience }));
-  }
 
   /** Read the item and its destination again after approval. The storage mutation still compares the supplied prior value atomically. */
   async function inspect(model: string, access: ModelAccess, change: FolderChange, rows: UploadFolder[]) {
@@ -131,7 +123,7 @@ export function uploadFolderScript(host: UploadFolderHost, ctx: Session) {
     try {
       const access = await ctx.access(model);
       if (!access || !folders) return refuse(unavailable);
-      const rows = await visible(model, access);
+      const rows = await visibleFolders(uploads, model, access);
       if (!rows || await ctx.access(model) !== access) return refuse(unavailable);
       if (tool === "bim_check_output") return reply({ ok: true, findings: [], ...help });
       const listing = list.safeParse(values);
@@ -139,14 +131,9 @@ export function uploadFolderScript(host: UploadFolderHost, ctx: Session) {
         const { folderId, page } = listing.data;
         const parent = folderId === "root" ? null : folderId;
         if (parent && !rows.some(row => row.id === parent)) return refuse("List the visible folders and choose a folder ID.");
-        const batch = await uploads.list(model, access, page, parent);
+        const result = await catalogPage(uploads, model, access, rows, page, parent);
         if (await ctx.access(model) !== access) return refuse(unavailable);
-        const files = batch.slice(0, 100).filter(f => f.committed && f.model_id === model && canReadUpload(f.audience, access) &&
-          (parent === undefined || (f.folder_id ?? null) === parent)).map(fileInfo);
-        const matches = parent === undefined ? rows : rows.filter(f => f.parentId === parent);
-        const end = (page + 1) * 100;
-        return reply({ canEdit: access !== "view", folders: matches.slice(page * 100, end), files, page,
-          nextPage: matches.length > end || batch.length > 100 ? page + 1 : null, nothing_changed: true });
+        return reply({ ...result, nothing_changed: true });
       }
       if (access === "view") return refuse("Editing shared Files requires edit access.");
       const input = folderChange.safeParse({ ...values,
@@ -181,7 +168,7 @@ export function uploadFolderScript(host: UploadFolderHost, ctx: Session) {
       }
       previews.discard(hash);
       if (decision.by !== "person" || await ctx.access(model) !== access) return refuse(stale);
-      const latest = await visible(model, access);
+      const latest = await visibleFolders(uploads, model, access);
       if (!latest || (await inspect(model, access, change, latest))?.snapshot !== kept.snapshot || kept.expires <= Date.now()) return refuse(stale);
       if (!host.allow(user)) return refuse("Wait a minute before changing more files.");
       writing = true;

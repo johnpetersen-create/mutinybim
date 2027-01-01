@@ -4,6 +4,7 @@ import { DataGrid, type DataGridHandle, type GridEditIntent } from "@permitzip/b
 import { Alert, AlertDescription, AlertTitle, Button, Empty, EmptyDescription, EmptyHeader, EmptyTitle, Spinner } from "@permitzip/bim-ui";
 import { Columns3, Crosshair, ListOrdered } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { readAllRows } from "./all-rows";
 import { applyRowPatch } from "./apply-patch";
 import {
   EDITING_CELL_MAX_TTL_MS,
@@ -17,9 +18,10 @@ import {
   type ScheduleConnection,
   type ScheduleSubscription,
   type ScheduleTarget,
+  type ScheduleWindow,
   type TypeScopeImpact,
 } from "./contracts";
-import { buildGridModel, cellKey, intentToEdits, rowSetToCsv, type CellOverlay } from "./rowset-grid";
+import { buildGridModel, cellKey, intentToEdits, rowSetsToCsv, type CellOverlay } from "./rowset-grid";
 import { ConfirmDialog, OverflowMenu, type MenuItem } from "./ui/overlays";
 import { createScheduleUnits, type ScheduleUnits } from "./units";
 
@@ -106,6 +108,9 @@ function ScheduleGridSession(props: ScheduleGridProps) {
   const [status, setStatus] = useState<Status>({ kind: "loading" });
   const [reconnecting, setReconnecting] = useState(false);
   const [rowSet, setRowSet] = useState<RowSet | null>(null);
+  /** The page `rowSet` holds, out of `total` rows. */
+  const [page, setPage] = useState<{ readonly window: ScheduleWindow; readonly total: number } | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [presence, setPresence] = useState<readonly EditingPresence[]>([]);
   /** "Now" for presence TTLs; ticks at the next expiry and on every presence event. */
   const [presenceClock, setPresenceClock] = useState(() => Date.now());
@@ -124,6 +129,11 @@ function ScheduleGridSession(props: ScheduleGridProps) {
 
   const subRef = useRef<ScheduleSubscription | null>(null);
   const heldRef = useRef<HeldBatch[]>([]);
+  /** Edits typed but not yet saved, refused or cancelled. They plan against the page they were typed on, so it stays until then. */
+  const unsettledRef = useRef(0);
+  /** The page asked for while an edit was unsettled. */
+  const nextWindowRef = useRef<ScheduleWindow | null>(null);
+  const exportRef = useRef<AbortController | null>(null);
   /** Bumped when an edit is held, so the release timer re-arms even if nobody's presence changes. */
   const [heldTick, setHeldTick] = useState(0);
   const gridRef = useRef<DataGridHandle>(null);
@@ -151,11 +161,15 @@ function ScheduleGridSession(props: ScheduleGridProps) {
       switch (event.type) {
         case "rows":
           setRowSet(event.rows);
+          setPage({ window: event.window, total: event.total });
           setStatus({ kind: "ready" });
           return;
-        case "patch":
+        case "patch": {
+          const { total } = event;
           setRowSet((rs) => (rs ? applyRowPatch(rs, event.patch) : rs));
+          if (total !== undefined) setPage((p) => p && { ...p, total });
           return;
+        }
         case "closed":
           setStatus({ kind: "closed", reason: event.reason, message: event.message });
           return;
@@ -176,8 +190,36 @@ function ScheduleGridSession(props: ScheduleGridProps) {
       sub.setEditingCell(null);
       sub.close();
       subRef.current = null;
+      nextWindowRef.current = null;
+      exportRef.current?.abort();
     };
   }, [connection, viewKey, me.id]);
+
+  const settleWindow = useCallback(() => {
+    const next = nextWindowRef.current;
+    if (!next || unsettledRef.current > 0) return;
+    nextWindowRef.current = null;
+    setActiveRow(null);
+    subRef.current?.requestWindow(next);
+  }, []);
+  const showRowsFrom = (offset: number) => {
+    if (!page) return;
+    nextWindowRef.current = { offset: Math.max(0, offset), limit: page.window.limit };
+    if (unsettledRef.current > 0) setMessage("Those rows open once your change is saved.");
+    settleWindow();
+  };
+  const editSettled = useCallback(() => {
+    unsettledRef.current = Math.max(0, unsettledRef.current - 1);
+    settleWindow();
+  }, [settleWindow]);
+
+  // Rows deleted or filtered out can leave this page past the end.
+  useEffect(() => {
+    if (!page || page.window.offset === 0 || page.window.offset < page.total) return;
+    const { limit } = page.window;
+    nextWindowRef.current = { offset: Math.max(0, Math.ceil(page.total / limit) - 1) * limit, limit };
+    settleWindow();
+  }, [page, settleWindow]);
 
   const setOverlay = useCallback((updates: readonly (readonly [string, CellOverlay | null])[]) => {
     setOverlays((prev) => {
@@ -193,7 +235,7 @@ function ScheduleGridSession(props: ScheduleGridProps) {
   const send = useCallback(
     async (batch: CellEditBatch, texts: ReadonlyMap<string, string>) => {
       const sub = subRef.current;
-      if (!sub) return;
+      if (!sub) return editSettled();
       const keys = batch.edits.map((e) => cellKey(e));
       setOverlay(keys.map((k) => [k, { state: "pending", text: texts.get(k) ?? "" }] as const));
       setMessage(`Saving ${plural(batch.edits.length, "change")}…`);
@@ -221,19 +263,21 @@ function ScheduleGridSession(props: ScheduleGridProps) {
         const reason = err instanceof Error ? err.message : "The connection dropped before the change was saved.";
         setOverlay(keys.map((k) => [k, { state: "refused", reason, text: texts.get(k) ?? "" }] as const));
         setMessage(`Not saved: ${reason} Try again.`);
+      } finally {
+        editSettled();
       }
     },
-    [setOverlay],
+    [setOverlay, editSettled],
   );
 
   /** Type-scope and grouped-row edits ask first (D2): preview the blast radius, Cancel is the default. */
   const previewAndSend = useCallback(
     async (batch: CellEditBatch, texts: ReadonlyMap<string, string>) => {
       const sub = subRef.current;
-      if (!sub) return;
+      if (!sub) return editSettled();
       try {
         const preview = await sub.preview(batch);
-        if (sub !== subRef.current) return;
+        if (sub !== subRef.current) return editSettled();
         const groupedImpacts = preview.groupedRows ?? [];
         const checked = preview.previewKey !== undefined ? { ...batch, previewKey: preview.previewKey } : batch;
         if (preview.typeScope.length > 0 || groupedImpacts.length > 0) {
@@ -244,10 +288,10 @@ function ScheduleGridSession(props: ScheduleGridProps) {
       } catch (err) {
         console.error("[ScheduleGrid] preview failed", err);
         setMessage("Couldn't check what this change affects. Nothing was changed; try again.");
-        return;
+        editSettled();
       }
     },
-    [send],
+    [send, editSettled],
   );
 
   const othersInCell = useCallback((key: string) => presenceRef.current.find((p) => cellKey(p) === key && p.expiresAt > Date.now()), []);
@@ -319,6 +363,12 @@ function ScheduleGridSession(props: ScheduleGridProps) {
   const onEdit = useCallback(
     (intent: GridEditIntent) => {
       if (!model) return;
+      const rowsAfter = page && rowSet ? page.total - page.window.offset - rowSet.rowCount : 0;
+      if (intent.rowsPastEnd && rowsAfter > 0) {
+        // Part of a paste would land and the rest would be lost: the rows below it are on the next page.
+        setMessage(`Nothing was pasted: the last ${plural(intent.rowsPastEnd, "row")} would run onto the next page. Paste the rows for each page on their own.`);
+        return;
+      }
       const { edits, refused, texts } = intentToEdits(intent, model, units);
       if (refused.length) {
         setOverlay(refused.filter((r) => r.text !== "").map((r) => [cellKey(r.ref), { state: "refused", reason: r.reason, text: r.text }] as const));
@@ -327,6 +377,7 @@ function ScheduleGridSession(props: ScheduleGridProps) {
       }
       if (edits.length === 0) return;
       const batch: CellEditBatch = { source: intent.source, edits };
+      unsettledRef.current += 1;
       const keys = edits.map((e) => cellKey(e));
       const holder = keys.map((k) => othersInCell(k)).find(Boolean);
       if (holder) {
@@ -338,7 +389,7 @@ function ScheduleGridSession(props: ScheduleGridProps) {
       }
       void previewAndSend(batch, texts);
     },
-    [model, units, setOverlay, othersInCell, previewAndSend],
+    [model, page, rowSet, units, setOverlay, othersInCell, previewAndSend],
   );
 
   const onActiveCellChange = useCallback(
@@ -388,13 +439,25 @@ function ScheduleGridSession(props: ScheduleGridProps) {
     });
   }, []);
 
-  const exportCsv = () => {
-    if (!rowSet) return;
-    const csv = rowSetToCsv(rowSet, units);
+  /** Every row of the schedule, read apart from the page the grid shows. */
+  const exportCsv = async () => {
     const filename = `${title.replace(/[^\w-]+/g, "-").toLowerCase()}.csv`;
-    if (props.onExportCsv) props.onExportCsv(csv, filename);
-    else downloadCsv(csv, filename);
-    setMessage(`Exported ${plural(rowSet.rowCount, "row")} to ${filename}.`);
+    const reading = new AbortController();
+    exportRef.current = reading;
+    setExporting(true);
+    setMessage(`Exporting ${filename}…`);
+    try {
+      const pages = await readAllRows(connection, target, reading.signal);
+      const csv = rowSetsToCsv(pages, units);
+      if (props.onExportCsv) props.onExportCsv(csv, filename);
+      else downloadCsv(csv, filename);
+      setMessage(`Exported ${plural(pages.reduce((n, p) => n + p.rowCount, 0), "row")} to ${filename}.`);
+    } catch (err) {
+      setMessage(`No file was written. ${err instanceof Error ? err.message : "The schedule couldn't be read."}`);
+    } finally {
+      if (exportRef.current === reading) exportRef.current = null;
+      setExporting(false);
+    }
   };
 
   const notHere = "Not available in this view.";
@@ -402,7 +465,7 @@ function ScheduleGridSession(props: ScheduleGridProps) {
     { label: "Place on sheet", ...(props.onPlaceOnSheet ? { onSelect: props.onPlaceOnSheet } : { disabledReason: notHere }) },
     { label: "Duplicate", ...(props.onDuplicate ? { onSelect: props.onDuplicate } : { disabledReason: notHere }) },
     { label: "Save as template", ...(props.onSaveAsTemplate ? { onSelect: props.onSaveAsTemplate } : { disabledReason: notHere }) },
-    { label: "Export CSV", ...(rowSet ? { onSelect: exportCsv } : { disabledReason: "Wait for the rows to load." }) },
+    { label: "Export CSV", ...(!rowSet ? { disabledReason: "Wait for the rows to load." } : exporting ? { disabledReason: "An export is running." } : { onSelect: () => void exportCsv() }) },
     { label: "Print preview", ...(props.onPrintPreview ? { onSelect: props.onPrintPreview } : { disabledReason: notHere }) },
   ];
 
@@ -466,6 +529,8 @@ function ScheduleGridSession(props: ScheduleGridProps) {
         </Alert>
       ) : model ? (
         <DataGrid
+          // A new page starts at its first row, with nothing selected.
+          key={page?.window.offset ?? 0}
           ref={gridRef}
           ariaLabel={title}
           rows={model.rows}
@@ -497,6 +562,17 @@ function ScheduleGridSession(props: ScheduleGridProps) {
           <AlertDescription>No schedule rows were received from the model server. Try reopening it from Views and Sheets.</AlertDescription>
         </Alert>
       )}
+      {status.kind === "ready" && model && page && rowSet && (page.window.offset > 0 || rowSet.rowCount < page.total) && (
+        <div className="mutiny-sched-pages" role="group" aria-label="Rows shown">
+          <span data-testid="schedule-rows-shown">
+            Rows {(page.window.offset + 1).toLocaleString("en-US")} to {(page.window.offset + rowSet.rowCount).toLocaleString("en-US")} of {page.total.toLocaleString("en-US")}
+          </span>
+          <Button variant="outline" size="sm" disabled={page.window.offset === 0} onClick={() => showRowsFrom(0)}>First</Button>
+          <Button variant="outline" size="sm" disabled={page.window.offset === 0} onClick={() => showRowsFrom(page.window.offset - page.window.limit)}>Previous</Button>
+          <Button variant="outline" size="sm" disabled={page.window.offset + rowSet.rowCount >= page.total} onClick={() => showRowsFrom(page.window.offset + page.window.limit)}>Next</Button>
+          <Button variant="outline" size="sm" disabled={page.window.offset + rowSet.rowCount >= page.total} onClick={() => showRowsFrom((Math.ceil(page.total / page.window.limit) - 1) * page.window.limit)}>Last</Button>
+        </div>
+      )}
       <ConfirmDialog
         open={confirm !== null}
         title={confirmTitle}
@@ -505,6 +581,7 @@ function ScheduleGridSession(props: ScheduleGridProps) {
           if (confirm) {
             setOverlay(confirm.batch.edits.map((e) => [cellKey(e), null] as const));
             setMessage("Not changed.");
+            editSettled();
           }
           setConfirm(null);
           gridRef.current?.focus();

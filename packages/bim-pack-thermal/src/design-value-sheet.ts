@@ -262,9 +262,15 @@ export function designValueSheetSpec(model: ModelState, request: CalcSheetBuildR
     : !showAmounts
       ? [["Energy price", NOT_SHOWN]]
       : DESIGN_VALUE_SHEET_PRICE_KEYS.filter((k) => price[k] !== undefined).map((k) => [k === "currency" ? "Currency" : k === "electricityPerKwh" ? "Electricity, per kWh" : "Fuel, per kWh", cell(String(price[k]))]);
+  const coverageWords = (c: NonNullable<DesignValueRow["carbon"]>) => {
+    const existing = c.existingElementCount ? `${c.existingElementCount} existing left out` : "";
+    if (existing && c.factoredCount + c.unfactoredCount === 0) return `nothing new to factor (${existing})`;
+    const factored = c.coverage === "complete" ? "100% factored" : `${Math.round((1 - c.unfactoredShare) * 100)}% factored (${c.unfactoredCount} unfactored)`;
+    return existing ? `${factored}, ${existing}` : factored;
+  };
   const carbonSourceRows: string[][] = ledger.rows.flatMap((r) =>
     r.carbon
-      ? [[cell(r.label), cell(`${r.carbon.sourceLabel}${r.carbon.sourceVersion ? ` (${r.carbon.sourceVersion})` : ""}`), r.carbon.coverage === "complete" ? "100% factored" : `${Math.round((1 - r.carbon.unfactoredShare) * 100)}% factored (${r.carbon.unfactoredCount} unfactored)`]]
+      ? [[cell(r.label), cell(`${r.carbon.sourceLabel}${r.carbon.sourceVersion ? ` (${r.carbon.sourceVersion})` : ""}`), coverageWords(r.carbon)]]
       : [],
   );
   const maintenanceSourceRows: string[][] = !showAmounts

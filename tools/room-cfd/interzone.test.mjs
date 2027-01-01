@@ -73,6 +73,7 @@ test("refuse a bad plan, mismatched clock, duplicate space or incompatible termi
     (p,b)=>b[1].terminals.forEach(t=>{t.flowM3s*=2;}),
     (p,b)=>b[1].terminals[1].kind="exhaust", (p,b)=>b[1].epw="different",
     (p,b)=>b[1].epJSON.Timestep={Clock:{number_of_timesteps_per_hour:10}},
+    p=>p.plans[0].spec.adaptiveTimeStep=true,
     p=>p.plans[0].spec.intervals++,p=>p.approved=true,p=>p.plans[1].spec.withTerminals=false,
     (p,b)=>{p.plans[1]=p.plans[0];b[1]=b[0];},
   ]) {

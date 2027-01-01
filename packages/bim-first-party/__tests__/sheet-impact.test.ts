@@ -1,6 +1,8 @@
 /** @jest-environment node */
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import {
+  asRevision,
+  buildSheetBaseScene,
   buildSheetDiffScenes,
   buildSheetSceneFor,
   compareModels,
@@ -9,7 +11,9 @@ import {
   findImpactedSheets,
   noteContentFingerprint,
   withUpgradePolicy,
+  type BimElement,
   type Command,
+  type ModelState,
 } from "@permitzip/bim-kernel";
 
 describe("findImpactedSheets & diffSheetScenes — universal E2E coverage", () => {
@@ -88,12 +92,11 @@ describe("findImpactedSheets & diffSheetScenes — universal E2E coverage", () =
       },
     };
     const impacted = findImpactedSheets(base, after);
-    // FP-606 prints the complete snapshot receipt. An unrelated edit
-    // changes the receipt while the hydraulic results remain unchanged.
-    expect(impacted.map((s) => s.number).sort()).toEqual(["FP-606", "G-706"]);
-    const edited = impacted.find((s) => s.number === "G-706");
-    expect(edited?.reasons).toEqual(["Sheet note modified"]);
-    expect(edited?.highlights.length).toBeGreaterThanOrEqual(1);
+    expect(impacted.map((s) => s.number)).toEqual(["G-706"]);
+    expect(impacted[0]?.reasons).toEqual(["Sheet note modified"]);
+    expect(impacted[0]?.highlights.length).toBeGreaterThanOrEqual(1);
+    // FP-606 prints the receipt of the whole snapshot. It moves with any edit,
+    // stays current on paper, and is the only thing on that sheet that does.
     const printed = (model: typeof base) => buildSheetSceneFor(model, "sheet-fp606", { projectName: "Test" })
       .primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
     const beforeText = printed(base);
@@ -102,6 +105,53 @@ describe("findImpactedSheets & diffSheetScenes — universal E2E coverage", () =
     const changed = afterText.filter((text, i) => text !== beforeText[i]);
     expect(changed.length).toBeGreaterThan(0);
     for (const text of changed) expect(text).toMatch(/sha(384|512):/i);
+  });
+
+  it("a hydraulic sheet changes with its sprinklers, not with the receipt of an edit elsewhere", () => {
+    const edited = (id: string, change: (el: BimElement) => object) => {
+      const el = base.elements[id];
+      if (!el) throw new Error(`Missing ${id}`);
+      return { ...base, revision: asRevision(base.revision + 1), elements: { ...base.elements, [id]: { ...el, ...change(el) } } } as ModelState;
+    };
+    const words = (model: ModelState) => buildSheetBaseScene(model, "sheet-fp606", { projectName: "Test" }).primitives.map((p) => (p.kind === "text" ? p.text : ""));
+
+    const elsewhere = edited("rtu-1", () => ({ mark: "RTU-1A" }));
+    expect(words(elsewhere)).not.toEqual(words(base)); // the printed receipt still moves
+    expect(diffSheetScenes(base, elsewhere, "sheet-fp606").changed).toBe(false);
+    expect(findImpactedSheets(base, elsewhere).map((s) => s.number)).not.toContain("FP-606");
+    // The comparison's panes each show their own receipt, not the other one's.
+    const shown = (scene: { primitives: readonly { kind: string }[] } | null) => (scene?.primitives ?? []).flatMap((p) => ("text" in p && /sha512:/i.test(String(p.text)) ? [p.text] : []));
+    const panes = buildSheetDiffScenes(base, elsewhere, "sheet-fp606");
+    expect(shown(panes.rawAfterScene)).not.toEqual(shown(panes.rawBeforeScene));
+    expect(shown(panes.beforeHighlightScene)).toEqual(shown(panes.rawBeforeScene));
+    expect(shown(panes.afterHighlightScene)).toEqual(shown(panes.rawAfterScene));
+    expect(shown(panes.overlayScene)).toEqual(shown(panes.rawAfterScene));
+
+    const sprinkler = edited("t606-valve", () => ({ coefficientOverride: { c: 4, by: "Synthetic", at: "2026-01-01T00:00:00Z", role: "body" } }));
+    expect(diffSheetScenes(base, sprinkler, "sheet-fp606").changed).toBe(true);
+    expect(findImpactedSheets(base, sprinkler).map((s) => s.number)).toContain("FP-606");
+  });
+
+  it("the pressure cases on FP-615 change with a hydraulic result, not with a note elsewhere", () => {
+    const edited = (command: unknown) => {
+      const res = executeCommand(base, command as Command);
+      if (!res.ok) throw new Error(res.error.message);
+      return res.model;
+    };
+    const receipt = (model: ModelState) => buildSheetBaseScene(model, "sheet-fp615", { projectName: "Test" }).primitives
+      .flatMap((p) => (p.kind === "text" && /sha512:/i.test(p.text) ? [p.text] : []));
+    const note = base.elements["note-g706-action-review"];
+    if (note?.kind !== "drawing_item") throw new Error("Missing note");
+
+    const elsewhere = edited({ type: "edit_text_note", itemId: note.id, expectedContent: noteContentFingerprint(note), paragraphs: [{ runs: [{ text: "REVISED SPEC NOTE" }] }] });
+    expect(receipt(base)).toHaveLength(1);
+    expect(receipt(elsewhere)).not.toEqual(receipt(base)); // the printed receipt still moves
+    expect(diffSheetScenes(base, elsewhere, "sheet-fp615").changed).toBe(false);
+    expect(findImpactedSheets(base, elsewhere).map((s) => s.number)).toEqual(["G-706"]);
+
+    const hydraulic = edited({ type: "set_fitting_coefficient", fittingId: "t606-valve", role: "body", c: 4, by: "Synthetic", at: "2026-01-01T00:00:00Z" });
+    expect(diffSheetScenes(base, hydraulic, "sheet-fp615").changed).toBe(true);
+    expect(findImpactedSheets(base, hydraulic).map((s) => s.number)).toContain("FP-615");
   });
 
   it("detects detail view item edits on detail sheets", () => {

@@ -100,7 +100,17 @@ export function startInMemoryModelServer(options: InMemoryModelServerOptions = {
       assertModel(modelId);
       const { hub } = await of(modelId);
       // Delivered on a later turn, as a socket would: the client never receives inside its own send.
-      const conn: HubConnection = { id: randomUUID(), send: (data) => setTimeout(() => !closed && handlers.onMessage(data), 0) };
+      // The single-user host already receives the full model, including its own notes.
+      // Let the hub hand it immutable records. Keep the wire path for custom access policies.
+      const receive = !options.authorize && handlers.onWelcome?.bind(handlers);
+      const conn: HubConnection = {
+        id: randomUUID(),
+        send: (data) => setTimeout(() => !closed && handlers.onMessage(data), 0),
+        ...(receive ? { inProcess: {
+          privateNotes: () => true,
+          receive: (welcome) => setTimeout(() => !closed && receive(welcome), 0),
+        } } : {}),
+      };
       hub.join(conn);
       joined = { hub, conn };
       handlers.onOpen();

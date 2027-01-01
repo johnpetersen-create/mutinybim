@@ -8,7 +8,7 @@ import { kindRowOf } from "../kinds/rows";
 import { unitSystemOf } from "../display-units";
 import { activeClassRegistry } from "../registry";
 import { classGraphicsRowOf } from "../registry/class-plan-graphics-point";
-import type { SectionGraphicsContext } from "../registry/kind-row-faces";
+import type { SectionGraphicsContext, SectionGraphicsFrame } from "../registry/kind-row-faces";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { slabTop } from "../placement/slab-top";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
@@ -18,7 +18,7 @@ import { atDrawingScale, projectSolid, sectionProjector, type ProjectedSolid } f
 import { layerSolid } from "./solids";
 
 /** The cut in drawing order and the strip it sees. Fitting and drawing use the same axes, reach and add-on graphics. */
-export function sectionFrame(stored: CutLine, marginMm: number, model: ModelState, viewScale: number, detail: SectionGraphicsContext["detail"]) {
+export function sectionFrame(stored: CutLine, marginMm: number, model: ModelState, viewScale: number, detail: SectionGraphicsContext["detail"], shows?: SectionGraphicsContext["shows"]) {
   const cut = seenCut(stored);
   const axis = unit(sub(cut.end, cut.start));
   const look = scale(perp(axis), cut.direction);
@@ -31,17 +31,29 @@ export function sectionFrame(stored: CutLine, marginMm: number, model: ModelStat
     maxY: Math.max(...strip.map(q => q.y)) + marginMm,
   };
   const projector = atDrawingScale(sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm), viewScale, detail);
+  const cutLen = distance(cut.start, cut.end);
   const elements = model.elements;
   const unitSystem = unitSystemOf(model);
   const registry = activeClassRegistry();
-  const context = (floorMm: number): SectionGraphicsContext => ({
-    elements, scale: viewScale, detail, floorMm, cutStart: cut.start, axis, look, depthMm: cut.depthMm, unitSystem,
-  });
+  const frame: SectionGraphicsFrame = {
+    elements, scale: viewScale, detail, cutStart: cut.start, axis, look, depthMm: cut.depthMm, cutLengthMm: cutLen, ...(shows ? { shows } : {}), unitSystem,
+  };
+  // A pack outlives its model and a model can have many visibility filters.
+  // Only the current traversal owns these results, including undefined values.
+  let prepared: Map<(frame: SectionGraphicsFrame) => unknown, unknown> | undefined;
+  const oncePerFrame = <T>(prepare: (frame: SectionGraphicsFrame) => T): T => {
+    prepared ??= new Map();
+    if (prepared.has(prepare)) return prepared.get(prepare) as T;
+    const result = prepare(frame);
+    prepared.set(prepare, result);
+    return result;
+  };
+  const context = (floorMm: number): SectionGraphicsContext => ({ ...frame, floorMm, oncePerFrame });
   // A class adds to the body. A kind can replace it, or return null to project
   // the solid. Fitting and drawing must use the same frame for both.
   const classGraphics = (el: BimElement) => classGraphicsRowOf(el, elements, registry);
   const graphics = (el: BimElement, floorMm: number) => kindRowOf(el.kind)?.sectionGraphics?.(el, context(floorMm));
-  return { cut, axis, reach, projector, classGraphics, context, graphics, cutLen: distance(cut.start, cut.end) };
+  return { cut, axis, reach, projector, classGraphics, context, graphics, cutLen };
 }
 
 /**

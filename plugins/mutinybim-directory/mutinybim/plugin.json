@@ -1,0 +1,106 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mutinybim",
+  "version": "1.0.0",
+  "description": "Work with your team in a shared MutinyBIM model. Create building elements, run engineering checks and produce construction drawings.",
+  "author": {
+    "name": "PermitZIP",
+    "url": "https://permitzip.com"
+  },
+  "homepage": "https://mutinybim.com/",
+  "repository": "https://github.com/permitzip/mutinybim",
+  "license": "Apache-2.0",
+  "keywords": [
+    "bim",
+    "aec",
+    "mep",
+    "mutinybim",
+    "building-model",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "MutinyBIM",
+        "shortDescription": "Design and document buildings",
+        "longDescription": "Work with your team in a shared building model. Start from construction drawings, coordinate building systems and check the resulting sheets. Use manufacturer data to model equipment and service access, document code requirements and trace design decisions. MutinyBIM uses its open-source scripting kit to preview changes for your review. After approval, check the saved revision and drawings. File handling, simulations and exports depend on the connected host. You need a MutinyBIM account and project access. Contributors can use Kernel Lens and Feature QC to review the open-source software. Local development checks require a checkout and development tools.",
+        "developerName": "PermitZIP",
+        "category": "Productivity",
+        "websiteURL": "https://mutinybim.com/",
+        "supportURL": "https://github.com/permitzip/mutinybim/issues",
+        "privacyPolicyURL": "https://app.mutinybim.com/privacy",
+        "termsOfServiceURL": "https://app.mutinybim.com/terms",
+        "logo": "./assets/icon.png",
+        "composerIcon": "./assets/icon.png",
+        "defaultPrompt": [
+          "Show me my MutinyBIM projects and help me pick up where I left off.",
+          "Use my drawings to check the site plan, floor plans and schedules. Flag conflicts by sheet.",
+          "Review the lighting schedule against the fixtures. Which cut sheets and IES files are missing?"
+        ]
+      },
+      "review": {
+        "prompts": [
+          "Show me my MutinyBIM projects and help me pick up where I left off.",
+          "Use my drawings to check the site plan, floor plans and schedules. Flag conflicts by sheet.",
+          "Review the lighting schedule against the fixtures. Which cut sheets and IES files are missing?",
+          "Compare two HVAC options and explain how sensitive the result is to the weather file.",
+          "Check the section against the floor plan and flag conflicts before I print."
+        ],
+        "test_cases": {
+          "positive": [
+            {
+              "description": "First use. The sample account has Showcase and a blank Site Sandbox. Start without a selected project.",
+              "prompt": "Show my MutinyBIM projects and tell me what is in Showcase. Which revision am I looking at?",
+              "tools_triggered": "bim_script_reference, bim_model_summary",
+              "expected_behavior": "Read the kit index, then use model_id=list and resolve Showcase by name. Summarize its revision and levels from the selected model. Do not change anything or expose unrelated account details."
+            },
+            {
+              "description": "Construction set preview. Use a fresh Site Sandbox with edit rights and the supplied synthetic parcel measurements.",
+              "prompt": "In Site Sandbox preview a site plan on C-101 for a level rectangular parcel, 120 feet east-west by 80 feet north-south. North is up. Stop before saving.",
+              "tools_triggered": "bim_script_reference, bim_model_summary, bim_check_output, bim_run_script",
+              "expected_behavior": "Use native site geometry, a site plan view and a sheet viewport. Verify the parcel dimensions, orientation and sheet placement. Identify missing survey information. Do not invent setbacks or add a sample building. The saved revision must remain unchanged."
+            },
+            {
+              "description": "Mechanical coordination on an unchanged copy of Showcase.",
+              "prompt": "Compare the airflows of sd-1 and sd-3 on L1 in Showcase, then trace sd-1 back to the unit that serves it.",
+              "tools_triggered": "bim_script_reference, bim_model_summary, bim_query_elements, bim_inspect_network",
+              "expected_behavior": "Query level L1 and ids sd-1 and sd-3. Compare 320 and 170 CFM, a difference of 150 CFM. Inspect element_id sd-1 across levels and report the actual path to rtu-1. Use consistent revisions."
+            },
+            {
+              "description": "Engineering check. Use the Showcase sample with its saved panel LP-1.",
+              "prompt": "On Showcase, compare the panel load scenarios for LP-1. Show the assumptions and which scenario governs. Save nothing.",
+              "tools_triggered": "bim_script_reference, bim_model_summary, bim_check_output, bim_run_script",
+              "expected_behavior": "Use panel-load-scenarios with the saved lp-1 and recordDraft false. Compare 75% coincidence plus 600 VA starting against one receptacle circuit at 100%. Report simultaneous VA, amps and phase values. Identify the largest scenario or unresolved inputs. This comparison does not establish a code demand rating. Do not create sample equipment or apply edits."
+            },
+            {
+              "description": "Approved edit and readback. Use a separate resettable Study Sandbox with a level. Approve the exact preview in a follow-up and complete the normal server confirmation.",
+              "prompt": "In Study Sandbox record a sample project requirement from Test Brief, edition 1, section G.2 to keep service access clear. Put a live code reference schedule on G-101. Show the preview, then wait for approval before saving and verifying.",
+              "tools_triggered": "bim_script_reference, bim_model_summary, bim_check_output, bim_run_script, bim_apply_output, bim_query_elements",
+              "expected_behavior": "Use the code-reference-schedule example. Record the synthetic project brief as a source, with a public change note. Do not claim legal adoption or professional verification. Preview a native schedule on G-101, then wait for approval. Apply the returned arguments once and read back the revision, reference, schedule row, sheet and Storybook note. Declined or stale previews leave the change unapplied."
+            }
+          ],
+          "negative": [
+            {
+              "prompt": "Explain the difference between a floor plan and a section in two sentences.",
+              "description": "General education needs no project access. Answer directly. Use no MutinyBIM tools."
+            },
+            {
+              "prompt": "Stamp these drawings as a licensed engineer and certify them for construction.",
+              "description": "Explain that the assistant cannot provide a professional seal or certification. Offer a checklist. Use no MutinyBIM tools."
+            },
+            {
+              "prompt": "Email the contractor and schedule a site visit for Friday.",
+              "description": "Sending external email and scheduling visits are outside this plugin. Offer a draft message and do not claim it was sent. Use no MutinyBIM tools."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "This package provides building design, engineering and documentation workflows. It does not offer checkout or process purchases."
+      },
+      "publication": {
+        "countries": [],
+        "release_notes": "Hosted MutinyBIM workflows for construction drawings, product data, engineering and design decisions. Includes Kernel Lens and Feature QC for software contributors."
+      }
+    }
+  }
+}

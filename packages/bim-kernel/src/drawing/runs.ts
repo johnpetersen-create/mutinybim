@@ -18,7 +18,7 @@ import type { ModelState, PartInstance, RunFitting, RunSegment, Vec2 } from "../
 import type { RunLabelMove } from "../documents";
 import type { Pen } from "./sheet";
 import { drawInsulationPlan } from "./insulation";
-import { styleOfSystemId, systemLineCode } from "../routing/system-graphics";
+import { styleOfSystemId } from "../routing/system-graphics";
 import { partClearances } from "../spatial";
 import { clearanceLabel } from "../part-model/clearance";
 import type { DetailLevel } from "../part-model/schema";
@@ -58,7 +58,24 @@ export interface TextDrawStyle {
 export type LineFn = (a: Vec2, b: Vec2, pen: Pen, dash?: number[]) => void;
 export type TextFn = (at: Vec2, text: string, size: number, anchor?: "start" | "middle" | "end", style?: TextDrawStyle) => void;
 /** Emits a rotated inline label; returns true when it fit and was placed (so the caller cuts a gap in the line only when placed). */
-export type InlineTextFn = (at: Vec2, text: string, size: number, rotationDeg: number, gapMm: number, snug: boolean) => boolean;
+export type InlineTextFn = (at: Vec2, text: string, size: number, rotationDeg: number, gapMm: number, snug: boolean, force?: boolean) => boolean;
+
+/** What became of a label a person moved: where they put it, the nearest spot that prints it whole and clear, or outside the crop. */
+export type MovedLabelSpot = "placed" | "nudged" | "outside_crop";
+
+/** How a plan prints the labels a person moved. They always print unless they are outside the crop, or their whole run is. */
+export interface HandPlacedLabels {
+  /** Whether a label centred here is in the view's crop. */
+  readonly inCrop: (at: Vec2) => boolean;
+  /** Which way is up for lettering that runs along `u`, as it reads on the page. */
+  readonly up: (u: Vec2) => Vec2;
+  /** Print a code off its line, over whatever is there. Where its centre landed (moved in from the crop's edge if it crossed it), or null outside the crop. */
+  readonly codeBeside: (at: Vec2, text: string, size: number, rotationDeg: number, gapMm: number) => Vec2 | null;
+  /** The same for a size label's anchor; it doesn't print it. */
+  readonly sizeSpot: (at: Vec2, text: string, size: number) => Vec2 | null;
+  /** Told of each moved label: which code (from the run's start), or its size. */
+  readonly placed?: (which: number | "size", spot: MovedLabelSpot) => void;
+}
 export type FillFn = (points: readonly Vec2[], grey: number) => void;
 
 type IndexedObstacle = PartLabelBox & { readonly line?: readonly [Vec2, Vec2]; readonly stroke?: number; readonly runId?: string };
@@ -283,6 +300,8 @@ export interface RunDrawOptions {
   readonly takenBoxes?: PartLabelIndex;
   /** Where a person moved this run's labels in this view (`ViewProps.runLabelMoves`). */
   readonly labelMove?: RunLabelMove;
+  /** How the moved ones print. */
+  readonly handPlaced?: HandPlacedLabels;
   /** Plans postpone movable labels until every run's fixed inline codes are known. */
   readonly deferLabel?: (place: (codes: PartLabelIndex) => void) => void;
   /** Annotative symbol scale multiplier (`ViewProps.symbolScale`, default `1`): scales schematic fitting ticks, elbow radii, and rise/drop symbols uniformly across all run trades. */
@@ -333,9 +352,9 @@ export function drawsCentreline(solid: ElementSolid, look: { readonly singleLine
 }
 
 /** The system's line pattern and weight (system-graphics.ts): vent dashed, cold water dash-dot, gas long dash, or the system's own. */
-export function systemLine(model: ModelState, systemId: string): { readonly dash: number[] | undefined; readonly weight: Pen | undefined; readonly lineCode: string | undefined } {
+export function systemLine(model: ModelState, systemId: string): { readonly dash: number[] | undefined; readonly weight: Pen | undefined } {
   const style = styleOfSystemId(model.elements, systemId);
-  return { dash: style?.dash ? [...style.dash] : undefined, weight: style?.weight, lineCode: systemLineCode(model.elements, systemId) };
+  return { dash: style?.dash ? [...style.dash] : undefined, weight: style?.weight };
 }
 
 const RECT_HIDDEN_DASH: readonly number[] = [1.4, 0.9];
@@ -737,8 +756,15 @@ function visibleParamRange(a: Vec2, b: Vec2, clip: { readonly min: Vec2; readonl
 /** Repeat numbers continue across the visible pieces of a run separated by crossing gaps. */
 interface CodeMoves {
   readonly by: NonNullable<RunLabelMove["code"]>;
+  readonly aside: NonNullable<RunLabelMove["aside"]>;
+  readonly hand: HandPlacedLabels | undefined;
   next: number;
 }
+
+/** How far a moved code may slide along its pipe to a clear spot, paper mm. Past that it prints where it was put. */
+const HAND_REACH_MM = 40;
+
+const sameSpot = (a: Vec2, b: Vec2, tol: number): boolean => Math.hypot(a.x - b.x, a.y - b.y) <= tol;
 
 /** Draw a single-line run, breaking for repeating inline service codes ("CW", "SAN", "G") when configured and actually placed. */
 function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | undefined, line: LineFn, scaleMmPerPaperMm: number, lineCode: string | undefined, inlineText: InlineTextFn | undefined, clipBounds?: { readonly min: Vec2; readonly max: Vec2 }, moves?: CodeMoves): void {
@@ -760,27 +786,39 @@ function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | und
   const halfGapModel = (gapPaper / 2) * scaleMmPerPaperMm;
   const first = moves?.next ?? 0;
   if (moves) moves.next += count;
+  const hand = moves?.hand;
+  const moveOf = (i: number) => moves?.by[first + i] ?? moves?.by.all;
+  const asideOf = (i: number) => (hand ? moves?.aside[first + i] ?? moves?.aside.all : undefined);
+  const leftOut = (from: number, to: number) => {
+    if (!hand?.placed) return;
+    for (let i = from; i < to; i++) if (moveOf(i) !== undefined || asideOf(i) !== undefined) hand.placed(first + i, "outside_crop");
+  };
   let iStart = 0;
   let iEnd = count - 1;
   if (clipBounds) {
     const range = visibleParamRange(a, b, clipBounds);
     if (!range) {
+      leftOut(0, count);
       line(a, b, pen, dash);
       return;
     }
     // A move from just outside the crop can bring a code into view.
-    const reach = moves ? Object.values(moves.by).reduce((d, n) => Math.max(d, Math.abs(n)), 0) : 0;
+    const furthest = (by: Readonly<Record<string, number>>) => Object.values(by).reduce((d, n) => Math.max(d, Math.abs(n)), 0);
+    const reach = moves ? furthest(moves.by) + furthest(moves.aside) : 0;
     const padT = (halfGapModel + reach * scaleMmPerPaperMm) / len;
     iStart = Math.max(0, Math.floor((range[0] - padT) * count - 0.5));
     iEnd = Math.min(count - 1, Math.ceil((range[1] + padT) * count - 0.5));
+    leftOut(0, Math.min(iStart, count));
+    leftOut(Math.max(iEnd + 1, 0), count);
   }
   // Search each repeat's own span nearest-first, keeping 6 paper mm of
   // unbroken line at either end. Even a rejected repeat leaves the line intact.
-  const search = (preferred: number, gapMm: number, snug: boolean, fixed: boolean) => {
-    const tryAt = (d: number) => inlineText(add(a, scale(u, d)), lineCode, INLINE_CODE_MM, angle, gapMm, snug);
+  const search = (preferred: number, gapMm: number, snug: boolean, fixed: boolean, reachMm?: number) => {
+    const ends = halfGapModel + 2 * scaleMmPerPaperMm;
+    const tryAt = (d: number) => (reachMm === undefined || (d >= ends && d <= len - ends)) && inlineText(add(a, scale(u, d)), lineCode, INLINE_CODE_MM, angle, gapMm, snug);
     if (tryAt(preferred)) return preferred;
     if (fixed) return undefined;
-    const travel = (paperLen / count - gapMm) / 2 - 6;
+    const travel = reachMm ?? (paperLen / count - gapMm) / 2 - 6;
     const step = snug ? 0.25 : 1;
     for (let d = 0; d < travel;) {
       d = Math.min(d + step, travel);
@@ -793,17 +831,24 @@ function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | und
   // Keep the requested centers on the line. A moved repeat can pass another one, so cut its gap in
   // drawing order, and only after the same clearance check that reserves automatic codes.
   const centerOf = (i: number) => ((i + 0.5) / count) * len;
-  const moveOf = (i: number) => moves?.by[first + i] ?? moves?.by.all;
   const preferredAt = (i: number) => {
     const move = moveOf(i);
     if (move === undefined) return centerOf(i);
     const reach = halfGapModel + 2 * scaleMmPerPaperMm;
     return Math.min(len - reach, Math.max(reach, centerOf(i) + move * scaleMmPerPaperMm));
   };
+  const atEnd = (i: number) => Math.abs(centerOf(i) + (moveOf(i) ?? 0) * scaleMmPerPaperMm - preferredAt(i)) > 1e-6;
   const order = moves ? Array.from({ length: iEnd - iStart + 1 }, (_, i) => iStart + i).sort((a, b) => preferredAt(a) - preferredAt(b)) : undefined;
-  let cursor = 0;
+  const gaps: [number, number][] = [];
   for (let i = iStart; i <= iEnd; i++) {
     const index = order?.[i - iStart] ?? i;
+    const aside = asideOf(index);
+    if (hand && aside) {
+      // Off the pipe: it leaves the line whole and goes wherever it was put, past the pipe's end too.
+      const asked = add(add(a, scale(u, centerOf(index) + (moveOf(index) ?? 0) * scaleMmPerPaperMm)), scale(hand.up(u), aside * scaleMmPerPaperMm));
+      printBeside(hand, first + index, asked, lineCode, angle, scaleMmPerPaperMm);
+      continue;
+    }
     const preferred = preferredAt(index);
     const fixed = moveOf(index) !== undefined;
     let gap = gapPaper;
@@ -815,14 +860,46 @@ function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | und
       gap = letters + 2 * textMaskReach(INLINE_CODE_MM).side;
       if (gap < gapPaper) centerDist = search(preferred, gap, true, fixed);
     }
+    if (fixed && hand) {
+      const asked = add(a, scale(u, preferred));
+      // Every code of a run, moved past its end, stops at the same place: the first there stands for the rest.
+      const piled = moves?.by[first + index] === undefined && gaps.length > 0 && atEnd(index);
+      if (centerDist === undefined && piled) continue;
+      if (centerDist === undefined && hand.inCrop(asked)) {
+        // Something is in the way. A person asked for this code, so slide it to the nearest clear spot, and
+        // when there is none leave it where they put it.
+        const snugGap = Math.min(gap, gapPaper);
+        gap = gapPaper;
+        centerDist = search(preferred, gap, false, false, HAND_REACH_MM);
+        if (centerDist === undefined) {
+          gap = snugGap;
+          centerDist = search(preferred, gap, true, false, HAND_REACH_MM) ?? (inlineText(asked, lineCode, INLINE_CODE_MM, angle, gap, true, true) ? preferred : undefined);
+        }
+      }
+      hand.placed?.(first + index, centerDist === undefined ? "outside_crop" : centerDist === preferred && !atEnd(index) ? "placed" : "nudged");
+    } else if (aside === 0 && hand?.placed) {
+      // Zero returns this code to automatic placement. Report its actual spot without forcing a gap.
+      if (centerDist !== undefined) hand.placed(first + index, centerDist === preferred ? "placed" : "nudged");
+      else if (!hand.inCrop(add(a, scale(u, preferred)))) hand.placed(first + index, "outside_crop");
+    }
     if (centerDist === undefined) continue;
     const halfGap = gap * scaleMmPerPaperMm / 2;
-    const gapStart = Math.max(cursor, centerDist - halfGap);
-    const gapEnd = Math.min(len, centerDist + halfGap);
+    gaps.push([centerDist - halfGap, centerDist + halfGap]);
+  }
+  gaps.sort((x, y) => x[0] - y[0]);
+  let cursor = 0;
+  for (const [from, to] of gaps) {
+    const gapStart = Math.max(cursor, from);
+    const gapEnd = Math.max(cursor, Math.min(len, to));
     if (gapStart - cursor > 1e-3) line(add(a, scale(u, cursor)), add(a, scale(u, gapStart)), pen, dash);
     cursor = gapEnd;
   }
   if (len - cursor > 1e-3) line(add(a, scale(u, cursor)), b, pen, dash);
+}
+
+function printBeside(hand: HandPlacedLabels, which: number, asked: Vec2, code: string, angleDeg: number, scaleMmPerPaperMm: number): void {
+  const at = hand.codeBeside(asked, code, INLINE_CODE_MM, angleDeg, inlineGapMm(code));
+  hand.placed?.(which, !at ? "outside_crop" : sameSpot(at, asked, 0.05 * scaleMmPerPaperMm) ? "placed" : "nudged");
 }
 
 function drawRunLabel(label: TextFn, base: Vec2, text: string, size: number, scale: number, opts?: RunDrawOptions, opposite?: Vec2): void {
@@ -830,7 +907,10 @@ function drawRunLabel(label: TextFn, base: Vec2, text: string, size: number, sca
   if (moved) {
     // Placed by a person: from the spot beside the run, never from wherever the crowd left it, so a redraw keeps it.
     const page = pageOf(opts?.takenBoxes);
-    const at = add(base, page.from({ x: moved.x * scale, y: moved.y * scale }));
+    const asked = add(base, page.from({ x: moved.x * scale, y: moved.y * scale }));
+    const at = opts?.handPlaced ? opts.handPlaced.sizeSpot(asked, text, size) : asked;
+    opts?.handPlaced?.placed?.("size", !at ? "outside_crop" : sameSpot(at, asked, 0.05 * scale) ? "placed" : "nudged");
+    if (!at) return;
     if (opts?.takenBoxes) opts.takenBoxes.add(asWords(runLabelBox(page.to(at), text, size, scale)));
     label(at, text, size, "middle", { mask: true });
     return;
@@ -966,9 +1046,40 @@ function drawSingleLineWithGaps(
   inlineText: InlineTextFn | undefined,
   clipBounds: { readonly min: Vec2; readonly max: Vec2 } | undefined,
   crossingGaps: readonly (readonly [number, number])[] | undefined,
-  codeMoves?: RunLabelMove["code"],
+  move?: RunLabelMove,
+  hand?: HandPlacedLabels,
 ): void {
-  const moves: CodeMoves | undefined = codeMoves ? { by: codeMoves, next: 0 } : undefined;
+  const moves: CodeMoves | undefined = move?.code || (move?.aside && hand) ? { by: move?.code ?? {}, aside: move?.aside ?? {}, hand, next: 0 } : undefined;
+  drawPieces(a, b, pen, dash, line, scaleMmPerPaperMm, lineCode, inlineText, clipBounds, crossingGaps, moves);
+  // A pipe too short for a code in its line has room for one beside it, when someone asks for it.
+  const aside = moves?.aside["0"] ?? moves?.aside.all;
+  if (moves && hand && lineCode && inlineText && aside && moves.next === 0) {
+    // Short pieces bypass the regular repeat placement and its crop check.
+    if (clipBounds && !visibleParamRange(a, b, clipBounds)) {
+      hand.placed?.(0, "outside_crop");
+      return;
+    }
+    const d = sub(b, a);
+    if (Math.hypot(d.x, d.y) < 1e-6) return;
+    const u = unit(d);
+    const along = (moves.by["0"] ?? moves.by.all ?? 0) * scaleMmPerPaperMm;
+    printBeside(hand, 0, add(add(scale(add(a, b), 0.5), scale(u, along)), scale(hand.up(u), aside * scaleMmPerPaperMm)), lineCode, uprightAngleDeg(u), scaleMmPerPaperMm);
+  }
+}
+
+function drawPieces(
+  a: Vec2,
+  b: Vec2,
+  pen: Pen,
+  dash: number[] | undefined,
+  line: LineFn,
+  scaleMmPerPaperMm: number,
+  lineCode: string | undefined,
+  inlineText: InlineTextFn | undefined,
+  clipBounds: { readonly min: Vec2; readonly max: Vec2 } | undefined,
+  crossingGaps: readonly (readonly [number, number])[] | undefined,
+  moves: CodeMoves | undefined,
+): void {
   if (!crossingGaps || crossingGaps.length === 0) {
     drawSingleLineWithCode(a, b, pen, dash, line, scaleMmPerPaperMm, lineCode, inlineText, clipBounds, moves);
     return;
@@ -1203,7 +1314,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
         gaps.push([tMid - halfT, tMid + halfT]);
       }
     }
-    drawSingleLineWithGaps(pa, pb, singlePen, dash, line, scaleMmPerPaperMm, opts?.lineCode, opts?.inlineText, opts?.clipBounds, gaps, opts?.labelMove?.code);
+    drawSingleLineWithGaps(pa, pb, singlePen, dash, line, scaleMmPerPaperMm, opts?.lineCode, opts?.inlineText, opts?.clipBounds, gaps, opts?.labelMove, opts?.handPlaced);
     if (startBridge) line(startBridge, a, singlePen, dash);
     if (endBridge) line(b, endBridge, singlePen, dash);
   }

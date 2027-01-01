@@ -94,6 +94,8 @@ export interface StagedUnitResult {
   /** What the coil took out over the day. */
   readonly coilEnergyWh: { readonly total: number; readonly sensible: number; readonly latent: number };
   readonly hours: readonly StagedUnitHour[];
+  /** Which call wins when the unit can both economize and subcool. Absent if those calls cannot compete. */
+  readonly dehumidificationPriority?: "humidity" | "economizer";
   readonly controls: readonly StagedControlUsed[];
   /** What its rooms held against bare air, and where each number is from. */
   readonly roomCapacitance: CompiledRoomCapacitance;
@@ -191,9 +193,11 @@ function readUnit(unit: CompiledStagedUnit, eso: EsoSeries): readonly StagedUnit
     };
     const on = steps.filter((i) => !stateOf(i).fanOff);
     const occupied = steps.filter((i) => stateOf(i).occupied);
+    const rhLimit = (i: number): number => !stateOf(i).occupied && unit.unoccupiedHumiditySetpointPct !== undefined
+      ? unit.unoccupiedHumiditySetpointPct : unit.humiditySetpointPct ?? 100;
     const conditions = (r: (typeof rooms)[number], some: readonly number[]): StagedRoomConditions => ({
       temperatureC: range(some, r.temperature, 2), relativeHumidityPct: range(some, r.humidity, 1),
-      hoursAboveHumiditySetpoint: unit.humiditySetpointPct === null ? null : hoursWhere(some, (i) => at(r.humidity, i) > (unit.humiditySetpointPct ?? 100)),
+      hoursAboveHumiditySetpoint: unit.humiditySetpointPct === null ? null : hoursWhere(some, (i) => at(r.humidity, i) > rhLimit(i)),
     });
     const need = unit.outdoorAirNeedM3PerS;
     const peak = steps.reduce<number | null>((best, i) => (at(total, i) > (best === null ? 0 : at(total, best)) ? i : best), null);
@@ -231,6 +235,7 @@ function readUnit(unit: CompiledStagedUnit, eso: EsoSeries): readonly StagedUnit
         temperatureC: round(mean(group, control.temperature), 2), relativeHumidityPct: round(mean(group, control.humidity), 1),
         outdoorAirM3PerS: outdoor === null ? null : round(mean(group, outdoor), 6),
       })),
+      ...(unit.dehumidificationPriority ? { dehumidificationPriority: unit.dehumidificationPriority } : {}),
       controls: unit.controls, roomCapacitance: unit.roomCapacitance, gaps: unit.gaps, limits: unit.limits,
     };
   });

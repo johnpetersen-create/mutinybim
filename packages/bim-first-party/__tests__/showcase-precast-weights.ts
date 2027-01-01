@@ -87,8 +87,8 @@ const A1120_WEIGHT_WARNINGS = [2, 3, 4].map((n) => `a1120-column-b${n}'s section
 /** S-605's B3 sits under a deck with no use, to show "Live incomplete" in the beam schedule. */
 const S605_LIVE_WARNINGS = ["D-2 has no use, so it carries no live load"];
 
-/** Six floors and decks state no self-weight, so the load path leaves it out and says so. */
-const FLOOR_WEIGHT_WARNINGS = ["slab-l2-main", "slab-l2-terrace", "deck-roof-east", "deck-roof-west", "D-1", "D-2"].map((name) => `${name} has no stated self-weight, so its own weight isn't counted`);
+/** These floors and decks state no self-weight. S-552 B and C describe the deck, but supply no dead load. */
+const FLOOR_WEIGHT_WARNINGS = ["slab-l2-main", "slab-l2-terrace", "deck-roof-east", "deck-roof-west", "D-1", "D-2", "S552 B", "S552 C"].map((name) => `${name} has no stated self-weight, so its own weight isn't counted`);
 
 /** G-962's plain 8 x 18 in. beam B-1 (showcase-finding-trace.ts): a hard clash with the duct, no catalogue section. */
 export const G962_WEIGHT_WARNINGS: readonly string[] = ["B-1's section \"Beam\" isn't in the catalogue, so its own weight isn't counted"];

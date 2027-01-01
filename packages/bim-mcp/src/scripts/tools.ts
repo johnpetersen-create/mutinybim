@@ -313,6 +313,13 @@ function savesValues(output: Checked["output"]): boolean {
   return output.kind === "edits" && (output.steps > 0 || output.analyses?.some(a => a.writeback === true) === true);
 }
 
+// Without an edit batch these use separate approval and save paths. Neither can stand in for the other.
+function mixesStandaloneWrites(output: Checked["output"]): boolean {
+  return output.kind === "edits" && output.steps === 0 && !!output.coordinationActions?.length && savesValues(output);
+}
+
+const SEPARATE_WRITES = "Run the coordination update and the analysis that saves results in separate scripts. Preview each before applying it.";
+
 /** What the coordination board says about these changes, for a preview that writes model values. */
 function previewBoard(run: RunOnModel, after: ModelState, changedIds: readonly string[]): { readonly coordination?: Record<string, unknown> } {
   if (run.coordinationUnread) return { coordination: { unchecked: true } };
@@ -1603,7 +1610,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       const sources = branchDependencies(coordinationState, session.branch?.()?.branchId ?? MAIN_LINE_ID).flatMap(d => d.differences ?? []);
       pinApplyLines(sources.map(d => d.sourceBranchId));
     }
-    if (board === "unread" && script.reads.coordination === true) throw new ScriptToolRefusal(COORDINATION_UNREAD);
+    if (board === "unread" && script.reads.coordination === true) throw new ScriptToolRefusal(`${COORDINATION_UNREAD} ${RERUN_PREVIEW}`);
     const issuedAgain = script.reads.issuedAgain && helpers.issuedAgain
       ? await helpers.issuedAgain(head.modelId) : undefined;
     const undo = script.reads.undo !== undefined ? await readUndoHistory(session, script.reads.undo, head.revision, branchRef?.baseRevision) : undefined;
@@ -4583,6 +4590,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           if (args.resume_render || args.request || args.queue_in_editor) throw new ScriptToolRefusal("Run a showcase request separately.");
           return await showcaseResult(helpers, extra, lib.callerId, resolved.script, args, values, args.selection, run, got.output.showcase, got.hash);
         }
+        if (mixesStandaloneWrites(got.output)) {
+          return json({ status: "refused", message: SEPARATE_WRITES, ...previewBoard(run, run.head, []), nothing_changed: true });
+        }
         const report = got.output.report ? { report: got.output.report } : {};
         const renderRequests = got.output.kind === "branch_action" ? [] : (got.output.renders ?? []);
         const action = got.output.kind === "edits" && got.output.reviewActions === true;
@@ -5544,6 +5554,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           if (args.branch_creation_id || args.action_receipt_id) throw new ScriptToolRefusal("Run a showcase request separately.");
           return await showcaseResult(helpers, extra, lib.callerId, resolved.script, normArgs, bound.values, bound.selection, run, got.output.showcase, got.hash, args);
         }
+        if (mixesStandaloneWrites(got.output)) throw new ScriptToolRefusal(SEPARATE_WRITES);
         if (got.change.resolvedStoreys && !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
           return json({ status: "refused", message: STOREY_PIN_REQUIRED, nothing_changed: true, ...unattempted });
         }
@@ -6108,6 +6119,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const analyses = action ? [] : (got.output.analyses ?? []);
         const coordActions: readonly ScriptCoordinationAction[] = action ? [] : (got.output.coordinationActions ?? []);
         const hasAnalysisWriteback = analyses.some((a) => a.writeback === true);
+        // Actions land in order. Don't save an edit or claim before discovering a misplaced update.
+        const updates = coordActions.flatMap(a => a.action === "record_dependency" && a.dependencyId ? [a.dependencyId] : []);
+        if (updates.length && (coordActions.length > 1 || got.output.steps > 0)) {
+          const line = run.branch ?? MAIN_LINE_ID;
+          const local = new Set(run.coordinationState?.dependencies.filter(d => d.branchId === line).map(d => d.id));
+          if (updates.some(id => !local.has(id))) {
+            return json({ status: "refused", message: "Run the dependency update separately on the branch that recorded it.", nothing_changed: true, ...unattempted });
+          }
+        }
         if (got.output.steps === 0 && coordActions.length > 0 && !action) {
           const policy = run.coordinationState?.policy ?? DEFAULT_COORDINATION_POLICY;
           const evalCoord = evaluateCoordinationApproval(coordActions, policy);
@@ -7268,7 +7288,7 @@ function defaultLabel(steps: number): string {
 }
 
 const RERUN_PREVIEW = "Run bim_run_script again and show the person the new preview.";
-const COORDINATION_UNREAD = "The branch coordination board could not be read, so watched assumptions were not checked. Nothing was saved. Try again shortly.";
+const COORDINATION_UNREAD = "The branch coordination board could not be read, so watched assumptions were not checked. Nothing was saved.";
 const SEND_UNCHANGED = "Send the preview's apply_with.args unchanged; there is no need to run the script again.";
 
 /** Each field of the call that differs from what the result does, named with the preview's value. */

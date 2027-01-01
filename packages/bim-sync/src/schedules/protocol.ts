@@ -112,7 +112,7 @@ export interface WireRowPatch {
 
 export type ScheduleServerMessage =
   /** The rows of the subscriber's window; `total` is the whole schedule's row count. Also sent again when the definition changes. */
-  | { readonly type: "schedule_rows"; readonly subscriptionId: string; readonly window: ScheduleWindow; readonly total: number; readonly rows: WireRowSet }
+  | { readonly type: "schedule_rows"; readonly subscriptionId: string; readonly window: ScheduleWindow; readonly total: number; readonly rows: WireRowSet; readonly policyRevision?: number }
   /** Applying `patch` to the window the client holds equals a fresh `schedule_rows`. `total` is present when the row count changed. */
   | { readonly type: "schedule_patch"; readonly subscriptionId: string; readonly patch: WireRowPatch; readonly total?: number }
   | { readonly type: "schedule_closed"; readonly subscriptionId: string; readonly reason: ScheduleClosedReason; readonly message: string }

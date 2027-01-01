@@ -614,6 +614,7 @@ export interface EditorDataHost {
   readonly schedulePrefs?: EditorSchedulePrefsPort
   /** Original drawings that the editor can parse with the same CAD/vector PDF reader as local files. */
   readonly drawingFiles?: {
+    readonly tree?: EditorFileTree
     list(projectId: string, signal: AbortSignal): Promise<readonly { id: string; name: string; audience?: 'all' | 'editors' }[]>
     read(projectId: string, id: string, signal?: AbortSignal): Promise<Blob>
     /** Resolve one authorized PDF from a Files link. Its id alone grants no access to the original. */
@@ -642,4 +643,24 @@ export interface EditorDataHost {
   readonly references?: EditorReferencesPort
   readonly copies?: EditorCopiesPort
   readonly pageBuild?: EditorPageBuildPort
+}
+
+
+type FileAudience = 'all' | 'editors'
+type FileLocation = { id: string; name: string; parentId: string | null; audience: FileAudience }
+export interface EditorFileCatalog {
+  readonly canEdit: boolean
+  readonly folders: readonly FileLocation[]
+  readonly files: readonly (FileLocation & { canOpenPdf: boolean })[]
+}
+
+/** Model-wide file organization is separate from undoable, branch-local review marks. */
+export interface EditorFileTree {
+  list(signal: AbortSignal): Promise<EditorFileCatalog>
+  download(id: string): void
+  change(change:
+    | { action: 'move' | 'file'; id: string; parentId: string | null; expectedParentId: string | null }
+    | { action: 'create'; name: string; parentId: string | null; audience: FileAudience }
+  ): Promise<void>
+  upload(file: File, signal: AbortSignal, audience: FileAudience): Promise<string>
 }

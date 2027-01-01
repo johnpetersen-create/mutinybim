@@ -6,8 +6,8 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 /**
  * `mechanical.plateHeatExchanger` and `mechanical.plateHeatExchangerBlock`:
- * AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1
- * §6.5.1.2 plate-and-frame liquid-to-liquid heat exchanger thermal and
+ * AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44
+ * plate-and-frame liquid-to-liquid heat exchanger thermal and
  * hydraulic sizing calculator and live calculation sheet block helper.
  *
  * Strictly pack-decoupled: invokes registered calc `mech.plate_heat_exchanger`
@@ -70,11 +70,14 @@ export interface PlateHeatExchangerSpec {
   readonly hotNozzleIn?: number;
   /** Optional cold-side port nozzle nominal pipe diameter (in). Auto-sized <= 15 fps if omitted. */
   readonly coldNozzleIn?: number;
-  /** Maximum allowable hydraulic head loss per side in ft w.g. (default `25.0`). */
+  /** Maximum allowable hydraulic head loss per side in ft w.g. Set the project's own; the default `25.0` is not a code limit. */
   readonly maxHeadLossFt?: number;
   /** Maximum allowable port nozzle velocity in ft/s (default `15.0`). */
   readonly maxNozzleVelocityFps?: number;
-  /** Maximum allowable closest approach temperature in °F (default `3.0` for `waterside_economizer`). */
+  /**
+   * Maximum allowable approach temperature in °F. A `waterside_economizer` is tested at its cold end, chilled
+   * water leaving minus tower water entering (default `3.0`); the others at the closest end, with no default.
+   */
   readonly maxApproachF?: number;
   /** Optional equipment mark for reporting (e.g. `"HX-1"`). */
   readonly mark?: string;
@@ -213,7 +216,7 @@ function validateBlockWireInputs(wire: Record<string, string | number>, helper: 
 
 /**
  * `mechanical.plateHeatExchanger`: runs `mech.plate_heat_exchanger` (AHRI 400 /
- * ASHRAE Ch. 44 / ASHRAE 90.1 §6.5.1.2 counterflow plate-and-frame liquid-to-liquid
+ * ASHRAE Ch. 44 counterflow plate-and-frame liquid-to-liquid
  * heat exchanger thermal sizing, LMTD, epsilon-NTU, glycol derating, fouling,
  * plate count, port nozzle velocity, and hydraulic head loss). Read-only.
  */

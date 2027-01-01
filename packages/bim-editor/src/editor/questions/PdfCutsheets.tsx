@@ -4,10 +4,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { pdfjs } from 'react-pdf'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { NativeSelect } from '@permitzip/bim-ui'
+import { FileText, X } from 'lucide-react'
+import { Button } from '@permitzip/bim-ui'
 import { contentDigestOf, pdfMarkupOf, type PdfMarkup } from '@permitzip/bim-kernel'
 import { PDF_DOCUMENT_OPTIONS, PDF_WORKER_SRC } from '@permitzip/bim-editor/assets/pdf-worker'
-import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../ui/dialog'
 import { Field, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
@@ -15,18 +15,30 @@ import { selectElementsOfKinds, shallowArrayEqual } from '../model-store'
 import { useModelSelector } from '../use-model-selector'
 import type { CutsheetProps } from './PdfCutsheetAction'
 import { checkCutsheet } from './pdf-cutsheet'
-import { CutsheetPage } from './CutsheetPage'
+import { CutsheetPage, type PdfTabMemory } from './CutsheetPage'
 import { selectionLabel } from './question-rows'
 
 type Drawing = { id: string; name: string; audience?: 'all' | 'editors' }
 type Source = Drawing & { pin?: string; page: number }
 
-type FileReviewProps = Omit<CutsheetProps, 'ids'> & { fileId: string; branchName: string; close: () => void }
+type FileReviewProps = Omit<CutsheetProps, 'ids'> & {
+  fileId: string
+  pin?: string
+  branchName: string
+  close: () => void
+  ids?: readonly string[]
+  onName?: (name: string) => void
+  memory?: PdfTabMemory
+}
 
 /** The address names one upload. Never use its id to disclose a note, file name or page before checking access and bytes. */
-export function PdfFileReview({ fileId, branchName, close, ...props }: FileReviewProps) {
+export function PdfFileReview({ fileId, pin, branchName, close, ids = [], onName, memory, ...props }: FileReviewProps) {
   const { files, projectId, store } = props
-  const [source, setSource] = useState<Source | null>()
+  const [lookup, setLookup] = useState<{ projectId: string; files: typeof files; source: Source | null }>()
+  useEffect(() => {
+    if (memory && !props.canEdit) delete memory.drafts
+  }, [memory, props.canEdit])
+  const source = lookup?.projectId === projectId && lookup.files === files ? lookup.source : undefined
   const [questions] = useState(() => selectElementsOfKinds(new Set(['question'])))
   const rows = useModelSelector(store, questions, shallowArrayEqual)
   const linked = useMemo(() => rows.flatMap(row => {
@@ -38,22 +50,30 @@ export function PdfFileReview({ fileId, branchName, close, ...props }: FileRevie
     const { signal } = controller
     async function lookup() {
       const file = await files.lookupPdf?.(projectId, fileId, signal)
-      if (!signal.aborted) setSource(file ? { ...file, id: fileId, page: 1 } : null)
+      if (signal.aborted) return
+      if (!file && memory) delete memory.drafts
+      setLookup({ projectId, files, source: file ? { ...file, id: fileId, page: memory?.page ?? 1, pin } : null })
     }
-    void lookup().catch(() => { if (!signal.aborted) setSource(null) })
+    void lookup().catch(() => {
+      if (signal.aborted) return
+      if (memory) delete memory.drafts
+      setLookup({ projectId, files, source: null })
+    })
     return () => controller.abort()
-  }, [files, projectId, fileId])
-  return <Dialog open onOpenChange={open => { if (!open) close() }}>
-    <DialogContent className="max-h-[94dvh] max-w-[96vw] overflow-auto" onKeyDown={event => event.stopPropagation()}>
-      <DialogHeader>
-        <DialogTitle>PDF review</DialogTitle>
-        <DialogDescription>{branchName} · Files are shared across branches. Markups are review questions on this branch.{!props.canEdit && ' View only.'}</DialogDescription>
-      </DialogHeader>
-      {source === undefined ? <p role="status">Opening PDF…</p> : !source || source.id !== fileId
-        ? <p role="alert">This PDF is unavailable. Check your access in Files.</p>
-        : <CutsheetDocument key={fileId} source={source} linked={linked} ids={[]} {...props} />}
-    </DialogContent>
-  </Dialog>
+  }, [files, projectId, fileId, memory, pin])
+  return <section aria-label="PDF review" className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-auto bg-(--mutiny-panel) text-(--mutiny-text)"
+    onKeyDown={event => event.stopPropagation()}>
+    <header className="flex shrink-0 items-center gap-2 border-b border-(--mutiny-border) px-3 py-1.5">
+      <FileText className="size-4 shrink-0" aria-hidden />
+      <div className="min-w-0 flex-1 text-sm">
+        <p className="truncate text-xs text-(--mutiny-muted)">{branchName} · Files are shared across branches. Markups are review questions on this branch.{!props.canEdit && ' View only.'}</p>
+      </div>
+      <Button variant="ghost" size="icon-sm" aria-label="Close PDF review" title="Close PDF review" onClick={close}><X /></Button>
+    </header>
+    {source === undefined ? <p className="p-4" role="status">Opening PDF…</p> : !source || source.id !== fileId
+      ? <p className="p-4" role="alert">This PDF is unavailable. Check your access in Files.</p>
+      : <CutsheetDocument key={fileId} source={source} branchName={branchName} linked={linked} ids={ids} {...props} fromFiles memory={memory} onName={onName} />}
+  </section>
 }
 
 export function PdfCutsheets({ close, ...props }: CutsheetProps & { close: () => void }) {
@@ -75,6 +95,11 @@ export function PdfCutsheets({ close, ...props }: CutsheetProps & { close: () =>
   const request = useRef(0)
   const [source, setSource] = useState<Source & { request: number }>()
   function openSource(next: Source) {
+    if (props.onOpenFile) {
+      props.onOpenFile(next.id, next.page, next.pin)
+      close()
+      return
+    }
     setSource({ ...next, request: ++request.current })
   }
   const [error, setError] = useState('')
@@ -118,12 +143,12 @@ export function PdfCutsheets({ close, ...props }: CutsheetProps & { close: () =>
   }
 
   return <Dialog open onOpenChange={open => { if (!open) close() }}>
-    <DialogContent className="max-h-[94dvh] max-w-[96vw] overflow-auto" onKeyDown={event => event.stopPropagation()}>
+    <DialogContent className={props.onOpenFile ? 'max-h-[86dvh] overflow-auto' : 'max-h-[94dvh] max-w-[96vw] overflow-auto'} onKeyDown={event => event.stopPropagation()}>
       <DialogHeader>
         <DialogTitle>PDF cutsheets</DialogTitle>
         <DialogDescription>{selectionLabel(store.getSnapshot().model, ids)} · Files are shared across all branches. Markups link the selection to a page on this branch.</DialogDescription>
       </DialogHeader>
-      <div className="grid min-w-0 gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
+      <div className={props.onOpenFile ? 'min-w-0' : 'grid min-w-0 gap-4 md:grid-cols-[16rem_minmax(0,1fr)]'}>
         <aside className="flex max-h-[75dvh] min-w-0 flex-col gap-2 overflow-auto text-sm">
           <h3 className="font-medium">Linked to selection</h3>
           {!linked.length && <p className="text-muted-foreground">Choose a model PDF and save a markup to link it.</p>}
@@ -159,21 +184,30 @@ export function PdfCutsheets({ close, ...props }: CutsheetProps & { close: () =>
           {drawings?.map(file => <Button key={file.id} variant="ghost" className="justify-start" disabled={uploading}
             onClick={() => openSource({ ...file, page: 1 })}><span className="truncate">{file.audience === 'editors' ? `${file.name} (Owner & editors only)` : file.name}</span></Button>)}
         </aside>
-        {source
+        {!props.onOpenFile && (source
           ? <CutsheetDocument key={source.request} source={source} linked={linked} {...props} />
-          : <p className="flex min-h-48 items-center justify-center rounded-lg border bg-muted text-sm text-muted-foreground">Select a PDF to preview its pages.</p>}
+          : <p className="flex min-h-48 items-center justify-center rounded-lg border bg-muted text-sm text-muted-foreground">Select a PDF to preview its pages.</p>)}
       </div>
     </DialogContent>
   </Dialog>
 }
 
-function CutsheetDocument({ source, linked, ...props }: CutsheetProps & { source: Source; linked: PdfMarkup[] }) {
+function CutsheetDocument({ source, branchName, linked, fromFiles = false, memory, onName, ...props }: CutsheetProps & {
+  source: Source
+  branchName?: string
+  linked: PdfMarkup[]
+  fromFiles?: boolean
+  memory?: FileReviewProps['memory']
+  onName?: FileReviewProps['onName']
+}) {
   const { files, projectId } = props
   const [doc, setDoc] = useState<{ pdf: PDFDocumentProxy; digest: string; pins: Set<string> }>()
-  // A script may have pinned this PDF before the current default algorithm. Check once per algorithm, never per mark.
-  const fromFiles = !props.ids.length
+  // Announce a title only after both discovery and the authorized read succeed.
+  const notifyName = useRef(onName)
+  useEffect(() => { notifyName.current = onName }, [onName])
   const [error, setError] = useState('')
-  const [page, setPage] = useState(source.page)
+  const [focusPage, setFocusPage] = useState(false)
+  const [selectedPage, setPage] = useState(() => memory?.page ?? source.page)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
@@ -183,9 +217,13 @@ function CutsheetDocument({ source, linked, ...props }: CutsheetProps & { source
       signal.throwIfAborted()
       const { data, digest } = await checkCutsheet(file, source.pin)
       signal.throwIfAborted()
+      // A script may have pinned this PDF before the current default algorithm. Check once per algorithm, never per mark.
       const pins = new Set([digest])
-      if (fromFiles) pins.add(await contentDigestOf(data, 'sha256'))
-      if (fromFiles) pins.add(await contentDigestOf(data, 'sha384'))
+      if (fromFiles) {
+        for (const algorithm of ['sha256', 'sha384', 'sha512'] as const) {
+          if (!digest.startsWith(algorithm)) pins.add(await contentDigestOf(data, algorithm))
+        }
+      }
       signal.throwIfAborted()
       pdfjs.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC
       task = pdfjs.getDocument({ ...PDF_DOCUMENT_OPTIONS, data })
@@ -194,34 +232,36 @@ function CutsheetDocument({ source, linked, ...props }: CutsheetProps & { source
       if (!signal.aborted) setDoc({ pdf, digest, pins })
     }
     void open().catch(e => {
-      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Could not open this PDF.')
+      if (signal.aborted) return
+      if (memory) delete memory.drafts
+      setError(e instanceof Error ? e.message : 'Could not open this PDF.')
     })
     return () => {
       controller.abort()
       void task?.destroy()
     }
-  }, [projectId, files, source, fromFiles])
+  }, [projectId, files, source, fromFiles, memory])
+  useEffect(() => {
+    if (doc) notifyName.current?.(source.name)
+  }, [doc, source.name])
   if (error) return <p role="alert" className="text-sm text-destructive">{error}</p>
   if (!doc) return <p role="status">Checking PDF…</p>
+  const draftScope = JSON.stringify([projectId, branchName, source.id, source.audience, doc.digest, props.ids])
   const pages = doc.pdf.numPages
+  const page = Number.isSafeInteger(selectedPage) && selectedPage >= 1 && selectedPage <= pages ? selectedPage : source.page
   const matching = linked.filter(({ evidence }) => evidence.assetRef === source.id && doc.pins.has(evidence.digest) && evidence.locator.page <= pages)
   const marks = matching.filter(({ evidence }) => evidence.locator.page === page)
   const markedPages = [...new Set(matching.map(mark => mark.evidence.locator.page))].sort((a, b) => a - b)
-  return <section className="min-w-0">
-    <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-      <h3 className="mr-auto min-w-0 truncate font-medium">{source.name}</h3>
-      {fromFiles && markedPages.length > 0 && <label className="flex items-center gap-2 whitespace-nowrap">
-        Marked pages
-        <NativeSelect value={markedPages.includes(page) ? String(page) : ''} onChange={event => setPage(Number(event.target.value))}>
-          <option value="" disabled>Go to…</option>
-          {markedPages.map(n => <option key={n} value={n}>Page {n}</option>)}
-        </NativeSelect>
-      </label>}
-      <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
-      <span>Page {page} of {pages}</span>
-      <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+  return <section className={'@container flex min-w-0 flex-col ' + (fromFiles ? 'min-h-80 flex-1' : 'h-[70dvh] min-h-80')}>
+    <div className="flex shrink-0 items-center gap-2 px-3 py-1.5">
+      <h3 className="min-w-0 flex-1 truncate text-sm font-medium" title={source.name}>{source.name}</h3>
     </div>
-    {source.audience === 'editors' && <p className="mb-2 text-xs text-muted-foreground">This PDF is restricted to owner and editors only. Copying text from it into a shared markup note reveals that text to all model readers.</p>}
-    <CutsheetPage key={page} {...props} pdf={doc.pdf} page={page} digest={doc.digest} assetRef={source.id} marks={marks} />
+    {source.audience === 'editors' && <p className="px-3 py-1.5 text-xs text-(--mutiny-muted)">This PDF is restricted to owner and editors only. Copying text from it into a shared markup note reveals that text to all model readers.</p>}
+    <CutsheetPage key={JSON.stringify([draftScope, page, props.canEdit])} draftScope={draftScope} {...props} pdf={doc.pdf} page={page} digest={doc.digest} assetRef={source.id} marks={marks}
+      focusPage={focusPage} fromFiles={fromFiles} markedPages={markedPages} memory={memory} onPage={n => {
+        setFocusPage(true)
+        if (memory) memory.page = n
+        setPage(n)
+      }} />
   </section>
 }

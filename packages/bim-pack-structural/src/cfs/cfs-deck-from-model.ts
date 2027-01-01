@@ -8,7 +8,7 @@ import { Asked, KeptFraming, sameAnswer } from "./cfs-kept";
 import { floorFrameAt, floorFramingOpenings, floorGirderSupportsOf, floorHoleBox, floorNotFramed, floorSupportsOf, fromFloorFrame, girderBearsOn, toFloorFrame, type FloorFrame } from "../wood-floor/floor-framing-from-model";
 import { frameFloor, insidePolygon, type FloorGirderInput, type FloorMember, type FloorOpeningInput, type FloorStock, type FloorSupportInput } from "../wood-floor/floor-framing-members";
 import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-members";
-import { readRoofHost, ROOF_BEARING_TOLERANCE_MM, roofSupportOf, type RoofHost } from "../wood-roof/roof-framing-from-model";
+import { readRoofHost, ROOF_BEARING_TOLERANCE_MM, roofSupportOf, type RoofHost, type RoofLoadedArea } from "../wood-roof/roof-framing-from-model";
 import { frameRoof, planeZ, type RoofMember, type RoofOpeningInput, type RoofSupportInput } from "../wood-roof/roof-framing-members";
 import { canRoll, selectedProduct, twiceSelected, type CfsRolling } from "./cfs-catalog";
 import { productConflicts } from "./cfs-product-check";
@@ -99,6 +99,8 @@ interface Laid {
   readonly area: DeckArea | null;
   /** What the layout leaves to be framed by hand, for the list of what is open. */
   readonly byHand?: readonly string[];
+  /** Each plane of a roof: which roof it belongs to, and the parts of it that carry load. */
+  readonly planes?: readonly RoofLoadedArea[];
 }
 
 /** The plan the loads come from: its regions with their openings, for the width each member carries. */
@@ -120,6 +122,15 @@ export function cfsDeckDrawing(elements: Elements, el: BimElement): readonly Cfs
   // Saved as parts, the parts are the drawing. A set that frames nothing, and one of trusses, has no layout.
   if (!kind || readCfsDeckSettings(el).settings.saved) return [];
   return kept.layout(elements, el, (ask) => compute(ask, el, kind, undefined, undefined, "layout"))?.members ?? [];
+}
+
+/** The laid members and the plan they carry, without a design: what a load path is read from. Null where the set frames nothing, or is trusses: `cfsDeckOf` says why. */
+export function cfsDeckLayout(elements: Elements, el: BimElement): { readonly members: readonly CfsDeckMember[]; readonly complete: boolean; readonly why: string | null; readonly reads: readonly string[]; readonly planes: readonly RoofLoadedArea[] } | null {
+  const kind = cfsDeckKind(el);
+  const laid = kind ? kept.layout(elements, el, (ask) => compute(ask, el, kind, undefined, undefined, "layout")) : undefined;
+  if (!laid) return null;
+  const complete = isComplete(laid.findings) && laid.members.length > 0;
+  return { members: laid.members, complete, why: complete ? null : (laid.findings.find((f) => f.severity === "error" || f.incomplete)?.message ?? "it has no members"), reads: laid.reads, planes: laid.planes ?? [] };
 }
 
 /** The same set with other settings, worked out and not stored: to compare options. With "layout" it is laid out and not checked: never read that for strength. */
@@ -699,6 +710,7 @@ function layRoof(ask: Asked, setId: string, roof: BimElement, s: CfsDeckSettings
     signature: inputDigest([host.footprint, host.facets, host.holes, supports.map((x) => [x.id, x.footprint, x.footprint.map((p) => x.topAt(p))]), laidFrom, drawn]),
     area: { regions: host.facets.map((f) => { const covered = host.areas.find((x) => x.facetId === f.id)?.covered ?? []; return { id: f.id, outline: f.outline, openings: openings.filter((o) => !o.facetIds || o.facetIds.includes(f.id)).map((o) => o.outline), ...(covered.length ? { covered } : {}) }; }) },
     byHand,
+    planes: host.joined ? host.areas : host.facets.map((f) => ({ hostId: roof.id, facetId: f.id, loaded: [f.outline], covered: [] })),
   };
 }
 

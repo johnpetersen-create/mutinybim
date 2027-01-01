@@ -42,6 +42,9 @@ export interface CalcSheetTemplateRow {
   readonly discipline?: string;
   /** The subject kinds it can be placed for; absent: project-wide. */
   readonly subjectKinds?: readonly string[];
+  /** Optional model-independent encoder. The owning add-on validates its inputs
+   * and supplies the same scalar options to script and interactive callers. */
+  optionsFromInputs?(inputs: unknown): { readonly options: Readonly<Record<string, string | number>> } | PackRefusal;
   build(model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | PackRefusal;
   /**
    * Whether the sheet reads the whole model rather than its bound inputs and

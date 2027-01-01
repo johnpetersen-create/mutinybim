@@ -15,6 +15,7 @@ import { parseAgentSubject } from "../authorship/author";
 import { canonicalJson } from "../canonical";
 import { filterPrivateNotesFor } from "../graph/record-bedrock";
 import { hostedIds } from "../qto/hosted";
+import { isLiveElement } from "../store";
 import { elementLevel } from "../surfaces/faces";
 import {
   COORDINATION_PERMISSION_MODES,
@@ -500,12 +501,8 @@ export function diffElementFields(
   after: BimElement | undefined,
   watchedFields?: readonly string[],
 ): readonly CoordinationFieldChange[] {
-  if (!before && !after) return [];
-  if (before && !after) {
-    return [{ field: "existence", previous: "present", current: "removed" }];
-  }
-  if (!before && after) {
-    return [{ field: "existence", previous: "absent", current: "created" }];
+  if (!isLiveElement(before)) {
+    return isLiveElement(after) ? [{ field: "existence", previous: "absent", current: "created" }] : [];
   }
   return compareCoordinationBaseline(captureElementBaseline(before, watchedFields), after, watchedFields);
 }
@@ -516,7 +513,7 @@ export function compareCoordinationBaseline(
   after: BimElement | undefined,
   watchedFields?: readonly string[],
 ): readonly CoordinationFieldChange[] {
-  if (!after) return [{ field: "existence", previous: "present", current: "removed" }];
+  if (!isLiveElement(after)) return [{ field: "existence", previous: "present", current: "removed" }];
   const changes: CoordinationFieldChange[] = [];
   const afterSnap = captureElementBaseline(after, watchedFields);
   const allKeys = new Set(watchedFields?.length ? watchedFields : [...Object.keys(beforeSnap), ...Object.keys(afterSnap)]);

@@ -111,13 +111,14 @@ describe("the hole a door or window cuts can reach past it", () => {
     m.ok({ type: "move_elements", ids: ["o"], delta: { x: -3000, y: 0 } });
     // The physical round profile carries a 0.001 mm tessellation allowance.
     const [start, end] = hole(m.head, "o");
-    expect(start).toBeCloseTo(50, 2);
-    expect(end).toBeCloseTo(450, 2);
+    // A plain opening goes right up to the wall's start; only a door or window stops 50 mm short.
+    expect(start).toBeCloseTo(0, 2);
+    expect(end).toBeCloseTo(400, 2);
     const clearShape = { type: "set_element_values", elementIds: [source === "instance" ? "o" : "t"], values: { "opening.shape": null } };
     expect(m.refused(clearShape)).toMatch(/run past the end/);
     m.ok({ type: "move_elements", ids: ["o"], delta: { x: 300, y: 0 } });
     m.ok(clearShape);
-    expect(hole(m.head, "o").slice(0, 2)).toEqual([50, 750]);
+    expect(hole(m.head, "o").slice(0, 2)).toEqual([0, 700]);
   });
 
   it("dragging the wall's end refuses to leave a hole running past it, though the door alone would fit", () => {

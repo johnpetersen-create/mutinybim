@@ -58,11 +58,19 @@ Keep the destination open. Your source and destination retain separate histories
 
 | Shared comparison result | Next step |
 | --- | --- |
-| `requestPermission` | Ask the owner to allow a fork on your accepted personal share at the current revision. Check again with **Preview selection**. |
+| `requestPermission` | Choose **Check or request fork permission**. In Share choose **Request fork** for the current revision. After approval choose **Preview selection** again. |
 | `fork` | Open **Fork to My models** in a separate tab. Create the copy, return to the original comparison and choose **Preview selection** again. In BIM Script use `host.model-access` with `forkStatus`, then `fork` with the matching permission, revision and a fresh request ID. Approve that copy separately. |
 | `useSnapshot` | Choose **Use retained snapshot**. The host checks the receipt and previews your decisions using revision 0 of your own copy. Later edits in that copy stay separate. |
 | `compareLatest` | No matching snapshot is available for this older revision. Compare current Main and review its differences before requesting permission. |
 | `unavailable` | Check the connection and fork support before retrying. |
+
+### Request a copy
+
+An accepted personal share is required. Organization access alone cannot authorize a copy. The owner sees **Review fork requests** in **My models** and can approve or decline in **Share**. The requester can cancel there. Approval lets that account keep independent copies of the specified revision after sharing ends. It leaves both models untouched until the requester chooses **Fork to My models**. If Main advances, request the new revision. Approving the new revision replaces any older permission for that recipient.
+
+In hosted BIM Script use `host.model-access` version `1`. Run `forkStatus` on source Main and check `requestsAvailable`. Use the returned direct `grantId` and current `revision` for `requestFork`. Run `forkRequests` with `model_id: "new"` for the account inbox. Check the recipient and revision through `forkStatus` on the model before answering. Pass the pending `requestId` and `revision` to `approveForkRequest` or `declineForkRequest` as owner, or `cancelForkRequest` as requester. Each write requires a separate confirmed preview. If requests are unavailable on a Supabase host, check that the model fork requests migration is installed.
+
+### Stage selected changes
 
 With `useSnapshot`, repeat your `host.reconciliation` request with the original source, both pins and decisions. Add `snapshot` using the returned `handoff.snapshot` ID. For example, the following values preview an adoption without creating a branch.
 

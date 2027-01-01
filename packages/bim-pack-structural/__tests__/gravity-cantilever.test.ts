@@ -12,6 +12,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, defineScript, runScript, sliceModel, structural, units, type ScriptContext } from "@permitzip/bim-script";
 import { floorMemberGeometryOf, gravityTransferOf, pathMemberGeometry } from "../src";
+import { studLoads } from "../src/gravity-transfer/path-members";
 
 installFirstPartyAddOns();
 const FEATURES: string[] = [ELEMENTS_CREATE_FEATURE, ELEMENTS_CORE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE];
@@ -68,6 +69,17 @@ describe("a cantilevered floor on the gravity path", () => {
     // 14 ft x 12 ft x 10 psf.
     expect(eq.applied.dead / LB).toBeCloseTo(1680, 1);
     expect(Math.abs(eq.residual.dead)).toBeLessThan(0.01);
+  });
+
+  it("gives the studs at the back the load with nothing on the overhang, and says so", () => {
+    // 53.33 plf over 14 ft is 746.67 lb, 277.30 lb of it at wW with every span loaded. The 3 ft past wC lifts wW by 160 x 18 / 129.25 = 22.28 lb.
+    const read = readOf(plain);
+    const back = (r: typeof read.result) => r.spans.find((s) => s.label.startsWith("J4:"))!.reactionA.floor_live / LB;
+    expect(back(read.result)).toBeCloseTo(277.3, 1);
+    expect(back(read.heaviest)).toBeCloseTo(277.3 + 22.28, 1);
+    const stud = studLoads(read.heaviest.walls.find((w) => w.id === "wW-1")!, 406.4)[0]!;
+    expect(stud.floor_live).toBeGreaterThan(studLoads(read.result.walls.find((w) => w.id === "wW-1")!, 406.4)[0]!.floor_live * 1.05);
+    expect(read.findings.filter((f) => f.code === "pattern-load").map((f) => f.message)).toEqual([expect.stringMatching(/^\d+ supports? carr/)]);
   });
 
   it("carries a wall near the free end on the overhang, and says what lifts behind it", () => {

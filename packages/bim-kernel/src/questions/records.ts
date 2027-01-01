@@ -107,6 +107,12 @@ export function readQuestionRecord(raw: unknown): ReadResult<Question> {
   return readStored(raw, questionProblem);
 }
 
+/** Only an explicit written answer can be copied into another record. */
+export function writtenQuestionAnswer(q: Question): string | undefined {
+  if (q.status !== "answered" || typeof q.answer !== "string") return undefined;
+  return q.answer.trim() || undefined;
+}
+
 /** Why a stored value isn't an answer body, or null. A link to anything commercial is refused: an answer never links a change order or a price. */
 function answerProblem(raw: unknown): string | null {
   if (!isRecord(raw)) return "an answer must be an object";

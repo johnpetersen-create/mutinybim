@@ -191,6 +191,44 @@ describe("a house's braced wall lines", () => {
     expect(read(await restate({ south: { walls: [{ wall: id.south!, method: "XYZ" }] } })).findings.find((f) => f.code === "method")?.message).toMatch(/XYZ is not a bracing method/);
     expect(errors(await restate({ drop: "N" }))).toEqual(["one-line"]);
   });
+  it("in SDC D1, lines 30 ft apart need a single room of 900 sq ft at most stated between them", async () => {
+    const seismic = { ft: 5, lineLengthFt: 30, source };
+    const at = async (wideRooms?: WallBracingBasis["wideRooms"], sdc: "C" | "D1" = "D1") => {
+      const s = spec({ basis: { seismic: { sdc, source }, dead: { wallPsf: 14, roofPsf: 15, source }, ...(wideRooms ? { wideRooms } : {}) } });
+      return read(await run(house, (ctx) => { structural.wallBracing(ctx, { ...s, lines: s.lines.map((l) => ({ ...l, seismic })), id: id.set! }); }));
+    };
+    const rooms = (r: ReturnType<typeof read>) => r.findings.filter((f) => f.code === "spacing-room").map((f) => f.line);
+    // W and E are 30 ft apart; S and N are 24 ft apart and need nothing said.
+    const bare = await at();
+    expect(rooms(bare)).toEqual(["W", "E"]);
+    expect(bare.lines.find((l) => l.id === "W")).toMatchObject({ requiredFt: null, status: "not_worked_out" });
+    const room = (areaSqFt: number, lines: [string, string] = ["E", "W"]) => ({ lines, areaSqFt, source });
+    const stated = await at([room(720)]);
+    expect(stated.findings.filter((f) => f.severity === "error")).toEqual([]);
+    expect(stated.lines.find((l) => l.id === "W")!.requiredFt).toBeGreaterThan(0);
+    expect(rooms(await at([room(900)]))).toEqual([]);
+    expect(rooms(await at([room(720), room(901, ["W", "E"])]))).toEqual(["W", "E"]);
+    expect(rooms(await at([room(720, ["W", "W"])]))).toEqual(["W", "E"]);
+    expect(rooms(await at([room(901)]))).toEqual(["W", "E"]);
+    expect(rooms(await at([room(720, ["S", "W"])]))).toEqual(["W", "E"]);
+    expect(rooms(await at(undefined, "C"))).toEqual([]);
+    expect((await at([room(720), room(500, ["S", "N"])])).findings.map((f) => f.code)).toContain("wide-rooms");
+  });
+  it("outside the tables with every line designed in a lateral system: said, and no longer an error of its own", async () => {
+    const lateral = { designed: { lateral: "nothing", source } };
+    const all = async (over: Partial<WallBracingLine>) => {
+      const s = spec({ basis: { wind: { mph: 150, exposure: "B", source } } });
+      return read(await run(house, (ctx) => { structural.wallBracing(ctx, { ...s, lines: s.lines.map((l) => ({ ...l, ...(l.id === "S" ? { ...lateral, ...over } : lateral) })), id: id.set! }); }));
+    };
+    const scope = (r: ReturnType<typeof read>) => r.findings.find((f) => f.code === "wind-scope")!;
+    const every = await all({});
+    expect(scope(every)).toMatchObject({ severity: "info", message: expect.stringMatching(/Every line here names a lateral system/) });
+    // The design itself is still looked at: this one names a system that isn't there.
+    expect([every.complete, every.findings.filter((f) => f.severity === "error").map((f) => f.code)]).toEqual([false, Array(4).fill("design-missing")]);
+    // One line braced by the tables, or designed where nothing here can check it, and it is an error again.
+    const one = await all({ designed: { source } });
+    expect(scope(one)).toMatchObject({ severity: "error", message: expect.stringMatching(/nothing here checks it: S$/) });
+  });
   it("runs only under a confirmed IRC 2021", async () => {
     const wrong = { ...house, elements: Object.fromEntries(Object.entries(house.elements).filter(([k]) => k !== "det-irc")) } as ModelState;
     expect(errors(wrong)).toEqual(["code-of-record"]);

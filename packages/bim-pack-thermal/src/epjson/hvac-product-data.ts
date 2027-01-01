@@ -46,7 +46,10 @@ export const HVAC_RATING_PARAMS = {
   heatingCapacityBtuh: "heating_capacity_btuh",
   supplementalHeatKw: "supplemental_heat_kw",
   airflowCfm: "supply_airflow_cfm",
+  heatingAirflowCfm: "heating_supply_cfm",
   outdoorAirCfm: "outdoor_cfm",
+  /** Balanced intake at low speed, independent of the CO2 reset floor dcv_min_outdoor_low_fan_cfm. */
+  lowFanOutdoorAirCfm: "low_fan_outdoor_cfm",
   /** The outdoor airflow set for heating, when it differs. Under CO2 control, `dcv_min_outdoor_heating_cfm` is a different value: how far that control may close the damper. */
   heatingOutdoorAirCfm: "heating_outdoor_cfm",
   seer2: "seer2",
@@ -78,7 +81,9 @@ export const HVAC_RATING_PARAM_DEFS: readonly HvacRatingParamDef[] = [
   { name: HVAC_RATING_PARAMS.heatingCapacityBtuh, label: "Rated heating capacity (output)", kind: "number", unit: "btuh", min: 0 },
   { name: HVAC_RATING_PARAMS.supplementalHeatKw, label: "Supplemental electric heat", kind: "number", unit: "kw", min: 0 },
   { name: HVAC_RATING_PARAMS.airflowCfm, label: "Rated supply airflow", kind: "number", unit: "cfm", min: 0 },
+  { name: HVAC_RATING_PARAMS.heatingAirflowCfm, label: "Supply airflow, heating", kind: "number", unit: "cfm", min: 0 },
   { name: HVAC_RATING_PARAMS.outdoorAirCfm, label: "Outdoor airflow", kind: "number", unit: "cfm", min: 0 },
+  { name: HVAC_RATING_PARAMS.lowFanOutdoorAirCfm, label: "Outdoor airflow, low fan", kind: "number", unit: "cfm", min: 0 },
   { name: HVAC_RATING_PARAMS.heatingOutdoorAirCfm, label: "Outdoor airflow, heating", kind: "number", unit: "cfm", min: 0 },
   { name: HVAC_RATING_PARAMS.seer2, label: "SEER2", kind: "number", unit: "none", min: 0, max: 60 },
   { name: HVAC_RATING_PARAMS.eer2, label: "EER2", kind: "number", unit: "none", min: 0, max: 40 },
@@ -116,7 +121,10 @@ export interface HvacProductData {
   readonly heatingInputW?: Sourced<number>;
   readonly supplementalHeatW?: Sourced<number>;
   readonly airflowM3s?: Sourced<number>;
+  /** Total supply on a heating call. Omit when the rated supply applies. */
+  readonly heatingAirflowM3s?: Sourced<number>;
   readonly outdoorAirM3s?: Sourced<number>;
+  readonly lowFanOutdoorAirM3s?: Sourced<number>;
   /** Stated only when the unit has its own outdoor airflow for heating. */
   readonly heatingOutdoorAirM3s?: Sourced<number>;
   readonly seer2?: Sourced<number>;
@@ -140,7 +148,7 @@ export interface HvacProductDataInput {
 }
 
 const rating = (name: string, v: unknown): number | undefined =>
-  typeof v === "number" && Number.isFinite(v) && (v > 0 || (v === 0 && name === HVAC_RATING_PARAMS.heatingOutdoorAirCfm)) ? v : undefined;
+  typeof v === "number" && Number.isFinite(v) && (v > 0 || (v === 0 && (name === HVAC_RATING_PARAMS.heatingOutdoorAirCfm || name === HVAC_RATING_PARAMS.lowFanOutdoorAirCfm))) ? v : undefined;
 
 /** The part's own value of a parameter (instance, then type), then the first section that states it. */
 function readParam(input: HvacProductDataInput, name: string, sectionRole?: RegExp): Sourced<number> | undefined {
@@ -341,7 +349,9 @@ export function readHvacProductData(input: HvacProductDataInput): HvacProductDat
     ...(heatingInputW ? { heatingInputW } : {}),
     ...(supplementalHeatW ? { supplementalHeatW } : {}),
     ...(airflowM3s ? { airflowM3s } : {}),
+    ...optional("heatingAirflowM3s", first(input, [[HVAC_RATING_PARAMS.heatingAirflowCfm, CFM_TO_M3S]])),
     ...(outdoorAirM3s ? { outdoorAirM3s } : {}),
+    ...optional("lowFanOutdoorAirM3s", first(input, [[HVAC_RATING_PARAMS.lowFanOutdoorAirCfm, CFM_TO_M3S]])),
     ...(heatingOutdoorAirM3s ? { heatingOutdoorAirM3s } : {}),
     ...optional("seer2", readParam(input, HVAC_RATING_PARAMS.seer2)),
     ...optional("eer2", readParam(input, HVAC_RATING_PARAMS.eer2)),

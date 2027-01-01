@@ -41,6 +41,7 @@ export function roofFramingSheetSpec(model: ModelState, request: CalcSheetBuildR
   const schedule = roofSchedule(read.members);
   const cuts = roofCutList(read.members, unitSystemOf(model) === "metric" ? 1 : undefined);
   const trusses = read.system === "trusses";
+  const spacing = trusses ? null : read.settings.settings.spacingMm;
   const state = read.complete ? (read.stale ? "SAVED AND STALE: save it again" : read.saved ? "saved as parts" : trusses ? "trusses checked for fit" : "derived from the roof") : trusses ? "INCOMPLETE: a truss does not fit" : "INCOMPLETE: not every rafter is framed";
   // One row per distinct seat: the rafters' birdsmouths.
   const seats = new Map<string, number>();
@@ -53,7 +54,7 @@ export function roofFramingSheetSpec(model: ModelState, request: CalcSheetBuildR
     template: ROOF_FRAMING_SHEET_ID,
     title: `Roof framing ${el.id}${read.roofId ? ` of ${read.roofId}` : ""}: ${state}`,
     inputs: [
-      { key: "members", label: "Members", unit: "1", bind: { from: "typed", value: read.members.length }, basis: trusses ? "trusses: none framed here" : "worked out from the roof's planes, its holes and the stated supports" },
+      { key: "members", label: "Members", unit: "1", bind: { from: "typed", value: read.members.length }, basis: trusses ? "trusses: none framed here" : `worked out from the roof's planes, its holes and the stated supports${spacing === null ? "" : `, rafter spacing ${lengthText(spacing, unitSystemOf(model))}`}` },
       { key: "pieces", label: "Pieces to cut", unit: "1", bind: { from: "typed", value: cuts.reduce((a, c) => a + c.count, 0) }, basis: "one per ply" },
       { key: "trusses", label: "Trusses checked", unit: "1", bind: { from: "typed", value: read.trusses.length }, basis: "placed truss parts listed on the framing" },
     ],

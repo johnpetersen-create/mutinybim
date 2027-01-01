@@ -66,12 +66,14 @@ import {
   VIEW_ROOM_LABEL_FORMAT_FEATURE,
   VIEW_TYPE_MARK_FALLBACK_FEATURE,
   VIEW_HIDE_UNPLACED_MARKS_FEATURE,
+  VIEW_RUN_LABEL_ASIDE_FEATURE,
   VIEW_RUN_LABEL_MOVES_FEATURE,
   VIEW_OPENING_MARKS_FEATURE,
   VIEW_GRID_HEADS_FEATURE,
   VIEW_MARKER_LEVEL_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_HALFTONE_ELEMENTS_FEATURE,
+  VIEW_FULL_INK_ELEMENTS_FEATURE,
   VIEW_HATCHED_ELEMENTS_FEATURE,
   VIEW_INSTALL_STATUS_FILTER_FEATURE,
   VIEW_PROFILE_FEATURE,
@@ -460,6 +462,8 @@ const siteImagerySchema = z.object({ show: z.boolean(), opacityPct: z.number().f
 const referenceLabelsSchema = z.array(z.string().min(1).max(64)).max(20);
 const partMarkFilterSchema = z.strictObject({ disciplines: z.array(disciplineSchema).min(1).max(20).optional(), categories: z.array(categoryIdSchema).min(1).max(40).optional() })
   .refine((f) => f.disciplines !== undefined || f.categories !== undefined, "Give disciplines, categories or both. To mark every part, clear the filter");
+/** Paper mm by a code's place along its run. */
+const codeDistances = z.record(z.string().regex(/^(all|0|[1-9]\d{0,3})$/, 'a code\'s place from the run\'s start ("0"), or "all"'), z.number().finite().min(-500).max(500));
 const gridHeadsSchema = z
   .object({
     auto: z.boolean().optional(),
@@ -499,6 +503,7 @@ const viewPropsPatchObject = z
     /** Elements drawn halftone in this view only; [] clears the list. */
     halftoneElementIds: viewVisibilityFields.halftoneElementIds,
     /** Elements whose seen faces this view hatches; [] clears the list. */
+    fullInkElementIds: viewVisibilityFields.fullInkElementIds,
     hatchedElementIds: viewVisibilityFields.hatchedElementIds,
     /** Saved installed-status filter and printed status hatches (#2291); null clears it. */
     installStatusFilter: viewVisibilityFields.installStatusFilter.nullable(),
@@ -530,7 +535,7 @@ const viewPropsPatchObject = z
     gridHeadOffsetsMm: z.record(id, z.number().finite().min(-50).max(50)).refine((o) => Object.keys(o).length <= 512, "Offset at most 512 grid heads in a view."),
     /** Plans: a run's own labels moved in this view, paper mm, by run id. Replaces the whole setting; {} puts them all back. */
     runLabelMoves: z
-      .record(id, z.object({ code: z.record(z.string().regex(/^(all|0|[1-9]\d{0,3})$/, 'a code\'s place from the run\'s start ("0"), or "all"'), z.number().finite().min(-500).max(500)).optional(), size: z.object({ x: z.number().finite().min(-500).max(500), y: z.number().finite().min(-500).max(500) }).strict().optional() }).strict())
+      .record(id, z.object({ code: codeDistances.optional(), aside: codeDistances.optional(), size: z.object({ x: z.number().finite().min(-500).max(500), y: z.number().finite().min(-500).max(500) }).strict().optional() }).strict())
       .refine((o) => Object.keys(o).length <= 512, "Move the labels of at most 512 runs in a view."),
     /** Plans: doors' and windows' own marks moved (paper mm) or hidden in this view, by opening id. Replaces the whole setting; {} puts them all back. */
     openingMarks: z
@@ -647,6 +652,8 @@ const ROOM_LABEL_FORMAT_UNREAD = "A room label format can't be saved on a view y
 const TYPE_MARK_FALLBACK_UNREAD = "Turning off the type mark fallback can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const HIDE_UNPLACED_MARKS_UNREAD = "Hiding unplaced section and elevation marks can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const RUN_LABEL_MOVES_UNREAD = "A moved run label can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+const RUN_LABEL_ASIDE_UNREAD = "A run label moved off its pipe can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+const movesAside = (moves: unknown): boolean => Object.values((moves ?? {}) as NonNullable<ViewProps["runLabelMoves"]>).some((m) => m.aside !== undefined);
 const EQUIPMENT_BELOW_UNREAD = "Showing equipment below the bottom of a plan can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const REFERENCE_LABELS_UNREAD = "Which disciplines' labels a plan prints can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const OPENING_MARKS_UNREAD = "A door or window mark moved or hidden in one view can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
@@ -727,6 +734,11 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
     const previous = (existing as ViewProps | undefined)?.halftoneElementIds;
     if (canonicalJson(greyed) !== canonicalJson(previous ?? [])) return HALFTONE_IDS_UNREAD;
   }
+  const inked = (restored.props as ViewProps | undefined)?.fullInkElementIds;
+  if (inked?.length && !peersReadStoredFeature(VIEW_FULL_INK_ELEMENTS_FEATURE)) {
+    const previous = (existing as ViewProps | undefined)?.fullInkElementIds;
+    if (canonicalJson(inked) !== canonicalJson(previous ?? [])) return FULL_INK_IDS_UNREAD;
+  }
   const hatched = (restored.props as ViewProps | undefined)?.hatchedElementIds;
   if (hatched?.length && !peersReadStoredFeature(VIEW_HATCHED_ELEMENTS_FEATURE)) {
     const previous = (existing as ViewProps | undefined)?.hatchedElementIds;
@@ -784,6 +796,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   if (restored.props?.roomLabelFormat !== undefined && restored.props.roomLabelFormat !== existing?.roomLabelFormat && !peersReadStoredFeature(VIEW_ROOM_LABEL_FORMAT_FEATURE)) return ROOM_LABEL_FORMAT_UNREAD;
   if (restored.props?.hideUnplacedMarks !== undefined && restored.props.hideUnplacedMarks !== existing?.hideUnplacedMarks && !peersReadStoredFeature(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) return HIDE_UNPLACED_MARKS_UNREAD;
   if (restored.props?.runLabelMoves !== undefined && !peersReadStoredFeature(VIEW_RUN_LABEL_MOVES_FEATURE) && canonicalJson(existing?.runLabelMoves ?? null) !== canonicalJson(restored.props.runLabelMoves)) return RUN_LABEL_MOVES_UNREAD;
+  if (movesAside(restored.props?.runLabelMoves) && !peersReadStoredFeature(VIEW_RUN_LABEL_ASIDE_FEATURE) && canonicalJson(existing?.runLabelMoves ?? null) !== canonicalJson(restored.props?.runLabelMoves)) return RUN_LABEL_ASIDE_UNREAD;
   if (restored.props?.equipmentBelowBottom !== undefined && restored.props.equipmentBelowBottom !== existing?.equipmentBelowBottom && !peersReadStoredFeature(VIEW_EQUIPMENT_BELOW_FEATURE)) return EQUIPMENT_BELOW_UNREAD;
   if (restored.props?.referenceLabels !== undefined && canonicalJson(restored.props.referenceLabels) !== canonicalJson(existing?.referenceLabels ?? null) && !peersReadStoredFeature(VIEW_REFERENCE_LABELS_FEATURE)) return REFERENCE_LABELS_UNREAD;
   if (restored.props?.openingMarks !== undefined && !peersReadStoredFeature(VIEW_OPENING_MARKS_FEATURE) && canonicalJson(existing?.openingMarks ?? null) !== canonicalJson(restored.props.openingMarks)) return OPENING_MARKS_UNREAD;
@@ -842,6 +855,7 @@ function checkViewGraphicsPatch(viewType: ViewElement["viewType"], patch: Readon
   if (patch?.roomLabelFormat !== undefined && !peerReads(VIEW_ROOM_LABEL_FORMAT_FEATURE)) fail(ROOM_LABEL_FORMAT_UNREAD, [viewId]);
   if (patch?.hideUnplacedMarks !== undefined && !peerReads(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) fail(HIDE_UNPLACED_MARKS_UNREAD, [viewId]);
   if (patch?.runLabelMoves !== undefined && !peerReads(VIEW_RUN_LABEL_MOVES_FEATURE)) fail(RUN_LABEL_MOVES_UNREAD, [viewId]);
+  if (movesAside(patch?.runLabelMoves) && !peerReads(VIEW_RUN_LABEL_ASIDE_FEATURE)) fail(RUN_LABEL_ASIDE_UNREAD, [viewId]);
   if (patch?.equipmentBelowBottom !== undefined && !peerReads(VIEW_EQUIPMENT_BELOW_FEATURE)) fail(EQUIPMENT_BELOW_UNREAD, [viewId]);
   if (patch?.referenceLabels != null && !peerReads(VIEW_REFERENCE_LABELS_FEATURE)) fail(REFERENCE_LABELS_UNREAD, [viewId]);
   if (patch?.openingMarks !== undefined && !peerReads(VIEW_OPENING_MARKS_FEATURE)) fail(OPENING_MARKS_UNREAD, [viewId]);
@@ -1654,9 +1668,26 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
   return SCHEDULE_KINDS.filter((k) => k !== set[0] && current?.[k] !== undefined);
 }
 
+/** An element is greyed by id or inked by id in a view, never both: the list this edit set keeps it. */
+function oneInkEach(props: ViewProps, inkSet: boolean, greySet: boolean): ViewProps {
+  const { halftoneElementIds: greyed, fullInkElementIds: inked, ...rest } = props;
+  if (!greyed || !inked) return props;
+  if (inkSet && greySet) {
+    const grey = new Set(greyed);
+    const both = inked.filter((id) => grey.has(id));
+    if (both.length > 0) fail("An element can't be both grey and in full ink in one view. Name it in one of the two lists.", both);
+    return props;
+  }
+  const kept = new Set(inkSet ? inked : greyed);
+  const left = (inkSet ? greyed : inked).filter((id) => !kept.has(id));
+  const nextGreyed = inkSet ? left : greyed;
+  const nextInked = inkSet ? inked : left;
+  return { ...rest, ...(nextGreyed.length > 0 ? { halftoneElementIds: nextGreyed } : {}), ...(nextInked.length > 0 ? { fullInkElementIds: nextInked } : {}) };
+}
+
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, runLabelMoves, openingMarks, hiddenElementIds, halftoneElementIds, hatchedElementIds, installStatusFilter, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, partMarkFilter, referenceLabels, showOnlyDisciplines, ...rest } = patch;
+  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, runLabelMoves, openingMarks, hiddenElementIds, halftoneElementIds, fullInkElementIds, hatchedElementIds, installStatusFilter, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, partMarkFilter, referenceLabels, showOnlyDisciplines, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
   if (level !== undefined) {
     const { level: _old, ...without } = merged;
@@ -1763,6 +1794,12 @@ function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPr
     const deduped = [...new Set(halftoneElementIds)];
     merged = deduped.length === 0 ? withoutHalftone : { ...withoutHalftone, halftoneElementIds: deduped };
   }
+  if (fullInkElementIds !== undefined) {
+    const { fullInkElementIds: _oldInked, ...withoutInked } = merged;
+    const deduped = [...new Set(fullInkElementIds)];
+    merged = deduped.length === 0 ? withoutInked : { ...withoutInked, fullInkElementIds: deduped };
+  }
+  if (fullInkElementIds !== undefined || halftoneElementIds !== undefined) merged = oneInkEach(merged, fullInkElementIds !== undefined, halftoneElementIds !== undefined);
   if (hatchedElementIds !== undefined) {
     const { hatchedElementIds: _oldHatched, ...withoutHatched } = merged;
     const deduped = [...new Set(hatchedElementIds)];
@@ -2053,7 +2090,7 @@ function refuseRunLabelMoves(model: Pick<ModelState, "elements">, viewType: View
     if (!el && stored?.[id]) continue;
     if (!el) fail(`${id} isn't in this model, so it has no label to move.`, [viewId], "element_not_found");
     if (el.kind !== "run_segment") fail(`${id} isn't a straight run, so it prints no label of its own to move.`, [id], "wrong_kind");
-    if (!move.size && Object.keys(move.code ?? {}).length === 0) fail(`Say how far to move ${id}'s label, or leave it out to put it back.`, [id]);
+    if (!move.size && Object.keys({ ...move.code, ...move.aside }).length === 0) fail(`Say how far to move ${id}'s label, or leave it out to put it back.`, [id]);
   }
 }
 
@@ -2116,6 +2153,7 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (props.detailSource !== undefined && !peerReads(DETAIL_SOURCE_FEATURE)) fail("Where a placed detail came from can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if (props.halftoneElementIds && props.halftoneElementIds.length > 0 && !peerReads(VIEW_HALFTONE_ELEMENTS_FEATURE)) fail(HALFTONE_IDS_UNREAD, [viewId]);
+  if (props.fullInkElementIds && props.fullInkElementIds.length > 0 && !peerReads(VIEW_FULL_INK_ELEMENTS_FEATURE)) fail(FULL_INK_IDS_UNREAD, [viewId]);
   if (props.hatchedElementIds && props.hatchedElementIds.length > 0 && !peerReads(VIEW_HATCHED_ELEMENTS_FEATURE)) fail(HATCHED_IDS_UNREAD, [viewId]);
   if (props.installStatusFilter !== undefined) {
     if (viewType === "schedule" || viewType === "chart" || viewType === "detail" || viewType === "profile") {
@@ -4140,5 +4178,6 @@ function refusal(message: string, ids: readonly ElementId[], code: "invalid_valu
 
 const SHEET_SETS_UNREAD = "Sheet sets can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
 const HALFTONE_IDS_UNREAD = "Greying individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
+const FULL_INK_IDS_UNREAD = "Full ink for individual elements in a view can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const HATCHED_IDS_UNREAD = "Hatching individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
 const INSTALL_STATUS_FILTER_UNREAD = "Saving an installed-status filter on a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";

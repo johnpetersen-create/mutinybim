@@ -82,6 +82,12 @@ function unsendable(command: Command): string | null {
   }
   return `That edit can't be saved: ${issue?.message ?? "a value is out of range"}${field ? ` (${field})` : ""}. Nothing was saved.`;
 }
+/** Older authorities read independent decisions, but reject the extra source precondition. */
+function sendsCheckedAnswer(command: Command): boolean {
+  if (command.type === "batch_edits") return command.commands.some(sendsCheckedAnswer);
+  return command.type === "record_determination" && command.fromAnswer !== undefined;
+}
+
 /** Recent committed changesets kept for undo (the person's own changes are in here). */
 const HISTORY_KEEP = 300;
 
@@ -1148,6 +1154,9 @@ export class SyncClient implements SyncAdapter {
          command.exactCopy.generation !== this.copyGeneration || command.expectedRevision === undefined)) {
       return { ok: false as const, error: { code: "conflict" as const, message: "This edit was previewed on another copy or its copy identity is missing. Preview it again before applying.", elementIds: [] } };
     }
+    if (!peerHas(server, PROTOCOL_FEATURES.graphAnswerCheck) && sendsCheckedAnswer(command)) {
+      return { ok: false as const, error: { code: "invalid_value" as const, message: "Update the model server before promoting an RFI answer to a decision.", elementIds: [] } };
+    }
     if (sendsGroundRole(command) && !peerHas(server, PROTOCOL_FEATURES.linksGroundRole)) {
       return { ok: false as const, error: { code: "invalid_value" as const, message: "Update the model server before saving a conductor ground role.", elementIds: [] } };
     }
@@ -1227,20 +1236,22 @@ export class SyncClient implements SyncAdapter {
     // A downgrade cannot safely resend a strong exact-copy request: the old peer might drop its new field.
     const blockedCopy = (!peerHas(this.serverProtocol, PROTOCOL_FEATURES.exactBatchCopyGeneration) || !this.copyGeneration)
       && [...this.submitted.values()].some(req => req.command.type === "batch_edits" && req.command.exactCopy !== undefined);
+    const blockedAnswer = !peerHas(this.serverProtocol, PROTOCOL_FEATURES.graphAnswerCheck) && [...this.submitted.values()].some(req => sendsCheckedAnswer(req.command));
     const blockedRole = !peerHas(this.serverProtocol, PROTOCOL_FEATURES.linksGroundRole) && [...this.submitted.values()].some(req => sendsGroundRole(req.command));
     const blockedLettering = this.letteringSaves.size > 0 && !peerHas(this.serverProtocol, PROTOCOL_FEATURES.documentsPrintCapitalsOptOut);
     const blockedUndo = !this.importUndoAvailable() && [...this.submitted.values()].some(req => this.blockedImport(req));
     const blockedGrade = this.gradeSaves.size > 0 && [...this.gradeSaves.keys()].some(key => this.gradeChanged(key));
-    const pending = explicitReceipts || blockedCopy || blockedRole || blockedLettering || blockedUndo || blockedGrade ? Math.max(this.pendingCount(), this.submitted.size) : this.pendingCount();
+    const pending = explicitReceipts || blockedCopy || blockedAnswer || blockedRole || blockedLettering || blockedUndo || blockedGrade ? Math.max(this.pendingCount(), this.submitted.size) : this.pendingCount();
     const offline = this.status === "offline" && pending > 0 && explicitReceipts;
     const message = offline ? "Connection lost. Your save is unconfirmed. Keep this tab open."
       : blockedUndo ? "An import undo is unconfirmed. Keep this tab open and reconnect to an updated model server."
       : blockedGrade ? "A pipe edit is unconfirmed. Keep this tab open and reconnect to a server with the same pipe slope support."
+      : blockedAnswer ? "An RFI decision save is unconfirmed. Reconnect to an updated model server."
       : blockedRole ? "A conductor ground role save is unconfirmed. Reconnect to an updated model server."
       : blockedLettering ? "A drawing lettering save is unconfirmed. Reconnect to an updated model server."
       : blockedCopy ? "An exact-copy save is unconfirmed. Reconnect to a model server that supports it."
       : this.receiptOnly.size > 0 ? "Checking your earlier save. Keep this tab open." : waiting ? this.storageMessage : null;
-    return { pending, retrying: this.retrying.size, message, ...(offline || blockedCopy || blockedRole || blockedLettering || blockedUndo || blockedGrade || this.receiptOnly.size ? { unconfirmed: true } : {}) };
+    return { pending, retrying: this.retrying.size, message, ...(offline || blockedCopy || blockedAnswer || blockedRole || blockedLettering || blockedUndo || blockedGrade || this.receiptOnly.size ? { unconfirmed: true } : {}) };
   }
 
   submit(command: Command, opts: SubmitOptions = {}): { ok: true; request: CommandRequest } | { ok: false; error: CommandError } {
@@ -1496,6 +1507,8 @@ export class SyncClient implements SyncAdapter {
     // before trusting the server to preserve an explicit lettering opt-out.
     if (msg.type === "command" && this.letteringSaves.has(msg.request.idempotencyKey) &&
         (this.status === "offline" || this.helloAt !== null || !peerHas(this.serverProtocol, PROTOCOL_FEATURES.documentsPrintCapitalsOptOut))) return;
+    if (msg.type === "command" && (this.status === "offline" || this.helloAt !== null || !peerHas(this.serverProtocol, PROTOCOL_FEATURES.graphAnswerCheck))
+        && sendsCheckedAnswer(msg.request.command)) return;
     if (msg.type === "command" && sendsGroundRole(msg.request.command) &&
         (this.status === "offline" || this.helloAt !== null || !peerHas(this.serverProtocol, PROTOCOL_FEATURES.linksGroundRole))) return;
     // In particular, don't let an old authority silently strip an unknown exactCopy field on resend.

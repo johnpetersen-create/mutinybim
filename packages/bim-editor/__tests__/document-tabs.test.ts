@@ -57,6 +57,20 @@ describe('document tabs', () => {
     expect(documentTabText(plan, index).label).toBe('Top-down plan')
   })
 
+  test('PDFs share the tab strip, survive index changes and persist only their id', () => {
+    const pdf = { kind: 'pdf', id: 's-m101' } as const
+    const scope = { projectId: 'pdf-demo', userId: 'reader' }
+    const tabs = withOpenedTab(withOpenedTab([sheet], pdf), pdf)
+    expect(tabs).toEqual([sheet, pdf])
+    expect(retainOpenTabs(tabs, index, sheet)).toEqual(tabs)
+    expect(documentTabText(pdf, index, 'Source.pdf').label).toEqual('Source.pdf')
+    expect(documentTabText(pdf, index).label).toEqual('PDF')
+    expect(closeOpenTab(tabs, pdf, pdf).active).toEqual(sheet)
+    const unsafe = { ...pdf, name: 'Private.pdf' }
+    writeOpenTabs(scope, [sheet, pdf, unsafe])
+    expect(readOpenTabs(scope)).toEqual(tabs)
+  })
+
   test('open tabs persist per project and ignore a broken value', () => {
     const scope = { projectId: 'proj-42', modelId: 'model-7', userId: 'u-1' }
     localStorage.clear()

@@ -235,3 +235,46 @@ describe("slab key", () => {
     expect(a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2]).toBe(true);
   });
 });
+
+it("reads a foundation mark once per placement pass, even with several possible leader sides", () => {
+  const model = twoBayFrame();
+  const pad = model.elements.F1A;
+  if (pad?.kind !== "component") throw new Error("Missing foundation");
+  let reads = 0;
+  const values = { get mark() { reads++; return "F01"; } };
+  const m = { ...model, elements: { ...model.elements, F1A: { ...pad, values } } };
+  expect(words(key(foundationPlanKey, m, "F1A"))).toContain("F01");
+  // Two placement passes plus one lookup for the supporting frame.
+  expect(reads).toBeLessThanOrEqual(3);
+});
+
+it("keeps each key where a crowded plan always put it", () => {
+  // Recorded before positions were tried one at a time. Keys here run into other keys, several footings and their own, and some need a longer leader.
+  const spots: Readonly<Record<string, readonly [number, number]>> = {
+    C1: [2400, 600], C2: [3000, 2400], F1: [1200, 2700], F2: [2700, 900], F3: [2700, 1800], F4: [2100, 3000], F5: [1200, 3000], F6: [2100, 3000],
+  };
+  const frame = twoBayFrame();
+  const column = frame.elements.C1A, pad = frame.elements.F1A;
+  if (column?.kind !== "column" || pad?.kind !== "component") throw new Error("Missing frame");
+  const rest = Object.entries(frame.elements).filter(([, el]) => el.kind !== "column" && el.kind !== "component");
+  const placed = Object.entries(spots).map(([id, [x, y]]) => [id, id.startsWith("C")
+    ? { ...column, id, position: { x, y } }
+    : { ...pad, id, position: { x, y }, placement: { ...pad.placement, position: { x, y } }, values: { mark: id } }]);
+  const m = { ...frame, elements: Object.fromEntries([...rest, ...placed]) } as ModelState;
+  const at = Object.keys(spots).map((id) => {
+    const word = key(id.startsWith("C") ? columnPlanKey : foundationPlanKey, m, id)?.find((g) => g.form === "tag_place");
+    const line = key(foundationPlanKey, m, id)?.find((g) => g.form === "line");
+    const from = line?.form === "line" ? ` from ${Math.round(line.a.x)},${Math.round(line.a.y)}` : "";
+    return word?.form === "tag_place" ? `${id} ${Math.round(word.at.x)},${Math.round(word.at.y)}${from}` : `${id} none`;
+  });
+  expect(at).toEqual([
+    "C1 2002,370",
+    "C2 3352,2695",
+    "F1 313,1678 from 819,1938",
+    "F2 3587,-122 from 3081,138",
+    "F3 3816,778 from 3310,1038",
+    "F4 2987,4102 from 2481,3762",
+    "F5 2087,4102 from 1581,3762",
+    "F6 913,1678 from 1719,2238",
+  ]);
+});

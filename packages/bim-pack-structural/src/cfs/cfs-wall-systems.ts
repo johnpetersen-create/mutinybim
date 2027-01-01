@@ -13,6 +13,7 @@ import { cfsShearWallSchema, checkCfsShearWall } from "./cfs-shear-wall";
 import { cfsStrapWallSchema, checkCfsStrapWall } from "./cfs-strap-wall";
 import { bendTrack, cfsUpliftSchema, checkCfsTrack, checkCfsUplift, envelope, flangesNetAreaIn2, trackRuns, IN_LINE_IN } from "./cfs-track";
 import type { CfsSeparateItem } from "./cfs-wall-design";
+import type { CfsWallDemand } from "./cfs-takedown";
 import type { CfsWallMember } from "./cfs-wall-members";
 import type { CfsWallDesign, CfsWallSettings } from "./cfs-wall-settings";
 
@@ -58,7 +59,7 @@ export const cfsWallSystemsSchema = z.strictObject({
   header: z.strictObject({ assembly: cfsHeaderSchema.shape.assembly, detail: words, topTrackFlanges: z.enum(["down_over_header", "up"]).optional(), webShare: cfsHeaderSchema.shape.webShare, fasteners: cfsHeaderSchema.shape.fasteners, ends: strength }).optional(),
   /** Net uplift after the dead load the combination allows. */
   uplift: z.strictObject({
-    combination: words, source: words, /** On each common stud. */ studLb: plus, /** Along openings. */ headerPlf: z.number().finite().nonnegative().default(0),
+    combination: words, source: words, /** On each common stud. Left out where the loads come from a gravity path (takedown). */ studLb: plus.optional(), /** Along openings. */ headerPlf: z.number().finite().nonnegative().default(0),
     screws: cfsUpliftSchema.shape.screws, /** How far a stud can stand from an anchor. Half the anchor spacing unless each is placed. */ offAnchorIn: z.number().finite().nonnegative().optional(),
     /** A hold-down on every stud, in place of the track carrying the pull to the anchors. netAreaIn2: what is left of the stud where it is fastened. */ holdDown: strength.extend({ netAreaIn2: plus.optional() }).optional(),
     /** At each side of an opening: header to stud, and stud to foundation. */ opening: z.strictObject({ headerTieLb: plus, holdDownLb: plus, /** What is left of the king at its hold-down's fasteners, counted as S100 J6.2 does. */ kingNetAreaIn2: plus.optional(), source: words }).optional(),
@@ -99,6 +100,8 @@ export interface CfsSystemsInput {
   /** Each full-height stud with the wall it holds. */
   readonly uprights: readonly { readonly m: CfsWallMember; readonly tributaryMm: number; readonly axialLb: number; readonly plf: number }[];
   readonly unbracedMm: (m: CfsWallMember) => number;
+  /** What a gravity path brings it, in place of loads stated by hand. */
+  readonly demand: CfsWallDemand | null;
   readonly codeReason: string | null;
   /** The same for panels that resist earthquakes. */
   readonly seismicReason: string | null;
@@ -120,6 +123,20 @@ export function clearOfJacks(header: CfsWallMember, cripples: readonly CfsWallMe
   return Math.min(...cripples.map((c) => Math.min(c.u0 - (header.u0 + jack), header.u1 - jack - c.u1))) / IN;
 }
 
+/** The shortest bearing the web crippling check takes, S100 G5. */
+const LEAST_BEARING_IN = 0.75;
+/** The load at one place on a header's web: a cripple's, or a member's that comes through the track with no cripple between. */
+export function headerPoint(demand: CfsWallDemand | null, o: FramingOpeningInput, header: CfsWallMember, cripples: readonly CfsWallMember[], plf: number | undefined, spacingMm: number, flangeIn: number | null): { readonly loadLb: number; readonly lengthIn: number; readonly clearIn: number } | null {
+  const over = cripples.filter((m) => m.key.includes("-cripple-t"));
+  const brought = demand?.headers[o.id];
+  if (over.length) {
+    const loadLb = demand ? brought?.pointLb ?? 0 : ((plf ?? 0) * spacingMm) / FT;
+    return loadLb > 0 && flangeIn !== null ? { loadLb, lengthIn: flangeIn, clearIn: clearOfJacks(header, over, o.widthMm) } : null;
+  }
+  // How wide the member over it bears isn't known here, so the least S100 G5 covers is taken.
+  return brought && brought.directIn !== null && brought.pointLb > 0 ? { loadLb: brought.pointLb, lengthIn: LEAST_BEARING_IN, clearIn: brought.directIn - (header.lengthMm - o.widthMm) / 2 / IN - LEAST_BEARING_IN / 2 } : null;
+}
+
 /** The openings whose loaded header has a cripple within 1.5 webs of a jack, so that the two press on one piece of its web (S100 G5). */
 export function headersPressedAcross(settings: CfsWallSettings, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[]): string[] {
   return openings.filter((o) => {
@@ -130,9 +147,64 @@ export function headersPressedAcross(settings: CfsWallSettings, members: readonl
   }).map((o) => o.mark || o.id);
 }
 
+/** What one jack of an opening is checked for where its loads are stated by hand. Null where no load along the opening is stated. */
+export const statedJackLb = (plf: number | undefined, headerMm: number, jacks: number): number | null => (plf === undefined ? null : (plf * headerMm) / FT / jacks);
+
+/** The jacks of each opening with a header, and what each presses on the bottom track with. */
+export function jacksBearing(d: CfsWallDesign, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], demand: CfsWallDemand | null): { readonly name: string; readonly lb: number | null }[] {
+  return openings.flatMap((o) => {
+    const header = members.find((m) => m.openingId === o.id && m.role === "header");
+    const jacks = members.filter((m) => m.openingId === o.id && m.role === "jack_stud");
+    if (!header || !jacks.length) return [];
+    const stated = statedJackLb(d.headerPlf[o.id] ?? d.headerPlf["*"], header.lengthMm, jacks.length);
+    // A jack with loads of its own is checked for those: on top of a path's, and in place of the opening's.
+    const each = jacks.map((m) => { const own = d.members[m.key]?.axialLb; return demand ? (demand.members[m.key]?.downLb ?? 0) + (own ?? 0) : own ?? stated; });
+    return [{ name: o.mark || o.id, lb: each.some((x) => x === null) ? null : Math.max(0, ...each.map((x) => x ?? 0)) }];
+  });
+}
+
+/**
+ * The openings whose jacks press harder on what they bear on than any full-height stud does, or whose load nobody stated.
+ * Until 2026-12-31 a wall with loads stated by hand was checked there for its studs alone (CFS-P6-12).
+ */
+export function jacksBearMore(settings: CfsWallSettings, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], studLb: number): string[] {
+  const d = settings.design;
+  if (!d || d.takedown || !settings.systems?.anchors) return [];
+  return jacksBearing(d, members, openings, null).filter((x) => x.lb === null || x.lb > studLb).map((x) => x.name);
+}
+
+type Upright = CfsSystemsInput["uprights"][number];
+/** The studs and sill cripples someone gave loads of their own, with what each is checked for: on top of a path's share, and in place of the wall's. */
+function ownBearing(d: CfsWallDesign, members: readonly CfsWallMember[], uprights: readonly Upright[], demand: CfsWallDemand | null): Map<string, number> {
+  const stands = members.filter((m) => d.members[m.key] && (uprights.some((x) => x.m.key === m.key) || m.key.includes("-cripple-b")));
+  return new Map(stands.map((m) => [m.key, Math.max(0, (d.members[m.key]?.axialLb ?? 0) + (demand?.members[m.key]?.downLb ?? 0))]));
+}
+
+/** What presses hardest on the bottom track: a stud's share of the wall, a jack, or a member with loads of its own. */
+export function hardestOnTrack(d: CfsWallDesign, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], uprights: readonly Upright[], demand: CfsWallDemand | null): { readonly lb: number; readonly what: string; readonly unsaid: readonly string[] } {
+  const own = ownBearing(d, members, uprights, demand);
+  const jacks = jacksBearing(d, members, openings, demand);
+  const all = [
+    { lb: Math.max(0, ...uprights.filter((x) => !own.has(x.m.key)).map((x) => x.axialLb)), what: "a stud" },
+    ...[...own].map(([key, lb]) => ({ lb, what: key })), ...jacks.map((x) => ({ lb: x.lb ?? 0, what: `a jack at ${x.name}` })),
+  ];
+  return { ...all.reduce((most, x) => (x.lb > most.lb ? x : most)), unsaid: jacks.filter((x) => x.lb === null).map((x) => x.name) };
+}
+
+/** The members with loads of their own that change what the bottom track is checked for. Until 2026-12-31 each counted only for its share of the wall there (CFS-P6-13). */
+export function ownLoadsBear(settings: CfsWallSettings, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], uprights: readonly Upright[], demand: CfsWallDemand | null): string[] {
+  const d = settings.design;
+  if (!d || !settings.systems?.anchors) return [];
+  const own = ownBearing(d, members, uprights, demand);
+  const was = Math.max(0, ...uprights.map((x) => x.axialLb), ...jacksBearing(d, members, openings, demand).map((x) => x.lb ?? 0));
+  return own.size && Math.abs(hardestOnTrack(d, members, openings, uprights, demand).lb - was) > 1e-6 ? [...own.keys()] : [];
+}
+
 export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
   const { settings: s, design: d, members, openings } = i;
-  const [sys, l] = [s.systems, s.layout];
+  const l = s.layout;
+  // A path's loads land on the track and lift the studs whether or not anything more is stated.
+  const sys: CfsWallSystems | null = s.systems ?? (i.demand ? { panels: [] } : null);
   const rows: CfsSystemRow[] = [];
   const worked = new Map<CfsSeparateItem, string>();
   const headers = new Set<string>();
@@ -144,6 +216,8 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
   if (!track.ok || !stud.ok) return { rows, worked, headers, assembled, panels };
   const [trackSteel, studSteel] = [steelOf(s.products, d, l.track, true), steelOf(s.products, d, l.stud)];
   const s240 = framingEdition(i.editions);
+  const { demand } = i;
+  const by = (name: string | undefined) => (demand && name ? { combination: `${name}, with ${d.combination}`.slice(0, 200), loadSource: demand.said } : {});
   const said = { ...(s240 === "2020" ? { edition: s240 } : {}), method: d.method, combination: d.combination, loadSource: d.loadSource };
   const keys = (...roles: CfsWallMember["role"][]) => members.filter((m) => roles.includes(m.role)).map((m) => m.key);
   const nameOf = (o: FramingOpeningInput) => o.mark || o.id;
@@ -163,21 +237,22 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
   const close = (item: CfsSeparateItem, statuses: readonly CfsSystemRow["status"][], where: string) => { if (statuses.length && statuses.every((x) => x !== "not_checked")) worked.set(item, where); };
 
   // Load that lands on the top track. What reaches it is a stud, a king or a cripple, wherever the wall put them.
-  if (sys.landing) {
-    const land = sys.landing;
+  const land = sys.landing;
+  if (land || demand?.track.points.length) {
     const under = members.filter((m) => ["stud", "end_stud", "corner_stud", "tee_backing", "king_stud", "cripple"].includes(m.role) && (m.role !== "cripple" || m.key.includes("-cripple-t"))).map((m) => (m.u0 + m.u1) / 2).sort((a, b) => a - b);
     // Two studs nailed face to face hold the track at one place as far as a span goes.
-    const supports = under.filter((u, k) => k === 0 || u - (under[k - 1] ?? 0) > 2).map((u) => u / IN);
+    const supports = demand ? demand.track.heldIn : under.filter((u, k) => k === 0 || u - (under[k - 1] ?? 0) > 2).map((u) => u / IN);
     const [first, last] = [supports[0] ?? 0, supports[supports.length - 1] ?? 0];
-    const marks: number[] = [];
-    for (let u = land.firstMm; u <= i.lengthMm + 1; u += land.spacingMm) marks.push(u / IN);
+    const marks: { readonly at: number; readonly lb: number }[] = demand ? demand.track.points.map((p) => ({ at: p.atIn, lb: p.lb })) : [];
+    if (!demand && land) for (let u = land.firstMm; u <= i.lengthMm + 1; u += land.spacingMm) marks.push({ at: u / IN, lb: land.loadLb });
+    const heaviest = Math.max(...marks.map((x) => x.lb));
     const list = new CheckList(d.method);
-    const off = marks.map((u) => Math.min(...supports.map((x) => Math.abs(x - u))));
+    const off = marks.map((u) => Math.min(...supports.map((x) => Math.abs(x - u.at))));
     const loose = marks.filter((_, k) => (off[k] ?? 0) > IN_LINE_IN + 1e-9);
-    const outside = loose.filter((u) => u < first || u > last);
-    if (l.slipGapMm > 0) list.open("slip", "Load on a slip track", "This track slips over its studs, so it passes no load down to them.", "S240-15 B1.2.3", land.loadLb);
-    if (outside.length) list.open("past_end", "Load past the last stud", `${outside.length} land past the last stud of the wall. Put a stud under them.`, "S240-15 B1.2.3", land.loadLb);
-    const points = loose.filter((u) => u >= first && u <= last).map((u) => ({ at: u, load: land.loadLb / 1000, span: Math.max(0, supports.findIndex((x) => x > u) - 1) }));
+    const outside = loose.filter((u) => u.at < first || u.at > last);
+    if (l.slipGapMm > 0) list.open("slip", "Load on a slip track", "This track slips over its studs, so it passes no load down to them.", "S240-15 B1.2.3", heaviest);
+    if (outside.length) list.open("past_end", "Load past the last stud", `${outside.length} land past the last stud of the wall. Put a stud under them.`, "S240-15 B1.2.3", heaviest);
+    const points = loose.filter((u) => u.at >= first && u.at <= last).map((u) => ({ at: u.at, load: u.lb / 1000, span: Math.max(0, supports.findIndex((x) => x > u.at) - 1) }));
     const m = { fyKsi: trackSteel.fyKsi, fuKsi: trackSteel.fuKsi };
     if (points.length && supports.length > 1) {
       // Run over every stud and cut at every stud: a splice can fall anywhere, so the worse of the two counts.
@@ -187,8 +262,9 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
       const span = Math.max(...points.map((p) => (supports[p.span + 1] ?? 0) - (supports[p.span] ?? 0)));
       bendTrack(list, track.shape, m, span, envelope([...whole.runs, ...cut.flatMap((c) => c.runs)]));
     } else if (!outside.length) list.sum("in_line", "Farthest a load lands from a stud", Math.max(0, ...off), IN_LINE_IN, "S240-15 B1.2.3", "in line, so the track doesn't bend", "in");
-    // Each load on the stud beneath it, or shared as the lever between two.
-    const onto = supports.map((x, k) => marks.reduce((a, u) => {
+    // Each load on the stud beneath it, or shared as the lever between two. A path's loads are already on their own studs.
+    if (!demand && land) {
+    const onto = supports.map((x, k) => marks.reduce((a, { at: u }) => {
       const near = Math.abs(u - x);
       if (near <= IN_LINE_IN + 1e-9) return a + land.loadLb;
       const [p, q] = [supports[k - 1], supports[k + 1]];
@@ -198,6 +274,7 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
     const overOpening = (u: number) => openings.some((o) => Math.abs(u * IN - o.centerMm) <= o.widthMm / 2);
     const most = Math.max(0, ...onto.filter((_, k) => !overOpening(supports[k] ?? 0)));
     list.sum("stud_load", "Most it brings to a stud, against the stated stud load", most, Math.max(d.studAxialLb, 1e-9), "-", "the studs are checked for the stated load", "lbf");
+    }
     close("top_track", [row("Top track under its loads", track.shape.designation, keys("top_track"), list)], "the top track's checks");
   }
 
@@ -230,14 +307,15 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
       const one = on[0];
       if (!one) return [];
       headers.add(o.id);
-      const plf = d.headerPlf[o.id] ?? d.headerPlf["*"];
+      const brought = demand?.headers[o.id];
+      const plf = demand ? brought?.plf : d.headerPlf[o.id] ?? d.headerPlf["*"];
       const target = `Header at ${nameOf(o)}, as assembled`;
-      if (!plf) return [row(target, one.designation, on.map((m) => m.key), { refused: "State the load along the wall over this opening." })];
-      const served = d.headerServicePlf[o.id] ?? d.headerServicePlf["*"];
-      const cripples = members.filter((m) => m.openingId === o.id && m.key.includes("-cripple-t"));
+      if (!plf) return [row(target, one.designation, on.map((m) => m.key), { refused: demand ? "The gravity path brings it no load." : "State the load along the wall over this opening." })];
+      const served = demand ? brought?.servicePlf : d.headerServicePlf[o.id] ?? d.headerServicePlf["*"];
+      const pressing = headerPoint(demand, o, one, members.filter((m) => m.openingId === o.id && m.role === "cripple"), plf, l.spacingMm, stud.shape.flangeIn);
       const input: z.output<typeof cfsHeaderSchema> = {
-        ...steelOf(s.products, d, one.designation), ...said, assembly: h.assembly, detail: h.detail, spanFt: one.lengthMm / FT, uniformPlf: plf, bearingIn: (one.lengthMm - o.widthMm) / 2 / IN,
-        ...(cripples.length ? { concentrated: { loadLb: (plf * l.spacingMm) / FT, lengthIn: stud.shape.flangeIn, clearIn: clearOfJacks(one, cripples, o.widthMm) } } : {}),
+        ...steelOf(s.products, d, one.designation), ...said, ...by(brought?.by), assembly: h.assembly, detail: h.detail, spanFt: one.lengthMm / FT, uniformPlf: plf, bearingIn: (one.lengthMm - o.widthMm) / 2 / IN,
+        ...(pressing ? { concentrated: pressing } : {}),
         ...(h.topTrackFlanges ? { topTrack: { thicknessIn: track.shape.thicknessIn, flangeIn: track.shape.flangeIn, flanges: h.topTrackFlanges } } : {}), ...(h.webShare ? { webShare: h.webShare } : {}), ...(h.fasteners ? { fasteners: h.fasteners } : {}),
         ...(served && d.spanOver ? { service: { uniformPlf: served, spanOver: d.spanOver, source: d.loadSource } } : {}),
       };
@@ -255,16 +333,24 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
   // Uplift, stud by stud and at each side of an opening.
   const common = i.uprights.filter((x) => x.m.role !== "king_stud");
   let pull = 0;
-  if (sys.uplift) {
+  // A path that states lifting wind settles it: what each stud is pulled by, or that nothing lifts.
+  const pulled = demand ? Object.values(demand.members).reduce((big, x) => (x.upLb > big.upLb ? x : big), { upLb: 0, upBy: "" }) : null;
+  const lifts = !!pulled && (pulled.upLb > 0 || Object.values(demand?.headers ?? {}).some((h) => h.upPlf > 0));
+  if (demand?.windUpStated && !lifts) worked.set("uplift", `path ${demand.path}: its dead load holds the wall down in every combination with wind`);
+  else if (demand?.windUpStated && !sys.uplift) row("Uplift through the studs", stud.shape.designation, keys("bottom_track"), { checks: [{ key: "path_uplift", label: "Uplift the path leaves on one stud", status: "not_checked", demand: pulled?.upLb ?? 0, capacity: null, unit: "lbf", ratio: null, clause: "J6", how: `${Math.round(pulled?.upLb ?? 0).toLocaleString("en-US")} lb by ${pulled?.upBy ?? ""}. State its screws, ties and hold-downs (systems.uplift).` }] });
+  if (sys.uplift && (!demand || lifts)) {
     const u = sys.uplift;
-    const lift = { method: d.method, combination: u.combination, loadSource: u.source };
+    const upOf = (list: readonly { readonly m: CfsWallMember }[]) => Math.max(0, ...list.map((x) => demand?.members[x.m.key]?.upLb ?? 0));
+    const lift = { method: d.method, combination: demand && pulled?.upBy ? pulled.upBy.padEnd(3) : u.combination, loadSource: demand ? demand.said : u.source };
     const reach = Math.max(1, ...common.map((x) => x.tributaryMm / l.spacingMm));
-    const T = u.studLb * reach;
+    const T = demand ? upOf(common) : (u.studLb ?? 0) * reach;
     const net = (netAreaIn2: number | undefined) => (netAreaIn2 ? { netAreaIn2 } : {});
     const got: CfsSystemRow["status"][] = [];
     const { materialSource: _a, ...trackPart } = trackSteel;
     const { materialSource: _b, ...studPart } = studSteel;
-    if (!u.holdDown && !sys.anchors) got.push(row("Uplift through the studs", stud.shape.designation, keys("bottom_track"), { refused: "State the bottom track's anchors (anchors), or a hold-down on each stud." }));
+    if (!demand && !u.studLb) got.push(row("Uplift through the studs", stud.shape.designation, keys("bottom_track"), { refused: "State each common stud's uplift (uplift.studLb), or take it from a gravity path (takedown)." }));
+    else if (!(T > 0)) { /* Only its openings are lifted. */ }
+    else if (!u.holdDown && !sys.anchors) got.push(row("Uplift through the studs", stud.shape.designation, keys("bottom_track"), { refused: "State the bottom track's anchors (anchors), or a hold-down on each stud." }));
     else {
       const r = checkCfsUplift({
         ...lift, materialSource: d.materialSource, upliftLb: T, stud: studPart, track: trackPart, screws: u.screws,
@@ -284,23 +370,26 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
       const one = on[0];
       if (!one) continue;
       const list = new CheckList(d.method);
-      const end = (u.headerPlf * one.lengthMm) / FT / 2;
+      const upPlf = demand ? demand.headers[o.id]?.upPlf ?? 0 : u.headerPlf;
+      const end = (upPlf * one.lengthMm) / FT / 2;
       const kings = i.uprights.filter((x) => x.m.role === "king_stud" && x.m.openingId === o.id);
+      const beside = demand ? upOf(kings) * (kings.length / 2 || 1) : u.studLb ?? 0;
+      if (demand && !(end > 0) && !(beside > 0)) continue;
       const each = kings.length / 2 || 1;
-      if (end > 0) {
+      if (end > 0 || (demand && beside > 0)) {
         if (!u.opening) list.open("tie", "Header tied down to its studs", "State the tie and the hold-down beside openings (uplift.opening).", "J4", end);
         else {
           list.sum("tie", "Header tied down to its studs", end, u.opening.headerTieLb, "J4", `as stated by ${u.opening.source}`, "lbf");
-          list.sum("hold_down", "Hold-down beside the opening", end + u.studLb, u.opening.holdDownLb, "J6", `the header's end and a common stud's uplift, as stated by ${u.opening.source}`, "lbf");
+          list.sum("hold_down", "Hold-down beside the opening", end + beside, u.opening.holdDownLb, "J6", `the header's end and a common stud's uplift, as stated by ${u.opening.source}`, "lbf");
         }
         const span = one.lengthMm / IN;
-        const bent = checkCfsMember({ ...steelOf(s.products, d, one.designation), ...lift, count: 2, lengthFt: one.lengthMm / FT, lyIn: span, ltIn: span, bracingSource: "none counted", flangeBraced: false, axialLb: 0, momentLbFt: 0, uniformPlf: u.headerPlf });
+        const bent = checkCfsMember({ ...steelOf(s.products, d, one.designation), ...lift, count: 2, lengthFt: one.lengthMm / FT, lyIn: span, ltIn: span, bracingSource: "none counted", flangeBraced: false, axialLb: 0, momentLbFt: 0, uniformPlf: upPlf });
         if ("refused" in bent) list.open("header", "Header bent upward", bent.refused, "F3");
         else for (const c of bent.checks) if (["bending", "shear", "bending_shear"].includes(c.key)) list.checks.push({ ...c, key: `header_${c.key}`, label: `Header bent upward: ${c.label.toLowerCase()}` });
         const king = kings[0];
         if (king) {
           const un = i.unbracedMm(king.m) / IN;
-          const r = liftedMember({ ...steelOf(s.products, d, king.m.designation), ...lift, lengthFt: king.m.lengthMm / FT, lyIn: un, ltIn: un, bracingSource: "the drawn bridging that counts", flangeBraced: false, axialLb: -(end + u.studLb) / each, uniformPlf: king.plf, momentLbFt: 0, count: 1, ...net(u.opening?.kingNetAreaIn2) });
+          const r = liftedMember({ ...steelOf(s.products, d, king.m.designation), ...lift, lengthFt: king.m.lengthMm / FT, lyIn: un, ltIn: un, bracingSource: "the drawn bridging that counts", flangeBraced: false, axialLb: -(end + beside) / each, uniformPlf: king.plf, momentLbFt: 0, count: 1, ...net(u.opening?.kingNetAreaIn2) });
           if ("refused" in r) list.open("king", "King pulled and bent", r.refused, "H1"); else for (const c of r.checks) list.checks.push({ ...c, key: `king_${c.key}`, label: `King: ${c.label.toLowerCase()}` });
         }
       } else list.open("none", "Uplift along this opening", "State the uplift along openings (headerPlf).", "-");
@@ -321,8 +410,10 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
       list.sum("tension", "Anchor in tension", pull, a.tensionLb, "J6", `as stated by ${a.source}`, "lbf");
       list.sum("both", "Anchor in shear and tension", V / a.shearLb + pull / a.tensionLb, 1, "-", "added straight, which is never less strict than a curve");
     }
-    const down = Math.max(0, ...i.uprights.map((x) => x.axialLb));
-    if (down > 0) list.sum("bearing", "What a stud bears on", down, a.bearingLb, "S240-15 B1.2.2", `as stated by ${a.source}`, "lbf");
+    // Studs, jacks and members with loads of their own stand on the same track.
+    const { lb: down, what, unsaid } = hardestOnTrack(d, members, openings, i.uprights, demand);
+    if (down > 0) list.sum("bearing", `What ${what} bears on`, down, a.bearingLb, "S240-15 B1.2.2", `as stated by ${a.source}`, "lbf");
+    if (unsaid.length) list.open("bearing_jacks", `What the jacks at ${unsaid.join(", ")} bear on`, "State the load along the wall over the opening (headerPlf).", "S240-15 B1.2.2");
     close("anchorage", [row("Bottom track's anchors", track.shape.designation, keys("bottom_track"), list)], "the anchor checks");
   }
 

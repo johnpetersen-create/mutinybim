@@ -6,9 +6,9 @@
  * limits by hand, a run's cut in a member's box, and the live checks on a
  * framed wall and floor.
  */
-import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { asElementId, elementTypeOf, elementTypeValue, elementValueSource, DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { cutBoxesOf, cutOf, cutsTooClose, framingCutsOf, framingCutsSheetSpec, judgeCut, judgeEngineered, woodOrderOf, woodOrderSheetSpec, type CutBox, type CutMember, type MemberCut } from "@permitzip/bim-pack-structural";
+import { cutBoxesOf, cutOf, cutsTooClose, framingCutsOf, framingCutsSheetSpec, judgeCut, judgeEngineered, woodOrderOf, woodOrderSheetSpec, type CutBox, type CutMember, type MemberCut, FRAMING_KEYS } from "@permitzip/bim-pack-structural";
 import { building, defineScript, routes, runScript, sliceModel, structural, units, type ScriptContext } from "@permitzip/bim-script";
 import { installFirstPartyAddOns } from "../src";
 
@@ -28,8 +28,9 @@ async function run(model: ModelState, body: (ctx: ScriptContext) => void): Promi
 }
 const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
 
-const STUD: CutMember = { kind: "stud", depthIn: 5.5, thicknessIn: 1.5, lengthIn: 92, bearing: "bearing" };
-const JOIST: CutMember = { kind: "joist", depthIn: 9.25, thicknessIn: 1.5, lengthIn: 144, bearing: null };
+const STUD: CutMember = { kind: "stud", depthIn: 5.5, thicknessIn: 1.5, lengthIn: 92, bearing: "bearing", exterior: null };
+const JOIST: CutMember = { kind: "joist", depthIn: 9.25, thicknessIn: 1.5, lengthIn: 144, bearing: null, exterior: null };
+const PARTITION: CutMember = { ...STUD, bearing: "non_bearing", exterior: false };
 const bore = (from: number, to: number, more: Partial<MemberCut> = {}): MemberCut => ({ shape: "bore", from, to, alongFrom: 40, alongTo: 40 + to - from, round: true, ...more });
 const notch = (deep: number, along: [number, number], edge: "top" | "bottom" = "top"): MemberCut => ({ shape: "notch", from: 0, to: deep, alongFrom: along[0], alongTo: along[1], round: true, edge });
 
@@ -37,14 +38,27 @@ describe("the limits by hand", () => {
   it.each<[string, CutMember, MemberCut, string]>([
     ["2.2 in in a 5.5 in bearing stud is 40%", STUD, bore(1.65, 3.85), "ok"],
     ["3.3 in is 60%: doubled studs", STUD, bore(1.1, 4.4), "review"],
-    ["the same in a nonbearing wall", { ...STUD, bearing: "non_bearing" }, bore(1.1, 4.4), "ok"],
+    ["the same in an interior nonbearing wall", PARTITION, bore(1.1, 4.4), "ok"],
+    ["the same in an exterior nonbearing wall: doubled studs (R602.6 item 2)", { ...PARTITION, exterior: true }, bore(1.1, 4.4), "review"],
+    ["the same where nobody said if the wall is exterior", { ...PARTITION, exterior: null }, bore(1.1, 4.4), "review"],
+    ["a duct 75% of the stud's depth is over, round or not", STUD, bore(0.7, 4.825, { round: false }), "over"],
+    ["a duct 1/2 in from the edge is over too", STUD, bore(0.5, 2, { round: false }), "over"],
+    ["a duct within both has no diameter to judge", STUD, bore(1.65, 3.85, { round: false }), "review"],
+    ["over 40% by 0.005 in still needs doubled studs", STUD, bore(1.65, 3.855), "review"],
+    ["over 60% by 0.005 in", PARTITION, bore(1.1, 4.405), "over"],
+    ["5/8 in from the edge", STUD, bore(0.625, 2), "ok"],
+    ["0.005 in under 5/8 in from the edge", STUD, bore(0.62, 2), "over"],
     ["3.4 in is over 60%", STUD, bore(1.05, 4.45), "over"],
     ["1/2 in from the edge", STUD, bore(0.5, 1.5), "over"],
     ["a 25% notch", STUD, notch(1.375, [40, 41]), "ok"],
     ["a 35% notch in a bearing stud", STUD, notch(1.925, [40, 41]), "over"],
     ["the same with bearing not stated", { ...STUD, bearing: null }, notch(1.925, [40, 41]), "review"],
+    ["a 35% notch in an interior nonbearing stud", PARTITION, notch(1.925, [40, 41]), "ok"],
+    ["the same in an exterior nonbearing wall", { ...PARTITION, exterior: true }, notch(1.925, [40, 41]), "over"],
+    ["a 41% notch anywhere", PARTITION, notch(2.27, [40, 41]), "over"],
     ["half of a top plate", { ...STUD, kind: "top_plate" }, notch(2.75, [40, 42]), "ok"],
     ["more than half needs a tie", { ...STUD, kind: "top_plate" }, notch(3, [40, 42]), "review"],
+    ["but not in an interior nonbearing wall", { ...PARTITION, kind: "top_plate" }, notch(3, [40, 42]), "not_covered"],
     ["a bottom plate has no limit", { ...STUD, kind: "bottom_plate" }, notch(3, [40, 42]), "not_covered"],
     ["3.08 in is a third of a 2x10", JOIST, bore(3, 6.08), "ok"],
     ["3.2 in is over it", JOIST, bore(3, 6.2), "over"],
@@ -59,6 +73,14 @@ describe("the limits by hand", () => {
     ["steel isn't held to the wood limits, however small the hole", { ...JOIST, kind: "steel" }, bore(4, 5), "insufficient"],
     ["a rectangular hole has no diameter", JOIST, bore(3, 6, { round: false }), "review"],
   ])("%s", (_name, member, cut, status) => { expect(judgeCut(member, cut).status).toBe(status); });
+  it("says what isn't stated, and cites the roof's own clause", () => {
+    expect(judgeCut({ ...STUD, bearing: "non_bearing" }, bore(1.1, 4.4)).why).toMatch(/whether this wall is exterior or interior isn't stated/);
+    expect(judgeCut({ ...STUD, bearing: null }, bore(1.1, 4.4)).why).toMatch(/whether this wall is bearing and whether it is exterior or interior isn't stated/);
+    expect(judgeCut({ ...STUD, exterior: null }, bore(1.1, 4.4)).why).not.toMatch(/isn't stated/);
+    expect(judgeCut({ ...JOIST, roof: true }, bore(3, 6.2)).clause).toBe("R802.7.1");
+    expect(judgeCut({ ...JOIST, kind: "engineered", roof: true }, bore(3, 5)).clause).toBe("R802.7.2");
+    expect(cutsTooClose("joist", bore(3, 5), bore(3, 5, { alongFrom: 43.5, alongTo: 45.5 }), undefined, true)).toMatch(/R802\.7\.1/);
+  });
   it("two cuts in one member", () => {
     expect(cutsTooClose("joist", bore(3, 5), bore(3, 5, { alongFrom: 43.5, alongTo: 45.5 }))).toMatch(/1.5 in from another hole/);
     expect(cutsTooClose("joist", bore(3, 5), bore(3, 5, { alongFrom: 44, alongTo: 46 }))).toBeNull();
@@ -166,6 +188,33 @@ describe("a framed wall, floor and roof", () => {
     const low = await run(house, (ctx) => { pipe(ctx, "D", 2, [2, 6, 100.2], [9, 6, 100.2]); });
     expect(found(low)[0]?.message).toMatch(/from the bottom: 2 in is the least \(IRC R502.8.1\)/);
     expect(found(low)[0]?.fix).toMatchObject({ hint: expect.stringMatching(/^keep its center/) });
+  });
+  it("a wall's own answer on being exterior decides a 48% hole in a nonbearing wall", async () => {
+    const bored = await run(house, (ctx) => { ids.h = pipe(ctx, "H", 2.5, [2, 0, 40], [9, 0, 40]); });
+    const set = bored.elements[ids.wall!] as Extract<ModelState["elements"][string], { kind: "component" }>;
+    const wallId = cutBoxesOf(bored.elements, set).wallId!;
+    const read = (external: boolean | undefined, inherited?: boolean, deleted = false) => {
+      const wall = bored.elements[wallId]!;
+      if (wall.kind !== "wall") throw new Error("Expected framed wall");
+      const wallType = {
+        id: asElementId("type-ext"), kind: "element_type" as const, version: 1, authoredRev: {}, name: "Exterior test",
+        values: { "architecture.is_external": inherited ?? false }, ...(deleted ? { deleted: true } : {}),
+      };
+      const framed = { ...wall, ...(inherited !== undefined ? { typeId: wallType.id } : {}),
+        values: { ...wall.values, ...(external === undefined ? {} : { "architecture.is_external": external }) } };
+      const elements = { ...bored.elements, [set.id]: { ...set, values: { ...set.values, [FRAMING_KEYS.bearing]: "non_bearing" } },
+        [wallType.id]: wallType, [wallId]: framed };
+      if (deleted) {
+        expect(elementTypeOf(elements, framed)).toBeNull();
+        expect(elementTypeValue(elements, framed, "architecture.is_external")).toBe(external);
+        expect(elementValueSource(elements, framed, "architecture.is_external").typeValue).toBeUndefined();
+      }
+      return framingCutsOf(elements, elements[set.id]!)!.groups[0]!.status;
+    };
+    // Copper type L, nominal 2-1/2 in: 2.625 in outside, 48% of a 2x6.
+    expect([read(undefined, false, true), read(false, true, true)]).toEqual(["review", "ok"]);
+    expect([read(undefined, false), read(undefined, true), read(true, false), read(false, true)]).toEqual(["ok", "review", "review", "ok"]);
+    expect([read(true), read(false), read(undefined)]).toEqual(["review", "ok", "review"]);
   });
   it("a riser through the plates touches no stud, and one inside a stud is a clash", async () => {
     const riser = await run(house, (ctx) => { ids.r = pipe(ctx, "R", 2, [3.4, 0, 10], [3.4, 0, 97.9]); });

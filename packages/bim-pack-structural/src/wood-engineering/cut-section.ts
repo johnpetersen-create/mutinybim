@@ -29,7 +29,7 @@ import { asce7Schema, combinationsOf, loadCase, mark, n0, n2, n3, nds, needed, p
  */
 
 export const WOOD_CUT_SECTION_CALC_ID = "struct.wood_cut_section";
-export const WOOD_CUT_SECTION_VERSION = "1.0.0";
+export const WOOD_CUT_SECTION_VERSION = "1.0.1";
 
 const at = (what: string) => z.number(needed(what)).finite().min(0).max(1_200);
 
@@ -192,7 +192,8 @@ export function woodCutSection(i: WoodCutSectionParsed): Worked<WoodCutSectionRe
         if (c.kind === "hole") {
           [cap, clause, how] = [(2 / 3) * fv * b * dn, nds("3.4.2", "shear, taken on the net depth"), () => "2/3 Fv' b on the wood left above and below the hole"];
         } else {
-          const tensionFace = c.place === "end" ? c.edge === "bottom" : m >= 0 ? c.edge === "bottom" : c.edge === "top";
+          // Over a support beside an overhang the top is in tension, so a top notch there isn't on the compression face.
+          const tensionFace = c.place === "end" ? c.edge === "bottom" || m < -1e-6 : m >= 0 ? c.edge === "bottom" : c.edge === "top";
           if (tensionFace) [cap, clause, how] = [tensionNotchShear(fv, b, d, dn), nds("3.4.3.2", c.tapered ? "taper cut on the tension face, read as an end notch" : "notch on the tension face"), (w) => w`2/3 Fv' b dn (dn/d)², dn ${inch(dn)} in.`];
           else if (c.place === "end") { const e = c.past_support_in ?? 0; [cap, clause, how] = [compressionNotchShear(fv, b, d, dn, e), nds("3.4.3.2", "end notch on the compression face"), (w) => w`dn ${inch(dn)} in., e ${inch(e)} in.`]; }
           else [cap, clause, how] = [(2 / 3) * fv * b * dn, nds("3.4.3.2", "notch on the compression face"), (w) => w`2/3 Fv' b dn, dn ${inch(dn)} in.`];

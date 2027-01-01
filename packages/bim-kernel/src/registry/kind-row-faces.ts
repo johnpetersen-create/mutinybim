@@ -142,13 +142,12 @@ export interface SectionGraphic {
   readonly depthMm?: number;
 }
 
-export interface SectionGraphicsContext {
+/** Shared by every element during one pass over a section or elevation. */
+export interface SectionGraphicsFrame {
   readonly elements: Elements;
   /** The view's scale denominator (48 for 1/4" = 1'-0"). */
   readonly scale: number;
   readonly detail: "coarse" | "medium" | "fine";
-  /** The view's baseline floor elevation in mm. */
-  readonly floorMm: number;
   /** Origin of the section cut line on plan (model mm). */
   readonly cutStart: Vec2;
   /** Unit vector along the section cut line (`u` axis). */
@@ -157,8 +156,21 @@ export interface SectionGraphicsContext {
   readonly look: Vec2;
   /** Far clip depth beyond the cut plane in model mm. */
   readonly depthMm: number;
+  /** How far the cut runs from `cutStart` along `axis`, in model mm. Contract 1.48.0. */
+  readonly cutLengthMm?: number;
+  /** Whether this view shows an element, so one it hides doesn't decide how another is drawn. Contract 1.48.0. */
+  readonly shows?: (el: BimElement) => boolean;
   /** The model's display units, for any lengths printed. */
   readonly unitSystem?: UnitSystem;
+}
+
+export interface SectionGraphicsContext extends SectionGraphicsFrame {
+  /** The current element's floor elevation in mm. */
+  readonly floorMm: number;
+  /** Compute a shared read once per frame, by function identity. Use a stable
+   * function of the frame alone, not a closure over the element or its floor.
+   * Older hosts can call that same function directly. Contract 1.48.0. */
+  readonly oncePerFrame?: <T>(prepare: (frame: SectionGraphicsFrame) => T) => T;
 }
 
 /** Section/elevation graphics for one record in `(u, z)` coordinates, or null to fall back to projected 3D solid geometry. */

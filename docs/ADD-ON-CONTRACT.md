@@ -9,7 +9,7 @@ For a runnable, step-by-step example, start with [Your first add-on: a planter](
 The contract lives in `@permitzip/bim-pack`. Its full, versioned reference is
 `packages/bim-pack/PACK-CONTRACT.md`; this page is the short version.
 
-> **Status.** The contract is at version 1.47.0. It is versioned and enforced
+> **Status.** The contract is at version 1.48.0. It is versioned and enforced
 > by tests, and changes within a major version are additive. Until the first
 > tagged public release it may still change; we will say so in the changelog
 > of `PACK-CONTRACT.md` when it does.
@@ -81,7 +81,7 @@ from `@permitzip/bim-pack`. The most used ones:
 | Point | Constant | What you contribute |
 | --- | --- | --- |
 | `kernel.class` | `CLASS_POINT` | Object classes: how elements are recognised, where they draw, their IFC mapping. |
-| `kernel.element_kind` | `ELEMENT_KIND_POINT` | A whole element kind you own: its stored shape, values, ends, anchor, symbol, plan graphics and checks. A record kind can name the elements its records are about (`describes`), so deleting one of them says which records it affects. |
+| `kernel.element_kind` | `ELEMENT_KIND_POINT` | A whole element kind you own: its stored shape, values, ends, anchor, symbol, plan and section graphics and checks. In a section, call `ctx.oncePerFrame(prepare)` with a stable function of `SectionGraphicsFrame` to share a read across elements. Results last for one drawing pass only. Fall back to `prepare(ctx)` if the host lacks the helper. A record kind can name the elements its records are about (`describes`), so deleting one of them says which records it affects. |
 | `kernel.parameter_set` | `PARAMETER_SET_POINT` | Parameters on classes. Every quantity names a unit kind and a unit. The Inspector, schedules, agent tools and IFC export read them with no host code. |
 | `kernel.service` | `SERVICE_POINT` | What flows (storm water, gravity load), and which network adapter walks it. |
 | `kernel.network_adapter` | `NETWORK_ADAPTER_POINT` | Link rules and/or a network the kernel walks and totals. |

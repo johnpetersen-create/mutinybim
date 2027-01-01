@@ -184,6 +184,26 @@ it("follows the link when it is moved or turned, and says an earlier answer is s
   expect(turned.links[0]).toMatchObject({ services: 4, measured: 3 });
 }, 120_000);
 
+it("asks for shield plates on a linked pipe near a joist's edge, never on a duct, and says where the file's class can't tell", async () => {
+  // The pipe's centre is half an inch above the joists' underside, so it notches them.
+  const plated = (c: { readonly why: string }) => /steel shield plate/.test(c.why);
+  const [source] = await link("lower");
+  if (!source) throw new Error("Expected IFC services");
+  const near = await contacts(house, [source]);
+  expect(near.contacts.filter((c) => c.globalId === PIPE).length).toBeGreaterThan(1);
+  expect(near.contacts.some((c) => c.globalId === DUCT)).toBe(true);
+  expect(near.contacts.filter((c) => c.globalId === PIPE).every(plated)).toBe(true);
+  expect(near.contacts.filter((c) => c.globalId === DUCT).some(plated)).toBe(false);
+  const plain = { ...source, elements: source.elements.map((e) => (e.globalId === PIPE ? { ...e, ifcClass: "IFCFLOWSEGMENT" } : e)) };
+  const unsaid = await contacts(house, [plain]);
+  expect(unsaid.contacts.filter((c) => c.globalId === PIPE).some(plated)).toBe(false);
+  expect(unsaid.notChecked.join()).toMatch(/1 of its runs that meet the framing are typed IfcFlowSegment/);
+  expect(near.notChecked.join()).not.toMatch(/IfcFlowSegment/);
+  const twin = plain.elements.find((e) => e.globalId === PIPE)!;
+  const multiple = await contacts(house, [{ ...plain, elements: [...plain.elements, { ...twin }] }]);
+  expect(multiple.notChecked.join()).toMatch(/2 of its runs that meet the framing are typed IfcFlowSegment/);
+}, 120_000);
+
 it("keeps each service's own id across a new version, and marks what changed", async () => {
   const first = await contacts(house, await link("feet"));
   const second = await contacts(house, await link("lower"), { since: first.basis });

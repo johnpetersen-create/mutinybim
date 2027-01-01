@@ -283,6 +283,8 @@ function partitionPrimitives(
   after: readonly Primitive[],
 ): {
   readonly unchanged: readonly Primitive[];
+  /** The same ones as the after sheet draws them: a printed receipt reads differently there. */
+  readonly unchangedAfter: readonly Primitive[];
   readonly removed: readonly Primitive[];
   readonly added: readonly Primitive[];
   readonly box: SheetPaperRect | null;
@@ -316,11 +318,13 @@ function partitionPrimitives(
     remainingBefore.set(k, (remainingBefore.get(k) ?? 0) + 1);
   }
   const added: Primitive[] = [];
+  const unchangedAfter: Primitive[] = [];
   for (const p of after) {
     const k = primitiveKey(p);
     const n = remainingBefore.get(k) ?? 0;
     if (n > 0) {
       remainingBefore.set(k, n - 1);
+      unchangedAfter.push(p);
     } else {
       added.push(p);
       const b = primitiveBounds(p);
@@ -331,6 +335,7 @@ function partitionPrimitives(
   const merged = unionSheetPaperRects(diffBoxes);
   return {
     unchanged,
+    unchangedAfter,
     removed,
     added,
     box: merged
@@ -747,13 +752,14 @@ export function buildSheetDiffScenes(beforeModel: ModelState, afterModel: ModelS
     };
   }
 
-  const { unchanged, removed, added, box: primBox } = partitionPrimitives(
+  const { unchanged, unchangedAfter, removed, added, box: primBox } = partitionPrimitives(
     rawBeforeScene?.primitives ?? [],
     rawAfterScene?.primitives ?? [],
   );
   const tbDiff = diffTextBlocks(rawBeforeScene?.textBlocks ?? [], rawAfterScene?.textBlocks ?? []);
 
-  const halftone = unchanged.map(asHalftonePrimitive);
+  const halftoneBefore = unchanged.map(asHalftonePrimitive);
+  const halftoneAfter = unchangedAfter.map(asHalftonePrimitive);
   const { beforePrims, afterPrims, overlayPrims } = buildDiffPrimitiveLayers(removed, added);
   const mergedBox = unionSheetPaperRects([primBox, tbDiff.box].filter((b): b is SheetPaperRect => b !== null));
   const totalChanged = removed.length + added.length + tbDiff.changedCount;
@@ -762,12 +768,12 @@ export function buildSheetDiffScenes(beforeModel: ModelState, afterModel: ModelS
     changed: totalChanged > 0,
     changedPrimitiveCount: totalChanged,
     box: mergedBox,
-    overlayScene: { ...baseMeta, primitives: [...halftone, ...overlayPrims], textBlocks: tbDiff.overlayBlocks },
+    overlayScene: { ...baseMeta, primitives: [...halftoneAfter, ...overlayPrims], textBlocks: tbDiff.overlayBlocks },
     beforeHighlightScene: rawBeforeScene
-      ? { ...rawBeforeScene, primitives: [...halftone, ...beforePrims], textBlocks: tbDiff.beforeBlocksColored }
+      ? { ...rawBeforeScene, primitives: [...halftoneBefore, ...beforePrims], textBlocks: tbDiff.beforeBlocksColored }
       : null,
     afterHighlightScene: rawAfterScene
-      ? { ...rawAfterScene, primitives: [...halftone, ...afterPrims], textBlocks: tbDiff.afterBlocksColored }
+      ? { ...rawAfterScene, primitives: [...halftoneAfter, ...afterPrims], textBlocks: tbDiff.afterBlocksColored }
       : null,
     rawBeforeScene,
     rawAfterScene,
@@ -852,7 +858,7 @@ function primitiveKey(p: Primitive): string {
     case "circle":
       return `C:${p.at.x.toFixed(2)},${p.at.y.toFixed(2)},${p.r.toFixed(2)}`;
     case "text":
-      return `T:${p.at.x.toFixed(2)},${p.at.y.toFixed(2)},${p.size.toFixed(2)},${p.text}`;
+      return `T:${p.at.x.toFixed(2)},${p.at.y.toFixed(2)},${p.size.toFixed(2)},${p.comparedAs ?? p.text}`;
     case "fill":
       return `F:${p.points.length}:${p.grey.toFixed(2)}:${p.color ?? ""}:${(p.opacity ?? 1).toFixed(3)}:${p.points[0]?.x.toFixed(1) ?? 0},${p.points[0]?.y.toFixed(1) ?? 0}`;
     case "stroke":

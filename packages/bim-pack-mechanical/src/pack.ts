@@ -107,17 +107,40 @@ import { VENTILATION_TABLE_TITLE, renderVentilationTable } from "./blocks/ventil
 import { PSYCHROMETRIC_CHART_SPACE } from "./charts/psychrometric";
 import { COOLING_HOURS_SOURCE } from "./charts/cooling-hours";
 import { UNIT_AIR_STATES_SOURCE } from "./charts/unit-air-states";
+import { CHILLER_PLANT_SHEET } from "./calc/chiller-plant-sheet";
 import { DUCT_ACOUSTIC_CALCS } from "./calc/acoustics";
+import { CLEANROOM_ISO14644_CALCS } from "./cleanroom-iso14644";
+import { CLEANROOM_ISO14644_SHEET } from "./cleanroom-iso14644-sheet";
 import { CONDENSATION_RISK_CALCS } from "./condensation-risk";
 import { CONDENSATION_RISK_SHEET } from "./condensation-risk-sheet";
 import { PLATE_HEAT_EXCHANGER_CALCS } from "./plate-heat-exchanger";
 import { PLATE_HEAT_EXCHANGER_SHEET } from "./plate-heat-exchanger-sheet";
 import { DATA_CENTER_COOLING_CALCS } from "./data-center-cooling";
 import { DATA_CENTER_COOLING_SHEET } from "./data-center-cooling-sheet";
+import { ASHRAE621_VRP_CALCS } from "./ashrae621-vrp";
+import { ASHRAE621_VRP_SHEET } from "./ashrae621-vrp-sheet";
+import { ASHRAE901_FAN_POWER_SHEET } from "./calc/ashrae901-fan-power-sheet";
+import { BOILER_SIZING_SHEET } from "./calc/boiler-sizing-sheet";
+import { CHILLED_BEAM_CALCS, CHILLED_BEAM_SHEET } from "./calc/chilled-beam";
+import { KITCHEN_HOOD_EXHAUST_CALCS } from "./kitchen-hood-exhaust";
+import { KITCHEN_HOOD_EXHAUST_SHEET } from "./kitchen-hood-exhaust-sheet";
+import { STAIRWELL_PRESSURIZATION_CALCS } from "./stairwell-pressurization";
+import { STAIRWELL_PRESSURIZATION_SHEET } from "./stairwell-pressurization-sheet";
+import { ASHRAE15_REFRIGERANT_RCL_CALCS } from "./ashrae15-refrigerant-rcl";
+import { ASHRAE15_REFRIGERANT_RCL_SHEET } from "./ashrae15-refrigerant-rcl-sheet";
+import { LAB_FUME_HOOD_EXHAUST_CALCS } from "./lab-fume-hood-exhaust";
+import { LAB_FUME_HOOD_EXHAUST_SHEET } from "./lab-fume-hood-exhaust-sheet";
 import { FABRIC_DUCT_CALCS } from "./calc/fabric-duct";
+import { HYDRONIC_CALCS, HYDRONIC_PUMP_HEAD_SHEET } from "./calc/hydronic";
+import { COOLING_TOWER_SHEET } from "./calc/mechanical/cooling-tower-sheet";
+import { STEAM_PIPE_SIZING_CALC } from "./calc/steam-pipe";
+import { STEAM_PIPE_SIZING_SHEET } from "./calc/steam-pipe-sheet";
+import { HYDRONIC_GLYCOL_CALCS, HYDRONIC_GLYCOL_SHEET } from "./calc/hydronic-glycol";
 import { MECHANICAL_CALCS } from "./calc/mechanical/plugins";
 import { PRESSURIZATION_CALCS } from "./calc/mechanical/pressurization";
 import { PSYCHROMETRIC_CALCS } from "./calc/psychrometrics/plugin";
+import { ervPsychrometricSizingCalc } from "./calc/psychrometrics/erv-sizing";
+import { ERV_PSYCHROMETRIC_SHEET } from "./calc/psychrometrics/erv-sizing-sheet";
 import { PROVISION_SET_POINT } from "@permitzip/bim-calc";
 import { ENERGY_CODE_CALCS } from "./energy-code/plugin";
 import { ENERGY_CODE_CATALOG_ROW, ENERGY_CODE_SETS } from "./energy-code/catalog";
@@ -296,7 +319,34 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
   contribute(OCCUPANT_DENSITY_SOURCE_POINT, [occupantDensitySource(catalog)]),
-  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...INDOOR_AIR_QUALITY_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...UNIT_SELECTION_CALCS, ...ENERGY_CODE_CALCS, ...THERMAL_DESIGN_DAY_CALCS, loadCalculationReportCalc, ...DUCT_ACOUSTIC_CALCS, ...FABRIC_DUCT_CALCS, ...CONDENSATION_RISK_CALCS, ...PLATE_HEAT_EXCHANGER_CALCS, ...DATA_CENTER_COOLING_CALCS]),
+  contribute(CALC_POINT, [
+    ...MECHANICAL_CALCS,
+    ...HYDRONIC_CALCS,
+    ...VENTILATION_CALCS,
+    ...MULTI_ZONE_VENTILATION_CALCS,
+    ...INDOOR_AIR_QUALITY_CALCS,
+    ...PRESSURIZATION_CALCS,
+    ...PSYCHROMETRIC_CALCS,
+    ervPsychrometricSizingCalc,
+    ...UNIT_SELECTION_CALCS,
+    ...ENERGY_CODE_CALCS,
+    ...THERMAL_DESIGN_DAY_CALCS,
+    loadCalculationReportCalc,
+    ...DUCT_ACOUSTIC_CALCS,
+    ...FABRIC_DUCT_CALCS,
+    ...CONDENSATION_RISK_CALCS,
+    ...PLATE_HEAT_EXCHANGER_CALCS,
+    ...DATA_CENTER_COOLING_CALCS,
+    ...ASHRAE621_VRP_CALCS,
+    STEAM_PIPE_SIZING_CALC,
+    ...HYDRONIC_GLYCOL_CALCS,
+    ...CHILLED_BEAM_CALCS,
+    ...KITCHEN_HOOD_EXHAUST_CALCS,
+    ...CLEANROOM_ISO14644_CALCS,
+    ...STAIRWELL_PRESSURIZATION_CALCS,
+    ...ASHRAE15_REFRIGERANT_RCL_CALCS,
+    ...LAB_FUME_HOOD_EXHAUST_CALCS,
+  ]),
   contribute(PROVISION_SET_POINT, ENERGY_CODE_SETS),
   contribute(CATALOG_ENTRY_POINT, [ENERGY_CODE_CATALOG_ROW, IAQ_DESIGN_CATALOG_ROW, DUCT_CUT_LIST_CATALOG_ROW]),
   contribute(SEQUENCE_VENTILATION_POINT, [SEQUENCE_VENTILATION_READER]),
@@ -319,7 +369,31 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(LIBRARY_ROWS_POINT, [...MECHANICAL_SCHEDULE_TEMPLATES, ...MECHANICAL_KEYNOTE_TABLES]),
   contribute(MATERIAL_POINT, MECHANICAL_MATERIALS),
   contribute(USABLE_SOURCE_POINT, [MECHANICAL_USABLES]),
-  contribute(CALC_SHEET_POINT, [DESIGN_OPTION_SHEET, DESIGN_VALUE_SHEET, ENERGY_PERFORMANCE_SHEET, MEASURED_ENERGY_SHEET, PV_BATTERY_HEAT_PUMP_SHEET, CONDENSATION_RISK_SHEET, PLATE_HEAT_EXCHANGER_SHEET, DATA_CENTER_COOLING_SHEET]),
+  contribute(CALC_SHEET_POINT, [
+    DESIGN_OPTION_SHEET,
+    DESIGN_VALUE_SHEET,
+    ENERGY_PERFORMANCE_SHEET,
+    MEASURED_ENERGY_SHEET,
+    PV_BATTERY_HEAT_PUMP_SHEET,
+    CONDENSATION_RISK_SHEET,
+    PLATE_HEAT_EXCHANGER_SHEET,
+    DATA_CENTER_COOLING_SHEET,
+    ASHRAE621_VRP_SHEET,
+    HYDRONIC_PUMP_HEAD_SHEET,
+    COOLING_TOWER_SHEET,
+    ASHRAE901_FAN_POWER_SHEET,
+    STEAM_PIPE_SIZING_SHEET,
+    CHILLER_PLANT_SHEET,
+    BOILER_SIZING_SHEET,
+    ERV_PSYCHROMETRIC_SHEET,
+    HYDRONIC_GLYCOL_SHEET,
+    CHILLED_BEAM_SHEET,
+    KITCHEN_HOOD_EXHAUST_SHEET,
+    CLEANROOM_ISO14644_SHEET,
+    STAIRWELL_PRESSURIZATION_SHEET,
+    ASHRAE15_REFRIGERANT_RCL_SHEET,
+    LAB_FUME_HOOD_EXHAUST_SHEET,
+  ]),
   contribute(METRIC_READ_POINT, [DESIGN_VALUE_METRIC_READ, EMBODIED_CARBON_METRIC_READ, MEASURED_ENERGY_METRIC_READ]),
   contribute(METRICS_SECTION_POINT, [DESIGN_VALUE_METRICS_SECTION]),
 ];

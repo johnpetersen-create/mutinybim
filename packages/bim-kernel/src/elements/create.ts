@@ -13,7 +13,7 @@ import { roundVec } from "../geometry";
 import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { TrackedReader } from "../model";
 import { openingNameOf } from "../joins/hosted-openings";
-import { OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingArrangementProblem, openingHolesOverlap, openingHoleSpan, openingRunsPastTop, openingsCombine, openingWallFit, profileCovers, OPENING_VOID_ROW } from "../hosting/rows";
+import { OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingArrangementProblem, openingHolesOverlap, openingHoleSpan, openingRunsPastTop, openingStationInWall, openingsCombine, openingWallFit, profileCovers, OPENING_VOID_ROW } from "../hosting/rows";
 import { voidAboveWallTop } from "../hosting/voids";
 import { hostedIds } from "../qto/hosted";
 import { SURFACE_BIND_TARGETS, type GeometricPlacement, type LinePlacement, type PointPlacement, type SurfaceBinding } from "../placement/geometric";
@@ -26,6 +26,7 @@ import { builtinRegistry } from "../registry/builtin";
 import { kindRowOf } from "../kinds/rows";
 import { kindCreateValueMax, type KindCreateInput } from "../registry/kind-row-faces";
 import { currentSchemaVersion } from "../schema-version/registry";
+import { outlineCrossesItself } from "../spaces/space-geometry";
 import { elementsOfKind } from "../store";
 import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type SectionPoint, type Slab, type Vec2, type Wall } from "../types";
 import { ELEMENTS_CREATE_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, ELEMENTS_CREATE_POLYLINE_FEATURE, GRIDS_ARC_FEATURE } from "./create-feature";
@@ -476,6 +477,9 @@ function gridLabelFor(d: Draft, given: string | undefined, series: "numbers" | "
 
 const sameVec = (a: Vec2, b: Vec2): boolean => a.x === b.x && a.y === b.y;
 
+/** The words a ceiling's outline is refused in (`ceilings/commands.ts`), for a floor. */
+export const FLOOR_CROSSES_ITSELF = "The outline crosses itself. Click the corners in order around the floor";
+
 /** A peer that doesn't read arc grid lines would keep one as the straight line between its ends. */
 export const ARC_GRID_OLDER_SERVER = "A grid line can't be drawn on an arc yet: the model server this model is open on is an older version that would keep it as a straight line. Try again once the server is updated";
 
@@ -657,6 +661,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
       ...(placement.spanDirectionDeg !== undefined ? { spanDirectionDeg: placement.spanDirectionDeg } : {}),
       ...(placement.slope && placement.slope.rise !== 0 ? { slope: checkedFloorSlope(placement.slope) } : {}),
     };
+    if (outlineCrossesItself(outline)) refuse("invalid_value", FLOOR_CROSSES_ITSELF, [eid]);
     if (areaOf(p).planAreaMm2 <= 0) refuse("invalid_value", `${article(words(input.kind))}'s outline, less its holes, has no area; click at least three corners that enclose something`);
     const holeProblem = areaHolesProblem(outline, holes);
     if (holeProblem) refuse("invalid_value", `${article(words(input.kind))}'s ${holeProblem}`, [eid]);
@@ -902,7 +907,8 @@ function createHosted(d: Draft, c: CreateHosted): string {
   if (width === undefined) refuse("invalid_value", `Give the ${what}'s width`);
   const len = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
   const units = unitSystemOf(d.reader.model);
-  if (c.s - width / 2 < 0 || c.s + width / 2 > len) refuse("invalid_value", `The ${what} is ${lengthText(width, units)} wide and doesn't fit there: the wall is ${lengthText(len, units)} long. Move it along the wall or make it narrower`, [host.id]);
+  const s = openingStationInWall(c.s, width, len);
+  if (s === null) refuse("invalid_value", `The ${what} is ${lengthText(width, units)} wide and doesn't fit there: the wall is ${lengthText(len, units)} long. Move it along the wall or make it narrower`, [host.id]);
   const values: Record<string, ParamValue> = { ...(c.values ?? {}) };
   if (c.side === -1) values["host.side"] = -1;
   const height = c.size?.heightMm ?? typeSize?.heightMm ?? (openingType === "window" ? 1219 : 2134);
@@ -921,7 +927,7 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const cutWhy = openingCutValuesProblem(what, values);
   if (cutWhy) refuse("invalid_value", cutWhy, [host.id]);
   const cut = openingCutOf(source, d.working);
-  const hole = { a: c.s - width / 2 - cut.start, b: c.s + width / 2 + cut.end, lo: newLo - cut.below, hi: newLo + height + cut.above };
+  const hole = { a: s - width / 2 - cut.start, b: s + width / 2 + cut.end, lo: newLo - cut.below, hi: newLo + height + cut.above };
   const holeWhy = openingHoleProblem(what, hole, len, units);
   if (holeWhy) refuse("invalid_value", holeWhy, [host.id]);
   const eid = fresh(d, c.elementId);
@@ -934,10 +940,10 @@ function createHosted(d: Draft, c: CreateHosted): string {
     openingType,
     mark: c.mark ?? "",
     hostId: host.id,
-    offset: c.s,
+    offset: s,
     width,
     height,
-    position: roundVec({ x: line.start.x + ((line.end.x - line.start.x) * c.s) / len, y: line.start.y + ((line.end.y - line.start.y) * c.s) / len }),
+    position: roundVec({ x: line.start.x + ((line.end.x - line.start.x) * s) / len, y: line.start.y + ((line.end.y - line.start.y) * s) / len }),
     ...(type ? { typeId: type.id } : {}),
     ...(Object.keys(values).length > 0 ? { values } : {}),
   };

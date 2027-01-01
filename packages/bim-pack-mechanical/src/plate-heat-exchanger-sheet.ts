@@ -18,7 +18,7 @@ import {
 
 /**
  * Live calculation sheet block for `mech.plate_heat_exchanger` (AHRI Standard
- * 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2
+ * 400 / ASHRAE HVAC Systems & Equipment Ch. 44
  * plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing),
  * contributed to `CALC_SHEET_POINT`.
  *
@@ -166,6 +166,8 @@ export function plateHeatExchangerSheetSpec(
   const r = solvePlateHeatExchanger(parsed.data).detail as PlateHeatExchangerResult;
   const titleSuffix = r.mark ? `${r.mark} (${appLabel(r.application)})` : appLabel(r.application);
 
+  const coldEndLimited = r.thermal.limitedApproachEnd === "cold_end";
+
   const inputs: CalcSheetInput[] = [
     typed(
       "duty_mbh",
@@ -188,11 +190,23 @@ export function plateHeatExchangerSheetSpec(
       "Closest approach temperature",
       "degF",
       roundTo(r.thermal.closestApproachF, 2),
-      r.thermal.maxApproachF !== null
+      r.thermal.maxApproachF !== null && !coldEndLimited
         ? `Limit <= ${fmt(r.thermal.maxApproachF, 1)} degF (${r.compliance.approachOk ? "PASS" : "FAIL"})`
-        : `Minimum practical >= ${fmt(r.limits.minApproachF, 1)} degF (${r.compliance.approachOk ? "PASS" : "FAIL"})`,
+        : `Minimum practical >= ${fmt(r.limits.minApproachF, 1)} degF (${r.compliance.minApproachOk ? "PASS" : "FAIL"})`,
       2,
     ),
+    ...(coldEndLimited && r.thermal.maxApproachF !== null
+      ? [
+          typed(
+            "cold_end_approach_f",
+            "Cold-end approach (chilled water leaving - tower water entering)",
+            "degF",
+            roundTo(r.thermal.limitedApproachF, 2),
+            `Limit <= ${fmt(r.thermal.maxApproachF, 1)} degF (${r.compliance.maxApproachOk ? "PASS" : "FAIL"})`,
+            2,
+          ),
+        ]
+      : []),
     typed(
       "effectiveness",
       "Counterflow effectiveness epsilon",
@@ -320,7 +334,9 @@ export function plateHeatExchangerSheetSpec(
         [
           "Approach Temperature",
           r.compliance.approachOk ? "PASS" : "FAIL",
-          `Closest approach ${fmt(r.thermal.closestApproachF, 2)} degF${r.thermal.maxApproachF !== null ? ` vs <= ${fmt(r.thermal.maxApproachF, 1)} degF limit` : ` (>= ${fmt(r.limits.minApproachF, 1)} degF min)`}`,
+          coldEndLimited && r.thermal.maxApproachF !== null
+            ? `Cold end ${fmt(r.thermal.limitedApproachF, 2)} degF vs <= ${fmt(r.thermal.maxApproachF, 1)} degF limit; closest end ${fmt(r.thermal.closestApproachF, 2)} degF (>= ${fmt(r.limits.minApproachF, 1)} degF min)`
+            : `Closest approach ${fmt(r.thermal.closestApproachF, 2)} degF${r.thermal.maxApproachF !== null ? ` vs <= ${fmt(r.thermal.maxApproachF, 1)} degF limit` : ` (>= ${fmt(r.limits.minApproachF, 1)} degF min)`}`,
         ],
         [
           "Thermal Surface Area",
@@ -365,9 +381,8 @@ export function plateHeatExchangerSheetSpec(
         note: "Temperature- and concentration-adjusted specific heat, specific gravity, and viscosity for water and glycol solutions",
       },
       {
-        section: "ASHRAE 90.1",
-        edition: "§6.5.1.2",
-        note: "Waterside economizer close-approach guideline (<= 3.0 degF) and hydronic head-loss check",
+        section: "Approach and head loss limits",
+        note: "Design defaults unless a project limit is stated; not code limits",
       },
     ],
     result: { key: "required_design_area_sf", label: "Required design thermal surface area (ft2)" },

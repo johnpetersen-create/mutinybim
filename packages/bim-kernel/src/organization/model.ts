@@ -921,6 +921,8 @@ export interface DisplayContext {
   readonly phaseFilterId?: string;
   /** Per group: show, halftone or hide. Absent groups use their default visibility. */
   readonly groupDisplay?: Readonly<Record<string, GroupVisibility>>;
+  /** Drawn in full ink whatever their group or phase greys (`ViewProps.fullInkElementIds`). A hidden one stays hidden, a dashed one dashed. */
+  readonly fullInkElementIds?: readonly string[];
   /**
    * 4D playback in the live model only: work planned to start after this
    * day (YYYY-MM-DD) hides and work under way draws halftone
@@ -940,6 +942,7 @@ export function displayContextOf(view: Pick<ViewElement, "props"> | null | undef
     ...(props?.phaseFilterId ? { phaseFilterId: props.phaseFilterId } : {}),
     ...(props?.groupDisplay ? { groupDisplay: props.groupDisplay } : {}),
     ...(props?.installStatusFilter ? { installStatusFilter: props.installStatusFilter } : {}),
+    ...(props?.fullInkElementIds?.length ? { fullInkElementIds: props.fullInkElementIds } : {}),
   };
 }
 
@@ -987,7 +990,25 @@ function annotationTargetsOf(table: object): { readonly first: WeakMap<BimElemen
   return entry;
 }
 
-export function displayResolver(model: Pick<ModelState, "elements" | "connections">, ctx: DisplayContext): DisplayResolver {
+/** Apply the view's visibility filters before changing ink. Full ink can clear grey, never hidden or dashed. */
+export function displayResolver(
+  model: Pick<ModelState, "elements" | "connections">,
+  ctx: DisplayContext,
+  filter?: (base: DisplayResolver) => DisplayResolver,
+): DisplayResolver {
+  const base = groupAndPhaseResolver(model, ctx);
+  const resolve = filter ? filter(base) : base;
+  if (!ctx.fullInkElementIds?.length) return resolve;
+  const ink = new Set(ctx.fullInkElementIds);
+  // A tag or dimension follows what it annotates, so it is in ink when that is.
+  const inInk = (el: BimElement) => ink.has(el.id) || (el.kind === "tag" ? ink.has(el.targetId) : el.kind === "dimension" && (ink.has(el.aId) || ink.has(el.bId)));
+  return (el) => {
+    const display = resolve(el);
+    return display.halftone && inInk(el) ? (display.dashed ? DASHED : SHOW) : display;
+  };
+}
+
+function groupAndPhaseResolver(model: Pick<ModelState, "elements" | "connections">, ctx: DisplayContext): DisplayResolver {
   const org = organizationOf(model);
   const at = org.phaseIndex.get(viewPhaseId(org, ctx)) ?? Math.max(0, org.phases.length - 1);
   const statuses = org.filterById.get(viewPhaseFilterId(org, ctx))?.entry.statuses ?? ALL_SHOW;

@@ -4759,7 +4759,10 @@ export const building = {
       ...(size.height !== undefined ? { heightMm: mm(size.height, "Opening height") } : {}),
     });
   },
-  /** Slide a hosted door or window along its host wall by a plan delta (without moving the host wall). */
+  /**
+   * Slide a door, window or plain opening along its host wall by a plan delta (without moving the host wall). A plain opening can go
+   * right up to either end. A door or window stops 50 mm short, unless it is asked to land exactly at the end or already stood nearer.
+   */
   moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void {
     ctx.edit({ type: "move_elements", ids: [openingId], delta: planMm(delta, "Opening delta") });
   },
@@ -5614,6 +5617,7 @@ export const building = {
    * and a part seated in it (a unit's wall plenum) meets no wall; one that clips its rim is still a hard clash that says the opening is too small or off-centre.
    * Cut as a beam pocket, a girder or column through it meets no wall in the structure check (`struct.member_clash`). Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
    * `pastTop: true` lets one run past the wall's top (a sleeve centred on it), and `combine` lets plain openings with the same name overlap.
+   * A jamb may lie right on either end of the wall. Past the end by more than 0.5 mm is refused.
    */
   wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string {
     assertKnownOptions(spec, WALL_OPENING_OPTIONS, "wallOpening");

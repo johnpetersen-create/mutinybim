@@ -12,7 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { defaultOutDir, ensureEditorDemoBuilt, REPO_ROOT, PACKAGES_DIR, type BuildOptions, type BuildReport } from './build'
 import { MODEL_PATH } from './paths'
-import { SAMPLE_REFERENCE_FILE, SAMPLE_REFERENCE_HEIGHT, SAMPLE_REFERENCE_LINES, SAMPLE_REFERENCE_ROOT, SAMPLE_REFERENCE_WIDTH } from './quantity-reference'
+import { CLEARANCE_PDF, SAMPLE_REFERENCE_FILE, SAMPLE_REFERENCE_HEIGHT, SAMPLE_REFERENCE_LINES, SAMPLE_REFERENCE_ROOT, SAMPLE_REFERENCE_WIDTH } from './quantity-reference'
 import { SAMPLE_DXF_NAME, sampleFloorPlanDxf } from './sample-dxf'
 
 async function buildQuantitySamplePdf() {
@@ -248,6 +248,9 @@ export function createEditorDemo(options: EditorDemoOptions): EditorDemo {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false
     if (pathname.startsWith(`${SAMPLE_REFERENCE_ROOT}/`) && await options.mainModelId() === 'showcase-demo') {
       if (pathname === `${SAMPLE_REFERENCE_ROOT}/preview.svg`) send(res, 200, 'image/svg+xml', quantitySampleSvg())
+      else if (pathname === `${SAMPLE_REFERENCE_ROOT}/${CLEARANCE_PDF}`) {
+        send(res, 200, 'application/pdf', await readFile(path.join(PACKAGES_DIR, 'bim-script/examples/fixtures', CLEARANCE_PDF)))
+      }
       else if (pathname === `${SAMPLE_REFERENCE_ROOT}/source.pdf`) send(res, 200, 'application/pdf', (await (quantityPdf ??= buildQuantitySamplePdf())).bytes)
       else if (pathname === `${SAMPLE_REFERENCE_ROOT}/page.json`) json(res, 200, {
         fileId: SAMPLE_REFERENCE_FILE, name: 'Synthetic quantity plan.pdf', format: 'pdf', page: 1, pageCount: 1,

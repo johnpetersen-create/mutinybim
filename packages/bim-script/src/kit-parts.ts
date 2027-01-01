@@ -915,10 +915,14 @@ export interface HvacRatings {
   readonly supplementalHeatKw?: number;
   /** Rated supply airflow, cfm. */
   readonly airflowCfm?: number;
+  /** Total supply airflow on a staged heating call, cfm. Omit to use rated supply. */
+  readonly heatingAirflowCfm?: number;
   /** Outdoor airflow, cfm, when the unit brings in outdoor air. */
   readonly outdoorAirCfm?: number;
-  /** Outdoor airflow while heating, cfm, when it is set and balanced apart from `outdoorAirCfm`. 0 says none. Left out, the unit has one outdoor airflow. */
+  /** Outdoor airflow while heating, cfm, when it is set and balanced apart from `outdoorAirCfm`. 0 says none. Omit to use outdoorAirCfm while heating. */
   readonly heatingOutdoorAirCfm?: number;
+  /** Fixed intake for fan-only and first-stage cooling or reheat on multistage units. Omit to use outdoorAirCfm. Zero closes the minimum damper. */
+  readonly lowFanOutdoorAirCfm?: number;
   readonly seer2?: number;
   readonly eer2?: number;
   readonly hspf2?: number;
@@ -940,8 +944,10 @@ const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating" | "
   heatingBtuh: HVAC_RATING_PARAMS.heatingCapacityBtuh,
   supplementalHeatKw: HVAC_RATING_PARAMS.supplementalHeatKw,
   airflowCfm: HVAC_RATING_PARAMS.airflowCfm,
+  heatingAirflowCfm: HVAC_RATING_PARAMS.heatingAirflowCfm,
   outdoorAirCfm: HVAC_RATING_PARAMS.outdoorAirCfm,
   heatingOutdoorAirCfm: HVAC_RATING_PARAMS.heatingOutdoorAirCfm,
+  lowFanOutdoorAirCfm: HVAC_RATING_PARAMS.lowFanOutdoorAirCfm,
   seer2: HVAC_RATING_PARAMS.seer2,
   eer2: HVAC_RATING_PARAMS.eer2,
   hspf2: HVAC_RATING_PARAMS.hspf2,
@@ -1956,9 +1962,20 @@ export class PartBuilder {
       const v = ratings[key];
       if (v === undefined) continue;
       const d = def(name);
-      const zero = key === "supplementalHeatKw" || key === "heatingOutdoorAirCfm";
+      const zero = key === "supplementalHeatKw" || key === "heatingOutdoorAirCfm" || key === "lowFanOutdoorAirCfm";
       if (typeof v !== "number" || !Number.isFinite(v) || (zero ? v < 0 : v <= 0) || (d.max !== undefined && v > d.max)) {
         throw new PartBuildError(`hvacRatings: ${key} is a positive number${zero ? ", or 0 for none" : ""}${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
+      }
+      if (key === "heatingAirflowCfm") {
+        if (ratings.airflowCfm !== undefined && v > ratings.airflowCfm) {
+          throw new PartBuildError("hvacRatings: heatingAirflowCfm cannot exceed airflowCfm.");
+        }
+        if (v < (ratings.heatingOutdoorAirCfm ?? ratings.outdoorAirCfm ?? 0)) {
+          throw new PartBuildError("hvacRatings: heatingAirflowCfm must cover the outdoor airflow during heating.");
+        }
+      }
+      if (key === "lowFanOutdoorAirCfm" && ratings.airflowCfm !== undefined && v > ratings.airflowCfm) {
+        throw new PartBuildError("hvacRatings: lowFanOutdoorAirCfm cannot exceed airflowCfm.");
       }
       this.#sharedParam(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
     }

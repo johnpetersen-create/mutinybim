@@ -15,7 +15,7 @@ export function formUnits(model: Partial<ModelState>) {
   const pressure = metric ? "kPa" : "psi", flow = metric ? "L/s" : "gpm";
   return {
     metric,pressure,flow,
-    p:scale("psi","kPa"), q:scale("gpm","L/s"), bore:scale("in","mm"), sprinkler:scale("gpm/psi^0.5","L/min/bar^0.5"),
+    p:scale("psi","kPa"), q:scale("gpm","L/s"), bore:scale("in","mm"), v:scale("ft/s","m/s"), sprinkler:scale("gpm/psi^0.5","L/min/bar^0.5"),
     // A stored column names a native measurement. Never print a value
     // under a different quantity or unit, or add a blank placeholder.
     columns(def: FormScheduleDefinition, source: FormScheduleDef, strict = true): FormScheduleDefinition {

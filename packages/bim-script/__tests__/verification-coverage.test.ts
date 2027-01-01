@@ -10,6 +10,7 @@ import {
   building, checks, defineScript, evaluateClashReport, evaluateVerificationCoverage, runScript, sliceModel, units,
   type ScriptContext,
 } from "../src";
+import { kitDeclarations } from "../src/reference";
 
 installFirstPartyAddOns();
 
@@ -255,5 +256,76 @@ describe("Issue #950: script kit stair continuity & trade-neutral verification c
       { end: "entry", status: "fail", targetId: "lower-slab", measured: { gapMm: 50 } },
       { end: "exit", status: "pass", targetId: "upper-slab" },
     ]);
+  });
+
+  it("a rule named in onlyRules with no coverage is never certified, and a type filter only counts its own", async () => {
+    const m = buildStairModel();
+    await apply(m, ctx => {
+      building.stair(ctx, {
+        id: "main-stair", level: "L1", topLevel: "L2", risers: 18, width: mm(1000),
+        from: { x: mm(0), y: mm(0) }, to: { x: mm(4760), y: mm(0) },
+        entrySlabId: "lower-slab", arrivalSlabId: "upper-slab",
+      });
+    });
+    const stair = "architecture.stair_arrival";
+
+    const out = await apply(m, ctx => {
+      ctx.report("covered", checks.verificationCoverage(ctx, { onlyRules: [stair] }));
+      ctx.report("named", checks.verificationCoverage(ctx, { onlyRules: [stair, "clash-hard"] }));
+      ctx.report("clashes", checks.clashReport(ctx, { onlyRules: [stair, "clash-hard"], verificationCoverage: true }));
+    }, { all: true });
+    const refused = { summary: { pass: 2, complete: false, certified: false }, uncovered_rules: { count: 1, rules: ["clash-hard"] } };
+    expect(out.report).toMatchObject([
+      { label: "covered", value: { summary: { pass: 2, complete: true, certified: true } } },
+      { label: "named", value: refused },
+      { label: "clashes", value: { verification_coverage: refused } },
+    ]);
+
+    // A type brings in many rules: the verdict stands, with one count and no list.
+    const byType = evaluateVerificationCoverage(m.head, { types: ["junctions"] });
+    expect(byType.summary).toMatchObject({ pass: 2, complete: true, certified: true });
+    expect(byType).not.toHaveProperty("uncovered_rules");
+    expect(byType.note).toMatch(/^\d+ rules of the chosen types can't report coverage and are not part of this verdict\.$/);
+
+    // A name the type filter leaves out was still asked for, whether or not the rule has coverage.
+    for (const [types, missed] of [[["junctions"], "clash-hard"], [["hard"], stair]] as const) {
+      const both = evaluateVerificationCoverage(m.head, { types: [...types], onlyRules: [stair, "clash-hard"] });
+      expect(both.summary).toMatchObject({ complete: false, certified: false });
+      expect(both.uncovered_rules?.rules).toContain(missed);
+    }
+
+    // Nothing touched yet: the short path gives the same answer.
+    expect(evaluateVerificationCoverage(m.head, { scope: "touched", onlyRules: [stair, "clash-hard"] }))
+      .toMatchObject({ summary: { complete: false }, uncovered_rules: { rules: ["clash-hard"] } });
+  });
+
+  it("does not certify an untouched wall whose id happens to be __none__", () => {
+    const m = twoLevels();
+    m.ok({
+      type: "create_element", kind: "slab", levelId: "L1", elementId: "base", size: { thicknessMm: 160 },
+      placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 9200, y: 0 }, { x: 9200, y: 2000 }, { x: 0, y: 2000 }] },
+    });
+    m.ok({
+      type: "create_element", kind: "wall", levelId: "L1", elementId: "__none__", size: { thicknessMm: 200 },
+      placement: { kind: "line", start: { x: 900, y: 1200 }, end: { x: 8300, y: 1200 } },
+      baseSurface: { to: "floor", elementId: "base" },
+    });
+    const opts = { scope: "touched" as const, onlyRules: ["wall-floor-junction-clearance"] };
+    expect(evaluateVerificationCoverage(m.head, opts, ["__none__"]).summary).toMatchObject({ pass: 1, certified: true });
+    expect(evaluateVerificationCoverage(m.head, opts).summary).toMatchObject({ total: 0, certified: false });
+    expect(evaluateVerificationCoverage(m.head, { ...opts, onlyRules: [...opts.onlyRules, "clash-hard"] }))
+      .toMatchObject({ summary: { total: 0, complete: false }, uncovered_rules: { rules: ["clash-hard"] } });
+  });
+
+  it("a review that runs only on request is named as uncovered, not refused as an unknown rule", () => {
+    const m = buildStairModel();
+    expect(evaluateVerificationCoverage(m.head, { onlyRules: ["structural-part-clash"] }).uncovered_rules)
+      .toEqual({ count: 1, rules: ["structural-part-clash"] });
+    expect(evaluateVerificationCoverage(m.head, { types: ["structural_parts"] }).summary).toMatchObject({ complete: true, certified: false });
+  });
+
+  it("the script declarations carry uncovered_rules, so a script can read it", () => {
+    const report = kitDeclarations().split("export interface VerificationCoverageReport {")[1]?.split("\n}")[0];
+    expect(report).toContain("readonly uncovered_rules?: { readonly count: number; readonly rules: readonly string[] };");
   });
 });

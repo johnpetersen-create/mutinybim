@@ -24,9 +24,8 @@ export interface Planned<T> {
 }
 
 /** The least outdoor air, m³/s, held whatever the unit is doing: EnergyPlus's outdoor air controller takes one minimum, not one for each mode. */
-export function plannedOutdoorAirflow({ model }: Pick<UnitOperation, "model">): Sourced<number> | undefined {
-  const minimum = model.modes[0]?.outdoorAirflow;
-  return minimum?.value ? { value: minimum.value.value, from: minimum.from } : undefined;
+export function plannedOutdoorAirflow({ ratedOutdoorAirflow: minimum }: Pick<UnitOperation, "ratedOutdoorAirflow">): Sourced<number> | undefined {
+  return minimum.value ? { value: minimum.value.value, from: minimum.from } : undefined;
 }
 
 /**
@@ -95,6 +94,8 @@ export function planDehumidification({ model }: Pick<UnitOperation, "model">, st
       setpointFrom: setpoint?.value ? setpoint.from : "not stated",
       limits: missing ? [`Not simulated: ${missing}.`] : [
         ...(stages.length > 1 ? [`The coil runs at stage ${top} only. EnergyPlus 26.1 does not converge a reheat coil with more than one stage, so the drier part load of the lower stage${stages.length > 2 ? "s" : ""} is left out.`] : []),
+        ...(unitControl(model, "space.unoccupied_humidity_setpoint") || unitControl(model, "dehumidification.outdoor_low_limit")
+          ? ["Only a staged run uses an unoccupied humidity setpoint or a minimum outdoor temperature for drying."] : []),
         "EnergyPlus runs the reheat coil only while the control zone calls for cooling. A humid hour with the thermostat satisfied is not dried in the simulation, though the unit would run hot gas reheat.",
         "Within a timestep EnergyPlus blends normal cooling with one dehumidification mode in the share that meets the zone's sensible and latent load. The unit's controls switch between whole modes.",
         "When the unit can't hold both the thermostat and the humidity setpoint, EnergyPlus keeps drying and the room drifts warmer. Read the zone temperatures and unmet hours with the coil results.",

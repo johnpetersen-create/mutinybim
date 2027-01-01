@@ -5,7 +5,7 @@ import { box, frame, holeOf, SILL_PROUD_MM, type Hole } from "./opening-body";
 import { hasGlazedLeaf, isPocketDoor, resolveDoorOperation, WINDOW_PARTITIONING_KEY } from "./graphics";
 import { DIVIDER_MM, MIN_PANE_MM, readGlazingDividers, type GlazingDividers, type LeafSizes } from "./glazing-dividers";
 import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM } from "./opening-dimensions";
-import { GLAZING_DIVIDERS_KEY } from "./parameters";
+import { GLAZING_DIVIDERS_KEY, WINDOW_OPERATION_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
 import { SECTIONAL_DOOR_BODY } from "./sectional-door";
 import { valueOf } from "./values";
@@ -234,6 +234,7 @@ export const WINDOW_BODY: ClassSolidsRow = {
     const s1 = h.b - f;
     if (zTop > zBot) {
       const part = String(valueOf(el, ctx.elements, WINDOW_PARTITIONING_KEY) ?? "SINGLE_PANEL");
+      const operation = valueOf(el, ctx.elements, WINDOW_OPERATION_KEY);
       const mul = 36;
       const mulD = Math.min(d, 38);
       if (part === "DOUBLE_PANEL_VERTICAL" || part === "TRIPLE_PANEL_VERTICAL") {
@@ -247,8 +248,11 @@ export const WINDOW_BODY: ClassSolidsRow = {
         // Classic double-hung window: horizontal meeting rail + slightly offset upper/lower glazing panes
         const zMid = (zBot + zTop) / 2;
         out.push(box(h, s0, s1, -mulD, mulD, zMid - mul / 2, zMid + mul / 2));
-        out.push(box(h, s0, s1, -GLASS_MM / 2 - 12, GLASS_MM / 2 - 12, zBot, zMid - mul / 2, "glazing"));
-        out.push(box(h, s0, s1, -GLASS_MM / 2 + 12, GLASS_MM / 2 + 12, zMid + mul / 2, zTop, "glazing"));
+        const lower = box(h, s0, s1, -GLASS_MM / 2 - 12, GLASS_MM / 2 - 12, zBot, zMid - mul / 2, "glazing");
+        const upper = box(h, s0, s1, -GLASS_MM / 2 + 12, GLASS_MM / 2 + 12, zMid + mul / 2, zTop, "glazing");
+        const rise = zMid + mul / 2 - zBot;
+        out.push(operation === "HUNG_BOTTOM" ? { ...lower, openMotion: { shiftMm: { x: 0, y: 0, z: rise } } } : lower);
+        out.push(operation === "HUNG_TOP" ? { ...upper, openMotion: { shiftMm: { x: 0, y: 0, z: -rise } } } : upper);
       } else if (part === "TRIPLE_PANEL_TOP" || part === "TRIPLE_PANEL_BOTTOM") {
         const zBar = part === "TRIPLE_PANEL_TOP" ? zBot + (zTop - zBot) * 0.72 : zBot + (zTop - zBot) * 0.28;
         const sMid = (s0 + s1) / 2;
@@ -256,7 +260,13 @@ export const WINDOW_BODY: ClassSolidsRow = {
         out.push(box(h, sMid - mul / 2, sMid + mul / 2, -mulD, mulD, part === "TRIPLE_PANEL_TOP" ? zBot : zBar, part === "TRIPLE_PANEL_TOP" ? zBar : zTop));
         out.push(box(h, s0, s1, -GLASS_MM / 2, GLASS_MM / 2, zBot, zTop, "glazing"));
       } else {
-        out.push(box(h, s0, s1, -GLASS_MM / 2, GLASS_MM / 2, zBot, zTop, "glazing"));
+        const pane = box(h, s0, s1, -GLASS_MM / 2, GLASS_MM / 2, zBot, zTop, "glazing");
+        if (part === "SINGLE_PANEL" && (operation === "CASEMENT_LEFT" || operation === "CASEMENT_RIGHT")) {
+          const right = operation === "CASEMENT_RIGHT";
+          const hinge = right ? s1 : s0;
+          const pivotMm = { x: h.start.x + h.u.x * hinge, y: h.start.y + h.u.y * hinge };
+          out.push({ ...pane, openMotion: { pivotMm, angleDeg: (right ? -90 : 90) * h.side } });
+        } else out.push(pane);
       }
     }
     return inStorefrontFinish(el, ctx.elements, out);

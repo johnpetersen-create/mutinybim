@@ -4,6 +4,7 @@ export * from "./plane-frame";
 export { checkFrameMember, frameMemberSchema, stiffnessOf, type FrameMemberInput, type MemberForces } from "./frame-members";
 export * from "./sloped-member";
 export * from "./fastener-group";
+export * from "./member-splice";
 export * from "./truss-analysis";
 export * from "./truss-fabrication";
 export * from "./engineering-record";

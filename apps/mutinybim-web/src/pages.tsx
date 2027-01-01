@@ -1150,15 +1150,22 @@ export function copyAccessPage(config: WebConfig, user: UserRow, model: ModelRow
   );
 }
 
-export function organizationsPage(config: WebConfig, user: UserRow, directory: Directory, mail: boolean): string {
-  return page(<Organizations directory={directory} actor={user.id} confirmed={!!user.email_confirmed_at} mail={mail} />, {
+export function organizationsPage(config: WebConfig, user: UserRow, directory: Directory, mail: boolean,
+  inventory: Awaited<ReturnType<typeof import("./company-access").companyInventory>> = [],
+  recoveries: readonly import("./company-recovery").CompanyRecovery[] = []): string {
+  return page(<Organizations recoveries={recoveries} inventory={inventory} directory={directory} actor={user.id} confirmed={!!user.email_confirmed_at} mail={mail} />, {
     title: "Organizations", user: frameUser(user), quote: config.quote, scripts: ["/static/confirm.js"],
   });
 }
 
 export interface ShareOptions {
   readonly mayFork?: boolean;
-  readonly forkOptions?: { previous: ReadonlyMap<string, string> | null; revision: number | null; permissions: readonly import("./fork-permissions").ForkPin[] };
+  readonly panel?: import("./company-access").AccessPanel | undefined;
+  readonly directFork?: {
+    grantId: string; revision: number | null;
+    forkRequest: ReturnType<typeof import("./fork-request-actions").describeRequest>;
+  };
+  readonly forkOptions?: { requests?: readonly import("./fork-permissions").ForkRequest[] | undefined; previous: ReadonlyMap<string, string> | null; revision: number | null; permissions: readonly import("./fork-permissions").ForkPin[] };
   readonly access?: ModelAccess;
   readonly groups?: Directory["groups"];
   readonly email?: string;
@@ -1174,8 +1181,54 @@ export interface ShareOptions {
   readonly audience?: ModelAudience;
 }
 
+function RequestCopy({ model, direct }: { model: ModelRow; direct: NonNullable<ShareOptions["directFork"]> }) {
+  const { revision, grantId, forkRequest } = direct;
+  const pending = forkRequest?.state === "pending";
+  return <CardContent className="flex flex-wrap items-center gap-3">
+    {forkRequest && <span className="text-sm" role="status">{pending ? `Waiting for the owner to approve revision ${forkRequest.revision}.`
+      : forkRequest.state === "approved" ? `The previous approval for revision ${forkRequest.revision} is no longer active.`
+      : `Request for revision ${forkRequest.revision} ${forkRequest.state}.`}</span>}
+    {pending && <ConfirmForm action={`/models/${model.id}/fork-request`} question={`Cancel your fork request for revision ${forkRequest.revision}?`}>
+      <input type="hidden" name="action" value="cancelForkRequest" />
+      <input type="hidden" name="source_revision" value={forkRequest.revision} />
+      <input type="hidden" name="request_id" value={forkRequest.requestId} />
+      <Button size="sm" variant="outline" type="submit">Cancel request</Button>
+    </ConfirmForm>}
+    {revision === null ? <span>Reload Share to check Main.</span> : (!pending || forkRequest.revision !== revision) &&
+      <ConfirmForm action={`/models/${model.id}/fork-request`}
+        question={`Ask the owner to let you keep an independent copy of “${model.name}” at revision ${revision}?`}>
+        <input type="hidden" name="action" value="requestFork" />
+        <input type="hidden" name="grant_id" value={grantId} />
+        <input type="hidden" name="source_revision" value={revision} />
+        {forkRequest && <input type="hidden" name="previous_request" value={forkRequest.requestId} />}
+        <Button type="submit">{pending ? "Replace request" : "Request fork"} · Rev {revision}</Button>
+      </ConfirmForm>}
+  </CardContent>;
+}
+
 function ForkPermission({ model, share, options }: { model: ModelRow; share: ShareRow; options: NonNullable<ShareOptions["forkOptions"]> }) {
   const pin = options.permissions.find(p => p.grantId === share.grant_id && p.recipientId === share.user_id);
+  const pending = options.requests?.find(r => r.grantId === share.grant_id && r.recipientId === share.user_id && r.state === "pending");
+  if (pending) {
+    const current = pending.revision === options.revision;
+    return <div className="flex w-full flex-wrap items-center gap-2 border-t border-(--mutiny-border) pt-2">
+      <span className="min-w-48 flex-1 text-sm">{share.display_name} requested a fork of revision {pending.revision}.{" "}
+        {current ? "They can keep their own copy even after sharing ends. You keep the original."
+          : options.revision === null ? "Reload Share to check Main." : `Main is now revision ${options.revision}. They need to request the latest revision.`}</span>
+      {["approve", "decline"].map(choice => {
+        const approve = choice === "approve";
+        if (approve && !current) return null;
+        return <ConfirmForm key={choice} action={`/models/${model.id}/fork-request`}
+          question={approve ? `Allow ${share.email} to keep an independent copy of “${model.name}” at revision ${pending.revision} even if sharing ends?`
+            : `Decline the request from ${share.email} for revision ${pending.revision}?`}>
+          <input type="hidden" name="action" value={approve ? "approveForkRequest" : "declineForkRequest"} />
+          <input type="hidden" name="request_id" value={pending.id} />
+          <input type="hidden" name="source_revision" value={pending.revision} />
+          <Button size="sm" type="submit" variant={approve ? "default" : "outline"}>{approve ? "Approve fork" : "Decline request"}</Button>
+        </ConfirmForm>;
+      })}
+    </div>;
+  }
   const revision = pin?.revision ?? options.revision;
   if (revision === null || (!pin && !options.previous)) return <span className="text-sm">Reload Share to check which revision can be forked.</span>;
   const stale = options.revision !== null && revision !== options.revision;
@@ -1200,21 +1253,191 @@ function ForkPermission({ model, share, options }: { model: ModelRow; share: Sha
   );
 }
 
+function OwnershipCard({ panel }: { panel: import("./company-access").AccessPanel }) {
+  const company = panel.ownership === "company";
+  const targets = panel.groups.filter(g => g.role && g.grant === "edit");
+  return <Card>
+    <CardHeader>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <CardTitle>{panel.owner}</CardTitle>
+        <Badge variant="outline">{company ? "Company owned" : "Individually owned"}</Badge>
+      </div>
+      <CardDescription>{company
+        ? panel.canManage ? "You manage access for this company. Current and future members can edit." : "Company owners and admins control sharing. Your access comes from a separate invitation or organization membership."
+        : panel.canManage ? "You control access. To move this project to a company, share it with that company for editing first."
+          : <>You can {panel.access === "edit" ? "edit" : "view"} this model. {panel.via.length > 0 && <>Shared with {panel.via.join(", ")}. </>}
+            {panel.owner} controls sharing while the model is individually owned.</>}</CardDescription>
+      {panel.creator && <CardDescription>Created by {panel.creator}</CardDescription>}
+    </CardHeader>
+    {!company && panel.canManage && targets.length > 0 && <CardContent className="flex flex-col gap-2">
+      <p className="text-sm">Moving keeps the model, history and current shares together. Company owners and admins take over access. Your access then follows your membership.</p>
+      {targets.map(g => <ConfirmForm key={g.team} action={`/models/${panel.modelId}/company-access`}
+        question={`Move “${panel.name}” into ${g.name}? Company owners and admins take over sharing and all members can edit. This cannot be reversed here.`}>
+        <input type="hidden" name="action" value="adoptCompany" />
+        <input type="hidden" name="organization" value={g.team} />
+        <Button type="submit" variant="outline">Move to {g.name}</Button>
+      </ConfirmForm>)}
+    </CardContent>}
+  </Card>;
+}
+
+function RecoveryCard({ item }: { item: import("./company-access").AccessPanel["recoveries"][number] }) {
+  const route = `/models/${item.modelId}/company-access`;
+  const transfer = `Move “${item.name}” from ${item.ownerName} to ${item.company} without the creator’s signature?`;
+  const decision = (value: "approve" | "decline" | "cancel", label: string) => (
+    <ConfirmForm action={route} question={value === "approve" ? transfer + " Confirm your authority. This cannot be reversed here." : label + "?"}>
+      <input type="hidden" name="action" value="decideRecovery" />
+      <input type="hidden" name="organization" value={item.organization} />
+      <input type="hidden" name="requestId" value={item.requestId ?? ""} />
+      <input type="hidden" name="decision" value={value} />
+      <Button type="submit" variant={value === "approve" ? "default" : "outline"}>{label}</Button>
+    </ConfirmForm>
+  );
+  return <Card id="recovery" className="[overflow-wrap:anywhere]">
+    <CardHeader>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <CardTitle>Company recovery</CardTitle>
+        <Badge variant="outline">{item.state}</Badge>
+      </div>
+      <CardDescription>{item.company} had edit access when {item.ownerName} created this project.</CardDescription>
+    </CardHeader>
+    <CardContent className="flex flex-col gap-3 text-sm">
+      {item.requestedAt && <div className="flex flex-col gap-1 border-l-2 pl-3">
+        <p>{item.direct ? "Recovered directly by" : "Requested by"} {item.requesterName ?? item.requestedBy} on {item.requestedAt.slice(0, 10)} (UTC)</p>
+        <p><bdi>{item.reason}</bdi></p>
+        {item.decidedAt && <p>Decision by {item.reviewerName ?? item.decidedBy} on {item.decidedAt.slice(0, 10)} (UTC)</p>}
+        {item.state === "pending" && item.expiresAt && <p>Expires {item.expiresAt.slice(0, 16).replace("T", " ")} UTC</p>}
+      </div>}
+      {(item.canRecover || item.canRequest || item.canDecide) && <p>Verify that {item.company} owns this work.
+        The project, history and existing shares stay together. The creator loses individual control and keeps access through membership.</p>}
+      {item.canRecover && item.settingsVersion && <ConfirmForm action={route} className="flex flex-col items-start gap-3"
+        question={`Confirm your authority to transfer “${item.name}” to ${item.company} immediately.${item.canCancel ? " This also withdraws your pending request." : ""} This cannot be undone here.`}>
+        <input type="hidden" name="action" value="recoverCompany" />
+        <input type="hidden" name="organization" value={item.organization} />
+        <input type="hidden" name="ownerId" value={item.ownerId} />
+        <input type="hidden" name="settingsVersion" value={item.settingsVersion} />
+        {item.requestId && <input type="hidden" name="previousRequest" value={item.requestId} />}
+        <p>As an eligible owner, you can transfer this model immediately without another owner’s approval.
+          {item.canCancel && " This withdraws your pending request and records a separate transfer."}</p>
+        <Field>
+          <Label htmlFor="direct-recovery-reason">Why does this project belong to {item.company}?</Label>
+          <Input id="direct-recovery-reason" name="reason" required minLength={10} maxLength={500} />
+          <FieldHint>Use 10–500 characters. Company owners can read the recorded reason.</FieldHint>
+        </Field>
+        <Button type="submit">Recover for {item.company}</Button>
+      </ConfirmForm>}
+      {item.canRequest && <details open={!item.canRecover}>
+        <summary className="cursor-pointer font-medium">Request a second owner’s review</summary>
+        <ConfirmForm action={route} className="mt-3 flex flex-col items-start gap-3"
+          question={`Confirm you have authority to request recovery for ${item.company}. Another owner must approve the transfer.`}>
+          <input type="hidden" name="action" value="requestRecovery" />
+          <input type="hidden" name="organization" value={item.organization} />
+          <input type="hidden" name="ownerId" value={item.ownerId} />
+          <input type="hidden" name="previousRequest" value={item.requestId ?? ""} />
+          <p>Two owners, including the owner who holds the company’s model slots, must confirm within seven days.</p>
+          <Field>
+            <Label htmlFor="recovery-reason">Explain the company’s claim to this work</Label>
+            <Input id="recovery-reason" name="reason" required minLength={10} maxLength={500} />
+            <FieldHint>Use 10–500 characters. Company owners can read the recorded reason.</FieldHint>
+          </Field>
+          <Button type="submit">Request recovery</Button>
+        </ConfirmForm>
+      </details>}
+      {item.canCancel && <><p>Waiting for another owner to review. Ownership has not changed.</p>{decision("cancel", "Cancel request")}</>}
+      {item.canDecide && <div className="flex flex-wrap gap-2">{decision("approve", "Approve recovery")}{decision("decline", "Decline recovery")}</div>}
+    </CardContent>
+  </Card>;
+}
+
+function OfferCompany({ panel }: { panel: import("./company-access").AccessPanel }) {
+  const choices = panel.groups.filter(g => g.canOffer);
+  if (!panel.directGrantId || !choices.length) return null;
+  return <Card>
+    <CardHeader><CardTitle>Work with your company</CardTitle>
+      <CardDescription>Identify your company to the model administrators so they can give all members access. They choose whether to share. Withdrawing leaves existing access unchanged.</CardDescription>
+    </CardHeader>
+    <CardContent className="flex flex-col gap-2">
+      {choices.map(g => <ConfirmForm key={g.team} action={`/models/${panel.modelId}/company-access`}
+        question={g.offered ? `Withdraw ${g.name}? Existing access stays in place.` : `Let ${panel.owner} choose to share this model with everyone in ${g.name}?`}>
+        <input type="hidden" name="action" value="offerCompany" />
+        <input type="hidden" name="organization" value={g.team} />
+        <input type="hidden" name="grantId" value={panel.directGrantId ?? ""} />
+        <Button type="submit" variant="outline" name="active" value={String(!g.offered)}>{g.offered ? "Withdraw" : "Identify"} {g.name}</Button>
+      </ConfirmForm>)}
+    </CardContent>
+  </Card>;
+}
+
+function CompanyAccess({ panel, user, options, model }: { panel: import("./company-access").AccessPanel; user: UserRow; options: ShareOptions; model: ModelRow }) {
+  const partners = panel.groups.filter(g => g.team !== panel.organization);
+  const route = `/models/${model.id}/company-access`;
+  const row = "flex flex-wrap items-center gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) px-3 py-2";
+  return <>
+    <Card>
+      <CardHeader>
+        <CardTitle>Partner organizations</CardTitle>
+        <CardDescription>Give another organization access without changing who owns the model. This applies to current and future members.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {!partners.length && <p className="text-sm text-(--mutiny-muted)">For an outside firm, invite an owner or admin by email below. After accepting, they can identify their company here. You decide whether to share with its members.</p>}
+        {partners.map(g => <ConfirmForm key={g.team} action={route} question={`Change access for all of ${g.name}?`} className={row}>
+          <input type="hidden" name="action" value="companyShare" />
+          <input type="hidden" name="organization" value={g.team} />
+          <input type="hidden" name="previous" value={g.grant ?? "none"} />
+          <div className="min-w-36 flex-1"><strong>{g.name}</strong><p className="text-sm">{g.grant === "edit" ? "Can edit" : g.grant ? "View only" : "No access"}</p>
+            {g.offeredBy && <p className="text-sm [overflow-wrap:anywhere]">Identified by {g.offeredBy}</p>}</div>
+          {(g.role || g.offered || g.grant === "edit") && g.grant !== "view" && <Button type="submit" name="grant" value="view" variant="outline" size="sm">Allow viewing</Button>}
+          {(g.role || g.offered) && g.grant !== "edit" && <Button type="submit" name="grant" value="edit" variant="outline" size="sm">Allow editing</Button>}
+          {g.grant && <Button type="submit" name="grant" value="none" variant="ghost" size="sm">Stop sharing</Button>}
+        </ConfirmForm>)}
+      </CardContent>
+    </Card>
+    <Card>
+      <CardHeader><CardTitle>Individual access</CardTitle><CardDescription>Changing a personal share leaves organization access in place.</CardDescription></CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {!panel.personal.length && <p className="text-sm text-(--mutiny-muted)">No personal shares yet.</p>}
+        {panel.personal.map(s => <div className={row} key={s.grant_id}>
+          <div className="min-w-40 flex-1 [overflow-wrap:anywhere]"><strong>{s.display_name}</strong><p className="text-sm">{s.email} · {s.role === "edit" ? "Can edit" : "View only"}</p></div>
+          {s.user_id !== user.id && <>
+            <ConfirmForm action={route} question={`Change personal access for ${s.email}?`} className="flex flex-wrap gap-2">
+              <input type="hidden" name="action" value="personalShare" />
+              <input type="hidden" name="recipientId" value={s.user_id} />
+              <input type="hidden" name="grantId" value={s.grant_id} />
+              <input type="hidden" name="previous" value={s.role} />
+              <Button type="submit" name="grant" value={s.role === "edit" ? "view" : "edit"} size="sm" variant="outline">{s.role === "edit" ? "Switch to view only" : "Allow editing"}</Button>
+              <Button type="submit" name="grant" value="none" variant="ghost" size="sm">Remove</Button>
+            </ConfirmForm>
+            {options.forkOptions && <ForkPermission model={model} share={s} options={options.forkOptions} />}
+          </>}
+        </div>)}
+      </CardContent>
+    </Card>
+  </>;
+}
+
 export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, shares: readonly ShareRow[], options: ShareOptions = {}): string {
   const owner = user.id === model.owner_id;
   const canInviteEditors = owner || options.access === "edit";
-  const intro = owner ? "Share with an organization or invite people by email." : "Invite people by email. Only the owner can change or remove personal shares.";
+  const panel = options.panel;
+  const company = panel?.ownership === "company";
+  const intro = company ? panel.canManage ? "Manage access for this company model." : "You can invite people up to your access level." : owner ? "Share with an organization or invite people by email." : "Invite people by email. Only the owner can change or remove personal shares.";
   const invitations = options.invitations ?? [];
   const now = new Date().toISOString();
   return page(
     <>
       <PageTitle lede={`${intro} Recipients accept on My models after confirming their email. Anyone with access can invite others up to their own access level. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
-      {!owner && options.mayFork !== undefined && <Card>
+      {panel && <OwnershipCard panel={panel} />}
+      {panel?.recoveries.map(item => <RecoveryCard key={item.organization} item={item} />)}
+      {company && !panel.canManage && <OfferCompany panel={panel} />}
+      {company && panel.canManage && <CompanyAccess panel={panel} user={user} options={options} model={model} />}
+      {!owner && options.mayFork !== undefined && (!company || options.directFork || options.mayFork) && <Card>
         <CardHeader><CardTitle>Independent copy</CardTitle>
           <CardDescription>{options.mayFork
             ? "You can keep an editable copy in My models. Changes to your copy won’t affect this model."
-            : "To keep an independent copy, ask the owner to choose Allow fork next to your name on Share. This requires a direct share."}</CardDescription>
+            : options.directFork ? "The owner sees your request in My models. After approval, you can create a copy that stays yours even if sharing ends."
+            : "Your organization access does not include a personal fork grant. A fork needs an accepted personal share and permission from the owner."}</CardDescription>
         </CardHeader>
+        {!options.mayFork && options.directFork && <RequestCopy model={model} direct={options.directFork} />}
         {options.mayFork && <CardContent><Button asChild><a href={`/models/${model.id}/fork`}>Fork to My models</a></Button></CardContent>}
       </Card>}
       {!owner && options.companyCovers && <Card>
@@ -1245,7 +1468,8 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </CardContent>
         </Card>
       ) : null}
-      {owner && <>
+      {(owner || panel?.canManage) && <>
+      {!company && <>
       {!model.is_template && <OrganizationShares groups={options.groups ?? []} model={model.id} confirmed={!!user.email_confirmed_at} />}
       <Card>
         <CardHeader>
@@ -1289,6 +1513,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           {shares.length === 0 ? <p className="text-(--mutiny-muted)">No personal shares yet.</p> : null}
         </CardContent>
       </Card>
+      </>}
       <Card>
         <CardHeader>
           <CardTitle>Invitations</CardTitle>
@@ -1319,6 +1544,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
       {options.audience ? (
         <WhoCanOpenCard
           audience={options.audience}
+          company={company ? panel.owner : undefined}
           modelId={model.id}
           modelName={model.name}
           pendingTransferRecipientId={options.offer?.recipient_id ?? null}
@@ -1352,7 +1578,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </Button>
         </form> : <CardContent><Button asChild><a href="/settings">Go to Settings</a></Button></CardContent>}
       </Card>
-      {owner && (options.offer ? (
+      {owner && !company && (options.offer ? (
         <Card>
           <CardHeader>
             <CardTitle>Ownership offered to {options.offer.recipient_name}</CardTitle>

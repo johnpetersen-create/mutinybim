@@ -6,8 +6,9 @@ import { fineLengthText, type UnitSystem } from "@permitzip/bim-kernel";
  * codes.iccsafe.org, 2026-12-26). Pure: a cut's size and place on a member
  * in, a verdict and its clause out. Lengths in inches.
  *
- * The limits read actual depths. A stud whose wall isn't stated as bearing or
- * not is held to the bearing limits, and says so when only they fail. Limits
+ * The limits read actual depths. A stud gets the higher limits only in a wall
+ * stated as both nonbearing and interior. Where either isn't stated it is held
+ * to the lower ones, and says so when only they fail. Limits
  * on notches and holes are prescriptive: passing them says nothing about the
  * member's strength, and a designed member can need more.
  */
@@ -35,6 +36,10 @@ export interface CutMember {
   readonly lengthIn: number;
   /** Studs and top plates: the wall's stated classification, or null. */
   readonly bearing: "bearing" | "non_bearing" | null;
+  /** Studs and top plates: whether the wall is exterior, or null when nothing says. The higher limits are for an interior nonbearing wall only. */
+  readonly exterior: boolean | null;
+  /** A rafter, ridge or other roof member: the same limits, under R802.7. */
+  readonly roof?: true;
   /** Where its span runs between its supports, inches along it, when it reaches past one; "several" when it runs over a support between its ends. Left out: from end to end. */
   readonly span?: readonly [number, number] | "several";
 }
@@ -47,7 +52,9 @@ export interface CutVerdict {
   /** The largest round hole the clause allows, and the band its centre must stay in, inches from the same edge as `from`. */
   readonly allowed?: { readonly diameterIn: number; readonly from: number; readonly to: number };
 }
-const EPS = 0.01;
+/** Roundoff from projected coordinates, with no construction allowance added to the limits. */
+export const CUT_EPS_IN = 1e-7;
+const EPS = CUT_EPS_IN;
 /** How a length in inches prints; the model's own units when the reader passes them. */
 export type SayLength = (inches: number) => string;
 const SAY_INCHES: SayLength = (v) => `${(Math.round(v * 100) / 100).toString()} in`;
@@ -64,21 +71,31 @@ const hole = (depth: number, share: number, edge: number, want: number) => {
   return { diameterIn, from: edge + r, to: depth - edge - r };
 };
 
+/** Whether R602.6 holds a wall to its lower limits: yes, no, or not until something is stated. */
+const lowerLimits = (m: CutMember): boolean | null => (m.bearing === "bearing" || m.exterior === true ? true : m.bearing === "non_bearing" && m.exterior === false ? false : null);
+const unstated = (m: CutMember): string => {
+  const what = [...(m.bearing ? [] : ["bearing"]), ...(m.exterior === null ? ["exterior or interior"] : [])];
+  return what.length ? `, and whether this wall is ${what.join(" and whether it is ")} isn't stated` : "";
+};
+
 function stud(m: CutMember, c: MemberCut, say: SayLength): CutVerdict {
   const clause = "R602.6";
   const size = c.to - c.from;
   const share = size / m.depthIn;
+  const lower = lowerLimits(m);
   if (c.shape === "notch") {
     if (share <= 0.25 + EPS / m.depthIn) return { status: "ok", clause, why: `notch ${say(size)}, ${pct(share)} of the stud's depth (25% allowed)` };
-    if (share <= 0.4 + EPS / m.depthIn && m.bearing !== "bearing") return { status: "review", clause, why: `notch ${pct(share)} of the stud's depth: allowed (to 40%) only in an interior nonbearing wall${m.bearing ? "" : ", and this wall's bearing isn't stated"}` };
-    return { status: "over", clause, why: `notch ${say(size)}, ${pct(share)} of the stud's depth: over ${m.bearing === "non_bearing" ? "40%" : "25%"}` };
+    if (share <= 0.4 + EPS / m.depthIn && lower !== true) return lower === false
+      ? { status: "ok", clause, why: `notch ${say(size)}, ${pct(share)} of the stud's depth (40% allowed in an interior nonbearing wall)` }
+      : { status: "review", clause, why: `notch ${pct(share)} of the stud's depth: allowed (to 40%) only in an interior nonbearing wall${unstated(m)}` };
+    return { status: "over", clause, why: `notch ${say(size)}, ${pct(share)} of the stud's depth: over ${lower === false ? "40%" : "25%"}${m.bearing === "non_bearing" && m.exterior ? ", the most in an exterior wall" : ""}` };
   }
-  const allowed = hole(m.depthIn, m.bearing === "non_bearing" ? 0.6 : 0.4, STUD_EDGE_IN, size);
-  if (!c.round) return { status: "review", clause, why: `a ${say(size)} deep hole that isn't round: the clause gives a diameter only`, allowed };
+  const allowed = hole(m.depthIn, lower === false ? 0.6 : 0.4, STUD_EDGE_IN, size);
   const edge = Math.min(c.from, m.depthIn - c.to);
   if (share > 0.6 + EPS / m.depthIn) return { status: "over", clause, why: `hole ${say(size)}, ${pct(share)} of the stud's depth: over 60%`, allowed };
   if (edge < STUD_EDGE_IN - EPS) return { status: "over", clause, why: `hole ${say(edge)} from the stud's edge: ${say(STUD_EDGE_IN)} is the least`, allowed };
-  if (share > 0.4 + EPS / m.depthIn && m.bearing !== "non_bearing") return { status: "review", clause, why: `hole ${pct(share)} of the stud's depth: over 40% in a bearing or exterior wall, each stud bored is doubled and no more than two doubled studs in a row are bored${m.bearing ? "" : " (this wall's bearing isn't stated)"}`, allowed };
+  if (!c.round) return { status: "review", clause, why: `a ${say(size)} deep hole that isn't round: the clause gives a diameter only`, allowed };
+  if (share > 0.4 + EPS / m.depthIn && lower !== false) return { status: "review", clause, why: `hole ${pct(share)} of the stud's depth: over 40% in a bearing or exterior wall, each stud bored is doubled and no more than two doubled studs in a row are bored${lower === null ? unstated(m) : ""}`, allowed };
   return { status: "ok", clause, why: `hole ${say(size)}, ${pct(share)} of the stud's depth, ${say(edge)} from its edge`, allowed };
 }
 
@@ -86,12 +103,13 @@ function plate(m: CutMember, c: MemberCut): CutVerdict {
   const share = (c.to - c.from) / m.depthIn;
   if (m.kind === "bottom_plate") return { status: "not_covered", clause: "R602.6", why: `${pct(share)} of the bottom plate's width is cut: the clause gives bottom plates no limit` };
   if (share <= 0.5 + EPS / m.depthIn) return { status: "ok", clause: "R602.6.1", why: `${pct(share)} of the top plate's width is cut (50% before a tie is needed)` };
-  if (m.bearing === "non_bearing") return { status: "review", clause: "R602.6.1", why: `${pct(share)} of the top plate's width is cut: a tie is needed if the wall is exterior` };
+  if (lowerLimits(m) === false) return { status: "not_covered", clause: "R602.6.1", why: `${pct(share)} of the top plate's width is cut: the clause asks for a tie only in exterior and bearing walls` };
+  if (m.bearing === "non_bearing" && m.exterior === null) return { status: "review", clause: "R602.6.1", why: `${pct(share)} of the top plate's width is cut: a tie is needed if the wall is exterior, and that isn't stated` };
   return { status: "review", clause: "R602.6.1", why: `${pct(share)} of the top plate's width is cut: over 50%, it needs a 0.054 in (16 ga) x 1-1/2 in tie across the cut, or wood structural panels over that whole side` };
 }
 
 function joist(m: CutMember, c: MemberCut, say: SayLength): CutVerdict {
-  const clause = "R502.8.1";
+  const clause = cutClause("joist", m.roof);
   const size = c.to - c.from;
   if (c.shape === "notch") {
     const long = c.alongTo - c.alongFrom;
@@ -118,15 +136,15 @@ function joist(m: CutMember, c: MemberCut, say: SayLength): CutVerdict {
 }
 
 /** The clause a cut right through or along a member breaks. Cold-formed steel isn't under the wood framing clauses. */
-export const cutClause = (kind: CutMemberKind): string => kind === "stud" ? "R602.6" : kind === "engineered" ? "R502.8.2" : kind === "steel" ? "" : "R502.8.1";
+export const cutClause = (kind: CutMemberKind, roof = false): string => kind === "stud" ? "R602.6" : kind === "steel" ? "" : `${roof ? "R802.7" : "R502.8"}.${kind === "engineered" ? 2 : 1}`;
 
 export function judgeCut(m: CutMember, c: MemberCut, say: SayLength = SAY_INCHES): CutVerdict {
-  if (c.shape === "severed" && m.kind !== "top_plate" && m.kind !== "bottom_plate") return { status: "over", clause: cutClause(m.kind), why: "it cuts the member right through" };
+  if (c.shape === "severed" && m.kind !== "top_plate" && m.kind !== "bottom_plate") return { status: "over", clause: cutClause(m.kind, m.roof), why: "it cuts the member right through" };
   switch (m.kind) {
     case "stud": return stud(m, c, say);
     case "top_plate": case "bottom_plate": return plate(m, c);
     case "joist": return joist(m, c, say);
-    case "engineered": return { status: "insufficient", clause: "R502.8.2", why: "engineered wood isn't cut, notched or bored except as its manufacturer allows, or as its design considers" };
+    case "engineered": return { status: "insufficient", clause: cutClause("engineered", m.roof), why: "engineered wood isn't cut, notched or bored except as its manufacturer allows, or as its design considers" };
     case "steel": return { status: "insufficient", clause: "", why: "it is cold-formed steel: the limits for wood don't apply, so the hole is checked with the steel design" };
     default: return { status: "not_covered", clause: "", why: "the code gives this member no limit" };
   }
@@ -146,10 +164,10 @@ export function cutClearanceIn(a: MemberCut, b: MemberCut): number {
 }
 
 /** Two cuts in one member: a stud's hole isn't at a notch's section (R602.6); a joist's hole is 2 in from any other hole or notch (R502.8.1). */
-export function cutsTooClose(kind: CutMemberKind, a: MemberCut, b: MemberCut, say: SayLength = SAY_INCHES): string | null {
+export function cutsTooClose(kind: CutMemberKind, a: MemberCut, b: MemberCut, say: SayLength = SAY_INCHES, roof = false): string | null {
   const gap = Math.max(a.alongFrom, b.alongFrom) - Math.min(a.alongTo, b.alongTo);
   if (kind === "stud") return a.shape !== b.shape && gap < -EPS ? "a hole at the same section as a notch (R602.6)" : null;
   if (kind !== "joist" || (a.shape === "notch" && b.shape === "notch")) return null;
   const apart = cutClearanceIn(a, b);
-  return apart < JOIST_EDGE_IN - EPS ? `a hole ${say(apart)} from another hole or notch: ${say(JOIST_EDGE_IN)} is the least (R502.8.1)` : null;
+  return apart < JOIST_EDGE_IN - EPS ? `a hole ${say(apart)} from another hole or notch: ${say(JOIST_EDGE_IN)} is the least (${cutClause("joist", roof)})` : null;
 }

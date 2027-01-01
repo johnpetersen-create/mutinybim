@@ -319,9 +319,9 @@ export function settingsFor(s: CfsFramingSettings, q: CfsSearch, change: CfsChan
     let studAxialLb = design.studAxialLb;
     let loadSource = design.loadSource;
     let systems = w.systems;
-    if (Math.abs(ratio - 1) > 1e-9 && (studAxialLb > 0 || lifted)) {
+    if (Math.abs(ratio - 1) > 1e-9 && (studAxialLb > 0 || lifted?.studLb)) {
       studAxialLb = up(studAxialLb * ratio);
-      if (systems && lifted) systems = { ...systems, uplift: { ...lifted, studLb: up(lifted.studLb * ratio) } };
+      if (systems && lifted?.studLb) systems = { ...systems, uplift: { ...lifted, studLb: up(lifted.studLb * ratio) } };
       const why = q.carries?.studLoad;
       if (why) { carried.push(`The load on each stud goes with the spacing: ${why}`); loadSource = `${design.loadSource}${`; ${studAxialLb} lb a stud here, spread along the wall`}`.slice(0, 200); }
       else unproven.push("The load is stated on each stud at the spacing it has now. It is taken here as spread along the wall, so that the wall carries what it did. carries.studLoad says if that is so");
@@ -360,14 +360,15 @@ export function settingsFor(s: CfsFramingSettings, q: CfsSearch, change: CfsChan
 
 // ---------------------------------------------------------------- kept on a set
 
-const kept = z.strictObject({
+/** As stored on a set. A building's own search keeps what each set had first the same way. */
+export const cfsKeptSchema = z.strictObject({
   // Kept outside the search only if its original list is full or the name is taken.
   priorSteel: steel.optional(),
   priorBridging: bridgings.element.optional(),
   search: z.record(z.string(), z.unknown()), /** The combination the framing had before one was applied. */ first: z.record(z.string(), /** As written: a steel or bridging name isn't a size, and keeps its case. */ z.union([z.string(), sectionChoice, z.number(), z.boolean()])).optional() });
-export type CfsKeptSearch = z.output<typeof kept>;
+export type CfsKeptSearch = z.output<typeof cfsKeptSchema>;
 const SEARCH: JsonField<CfsKeptSearch> = {
-  key: "struct.cfs_search", max: 4000, label: "Steel framing choices", property: "FramingChoices", schema: kept,
+  key: "struct.cfs_search", max: 4000, label: "Steel framing choices", property: "FramingChoices", schema: cfsKeptSchema,
   description: "JSON: the sections, spacings and other choices compared for this framing, and what it had first. The comparison is worked out again each time it is read; nothing here changes the framing.",
 };
 export const cfsSearchParameters = (): PackParameterSet["parameters"] => jsonParameters([SEARCH as JsonField<unknown>], { classId: CFS_WALL_CLASS, group: "Steel framing choices", pset: "MutinyBIM_SteelFramingChoices" })

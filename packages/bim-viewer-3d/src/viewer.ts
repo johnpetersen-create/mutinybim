@@ -6,6 +6,8 @@
  */
 import * as THREE from "three";
 import { ScalarField, type ScalarFieldFrame } from "./scalar-field";
+import { drawTemperatureContext } from "./temperature-context";
+import { TemperatureCloud, type TemperatureSeries } from "./temperature-cloud";
 import { VectorField, type VectorSymbol } from "./vector-field";
 import { holdStill, isLineSegments, isMesh } from "./scene-objects";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
@@ -1003,6 +1005,7 @@ export class ModelViewer3D {
   private cropOn = true;
   private cropCaps: CropCaps | null = null;
   private assetCapsDirty = false;
+  private cloud: TemperatureCloud | null = null;
   private field: VectorField | null = null;
   private scalarField: ScalarField | null = null;
   private readonly overlayScene = new THREE.Scene();
@@ -1599,16 +1602,36 @@ export class ModelViewer3D {
     }
     this.walkUse?.warm(this.renderer, realisticFrame);
     this.peopleInFrame(true, adapt && ((this.softwareGpu && this.renderQuality === "draft") || this.walkDetail?.stalled));
-    this.renderScene(cam, realisticFrame && this.activeBackend
+    const cloud = this.mode === "3d" && !this.gameWalkOn ? this.cloud : null;
+    if (cloud) {
+      drawTemperatureContext(this.materials.values(), this.toneMaterials.values(), this.referenceRoot,
+        this.palette.edge, () => cloud.openings.draw({
+          scene: this.scene, edge: this.palette.edge,
+          solids: id => {
+            if (this.lastAuthored?.view.elements[id]?.kind !== "opening" || this.leavesOut(id)) return;
+            const solids = this.solidsById.get(id);
+            return solids?.some(s => this.hiddenGroups.has(s.group)) ? undefined : solids;
+          },
+          material: s => this.material(s.group, s.tint, s),
+          hide: id => {
+            // Hidden only while this picture is drawn: that alone must not ask for the next one.
+            const asked = this.redrawAsked;
+            const restore = this.hidePartForPreview(asElementId(id));
+            this.redrawAsked = asked;
+            return restore;
+          },
+        }, () => this.renderScene(cam, null)));
+    } else this.renderScene(cam, realisticFrame && this.activeBackend
       ? this.backendFrame(cam, width, hPx, frameDirty, detail)
       : null);
     this.peopleInFrame(false);
     this.origin.visible = originShown;
     this.walkLightInFrame(false, cam);
     // Draw the analysis through the building, with its own depth for overlapping samples.
-    if ((this.field || this.scalarField) && this.mode !== "plan" && !this.gameWalkOn) {
+    if ((cloud || this.field || this.scalarField) && this.mode !== "plan" && !this.gameWalkOn) {
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
+      if (cloud) this.renderer.render(cloud.scene, cam);
       if (this.field) this.renderer.render(this.field.scene, cam);
       if (this.scalarField) this.renderer.render(this.scalarField.scene, cam);
       this.renderer.autoClear = true;
@@ -7702,8 +7725,25 @@ export class ModelViewer3D {
     this.pace.wake();
   }
 
+  /** Same analysis slot and camera as the arrow display. */
+  setTemperatureCloud(series: TemperatureSeries | null, seconds = 0, strength = 1): boolean {
+    if (this.disposed) return false;
+    if (this.cloud?.series !== series) {
+      this.cloud?.dispose();
+      this.cloud = null;
+      if (series) this.cloud = new TemperatureCloud(series);
+    }
+    const shown = this.cloud?.seek(seconds,strength) ?? false;
+    if (!shown && this.cloud) {
+      this.cloud.dispose();
+      this.cloud = null;
+    }
+    this.requestRedraw();
+    return shown;
+  }
+
   async frameVectorField(): Promise<void> {
-    const box = this.field?.bounds();
+    const box = this.cloud?.bounds.clone() ?? this.field?.bounds();
     if (box && !box.isEmpty() && this.mode !== "plan" && !this.gameWalkOn) await this.frame(box);
   }
 
@@ -7775,6 +7815,8 @@ export class ModelViewer3D {
     disposeObject(this.scalarHeatmapRoot);
     this.field?.dispose();
     this.field = null;
+    this.cloud?.dispose();
+    this.cloud = null;
     this.scalarField?.dispose();
     this.scalarField = null;
     this.lightingController?.dispose();
@@ -7960,7 +8002,7 @@ export const READS: ReadonlySet<string> = new Set([
   "hasRealisticFrame", "renderInteractive", "walkPhotoPose", "walkPhotoMarker",
   // The shared walk decides during step whether a received pose changes the picture.
   "updateWalker", "hearWalker", "tintSolidsOf", "tintedElements", "leavesOut",
-  "requestRedraw", "tick", "walkBuffer", "restoreWalkBuffer", "walkLightInFrame", "peopleInFrame", "waitsForShaders", "backendFrame", "stepBuilt", "outlineDraws", "makeDraws", "finishDrawing", "walkAhead", "coverFloors", "aimLights", "lookNear", "fileHost", "fileReady", "fileParts", "dressTufts", "shadowsFollow", "followWithShadows", "renderScene", "nextFrameDelta", "stepWalk", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
+  "requestRedraw", "tick", "walkBuffer", "restoreWalkBuffer", "walkLightInFrame", "peopleInFrame", "waitsForShaders", "backendFrame", "stepBuilt", "outlineDraws", "makeDraws", "finishDrawing", "walkAhead", "coverFloors", "aimLights", "lookNear", "fileHost", "fileReady", "fileParts", "dressTufts", "shadowsFollow", "followWithShadows", "renderScene", "nextFrameDelta", "stepWalk", "stepLook", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
   "hasReference", "referenceShown", "referenceToneOf", "categoryItems", "referenceProperties", "hiddenElementCount", "hasTravelGhost",
   "authoredScreenBoxes", "elementScreenBox", "getVisualStyle", "getRenderStyle", "progressiveStudio", "renderProgress", "exportGlb",
   "batchedNear", "modelNear", "drawnNow", "looksOf", "canDraw", "wholeDrawing", "layerMaterial", "buildPicture", "aimInside", "hitElementId", "inModel", "markOf", "usablesNow", "rideOn", "batchOf", "planSymbolCount", "cadUnderlaySegmentCount", "getMode", "getProjection", "getFovDeg", "getOrthoHeightMm",

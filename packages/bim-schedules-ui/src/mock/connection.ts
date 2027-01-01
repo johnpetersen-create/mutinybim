@@ -315,7 +315,7 @@ export function createMockScheduleConnection(options: MockConnectionOptions): Mo
           listener({ type: "closed", reason: "deleted", message: "This schedule was deleted from the model." });
           return;
         }
-        listener({ type: "rows", rows: toRowSet(viewId, s.revision, s.spec.columns, s.rows) });
+        listener({ type: "rows", rows: toRowSet(viewId, s.revision, s.spec.columns, s.rows), total: s.rows.length, window: { offset: 0, limit: Math.max(1, s.rows.length) } });
         listener({ type: "presence", editing: [...(presence.get(viewId) ?? [])] });
       };
       if (options.openDelayMs && options.openDelayMs > 0) setTimeout(deliver, options.openDelayMs);

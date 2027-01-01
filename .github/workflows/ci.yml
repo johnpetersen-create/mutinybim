@@ -145,7 +145,8 @@ jobs:
     # most people run, and the Main CI report opens an issue when that fails.
     # To go back to x64 everywhere, make this line `runs-on: ubuntu-latest`. The workers follow.
     runs-on: ${{ github.event_name == 'push' && 'ubuntu-latest' || 'ubuntu-26.04-arm' }}
-    timeout-minutes: 30
+    # x64 is slower, and a shard that is cut off can never report a pass or a failure.
+    timeout-minutes: ${{ github.event_name == 'push' && 60 || 30 }}
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
@@ -153,7 +154,7 @@ jobs:
         # refresh it with `node tools/jest/durations.cjs --from-ci`).
         # The "Unit tests" job below passes only when every shard passed, whatever their number.
         # Recent x64 runs on main had about 700 minutes of suites, two workers per runner.
-        # Leave room for cold compilation, setup and variation under the 30-minute limit.
+        # Leave room for cold compilation, setup and variation under the time limit above.
         # PRs use the same split to read the compiled code that main saves for each shard.
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     env:

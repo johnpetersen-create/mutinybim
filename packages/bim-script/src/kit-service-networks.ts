@@ -113,16 +113,16 @@ const CANT = [
   "Member strength with holes in it, hangers, pressure loss, trap arm and vent lengths aren't checked.",
 ];
 const ALLOWS: Readonly<Record<string, string>> = {
-  stud: "a hole to 40% of its depth (60% in a nonbearing wall, or doubled), 5/8 in from its edges; a notch to 25% (40% nonbearing) (IRC R602.6)",
+  stud: "a hole to 40% of its depth (60% in an interior nonbearing wall, or doubled), 5/8 in from its edges; a notch to 25% (40% interior nonbearing) (IRC R602.6)",
   plate: "a top plate: half its width before a tie is needed (IRC R602.6.1); a bottom plate: no limit given",
   joist: "a hole to a third of its depth, 2 in from its edges and any other hole; notches to a sixth, outside the middle third (IRC R502.8.1, R802.7.1)",
-  engineered: "only what its maker's hole rows allow; without them no hole can be judged (IRC R502.8.2)",
+  engineered: "only what its maker's hole rows allow; without them no hole can be judged (IRC R502.8.2, R802.7.2)",
   truss: "nothing: no member or plate is cut, moved or drilled. A service may pass its open webs with the clearance stated",
   other: "no hole is given for it: headers, girders, posts and hips are gone round, or asked about",
 };
 const allowsOf = (c: ServiceContact): string => {
   if (c.supplier) return "truss";
-  if (c.clause.startsWith("R502.8.2") || /maker/.test(`${c.why} ${c.missing ?? ""}`)) return "engineered";
+  if (/^R[58]02\.[78]\.2/.test(c.clause) || /maker/.test(`${c.why} ${c.missing ?? ""}`)) return "engineered";
   if (/plate/.test(c.role)) return "plate";
   if (/stud|cripple|backing/.test(c.role)) return "stud";
   return /joist|rafter/.test(c.role) ? "joist" : "other";
@@ -496,7 +496,7 @@ function workOf(ctx: ScriptContext, model: ModelState, spec: NetworkRoutesSpec, 
   // Measure the proposed geometry against the original obstacles, excluding the original network.
   const neighborhood = (box: Aabb): Neighborhood => {
     const around = aroundOf(ctx, model, pieces, box, clearMm);
-    const rated = new Map(around.hosts.flatMap((id) => { const h = elements[id], wall = h && isWoodFramingSet(h) ? elements[cutBoxesOf(elements, h).wallId ?? ""] : undefined; return wall && isRatedWall(wall) ? [[id, wall.id as string] as const] : []; }));
+    const rated = new Map(around.hosts.flatMap((id) => { const h = elements[id], wall = h && isWoodFramingSet(h) ? elements[cutBoxesOf(elements, h).wallId ?? ""] : undefined; return wall && isRatedWall(elements, wall) ? [[id, wall.id as string] as const] : []; }));
     // The next step can cross a wall just outside this placement even if both ends are clear.
     const barriers = barriersOf(elements, box);
     const barriersTo = (to: P3) => containsPoint(box, to) ? barriers : barriersOf(elements, aabbOfPoints([box.min, box.max, to]));

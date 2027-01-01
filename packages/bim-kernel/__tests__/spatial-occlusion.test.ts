@@ -16,6 +16,7 @@ import {
   type ModelState,
   type Revision,
 } from "../src/index";
+import { fitSurfacePlane } from "../src/spatial-occlusion";
 import { PackSet, contribute, definePack, withPackSet } from "../src/packs";
 
 const FT = 304.8;
@@ -49,6 +50,67 @@ function baseModel(): ModelState {
 }
 
 describe("bim-kernel spatial-occlusion primitive", () => {
+  it("fits both windings at survey coordinates and never asks for elevations on a collapsed face", () => {
+    const x = 4_000_000_000, y = 7_000_000_000;
+    const ring = [{ x, y }, { x: x + 20, y }, { x, y: y + 20 }];
+    const faceAt = jest.fn(() => ({ top: 3000, underside: 2800 }));
+    expect(fitSurfacePlane(ring.map((p) => ({ ...p, y })), faceAt)).toBeNull();
+    expect(faceAt).not.toHaveBeenCalled();
+    for (const shape of [ring, [...ring].reverse()]) {
+      expect(fitSurfacePlane(shape, faceAt)).toMatchObject({ zBottom: 2800, zTop: 3000 });
+    }
+  });
+
+  it("reports a collapsed roof slab before either spatial index can use its elevation", () => {
+    const outline = [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 0, y: 1000 }];
+    const model = runCmds(baseModel(), [
+      { type: "create_level", levelId: "RF", name: "Roof", elevationMm: 3000 },
+      { type: "create_element", elementId: "cap", levelId: "RF", kind: "slab", placement: { kind: "area", outline } },
+    ]);
+    const slab = model.elements.cap;
+    if (slab?.kind !== "slab" || slab.placement?.kind !== "area") throw new Error("Missing roof slab");
+    expect(spatialOcclusionOf(model).slabs).toMatchObject([{ id: "cap", isRoof: true }]);
+    for (const ring of [outline.map(({ x }) => ({ x, y: 0 })), outline.slice(0, 2), [...outline, { x: 0, y: NaN }]]) {
+      const cap = { ...slab, outline: ring, placement: { ...slab.placement, outline: ring } };
+      const damaged = { ...model, elements: { ...model.elements, cap } };
+      expect(spatialOcclusionOf(damaged)).toMatchObject({ slabs: [], unreadRoofs: ["cap"] });
+      expect(spatialSurfaceIndexOf(damaged).slabs).toEqual([]);
+    }
+  });
+
+  it("refreshes wall surfaces and sight lines after a project material edit but reuses them for unrelated catalog edits", () => {
+    const screen = (opacity: number): Command => ({
+      type: "save_catalog_entry",
+      entry: { type: "material", id: "project.screen", name: "Screen", category: "finish", color: "#909090", opacity },
+    });
+    const original = runCmds(baseModel(), [
+      screen(1),
+      {
+        type: "add_architecture",
+        levelId: "L1",
+        walls: [{ wallId: "w", start: { x: 3000, y: 0 }, end: { x: 3000, y: 6000 }, thicknessMm: 150, heightMm: 3000 }],
+        rooms: [],
+        openings: [],
+        casework: [],
+      },
+      { type: "set_element_values", elementIds: ["w"], values: { "material.id": "project.screen" } },
+    ]);
+    const ray = (model: ModelState) => spatialOcclusionOf(model).rayTransmittance(1500, 3000, 1200, 4500, 3000, 1200);
+    expect(ray(original)).toBe(0);
+    expect(spatialSurfaceIndexOf(original).walls[0]?.material?.opacity).toBe(1);
+    const unchanged = runCmds(original, [{ type: "save_catalog_entry", entry: { type: "lint_settings", name: "Project", rules: {} } }]);
+    expect(spatialOcclusionOf(unchanged)).toBe(spatialOcclusionOf(original));
+    expect(spatialSurfaceIndexOf(unchanged)).toBe(spatialSurfaceIndexOf(original));
+    const edited = runCmds(unchanged, [screen(0.2)]);
+    const fresh = { ...edited, elements: { ...edited.elements } };
+    expect(edited.elements.w).toBe(original.elements.w);
+    expect(ray(edited)).toBeGreaterThan(0);
+    expect(ray(edited)).toBe(ray(fresh));
+    expect(spatialSurfaceIndexOf(edited).walls[0]?.material?.opacity).toBe(0.2);
+    expect(ray(runCmds(edited, [screen(1)]))).toBe(0);
+    expect(ray(original)).toBe(0);
+  });
+
   it("carries spatialOcclusionOf and spatialSurfaceIndexOf in O(1) across non-architectural edits and invalidates on wall edits", () => {
     const troffer = builtinPartType("builtin:troffer-2x4-led@1")!;
     const m1 = runCmds(baseModel(), [

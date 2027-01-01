@@ -219,6 +219,20 @@ export function halftoneById(props: ViewProps | undefined, id: string): boolean 
   return set.has(id);
 }
 
+const fullInkElementSets = new WeakMap<ViewProps, ReadonlySet<string>>();
+const inkedLooks = new WeakMap<CategoryLook, CategoryLook>();
+
+/** An element the view draws in full ink by its own id (`fullInkElementIds`), whatever would grey it. It never shows a hidden one. */
+export function fullInkById(props: ViewProps | undefined, id: string): boolean {
+  if (!props?.fullInkElementIds?.length) return false;
+  let set = fullInkElementSets.get(props);
+  if (!set) {
+    set = new Set(props.fullInkElementIds);
+    fullInkElementSets.set(props, set);
+  }
+  return set.has(id);
+}
+
 const hatchedElementSets = new WeakMap<ViewProps, ReadonlySet<string>>();
 
 /** An element whose seen faces the view hatches by its own id (`hatchedElementIds`), for black and white print. */
@@ -243,6 +257,17 @@ function halftoned(look: CategoryLook): CategoryLook {
   return out;
 }
 
+/** The same look in full ink, its pens and colour kept; one shared record per look, as `halftoned`. */
+function inked(look: CategoryLook): CategoryLook {
+  if (look.halftone === false || !look.visible) return look;
+  let out = inkedLooks.get(look);
+  if (!out) {
+    out = Object.freeze({ ...look, halftone: false });
+    inkedLooks.set(look, out);
+  }
+  return out;
+}
+
 type Nested<T> = Map<string, Map<string, Map<string, T>>>;
 /** Per view props, per registry: looks by (class, service, view category). No strings are built per element on a hit. */
 const elementLooks = new WeakMap<ViewProps, WeakMap<CategoryRegistry, Nested<CategoryLook>>>();
@@ -257,9 +282,16 @@ const viewLooks = new WeakMap<ViewProps, Map<string, CategoryLook>>();
  * edit changed (a replaced record is recognized again; its look is a hit).
  * An element the view hides by id, or whose disciplines its Show only doesn't
  * name (`showOnlyDisciplines`), is hidden; one it greys by id
- * (`halftoneElementIds`) keeps its look in halftone.
+ * (`halftoneElementIds`) keeps its look in halftone; one it inks by id
+ * (`fullInkElementIds`) keeps its look in full ink, over both.
  */
 export function elementLook(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): CategoryLook {
+  const look = elementLookBeforeInk(model, view, el, categories);
+  return fullInkById(view.props, el.id) ? inked(look) : look;
+}
+
+/** `elementLook` without the view's full ink list: what decides whether something is drawn at all, which ink never changes. */
+export function elementLookBeforeInk(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): CategoryLook {
   const props = view.props ?? NO_PROPS;
   if (hiddenById(props, el.id) || leftOutByShowOnly(model.elements, props, el)) return HIDDEN_ELEMENT_LOOK;
   const look = categoryElementLook(model, view, props, el, categories);

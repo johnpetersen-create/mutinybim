@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type BimElement, type UnitSystem } from "@permitzip/bim-kernel";
 import { connectorSetOf, connectorSets } from "../connectors/connectors-from-model";
-import { hasFramingServices, serviceContactsOf, type ServiceContactClass } from "../framing-cuts/service-contacts";
+import { hasFramingServices, serviceContactsOf, type ServiceContact, type ServiceContactClass } from "../framing-cuts/service-contacts";
 import { inputDigest } from "../json-parts";
 import { lumberOrderOf } from "../lumber-order/lumber-order-from-model";
 import { lumberOrders } from "../lumber-order/lumber-order-settings";
@@ -26,10 +26,13 @@ type Elements = Readonly<Record<string, BimElement>>;
 const STEP = 25.4 / 16;
 
 export type PieceDesign = "passes" | "fails" | "stale" | "open" | "none";
-/** Against the last issue. `new`: not in it. `changed_count`: the same piece, another number of them. */
-export type PieceRevision = "not_issued" | "issued" | "new" | "changed_count";
+/** Against the last issue. `new`: not in it. `changed_count`: the same piece, another number of them. `changed_holes`: as many of the same piece, with another hole or notch in one. */
+export type PieceRevision = "not_issued" | "issued" | "new" | "changed_count" | "changed_holes";
 export interface PieceWhere { readonly set: string; readonly key: string }
-export interface PieceHole { readonly member: string; readonly service: string; readonly class: ServiceContactClass }
+/** Where the middle of a hole or notch is in its member, mm: along it from the end named in `fromEnd`, before any slanted cut there, and across its depth from the edge in `fromEdge` ("bottom", "low", or a side of the plan, with north up the page). */
+export interface HolePlace { readonly fromEnd: string; readonly fromEdge: string; readonly shape: "hole" | "notch" | "cut_through"; readonly alongMm: number; readonly upMm: number; readonly lengthMm: number; readonly heightMm: number; /** Of a round hole bored square through. */ readonly diameterMm: number | null }
+/** `place` is null where the service doesn't pass through: it stands in the member or runs along inside it. */
+export interface PieceHole { readonly set: string; readonly member: string; readonly service: string; readonly class: ServiceContactClass; readonly place: HolePlace | null }
 export interface FabricatedPiece {
   readonly mark: string;
   readonly digest: string;
@@ -44,6 +47,10 @@ export interface FabricatedPiece {
   readonly hardware: readonly string[];
   readonly nailing: readonly string[];
   readonly holes: readonly PieceHole[];
+  /** A short digest of those holes, over all its members; null with none. */
+  readonly holesDigest: string | null;
+  /** Its holes aren't the ones issued. False where the issue kept none to compare. */
+  readonly holesChanged: boolean;
   readonly design: PieceDesign;
   readonly designWhy: string;
   readonly revision: PieceRevision;
@@ -65,7 +72,7 @@ export interface WoodFabricationRead {
   readonly stale: boolean;
   readonly dependsOn: readonly string[];
 }
-export const WOOD_FABRICATION_NOT_COVERED = "Shop tolerances, how much a cut may vary, camber, drying and movement, field conditions, and anything a supplier details (trusses, engineered wood, connectors). Holes are listed where a modelled service passes and are not drilled on the piece drawing. Whether a notch or seat is strong enough is a design check, not this list.";
+export const WOOD_FABRICATION_NOT_COVERED = "Shop tolerances, how much a cut may vary, camber, drying and movement, field conditions, and anything a supplier details (trusses, engineered wood, connectors). Holes and notches are listed where a modelled service passes, the size of the service as drawn, and are not drawn on the piece: which clearance to drill, and services in linked files, are left out. Whether a notch or seat is strong enough is a design check, not this list.";
 
 const PREFIX: Readonly<Record<string, string>> = {
   rafter: "R", jack_rafter: "J", tail_rafter: "T", trimmer: "TR", header: "HD", hip_rafter: "H", valley_rafter: "V", valley_plate: "VP", purlin: "PU", rafter_tie: "RT", collar_tie: "CT", ridge_board: "RG", ridge_beam: "RB", post: "P", blocking: "BL",
@@ -91,6 +98,25 @@ const tenth = (deg: number) => Math.round(deg * 10);
 export function pieceDigest(role: string, size: string, assembly: string | null, wood: string | null, c: PieceCuts): string {
   return inputDigest([role, size, assembly, wood, r16(c.longMm), r16(c.stickMm), c.ends.map((e) => [e.kind, tenth(e.faceDeg), tenth(e.tiltDeg), e.planes.map((p) => Math.sign(Math.round(p.nt * 1000) * Math.sign(p.ns)))]), c.seats.map((s) => [r16(s.atMm), r16(s.seatMm), r16(s.heelMm)]), r16(c.backing?.dropMm ?? 0)]);
 }
+
+const POINTS = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"];
+/** The end or edge an axis starts from. */
+const startOf = (v: { readonly x: number; readonly y: number; readonly z: number }): string =>
+  Math.abs(v.z) > 0.999 ? (v.z > 0 ? "bottom" : "top") : Math.abs(v.z) > 0.01 ? (v.z > 0 ? "low" : "high") : POINTS[(Math.round(Math.atan2(-v.y, -v.x) / (Math.PI / 4)) + 8) % 8] ?? "";
+/** The hole as the member has it, from the check that judges it. */
+function holePlace(cut: ServiceContact["cut"]): HolePlace | null {
+  if (!cut || cut.shape === "lengthwise" || cut.shape === "stands_in") return null;
+  const { from, to, alongFrom, alongTo, bore } = cut.inMember;
+  return { fromEnd: startOf(cut.axes.along), fromEdge: startOf(cut.axes.across), shape: cut.shape === "bore" ? "hole" : cut.shape === "notch" ? "notch" : "cut_through", alongMm: ((alongFrom + alongTo) / 2) * 25.4, upMm: ((from + to) / 2) * 25.4, lengthMm: (alongTo - alongFrom) * 25.4, heightMm: (to - from) * 25.4, diameterMm: cut.shape === "bore" && bore ? bore.diameterIn * 25.4 : null };
+}
+/** Track what the issued list says to drill in each member. A replacement service with the same cut makes no change. */
+const holesDigest = (holes: readonly PieceHole[]): string | null => {
+  if (!holes.length) return null;
+  const rows = holes.map(({ set, member, place: p }) => JSON.stringify(p
+    ? [set, member, p.shape, p.fromEnd, p.fromEdge, r16(p.alongMm), r16(p.upMm), r16(p.lengthMm), r16(p.heightMm), p.diameterMm === null ? null : r16(p.diameterMm)]
+    : [set, member, "not through"]));
+  return inputDigest(rows.sort());
+};
 
 const RANK: Readonly<Record<PieceDesign, number>> = { fails: 0, stale: 1, open: 2, none: 3, passes: 4 };
 function designOf(elements: Elements, records: readonly (WoodDesignRecord & { readonly id: string })[], units: UnitSystem): (set: string, p: { readonly key: string; readonly role: string; readonly openingId?: string }) => readonly [PieceDesign, string] {
@@ -201,7 +227,7 @@ function read(elements: Elements, el: BimElement, units: UnitSystem): WoodFabric
   if (hasFramingServices(elements)) {
     const c = serviceContactsOf(elements, sets, units);
     dep(c.dependsOn);
-    for (const x of c.contacts) if (x.class !== "intended" && x.class !== "clearance") { const k = `${x.hostId}|${x.member}`; holes.set(k, [...(holes.get(k) ?? []), { member: x.member, service: x.serviceId, class: x.class }]); }
+    for (const x of c.contacts) if (x.class !== "intended" && x.class !== "clearance") { const k = `${x.hostId}|${x.member}`; holes.set(k, [...(holes.get(k) ?? []), { set: x.hostId, member: x.member, service: x.serviceId, class: x.class, place: holePlace(x.cut) }]); }
   }
   const records = woodDesignRecords(elements).filter((r) => mine.has(r.framingId) || sets.some((s) => (r.memberKey ?? "").includes(`${s}~`)));
   for (const r of records) deps.add(r.id);
@@ -232,6 +258,7 @@ function read(elements: Elements, el: BimElement, units: UnitSystem): WoodFabric
 
   // An issued mark stays with its piece. A new piece takes the next number: a mark the shop holds is never given to another.
   const marks = new Map(issued?.marks.map(([mark, digest, count]) => [digest, { mark, count }] as const));
+  const drilled = issued?.holes ? new Map(issued.holes) : null;
   const next = highestMarks(issued);
   const ordered = [...groups].sort((a, b) => prefixOf(a.first.p.role).localeCompare(prefixOf(b.first.p.role)) || a.first.p.size.localeCompare(b.first.p.size, "en", { numeric: true }) || b.first.p.cuts.longMm - a.first.p.cuts.longMm || (a.digest < b.digest ? -1 : 1));
   const pieces = ordered.map((g): FabricatedPiece => {
@@ -240,9 +267,11 @@ function read(elements: Elements, el: BimElement, units: UnitSystem): WoodFabric
     const prefix = prefixOf(p.role);
     const n = (next.get(prefix) ?? 0) + 1;
     if (!had) next.set(prefix, n);
+    const now = holesDigest(g.holes);
+    const holesChanged = had !== undefined && drilled !== null && (drilled.get(had.mark) ?? null) !== now;
     return {
-      mark: had?.mark ?? `${prefix}${n}`, digest: g.digest, role: p.role, size: p.size, assembly: p.assembly ?? null, count: g.where.length, cuts: p.cuts, wood: g.wood, hardware: [...g.hardware].sort(), nailing: [...g.nailing].sort(), holes: g.holes,
-      design: g.design[0], designWhy: g.design[1], revision: !issued ? "not_issued" : !had ? "new" : had.count === g.where.length ? "issued" : "changed_count", where: g.where,
+      mark: had?.mark ?? `${prefix}${n}`, digest: g.digest, role: p.role, size: p.size, assembly: p.assembly ?? null, count: g.where.length, cuts: p.cuts, wood: g.wood, hardware: [...g.hardware].sort(), nailing: [...g.nailing].sort(), holes: g.holes, holesDigest: now, holesChanged,
+      design: g.design[0], designWhy: g.design[1], revision: !issued ? "not_issued" : !had ? "new" : had.count !== g.where.length ? "changed_count" : holesChanged ? "changed_holes" : "issued", where: g.where,
     };
   });
   const gone = (issued?.marks ?? []).filter(([, digest]) => !digests.has(digest)).map(([mark, , count]) => ({ mark, count }));
@@ -252,8 +281,10 @@ function read(elements: Elements, el: BimElement, units: UnitSystem): WoodFabric
   if (stale && issued) {
     const added = pieces.filter((p) => p.revision === "new").map((p) => p.mark);
     const other = pieces.filter((p) => p.revision === "changed_count").map((p) => p.mark);
-    find("issued-stale", "warning", [], `The framing changed since revision ${issued.revision} was issued on ${issued.date}. ${[added.length ? `New: ${few(added)}.` : "", other.length ? `Another number of: ${few(other)}.` : "", gone.length ? `No longer used: ${few(gone.map((g) => g.mark))}.` : ""].filter(Boolean).join(" ")} Tell whoever cuts from it.`);
+    const moved = pieces.filter((p) => p.holesChanged).map((p) => p.mark);
+    find("issued-stale", "warning", [], `The framing changed since revision ${issued.revision} was issued on ${issued.date}. ${[added.length ? `New: ${few(added)}.` : "", other.length ? `Another number of: ${few(other)}.` : "", moved.length ? `Holes or notches changed in: ${few(moved)}.` : "", gone.length ? `No longer used: ${few(gone.map((g) => g.mark))}.` : ""].filter(Boolean).join(" ")} Tell whoever cuts from it.`);
   }
+  if (issued && !issued.holes && pieces.some((p) => p.holes.length)) find("holes-not-issued", "info", [], `Revision ${issued.revision} was issued before holes were kept with the pieces, so a hole that moved since doesn't show. Issue the list again to keep them.`);
   const bare = pieces.filter((p) => p.wood === null).map((p) => p.mark);
   if (bare.length) find("wood-unstated", "warning", [], `No lumber order states the species and grade of ${few(bare)}.`);
   const plain = pieces.filter((p) => p.nailing.length === 0).map((p) => p.mark);
@@ -275,5 +306,5 @@ function read(elements: Elements, el: BimElement, units: UnitSystem): WoodFabric
 /** What to store when the list is issued as it is now. */
 export const issueOf = (r: WoodFabricationRead, as: Pick<WoodFabricationIssue, "revision" | "date" | "note">): WoodFabricationIssue => {
   const marks: WoodFabricationIssue["marks"] = r.pieces.map((p) => [p.mark, p.digest, p.count]);
-  return { ...as, marks, lastNumbers: Object.fromEntries(highestMarks(r.issued, marks)) };
+  return { ...as, marks, holes: r.pieces.flatMap((p) => (p.holesDigest ? [[p.mark, p.holesDigest] as [string, string]] : [])), lastNumbers: Object.fromEntries(highestMarks(r.issued, marks)) };
 };

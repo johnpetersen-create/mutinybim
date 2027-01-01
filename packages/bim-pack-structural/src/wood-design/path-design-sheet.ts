@@ -31,7 +31,9 @@ export function pathDesignSheet(model: ModelState, transfer: BimElement, request
   const typed = (k: string, label: string, unit: string, v: number, basis: string): CalcSheetInput => ({ key: k, label, unit, bind: { from: "typed", value: round(v, 3) }, basis: printableCalcText(basis) });
   const util = Number(value("max_utilisation"));
   const open = out.detail.open;
-  const status = r.status.toUpperCase();
+  // A previous calc version may have saved a pass for a now-open check.
+  // Label the recalculated checks with their own result, leaving the record intact.
+  const status = String(value("status") ?? "incomplete").toUpperCase();
   const input = r.input;
   const list = (k: string): readonly unknown[] => (Array.isArray(input[k]) ? input[k] : []);
   const envelope = beam?.detail?.envelope ?? [];
@@ -44,7 +46,7 @@ export function pathDesignSheet(model: ModelState, transfer: BimElement, request
     inputs: [
       typeof input.length_ft === "number" ? typed("length", "Length, overhangs included", "ft", input.length_ft, "from the framing") : typed("length", "Length between supports", "in", Number(input.length_in), "from the framing"),
       typed("loads", "Loads from the path, by case", "1", list(beam ? "loads" : "axial").length, String(input.load_source ?? "stated")),
-      typed("max_utilisation", "Largest demand / limit", "1", util, `governs: ${r.governing ?? "-"}`),
+      typed("max_utilisation", "Largest demand / limit", "1", util, `governs: ${String(value("governing") ?? "-")}`),
     ],
     lookups: [], steps: [], checks: [],
     citations: [

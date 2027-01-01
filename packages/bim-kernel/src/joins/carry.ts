@@ -1,5 +1,6 @@
 import { isReadonlyArray } from "../is-readonly-array";
-import type { AuthoredWrite } from "../command-core";
+import { refuse, type AuthoredWrite } from "../command-core";
+import { asCeiling, ceilingLabel } from "../ceilings/read";
 import type { TrackedReader } from "../model";
 import { networkOf } from "../network";
 import { activePackSet } from "../packs/scope";
@@ -7,6 +8,7 @@ import type { PackSet } from "../packs/set";
 import { elementKindTable } from "../registry/element-kind-point";
 import { registerRevisionCarry } from "../revision-carry";
 import { cellRange, firstCells } from "../spaces/cell-range";
+import { outlineCrossesItself } from "../spaces/space-geometry";
 import { elementsOfKind, recordsOfKinds } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { LINE_JOIN_POINT, type LineJoinRow } from "./contract";
@@ -425,14 +427,26 @@ registerRevisionCarry("kernel.area_boundary", (from, to, changedIds) => {
   }
 });
 
+/** Refuse a wall move that would leave a floor's or ceiling's outline crossing itself, naming both. One saved crossed still follows its walls. */
+function refuseCrossedBoundary(el: BimElement, was: readonly Vec2[], now: readonly Vec2[], movers: readonly ElementId[]): void {
+  const ceiling = asCeiling(el);
+  if ((el.kind !== "slab" && !ceiling) || !outlineCrossesItself(now) || outlineCrossesItself(was)) return;
+  const what = ceiling ? "ceiling" : "floor";
+  const mark = el.kind === "slab" ? el.values?.mark : undefined;
+  const name = ceiling ? ceilingLabel(ceiling) : `Floor ${typeof mark === "string" && mark ? mark : el.id}`;
+  refuse("invalid_value", `Moving ${movers.length === 1 ? `Wall ${movers[0]}` : `walls ${movers.join(", ")}`} that far would make the outline of ${name} cross itself. Move it a shorter distance, or redraw the ${what} first`, [el.id, ...movers]);
+}
+
 /**
  * When a wall translates perpendicular to its length, reshape any slab, ceiling,
  * or area-placed surface boundary edge that sat flush against the wall on the
  * same level (or on the wall's topLevelId for add-on surfaces) so boundaries
- * follow wall moves automatically instead of poking out or pulling back.
+ * follow wall moves automatically instead of poking out or pulling back. A move
+ * that would cross a floor's or ceiling's outline over itself is refused.
  */
 function carryBoundaryOutlines(before: Elements, working: Record<string, BimElement>, moved: ReadonlyMap<string, Vec2>, set: PackSet = activePackSet()): readonly ElementId[] {
   const wallMoves: {
+    readonly id: ElementId;
     readonly start: Vec2;
     readonly end: Vec2;
     readonly ux: number;
@@ -470,6 +484,7 @@ function carryBoundaryOutlines(before: Elements, working: Record<string, BimElem
     const halfT = el.thickness / 2;
     const tol = halfT + 30;
     wallMoves.push({
+      id: el.id,
       start: el.start,
       end: el.end,
       ux,
@@ -524,6 +539,7 @@ function carryBoundaryOutlines(before: Elements, working: Record<string, BimElem
     const isAddOnSurface = rec.kind !== "slab" && rec.kind !== "ceiling";
     const n = rawOutline.length;
     let pts: { x: number; y: number }[] | null = null;
+    const movers = new Set<ElementId>();
     for (const w of wallMoves) {
       if (entry.maxX < w.minX || entry.minX > w.maxX || entry.maxY < w.minY || entry.minY > w.maxY) continue;
       // Only carry boundaries on the wall's own level (or, for add-on surfaces, on the wall's topLevelId).
@@ -554,6 +570,7 @@ function carryBoundaryOutlines(before: Elements, working: Record<string, BimElem
         if (overlap < Math.min(100, w.len * 0.25)) continue;
         // Lazy copy-on-write: only allocate mutable vertices when an edge actually shifts.
         pts ??= rawOutline.map((p) => ({ x: p.x, y: p.y }));
+        movers.add(w.id);
         const sx = w.nx * w.dn;
         const sy = w.ny * w.dn;
         pts[i] = { x: Math.round((a.x + sx) * 1000) / 1000, y: Math.round((a.y + sy) * 1000) / 1000 };
@@ -561,6 +578,7 @@ function carryBoundaryOutlines(before: Elements, working: Record<string, BimElem
       }
     }
     if (!pts) continue;
+    refuseCrossedBoundary(rec, rawOutline, pts, [...movers]);
     const nextRec = {
       ...rec,
       ...(Array.isArray(rec.outline) ? { outline: pts } : {}),

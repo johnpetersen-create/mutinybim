@@ -6,7 +6,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
-  buildSheetSceneFor, buildViewScene, commandSchema, executeCommand, resolveViewElement, resolveViewProps, sceneToSvg, visibleViewLevelElements, withUpgradePolicy,
+  buildSheetSceneFor, buildViewScene, commandSchema, elementInkIn, executeCommand, resolveViewElement, resolveViewProps, sceneToSvg, visibleViewLevelElements, withUpgradePolicy,
   DEFAULT_SETTINGS, VIEW_REFERENCE_LABELS_FEATURE, VIEW_SHOW_ONLY_FEATURE, type ModelState, type ViewElement, type ViewProps,
 } from "@permitzip/bim-kernel";
 import { liveDisplayOf } from "../../bim-viewer-3d/src/live-display";
@@ -72,6 +72,34 @@ describe("a mechanical plan", () => {
     ["Show only and labels, with nothing for reference", { referenceLabels: [S], showOnlyDisciplines: [M, S] }, [...BEAMS, "supply-s1"], SIZES],
   ])("%s", (_, props, drawn, sizes) => {
     expect(plan(withPlan(props))).toEqual({ drawn, sizes });
+  });
+});
+
+describe("settings that name one element", () => {
+  const A = "architecture";
+  const door: Step = { type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", s: 10 * FT, side: 1, mark: "D7", size: { widthMm: 900, heightMm: 2100 } };
+  const marksOf = (m: ModelState) => buildViewScene(m, "v").scene.primitives.flatMap((p) => (p.kind === "text" && p.text === "D7" ? [p.at] : []));
+
+  it("a mark moved by hand goes with its door, and comes back where it was put", () => {
+    const shown = { discipline: A, showOnlyDisciplines: [A] };
+    const [usual] = marksOf(withPlan(shown, door));
+    const moved = withPlan({ ...shown, openingMarks: { door: { move: { x: 4, y: 6 } } } }, door);
+    if (!usual) throw new Error("the plan prints no D7");
+    const there = [{ x: expect.closeTo(usual.x + 4, 6), y: expect.closeTo(usual.y - 6, 6) }];
+    expect(marksOf(moved)).toEqual(there);
+    const without = run(moved, set({ showOnlyDisciplines: [S] }));
+    expect(marksOf(without)).toEqual([]);
+    expect(marksOf(run(without, set({ showOnlyDisciplines: [A] })))).toEqual(there);
+  });
+
+  it("full ink doesn't bring back an element Show only leaves out", () => {
+    const m = withPlan({ ...EVERY, showOnlyDisciplines: [M], fullInkElementIds: ["low"] });
+    const ink = (model: ModelState) => elementInkIn(model, viewOf(model), model.elements["low" as ViewElement["id"]] as never);
+    expect(plan(m).drawn).toEqual(["supply-s1"]);
+    expect(ink(m)).toEqual({ tone: null, rule: "hidden" });
+    const both = run(m, set({ showOnlyDisciplines: [M, S] }));
+    expect(plan(both).drawn).toEqual([...BEAMS, "supply-s1"]);
+    expect(ink(both)).toEqual({ tone: "ink", rule: "full_ink" });
   });
 });
 

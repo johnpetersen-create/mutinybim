@@ -26,6 +26,7 @@ import { formatScheduleCell, isCutSheetColumn, parseScheduleCellLink, type Docum
 export {
   formatScheduleCell,
   isCutSheetColumn,
+  isLiteralScheduleCell,
   isUnsafeUriScheme,
   parseScheduleCellLink,
   resolveScheduleHref,

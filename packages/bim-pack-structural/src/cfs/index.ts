@@ -28,6 +28,10 @@ export { cfsStrapWallSchema, checkCfsStrapWall, type CfsStrapWallInput, type Cfs
 export { cfsWallOptions, type CfsWallOption, type CfsWallOptionInput } from "./cfs-wall-options";
 export { cfsFramingChange, compareCfsFraming, firstCfsFraming, previewCfsFraming, stockWaste, type CfsFramingCandidate, type CfsFramingComparison, type CfsFramingPreview, type CfsStanding } from "./cfs-optimize";
 export { CFS_OPTIONS_SHEET_ID } from "./cfs-options-sheet";
+export { cfsBuildingChange, cfsSetsOnPath, compareCfsBuilding, previewCfsBuilding, type CfsBuildingComparison, type CfsBuildingConfiguration, type CfsBuildingPreview } from "./cfs-building";
+export { cfsBuildingValues, cfsKeptBuilding, type CfsBuildingSearch, type CfsKeptBuilding } from "./cfs-building-search";
+export { CFS_BUILDING_SHEET_ID } from "./cfs-building-sheet";
+export { CFS_WALL_PATH_LOADS_RULE_ID } from "./cfs-path-lint";
 export { cfsFramingKind, cfsKeptSearch, cfsSearchValues, type CfsFloorSearch, type CfsKeptSearch, type CfsRoofSearch, type CfsSearchInput, type CfsWallSearch } from "./cfs-search";
 export { cfsPunchouts, type CfsPunchoutPreset } from "./cfs-punchouts";
 export { cfsCutList, frameCfsWall, type CfsServicePassage, type CfsWallInput, type CfsWallLayout, type CfsWallMember, type CfsWallRole } from "./cfs-wall-members";

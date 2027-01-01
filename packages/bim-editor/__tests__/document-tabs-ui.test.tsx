@@ -30,6 +30,19 @@ describe('document tab bar', () => {
     }
   })
 
+  test('drop a file on the tab strip, without intercepting foreign drops', () => {
+    const onActivate = jest.fn()
+    const item = { kind: 'pdf', id: 'abc' } as const
+    render(<DocumentTabBar tabs={[{ item, kindLabel: 'PDF', label: 'Plan.pdf', title: 'Plan.pdf' }]}
+      active={item} onActivate={onActivate} onClose={jest.fn()} />)
+    const tabs = screen.getByTestId('document-tabs')
+    for (const value of ['', '../bad', 'abc']) {
+      fireEvent.drop(tabs, { dataTransfer: { getData: (key: string) => key === 'application/x-mutinybim-file' ? value : '' } })
+    }
+    expect(onActivate).toHaveBeenCalledTimes(1)
+    expect(onActivate).toHaveBeenCalledWith(item)
+  })
+
   test.each([true, false])('closing a document from the keyboard keeps focus on the displayed document (active=%s)', (active) => {
     const first = { item: { kind: 'sheet' as const, id: 's-m101' }, kindLabel: 'Sheet', label: 'M1.01', title: 'M1.01 First floor HVAC' }
     const second = { item: { kind: 'view' as const, id: 'v-l1' }, kindLabel: 'View', label: 'Level 1', title: 'Level 1' }

@@ -5,8 +5,8 @@ import { measure, say } from "../calc-words";
 import type { NdsEdition } from "../wood-design/nds-cite";
 import type { NdsBasis } from "../wood-design/nds-edition";
 import { sawnValueSetSchema, sclValueSetSchema } from "../wood-design/wood-materials";
-import { woodBeamColumn, woodBeamColumnInputSchema } from "../wood-member/beam-column";
-import { adjustedValues, sectionOf, serviceProblems, serviceShape, type MemberSection } from "../wood-member/member-material";
+import { netSectionShape, woodBeamColumn, woodBeamColumnInputSchema } from "../wood-member/beam-column";
+import { adjustedValues, sectionOf, serviceProblems, serviceShape, tensionServiceProblems, wetTensionFactor, type MemberSection } from "../wood-member/member-material";
 import type { LoadCase, LoadCombination } from "../wood-member/load-combinations";
 import type { BarForces, FrameResponse } from "./plane-frame";
 import { nds, needed, positive, WorstChecks } from "./worked";
@@ -34,8 +34,9 @@ export const frameMemberShape = {
   /** Reference Ft with its size factor. Needed where a combination pulls. */
   ft_psi: z.number().finite().positive().max(5_000).optional(),
   ft_source: z.string().trim().min(3).max(300).optional(),
-  /** The wood left at the fasteners, where it is less than the whole section. */
-  net_area_in2: z.number().finite().positive().max(1_000).optional(),
+  /** The wet service factor on Ft. Needed in wet service where Ft is stated. */
+  cm_ft: wetTensionFactor,
+  ...netSectionShape,
   weak_axis: z.union([z.literal("braced_by_sheathing"), z.strictObject({ unbraced_length_in: positive("the weak-axis unbraced length", 1_200), ke: z.number().finite().min(0.5).max(2.5) })], needed("how the weak axis is held: \"braced_by_sheathing\" or { unbraced_length_in, ke }")),
   ke: z.number(needed("the buckling length coefficient Ke in the plane of the frame (1.0 for pinned ends)")).finite().min(0.5).max(2.5),
   top_edge: held("top"),
@@ -43,7 +44,7 @@ export const frameMemberShape = {
   ...serviceShape,
 };
 export const frameMemberSchema = z.strictObject(frameMemberShape).superRefine((v, ctx) => {
-  for (const p of serviceProblems(v, v.values.family, ["cm_fb", "cm_fv", "cm_fc", "cm_e"])) ctx.addIssue({ code: "custom", path: [p.path], message: p.message });
+  for (const p of [...serviceProblems(v, v.values.family, ["cm_fb", "cm_fv", "cm_fc", "cm_e"]), ...tensionServiceProblems(v)]) ctx.addIssue({ code: "custom", path: [p.path], message: p.message });
   if (v.ft_psi !== undefined && v.ft_source === undefined) ctx.addIssue({ code: "custom", path: ["ft_source"], message: "State where ft_psi comes from" });
 });
 export type FrameMemberInput = z.input<typeof frameMemberSchema>;

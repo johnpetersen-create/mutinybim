@@ -11,7 +11,7 @@ import { placeSurfaceFor, type PlaceSurface } from './planned/place-surface'
 
 /** What the Building Model has open, as the surface knows it. */
 export interface OpenSurfaceState {
-  readonly openKind: 'model' | 'view' | 'sheet'
+  readonly openKind: 'model' | 'view' | 'sheet' | 'pdf'
   /** For the model itself: the 3D model or its plan. */
   readonly modelMode?: '3d' | 'plan'
   /** The open view, when a view is open. */
@@ -31,6 +31,7 @@ const takesParts = (viewType: ViewType) => viewType === 'floor_plan' || viewType
 
 /** Whether a part from the list can be placed where the person is, and if not, why. Never asks to switch view by itself. */
 export function placeSurfaceNow(s: OpenSurfaceState): PlaceSurfaceNow {
+  if (s.openKind === 'pdf') return { canPlace: false, label: 'PDF', reason: 'Open a plan or model view to place parts.', on: null }
   if (s.openKind === 'sheet') {
     const label = s.sheetLabel ?? 'this sheet'
     if (s.sheetView && takesParts(s.sheetView.viewType)) return { canPlace: true, label: `${s.sheetView.name} on ${label}`, reason: null, on: 'drawing' }

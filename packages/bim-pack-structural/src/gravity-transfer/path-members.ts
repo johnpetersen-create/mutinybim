@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { BimElement, UnitSystem } from "@permitzip/bim-kernel";
+import { beamSquareDepthMm, hasSolidRectangularSection, type BimElement, type UnitSystem } from "@permitzip/bim-kernel";
 import { framingSetsByWall } from "../wall-material";
 import { wallFramingOf } from "../wood-framing/wall-framing-from-model";
 import { isFloorFraming } from "../wood-floor/floor-framing-settings";
-import { floorFramingOf } from "../wood-floor/floor-framing-from-model";
+import { beamSectionBox, floorFramingOf } from "../wood-floor/floor-framing-from-model";
 import { isRoofFraming } from "../wood-roof/roof-framing-settings";
 import { roofFramingOf } from "../wood-roof/roof-framing-from-model";
 import { readFramingSettings } from "../wood-framing/wall-framing-settings";
@@ -21,8 +21,8 @@ import { gravityTransferOf, type GravityTransferRead } from "./transfer-from-mod
  *   jack:<wall>/<opening>/<end>   the jacks at one jamb (start or end)
  *   king:<wall>/<opening>/<end>   the kings at one jamb
  *   stud:<wall>                   the wall's most loaded common stud
- *   post:<id>                     a post of the floor or roof framing
- *   beam:<id>                     a joist, header, girder, rafter, hip, valley, purlin or ridge beam
+ *   post:<id>                     a framing post or modeled timber column
+ *   beam:<id>                     a joist, header, girder, rafter, hip, valley, purlin, ridge beam or modeled carrying beam
  *
  * A sloped member is given along its own axis: each plan distance over cos θ, a line load w per plan foot as w cos² θ
  * and a point load as P cos θ, square to the member. Its moments are then those of the plan span under the plumb load.
@@ -53,7 +53,7 @@ export interface BeamPathGeometry {
   readonly geometry: {
     readonly mark: string; readonly length_ft: number; readonly plies: number; readonly thickness_in: number; readonly depth_in: number;
     readonly supports: readonly { readonly at_ft: number; readonly name: string }[];
-    readonly loads: readonly ({ readonly kind: "line"; readonly case: LoadCase; readonly from_ft: number; readonly to_ft: number; readonly plf: number } | { readonly kind: "point"; readonly case: LoadCase; readonly at_ft: number; readonly lb: number })[];
+    readonly loads: readonly ({ readonly kind: "line"; readonly case: LoadCase; readonly from_ft: number; readonly to_ft: number; readonly plf: number } | { readonly kind: "point"; readonly case: LoadCase; readonly at_ft: number; readonly lb: number; readonly reaction_range_lb?: [number, number] })[];
   };
   readonly notes: readonly string[];
 }
@@ -64,14 +64,20 @@ type Elements = Readonly<Record<string, BimElement>>;
 const axialOf = (f: CaseForces) => TRANSFER_CASES.filter((c) => Math.abs(f[c]) > 0.5).map((c) => ({ case: PATH_CASE[c], lb: r1(f[c] / LBF) }));
 const on = (t: Target) => (t.kind === "missing" ? "nothing" : t.id);
 
+/** A load, and the heaviest it can be where that differs. */
+const either = (load: CaseForces, heaviest: CaseForces | undefined): readonly CaseForces[] => (heaviest ? [load, heaviest] : [load]);
+
 export function axialWindows(loads: readonly CaseForces[]) {
-  const [axial = [], ...windows] = loads.map(axialOf).filter((rows) => rows.length > 0);
+  const seen = new Set<string>();
+  const [axial = [], ...windows] = loads.map(axialOf).filter((rows) => { const key = JSON.stringify(rows); return rows.length > 0 && !seen.has(key) && seen.add(key); });
   return { axial, ...(windows.length ? { axial_windows: windows } : {}) };
 }
 
 function wallColumn(elements: Elements, read: GravityTransferRead, kind: "pack" | "jack" | "king" | "stud", rest: string, units?: UnitSystem): ColumnGeometry | Refused {
   const [wallId = "", second = "", end = ""] = rest.split("/");
   const wall = read.result.walls.find((w) => w.id === wallId);
+  // The same wall with live load off the spans that would take weight off it: a second load for each column here.
+  const heavy = read.heaviest === read.result ? undefined : read.heaviest.walls.find((w) => w.id === wallId);
   if (!wall) return { refused: `Wall ${wallId} carries nothing on this path.` };
   const set = framingSetsByWall(elements).get(wallId)?.[0];
   const framed = set ? wallFramingOf(elements, set, units) : null;
@@ -85,19 +91,21 @@ function wallColumn(elements: Elements, read: GravityTransferRead, kind: "pack" 
     if (forces.axial.length === 0) return { refused: `The path puts no load on ${kind}:${rest}.` };
     return { kind: "column", geometry: { mark: `${kind}:${rest}`.slice(0, 80), nominal: stud.label, plies: members.length, length_in: r3(Math.max(...members.map((m) => m.lengthMm)) / IN), ...forces }, sideWidthFt: r3(sideMm / FT), offsetIn: r3(offsetMm / IN), notes };
   };
+  const studs = [...studLoads(wall, spacing), ...(heavy ? studLoads(heavy, spacing) : [])];
   if (kind === "pack") {
     const pack = wall.packs.find((p) => p.packId === second);
-    const members = framed.members.filter((m) => m.role === "pack_stud" && m.key.startsWith(`pack-${second}-`));
+    const members = framed.members.filter(m => (m.role === "pack_stud" && m.key.startsWith(`pack-${second}-`))
+      || (m.role === "pocket_stud" && m.key.startsWith(`${second}-`) && /-\d+$/.test(m.key)));
     if (!pack) return { refused: members.length ? `Stud pack ${second} in wall ${wallId} is under no concentrated load on this path.` : `Wall ${wallId}'s framing has no stud pack ${second}.` };
-    return column(members, [pack.load], spacing, pack.offsetMm, [`Load from ${pack.from.join(", ")}`]);
+    return column(members, either(pack.load, heavy?.packs.find((p) => p.packId === second)?.load), spacing, pack.offsetMm, [`Load from ${pack.from.join(", ")}`]);
   }
-  if (kind === "stud") return column(framed.members.filter((m) => m.role === "stud").slice(0, 1).map((m) => ({ ...m, lengthMm: Math.max(...framed.members.filter((x) => x.role === "stud").map((x) => x.lengthMm)) })), studLoads(wall, spacing), spacing, 0, [`Each distinct load any ${r1(spacing / IN)} in. of the wall takes, away from openings and stud packs`]);
+  if (kind === "stud") return column(framed.members.filter((m) => m.role === "stud").slice(0, 1).map((m) => ({ ...m, lengthMm: Math.max(...framed.members.filter((x) => x.role === "stud").map((x) => x.lengthMm)) })), studs, spacing, 0, [`Each distinct load any ${r1(spacing / IN)} in. of the wall takes, away from openings and stud packs`]);
   if (end !== "start" && end !== "end") return { refused: `Say which jamb: ${kind}:${wallId}/${second}/start or /end.` };
   const header = wall.headers.find((h) => h.openingId === second);
   if (!header) return { refused: `Opening ${second} carries no header load in wall ${wallId} on this path.` };
   const side = framed.members.filter((m) => m.role === (kind === "jack" ? "jack_stud" : "king_stud") && m.openingId === second && new RegExp(`-${kind}-${end === "start" ? "l" : "r"}\\d+$`).test(m.key));
-  if (kind === "jack") return column(side, [header.reactions[end === "start" ? 0 : 1]], 0, 0, ["The header's reaction at this jamb, shared by its jacks. The kings take the wind on the opening."]);
-  return column(side, studLoads(wall, spacing), header.spanMm / 2 + spacing / 2, 0, ["Axial load as a common stud beside the opening; side load from half the opening and half a stud space."]);
+  if (kind === "jack") return column(side, either(header.reactions[end === "start" ? 0 : 1], heavy?.headers.find((h) => h.openingId === second)?.reactions[end === "start" ? 0 : 1]), 0, 0, ["The header's reaction at this jamb, shared by its jacks. The kings take the wind on the opening."]);
+  return column(side, studs, header.spanMm / 2 + spacing / 2, 0, ["Axial load as a common stud beside the opening; side load from half the opening and half a stud space."]);
 }
 
 /** Each distinct stud-width window, with its own dead, live and wind loads kept
@@ -133,6 +141,16 @@ export function studLoads(wall: Pick<WallResult, "packs" | "pointLoads">, spacin
 }
 
 function sectionOf(elements: Elements, n: SpanNode, units?: UnitSystem): { readonly plies: number; readonly thicknessMm: number; readonly depthMm: number; readonly slope?: number } | Refused {
+  const member = elements[n.id];
+  if (n.role === "carrying_beam" && member?.kind === "beam" && member.placement?.kind === "line") {
+    if (!hasSolidRectangularSection(member)) return { refused: `Beam ${n.label} requires a solid rectangular section for this sizing method.` };
+    const box = beamSectionBox(member);
+    const depthMm = box && beamSquareDepthMm(member, box.depth);
+    const run = Math.hypot(member.end.x - member.start.x, member.end.y - member.start.y);
+    if (!box || !depthMm || !run) return { refused: `Check the length and section of beam ${n.label}.` };
+    const slope = Math.abs(member.placement.endOffsetMm - member.placement.startOffsetMm) / run;
+    return { plies: 1, thicknessMm: box.width, depthMm, slope };
+  }
   const set = elements[n.setId];
   const key = n.keys?.[0] ?? "";
   if (set && isRoofFraming(set)) {
@@ -156,6 +174,7 @@ function beam(elements: Elements, read: GravityTransferRead, id: string, units?:
   const res = read.result.spans.find((s) => s.id === id);
   if (!n || !res) return { refused: `${id} is not a member on this path.` };
   if (n.allToA) return { refused: `${n.label} leans on a ridge board: it is not a beam on two supports. structural.designRafterTies gives the tie force of its pair.` };
+  if (res.between.some(m => m.target.kind === "missing")) return { refused: `${n.label} has a missing intermediate bearing.` };
   if (res.supports.some((t) => t.kind === "missing")) return { refused: `${n.label} has an end on nothing, so it is not designed.` };
   const size = sectionOf(elements, n, units);
   if ("refused" in size) return size;
@@ -164,7 +183,7 @@ function beam(elements: Elements, read: GravityTransferRead, id: string, units?:
   const pieces = n.ownPieces ?? [];
   // The member's own ends, from its framing: the load can run past them onto a rim or a tail, and is kept at the end.
   // Inside the bearing itself there is no overhang: that load goes straight into the support.
-  const reach = (past: number) => (past > BEARING_REACH_MM ? past : 0);
+  const reach = (past: number) => (n.role === "carrying_beam" || past > BEARING_REACH_MM ? past : 0);
   // A cantilever's own length is the framing's: a wall can stand past the last of its area load.
   const [before, past] = n.overhang ?? [0, 0];
   const start = -reach(Math.max(before, -Math.min(0, ...pieces.map((p) => p.from))));
@@ -182,7 +201,40 @@ function beam(elements: Elements, read: GravityTransferRead, id: string, units?:
     if (to - from > 1) for (const c of TRANSFER_CASES) if (Math.abs(p.load[c]) > 0.5) loads.push({ kind: "line", case: PATH_CASE[c], from_ft: ft(from), to_ft: ft(to), plf: r3(p.load[c] / LBF / (length / FT) / (k * k)) });
   }
   for (const b of onBearing) for (const c of TRANSFER_CASES) if (Math.abs(b.load[c]) > 0.5) loads.push({ kind: "point", case: PATH_CASE[c], at_ft: ft(b.station), lb: r1(b.load[c] / LBF / k) });
-  for (const p of res.pointLoads) for (const c of TRANSFER_CASES) if (Math.abs(p.load[c]) > 0.5) loads.push({ kind: "point", case: PATH_CASE[c], at_ft: ft(Math.max(start, Math.min(end, p.station))), lb: r1(p.load[c] / LBF / k) });
+  // Loads at one station have the same influence. Sum at that station in
+  // each pass: a reaction can vanish completely in one of the two ledgers.
+  // Preserve the all-loaded value for designs with patterns switched off.
+  const upper = read.heaviest !== read.result ? read.heaviest.spans.find((s) => s.id === id) : undefined;
+  const pounds = (force: number) => r1(force / LBF / k);
+  const where = (station: number) => ft(Math.max(start, Math.min(end, station)));
+  if (!upper || !upper.pointLoads.some((p) => p.least)) {
+    for (const p of res.pointLoads) for (const c of TRANSFER_CASES) if (Math.abs(p.load[c]) > 0.5) loads.push({ kind: "point", case: PATH_CASE[c], at_ft: where(p.station), lb: pounds(p.load[c]) });
+  } else {
+    const totals = new Map<number, { full: CaseForces; high: CaseForces; low: CaseForces }>();
+    const at = (station: number) => {
+      const row = totals.get(station) ?? { full: NO_FORCE, high: NO_FORCE, low: NO_FORCE };
+      totals.set(station, row);
+      return row;
+    };
+    for (const p of res.pointLoads) {
+      const row = at(p.station);
+      row.full = addForces(row.full, p.load);
+    }
+    for (const p of upper.pointLoads) {
+      const row = at(p.station);
+      row.high = addForces(row.high, p.load);
+      // Ordinary incoming live loads may be absent; snow still has its
+      // half-load floor unless a more specific reaction bound arrived.
+      row.low = addForces(row.low, p.least ?? { ...p.load, floor_live: 0, roof_live: 0, snow: p.load.snow / 2 });
+    }
+    for (const [station, row] of totals) for (const c of TRANSFER_CASES) {
+      if (Math.max(Math.abs(row.full[c]), Math.abs(row.high[c]), Math.abs(row.low[c])) <= 0.5) continue;
+      const point = { kind: "point" as const, case: PATH_CASE[c], at_ft: where(station), lb: pounds(row.full[c]) };
+      if (c === "floor_live" || c === "roof_live" || c === "snow") {
+        loads.push({ ...point, reaction_range_lb: [pounds(Math.min(row.low[c], row.full[c])), pounds(Math.max(row.high[c], row.full[c]))] });
+      } else loads.push(point);
+    }
+  }
   if (loads.length === 0) return { refused: `The path puts no load on ${n.label}.` };
   return {
     kind: "beam",
@@ -208,15 +260,15 @@ export function pathMemberGeometry(elements: Elements, transfer: BimElement, key
     const load = read.result.posts.find((p) => p.id === rest);
     if (node?.kind !== "post" || !load) return { refused: `${rest} is not a post on this path.` };
     if (!node.widthMm || !node.depthMm) return { refused: `${node.label} has no stated size.` };
-    const axial = axialOf(load.load);
-    if (axial.length === 0) return { refused: `The path puts no load on post ${node.label}.` };
+    const axial = axialWindows(either(load.load, read.heaviest.posts.find((p) => p.id === rest)?.load));
+    if (axial.axial.length === 0) return { refused: `The path puts no load on post ${node.label}.` };
     const built = /^(\d+)-/.exec(node.size ?? "");
     const plies = built ? Number(built[1]) : 1;
     const across = Math.min(node.widthMm, node.depthMm);
     const deep = Math.max(node.widthMm, node.depthMm);
     // A built-up post's framing gives its whole width: one ply is that over the number of plies.
     const [thickness, depth] = plies > 1 ? [node.widthMm / plies, node.depthMm] : [across, deep];
-    return { kind: "column", geometry: { mark: `post ${node.label}`.slice(0, 80), thickness_in: r3(thickness / IN), depth_in: r3(depth / IN), plies, length_in: r3((node.topZ - node.baseZ) / IN), axial }, sideWidthFt: null, offsetIn: 0, notes: [] };
+    return { kind: "column", geometry: { mark: `post ${node.label}`.slice(0, 80), thickness_in: r3(thickness / IN), depth_in: r3(depth / IN), plies, length_in: r3((node.topZ - node.baseZ) / IN), ...axial }, sideWidthFt: null, offsetIn: 0, notes: [] };
   }
   return { refused: `${key} does not name a member: use pack:, jack:, king:, stud:, post: or beam:.` };
 }

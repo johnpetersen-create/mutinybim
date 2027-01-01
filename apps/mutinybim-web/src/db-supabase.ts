@@ -33,11 +33,12 @@ import {
   type WebStore,
 } from "./db";
 import type { Fetch } from "./oauth";
-import type { ForkPin } from "./fork-permissions";
+import { forkRequests, type ForkPin } from "./fork-permissions";
 import { withinLimit } from "./answer-limit";
 import { hostedReconciliationReviews } from "./reconciliation-reviews";
 import { hostedPrivateEstimates } from "./private-estimates";
 import { hostedLibrary } from "./organization-library-store";
+import { hostedCompanyModels } from "./company-models";
 import { hostedOrganizations } from "./organizations";
 import { ANSWERED_COLUMNS, invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
 import { answeredInvitationSchema, readRows, shareEventSchema, teamGrantSchema } from "./model-audience";
@@ -191,6 +192,19 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
 
   return {
     forks: {
+      requests: {
+        async list(userId) {
+          const rows = await optionalRpc("web_fork_requests", { p_user: userId });
+          return rows === null ? null : forkRequests.parse(rows);
+        },
+        async save(request, action, previous, permissionId, actorId) {
+          if (request.state !== "pending") return false;
+          const { p_permission: p_request, ...pin } = forkArgs(request);
+          return (await optionalRpc("web_save_fork_request", {
+            ...pin, p_request, p_actor: actorId, p_action: action, p_previous: previous, p_permission: permissionId ?? null,
+          })) === true;
+        },
+      },
       async origins(userId, copyId) {
         const rows = await optionalRpc("web_fork_origins", { p_user: userId, p_copy: copyId ?? null });
         return new Map(forkOrigins.parse(rows ?? []).map(row => [row.copyId, { modelId: row.modelId, revision: row.revision, name: row.name }] as const));
@@ -207,6 +221,7 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         return (await optionalRpc("web_set_fork_permission", { ...forkArgs(pin), p_allow: allow, p_previous: previous })) === true;
       },
     },
+    companyModels: hostedCompanyModels(optionalRpc),
     organizations: hostedOrganizations(rpc),
     organizationLibrary: hostedLibrary(rpc),
     privateEstimates: hostedPrivateEstimates(rpc),
@@ -531,14 +546,18 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       if (fork && (input.audience || input.starter !== "blank" || input.owner_id !== fork.recipientId)) return "conflict";
       const args = { p_owner: input.owner_id, p_key: input.creation_key, p_model: input.model_id, p_name: input.name,
         p_starter: input.starter, p_hash: input.starter_hash, p_limit: limit };
-      const result = fork
+      if (input.audience?.company_owned && input.audience.organization_role !== "edit") return "conflict";
+      const result = input.audience?.company_owned
+        ? await optionalRpc("web_reserve_company_model", { ...args, p_team: input.audience.organization_id }) ?? "conflict"
+        : fork
         ? await optionalRpc("web_reserve_model_fork", { ...args, ...forkArgs(fork) }) ?? "conflict"
         : input.audience
           ? await rpc("web_reserve_shared_model", { ...args, p_team: input.audience.organization_id, p_role: input.audience.organization_role })
           : await rpc("web_reserve_model_creation", args);
       if (result === "quota" || result === "conflict" || result === "id_used") return result;
       const saved = toModelCreation(result);
-      return saved.audience?.organization_id === input.audience?.organization_id &&
+      return !!saved.audience?.company_owned === !!input.audience?.company_owned &&
+        saved.audience?.organization_id === input.audience?.organization_id &&
         saved.audience?.organization_role === input.audience?.organization_role ? saved : "conflict";
     },
     async finishCreation(ownerId, key, state) {

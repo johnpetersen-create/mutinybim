@@ -12,7 +12,7 @@ export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
 import { segmentAxisLengthMm, segmentAxisMidpoint } from "../routing/geometry";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
-import { systemLineCode } from "../routing/service-line-code";
+import { runLineCode } from "../routing/service-line-code";
 import { insulatedSizeLabel, insulationLabel } from "../routing/run-insulation";
 import { detailsLinkedToElement, formatSeeDetailRef, linkedDetailRefForView, type LinkedDetailRef } from "../drawing/detail-staleness";
 import { sectionProjector } from "../drawing/projection";
@@ -1543,7 +1543,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
         return system?.kind === "mep_system" ? system.name : "";
       }
       case "system_code":
-        return systemLineCode(model.elements, el.systemId) ?? "";
+        return runLineCode(model.elements, el) ?? "";
       case "direction": {
         const horiz = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y);
         const dz = Math.abs(el.end.z - el.start.z);
@@ -1785,7 +1785,7 @@ function verticalRunTagSuffix(model: Pick<ModelState, "elements">, el: Extract<B
   const horiz = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y);
   const dz = Math.abs(el.end.z - el.start.z);
   if (horiz >= 0.01 || dz < 1800) return "";
-  const code = systemLineCode(model.elements, el.systemId);
+  const code = runLineCode(model.elements, el);
   const dir = verticalRunDirection(model.elements, el);
   return `${code ? ` ${code}` : ""} ${dir}`;
 }
@@ -2147,7 +2147,7 @@ export function inlineCodeGapsOnSegment(
   printed?: Pick<AnnotationDrawContext, "codeCenters" | "scale">,
 ): Array<readonly [number, number]> {
   if (seg.flex || view?.props?.showLineCodes === false) return [];
-  const lineCode = systemLineCode(model.elements, seg.systemId);
+  const lineCode = runLineCode(model.elements, seg);
   if (!lineCode) return [];
   const scale = printed?.scale ?? view?.props?.scale ?? 48;
   const segLen = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);

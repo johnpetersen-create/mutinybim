@@ -20,7 +20,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { fork, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -42,6 +41,7 @@ import {
   type ImportLandInput,
   type ReviewedPipeGroups,
 } from "@permitzip/bim-sync/import-land";
+import { linkedReaderLaunch } from "./ifc-plan-package";
 import type { IfcProposalSource } from "./ifc-references";
 
 const READ_TIMEOUT_MS = 10 * 60 * 1000;
@@ -126,11 +126,11 @@ export const webChildProcessReader: WebLinkedReader = (input) => {
     let unwatch = () => {};
     let child: ReturnType<typeof fork> | undefined;
     try {
-      const worker = createRequire(path.join(process.cwd(), "package.json")).resolve("@permitzip/bim-devserver/src/linked-read.ts");
+      const { worker, loader } = linkedReaderLaunch();
       const folder = path.dirname(input.ifcPath);
       const proc = fork(worker, [], {
         cwd: path.resolve(path.dirname(worker), "../../.."),
-        execArgv: [`--max-old-space-size=${READ_HEAP_MB}`, "--import", "tsx"],
+        execArgv: [`--max-old-space-size=${READ_HEAP_MB}`, ...loader],
         // Never pass server secrets or database credentials to the IFC parser child process.
         env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", TMPDIR: folder },
         serialization: "advanced",

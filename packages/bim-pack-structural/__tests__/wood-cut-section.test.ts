@@ -50,6 +50,14 @@ describe("strength at a cut", () => {
     expect(compressionNotchShear(150, 1.5, 9.25, 7.75, 2)).toBeCloseTo(150 * 8.8629, 1);
     expect(compressionNotchShear(150, 1.5, 9.25, 7.75, 10)).toBeCloseTo(150 * 7.75, 6);
   });
+  it("a top notch over a support beside an overhang is on the tension face", () => {
+    // 73.3 plf, 14 ft span and 2 ft overhang: M = 1,759.2 lb-in over the support, V = 513.1 + 1,759.2/168 = 523.57 lb on the span side.
+    const over = run(only({ ...seat, edge: "top", at_in: 168 }, { length_in: 192 }));
+    expect(over.value("utilisation_shear_N")).toBeCloseTo(523.57 / 816.03, 3);
+    // A seat inset by a quarter inch has just 0.191 lb-in negative moment but still carries 513 lb of shear.
+    const short = run(only({ ...seat, edge: "top", at_in: 168 }, { length_in: 168.25 }));
+    expect(short.value("utilisation_shear_N")).toBeCloseTo(513.1 / 816.03, 3);
+  });
   it("two cuts that overlap along the member take wood from one section", () => {
     const both = run({ ...base, cuts: [drain, { ...drain, id: "H2", at_in: 85, height_in: 1, length_in: 1, from_bottom_in: 7 }] });
     expect(both.out.detail?.rows[0]?.solidIn).toBeCloseTo(9.25 - 3.5, 9);

@@ -69,7 +69,7 @@ describe("loads", () => {
       const r = made(m, "SW", { spacingsMm: [MM(inches)], ...(said ? { carries: { studLoad: S } } : {}) }, { spacingMm: MM(inches) });
       if (r.input.kind !== "wall") throw new Error("not a wall");
       const { design, systems } = r.input.wall;
-      return { r, along: (design!.studAxialLb! * 12) / inches, up: (systems!.uplift!.studLb * 12) / inches, transverse: design!.transversePsf, over: [design!.headerPlf, systems!.uplift!.headerPlf] };
+      return { r, along: (design!.studAxialLb! * 12) / inches, up: (systems!.uplift!.studLb! * 12) / inches, transverse: design!.transversePsf, over: [design!.headerPlf, systems!.uplift!.headerPlf] };
     };
     for (const said of [true, false]) for (const inches of [12, 16, 24]) {
       const { r, along, up, transverse, over } = perFoot(inches, said);

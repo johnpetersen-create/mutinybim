@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, type BimElement, type Command, type ModelState } from '@permitzip/bim-kernel'
+import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, GRAPH_DETERMINATIONS_FEATURE, readQuestionRecord, withUpgradePolicy, type BimElement, type Command, type ModelState, type Question } from '@permitzip/bim-kernel'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
@@ -117,6 +117,66 @@ test('the Hub opens on every private note, and lists only parties the model has 
   unmount()
   render(hub(modelWith({})))
   expect(options()).toEqual(['All private notes', 'Project team', 'Public (no private notes)'])
+})
+
+test('Project Hub promotes only an answered RFI with text and does not credit the addressee', () => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} }
+  Element.prototype.scrollIntoView ??= () => {}
+  const host = createLocalEditorHost({ authorityUrl: 'http://localhost:3100', token: 't', displayName: 'Ana Reyes' })
+  const id = asElementId('rfi-1')
+  const submit = jest.fn((_command: Command) => null)
+  const hub = (status: Question['status'], answer?: unknown, canEdit = true) => {
+    const question = readQuestionRecord({
+      id, kind: 'question', type: 'question', version: 1, authoredRev: {}, number: 'RFI-1', status, ...(answer === undefined ? {} : { answer }),
+      text: 'Which finish?', askOf: 'Design team', anchor: { elementIds: [DECISION] },
+    })
+    if (!question.ok) throw new Error(question.reason)
+    const model = modelWith({})
+    return (
+      <EditorHostProvider host={host}><TooltipProvider>
+        <ProjectHubSurface projectId="p" projectName="P" model={{ ...model, elements: { ...model.elements, [id]: question.value } }}
+          section="coordination" onSectionChange={jest.fn()} canEdit={canEdit} blockedReason="Read only" submit={submit} selectedIds={[]}
+          onShowInModel={jest.fn()} onOpenSheet={jest.fn()} onOpenView={jest.fn()} onOpenDialog={jest.fn()} />
+      </TooltipProvider></EditorHostProvider>
+    )
+  }
+  const button = () => screen.getByRole('button', { name: 'Promote → Decision' })
+  const { rerender, unmount } = render(hub('open'))
+  expect(button()).toBeDisabled()
+  expect(screen.getByText('A decision needs an answer.')).toBeVisible()
+  for (const prior of [
+    hub('answered', '  '), hub('answered', 42), hub('assumed', 'Paint'), hub('withdrawn', 'Paint'),
+    hub('declined', 'No'), hub('not_in_scope', 'No'), hub('answered', 'Paint', false),
+  ]) {
+    rerender(prior)
+    expect(button()).toBeDisabled()
+  }
+  expect(submit).not.toHaveBeenCalled()
+  rerender(hub('answered', '  Brushed steel.  '))
+  fireEvent.click(button())
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'record_determination', value: 'Brushed steel.', decidedBy: 'Not recorded', publicNote: 'Promoted from RFI-1.',
+    links: [expect.objectContaining({ relation: 'decided_from', target: { kind: 'question', id } })],
+  }), expect.any(String))
+  const command = submit.mock.calls[0]?.[0]
+  if (!command) throw new Error("Expected an answered RFI to submit a decision")
+  const model = modelWith({})
+  const q: Question = {
+    id, kind: 'question', type: 'question', version: 1, authoredRev: {}, number: 'RFI-1', status: 'answered',
+    text: 'Which finish?', askOf: 'Design team', answer: ' Brushed steel. ', anchor: { elementIds: [DECISION] },
+  }
+  const apply = (source?: Question) => withUpgradePolicy(
+    feature => feature === GRAPH_DETERMINATIONS_FEATURE,
+    () => executeCommand(source ? { ...model, elements: { ...model.elements, [id]: source } } : model, command),
+  )
+  const recorded = apply(q)
+  if (!recorded.ok) throw new Error(recorded.error.message)
+  expect(recorded.ok).toBe(true)
+  for (const change of [{ status: 'open' }, { answer: 'Paint' }, { version: 2 }] as const) {
+    expect(apply({ ...q, ...change }).ok).toBe(false)
+  }
+  expect(apply().ok).toBe(false)
+  unmount()
 })
 
 test('the Checklist shows notes saved for a party, with who each is for', () => {

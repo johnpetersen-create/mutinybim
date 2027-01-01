@@ -38,7 +38,7 @@ describe("ScheduleGrid and ScheduleUnits resilience", () => {
     const connection: ScheduleConnection = {
       actor: { id: "u-1", name: "Tester", color: "#2563eb" },
       open: (_target, onEvent: (e: ScheduleEvent) => void) => {
-        onEvent({ type: "rows", rows: badRowSet });
+        onEvent({ type: "rows", rows: badRowSet, total: 1, window: { offset: 0, limit: 200 } });
         return {
           requestWindow: () => {},
           edit: async () => ({ ok: true, revision: 1, refusals: [] }),

@@ -29,7 +29,7 @@ const help = {
   script, check: { tool: "bim_check_output", args: target },
   preview: { tool: "bim_run_script", args: { ...target, values: { name: "drawing.pdf", part0: "<base64>", part1: "<continuation>" } } },
   example: 'const values = { name: "drawing.pdf" }; bytes.toString("base64").match(/.{1,400}/g).forEach((s,i) => { values["part"+i] = s });',
-  instructions: "Use a Node Buffer of PDF bytes up to 32 MiB. No URLs or paths. For multiple requests, send up to 2 MiB of raw bytes per request, restarting part0 each time. Set values.totalBytes to the full decimal byte count as a string on every call. Include the returned upload and offset strings in subsequent values. Keep the same session until all chunks arrive within ten minutes. A complete preview can be approved after reconnecting under the same grant. Uploads are shared across all branches. Show the name, size and digest, then send apply_with.args unchanged to bim_apply_output for approval. Preview again after 30 minutes or a host restart. Use the returned assetRef and digest in a separate branch script for PDF page evidence. Use Files in the browser for larger PDFs.",
+  instructions: "Use a Node Buffer of PDF bytes up to 32 MiB. No URLs or paths. For multiple requests, send up to 2 MiB of raw bytes per request, restarting part0 each time. Set values.totalBytes to the full decimal byte count as a string on every call. Include the returned upload and offset strings in subsequent values. Finish within ten minutes. For clients that reconnect between chunks, include values.expectedDigest on every request from the first chunk onward. Use sha384: or sha512: followed by the lowercase hex digest of the entire original file. Keep the same account, grant, model, upload ID and file name. Without this pin keep the same session. A complete preview can be approved after reconnecting under the same grant. Uploads are shared across all branches. Show the name, size and digest, then send apply_with.args unchanged to bim_apply_output for approval. Preview again after 30 minutes or a host restart. Use the returned assetRef and digest in a separate branch script for PDF page evidence. Use Files in the browser for larger PDFs.",
 };
 const key = z.object({ script: z.object({ key: z.string() }) });
 const request = z.object({
@@ -60,7 +60,7 @@ export function pdfUploads(host: PdfHost) {
       if (!values) return refuse(pdfHelp);
       const proposed = apply ? undefined : read(ctx, model, values);
       if (proposed && "upload" in proposed) return reply({ status: "receiving", nothing_changed: true, ...proposed });
-      if (!apply && !proposed) return refuse("Check the file, upload ID, offset and 400-character base64 parts. Allow incomplete transfers ten minutes to expire. " + pdfHelp);
+      if (!apply && !proposed) return refuse("Check the file, expected digest, upload ID, offset and 400-character base64 parts. To reconnect between chunks, set expectedDigest from the first chunk. Allow incomplete transfers ten minutes to expire. " + pdfHelp);
       const revision = await ctx.revision(model);
       if (revision === undefined || await ctx.access(model) !== access) return refuse(unavailable);
       const token = proposed ? randomUUID() : values.preview;

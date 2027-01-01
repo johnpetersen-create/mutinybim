@@ -17,9 +17,13 @@ test("solves the heated face interface without claiming qualification", async ()
 });
 test("reverts on missing hooks, inconsistent geometry, timeout or oscillation", async () => {
   assert.equal((await examineExchange(spec,{})).mode,"one-way");
-  assert.equal((await examineExchange({ ...spec, relaxation: 1 },{ trialAir,trialEnvelope })).mode,"one-way");
+  const oscillation = await examineExchange({ ...spec, relaxation: 1 },{ trialAir,trialEnvelope });
+  assert.equal(oscillation.mode,"one-way");
+  assert.equal(oscillation.failureCode,"trial-limit");
   assert.match((await examineExchange({ ...spec, surfaces: [{ ...spec.surfaces[0],areaM2: 3 }] },{ trialAir,trialEnvelope })).reason,/area/);
-  assert.match((await examineExchange({ ...spec, timeoutMs: 10 },{ trialAir: () => new Promise(() => {}),trialEnvelope })).reason,/timed out/);
+  const timeout = await examineExchange({ ...spec, timeoutMs: 10 },{ trialAir: () => new Promise(() => {}),trialEnvelope });
+  assert.match(timeout.reason,/timed out/);
+  assert.equal(timeout.failureCode,"interval-timeout");
 });
 
 test("a missing CFD face cannot disappear from the area check", async () => {
@@ -41,6 +45,7 @@ test("discard an adapter reply after the deadline even before the timer can run"
   const r = await examineExchange({ ...spec, timeoutMs: 5 }, { trialAir: slow, trialEnvelope });
   assert.equal(r.mode, "one-way");
   assert.match(r.reason, /timed out/);
+  assert.equal(r.failureCode,"interval-timeout");
 });
 
 test("never publish nonfinite heat balances", async () => {
@@ -59,4 +64,26 @@ test("never publish nonfinite heat balances", async () => {
   assert.equal(r.mode, "one-way");
   assert.match(r.reason, /balance/);
   assert.equal(r.history, undefined);
+});
+
+test("bounded Aitken relaxation settles a stiff wall without relaxing either test",async ()=>{
+  // q = 2(T - 290), T = 310 - 2q. Fixed point 294 K, 8 W.
+  const wall = async input=>{
+    const result = await trialEnvelope(input);
+    const surface = result.surfaces[0];
+    surface.temperatureK = 310+2*surface.appliedToSolidW;
+    return result;
+  };
+  const request = {...spec,iterations:8,relaxation:0.8};
+  const adapters = {trialAir,trialEnvelope:wall};
+  const fixed = await examineExchange(request,adapters);
+  assert.equal(fixed.mode,"one-way");
+  const solved = await examineExchange({...request,adaptiveRelaxation:true},adapters);
+  assert.equal(solved.mode,"interface-test");
+  assert.ok(Math.abs(solved.surfaces[0].temperatureK-294)<1e-6);
+  assert.ok(Math.abs(solved.surfaces[0].toAirW-8)<1e-6);
+  const last = solved.history.at(-1);
+  assert.ok(last.deltaK<=request.toleranceK && last.deltaW<=request.toleranceW);
+  const blocked = await examineExchange({...request,adaptiveRelaxation:true},{...adapters,converged:()=>false});
+  assert.equal(blocked.mode,"one-way");
 });

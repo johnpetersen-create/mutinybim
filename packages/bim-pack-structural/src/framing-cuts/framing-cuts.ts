@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fineLengthText, levelOf, organizationOf, phasesCoexist, RISER_DEFAULT_WIDTH_AXIS, runOuterSize, segmentWidthAxis, sizeHeight, sizeWidth, tradeSizeEnvelope, widthAxisFor, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { elementValueSource, fineLengthText, levelOf, organizationOf, phasesCoexist, RISER_DEFAULT_WIDTH_AXIS, runOuterSize, segmentWidthAxis, sizeHeight, sizeWidth, tradeSizeEnvelope, widthAxisFor, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, elementShape, loftConvex, partApproximation, penetration, pointsInBand, type Aabb, type Convex } from "@permitzip/bim-pack/runtime";
 import { codeRecordFor, codeRecordIds, type CodeRecordRead } from "../code-record";
 import { floorFramingOf } from "../wood-floor/floor-framing-from-model";
@@ -9,7 +9,7 @@ import { isRoofFraming } from "../wood-roof/roof-framing-settings";
 import { wallFramingOf } from "../wood-framing/wall-framing-from-model";
 import { isWallFraming } from "../wood-framing/wall-framing-settings";
 import { parseCfsDesignation } from "../cfs/cfs-section";
-import { cutClause, cutsTooClose, judgeCut, SHIELD_EDGE_IN, type CutMember, type CutMemberKind, type CutStatus, type MemberCut } from "./cutting-rules";
+import { CUT_EPS_IN, cutClause, cutsTooClose, judgeCut, SHIELD_EDGE_IN, type CutMember, type CutMemberKind, type CutStatus, type MemberCut } from "./cutting-rules";
 import { iJoistOutline, judgeEngineered, readHoleRules, type EngineeredMember, type HoleRule } from "./hole-rules";
 
 /**
@@ -43,7 +43,7 @@ const CONTACT_MM = 1;
 const THROUGH = 0.25;
 
 /** A member's box: a corner and three square axes with their lengths, mm. `d` is its depth, the way the code measures a cut. */
-export interface CutBox { readonly key: string; readonly role: string; readonly size: string; readonly kind: CutMemberKind; readonly bearing: CutMember["bearing"]; readonly corner: P3; readonly l: P3; readonly d: P3; readonly t: P3; readonly length: number; readonly depth: number; readonly thickness: number; /** Where its span is, mm along it, when that isn't end to end: see `CutMember.span`. */ readonly span?: readonly [number, number] | "several"; /** Engineered members: what the maker's hole rules are read against. */ readonly engineered?: Omit<EngineeredMember, "label" | "depthMm" | "lengthMm"> }
+export interface CutBox { readonly key: string; readonly role: string; readonly size: string; readonly kind: CutMemberKind; readonly bearing: CutMember["bearing"]; readonly exterior?: CutMember["exterior"]; readonly roof?: true; readonly corner: P3; readonly l: P3; readonly d: P3; readonly t: P3; readonly length: number; readonly depth: number; readonly thickness: number; /** Where its span is, mm along it, when that isn't end to end: see `CutMember.span`. */ readonly span?: readonly [number, number] | "several"; /** Engineered members: what the maker's hole rules are read against. */ readonly engineered?: Omit<EngineeredMember, "label" | "depthMm" | "lengthMm"> }
 export interface FramingCut {
   readonly member: string;
   readonly role: string;
@@ -58,6 +58,8 @@ export interface FramingCut {
   readonly at: P3;
   /** Where it is in the member, inches: across the depth from its lower edge, and along it from its start. */
   readonly inMember: MemberCut;
+  /** Which way `inMember` runs: along the member from its start, and across its depth from its lower or first edge. World unit vectors. */
+  readonly axes: { readonly along: P3; readonly across: P3 };
   /** `not_checked`: no confirmed IRC 2021 Code of Record, so only the size is given. */
   readonly status: CutStatus | "not_checked";
   readonly clause: string;
@@ -138,6 +140,7 @@ export function cutBoxesOf(elements: Elements, el: BimElement, units?: UnitSyste
     if (!read || read.duplicateOf || wall?.kind !== "wall") return { boxes, dependsOn: read?.dependsOn ?? [], wallId: read?.wallId ?? null, saved: false, stale: false };
     const along = flat(wall.start, wall.end);
     const bearing = read.settings.settings.bearing ?? null;
+    const exterior = exteriorOf(elements, wall);
     for (const m of read.members) {
       // A stud laid flat has no face the code's stud limits are measured on.
       const kind: CutMemberKind = STUDS.has(m.role) && m.u1 - m.u0 <= m.v1 - m.v0 ? "stud" : m.role === "top_plate" || m.role === "bottom_plate" ? m.role : m.role === "header" ? "joist" : "other";
@@ -145,9 +148,9 @@ export function cutBoxesOf(elements: Elements, el: BimElement, units?: UnitSyste
       if (!made) continue;
       // A plate lies flat: the code measures its cut across its width, and a riser goes through its thickness.
       const lies = kind === "top_plate" || kind === "bottom_plate" || m.role === "sill";
-      boxes.push({ key: m.key, role: m.role, size: m.size, kind, bearing, ...made, ...(lies ? { d: made.t, depth: made.thickness, t: made.d, thickness: made.depth } : {}) });
+      boxes.push({ key: m.key, role: m.role, size: m.size, kind, bearing, exterior, ...made, ...(lies ? { d: made.t, depth: made.thickness, t: made.d, thickness: made.depth } : {}) });
     }
-    return { boxes, dependsOn: read.dependsOn, wallId: read.wallId, saved: read.saved, stale: read.stale };
+    return { boxes, dependsOn: [...read.dependsOn, ...(wall.typeId ? [wall.typeId] : [])], wallId: read.wallId, saved: read.saved, stale: read.stale };
   }
   if (isFloorFraming(el)) {
     const read = floorFramingOf(elements, el, units);
@@ -184,9 +187,15 @@ export function cutBoxesOf(elements: Elements, el: BimElement, units?: UnitSyste
     // The tail is given in plan; the member's length is along the slope.
     const tail = (m.overhangMm ?? 0) * Math.hypot(1, m.slope);
     const span = m.between?.length ? { span: "several" as const } : tail > CONTACT_MM ? { span: [tail, m.lengthMm] as const } : {};
-    boxes.push({ key: m.key, role: m.role, size: m.size, kind: isSteel(m.size) ? "steel" : SAWN.test(m.size) ? "joist" : "engineered", bearing: null, ...span, corner: foot, l, d: dUp, t, length: m.lengthMm, depth: m.depthMm, thickness: m.widthMm, ...(isSteel(m.size) || SAWN.test(m.size) ? {} : { engineered: { product: null, maker: null, bearingMm: m.between?.length ? null : m.bearingMm ?? null } }) });
+    boxes.push({ key: m.key, role: m.role, size: m.size, kind: isSteel(m.size) ? "steel" : SAWN.test(m.size) ? "joist" : "engineered", bearing: null, roof: true, ...span, corner: foot, l, d: dUp, t, length: m.lengthMm, depth: m.depthMm, thickness: m.widthMm, ...(isSteel(m.size) || SAWN.test(m.size) ? {} : { engineered: { product: null, maker: null, bearingMm: m.between?.length ? null : m.bearingMm ?? null } }) });
   }
   return { boxes, dependsOn: read.dependsOn, wallId: null, saved: read.saved, stale: read.stale };
+}
+/** Whether a wall, or its type, says it is exterior; null when neither does. */
+function exteriorOf(elements: Elements, wall: BimElement): boolean | null {
+  const { value } = elementValueSource(elements, wall, "architecture.is_external");
+  const word = typeof value === "string" ? value.trim().toLowerCase() : value;
+  return word === true || word === "true" ? true : word === false || word === "false" ? false : null;
 }
 /** "2x10", "3-2x12", "6x6": sawn sizes. Anything else is a product's own label. */
 const SAWN = /^(\d+-)?\d+x\d+$/;
@@ -260,13 +269,15 @@ function measuredBodyOf(elements: Elements, service: FramingService): ServiceBod
   const common = { service, systemId: service.systemId, box: shape.box, stands: false, pieces };
   if (service.kind === "run_fitting") {
     const legs = service.ports.some((p) => Math.hypot(p.position.x - service.position.x, p.position.y - service.position.y, p.position.z - service.position.z) >= 1);
-    return { ...common, line: null, round: service.ports.every((p) => p.size.shape === "round" || p.size.shape === "pipe"), pipe: service.ports.some((p) => p.size.shape === "pipe"), ...(legs ? { approximation: "the fitting is read as straight legs from its ends to its centre" } : {}) };
+    return { ...common, line: null, round: service.ports.every((p) => p.size.shape === "round" || p.size.shape === "pipe"), pipe: service.domain === "pipe" || service.ports.some((p) => p.size.shape === "pipe"), ...(legs ? { approximation: "the fitting is read as straight legs from its ends to its centre" } : {}) };
   }
   const round = service.size.shape === "round" || service.size.shape === "pipe";
-  if (service.flex) return { ...common, line: null, round, pipe: service.size.shape === "pipe", approximation: "a flexible run is read along the curve it is drawn on, and it can hang differently in the field" };
+  // A pipe drawn by its plain outside diameter is a pipe all the same.
+  const piped = service.domain === "pipe" || service.size.shape === "pipe";
+  if (service.flex) return { ...common, line: null, round, pipe: piped, approximation: "a flexible run is read along the curve it is drawn on, and it can hang differently in the field" };
   const line = lineOf(elements, service);
   const trade = tradeSizeEnvelope(service.size);
-  return line && { ...common, line, round: line.round, pipe: service.size.shape === "pipe", ...("tradeSizeMm" in service.size && trade?.basis !== "standard" ? { approximation: "its outside size is taken from its trade size, not from a product standard" } : {}) };
+  return line && { ...common, line, round: line.round, pipe: piped, ...("tradeSizeMm" in service.size && trade?.basis !== "standard" ? { approximation: "its outside size is taken from its trade size, not from a product standard" } : {}) };
 }
 
 /** What a body with no axis takes out of a member: its extent inside the member's thickness. */
@@ -417,28 +428,28 @@ export function framingCutsOf(elements: Elements, set: BimElement, units: UnitSy
     const bands: { diameterIn: number; from: number; to: number; stud: boolean }[] = [];
     const cuts = mine.map(({ box, hit }): FramingCut => {
       const { cut } = hit;
-      const member: CutMember = { kind: box.kind, bearing: box.bearing, depthIn: box.depth / IN, thicknessIn: box.thickness / IN, lengthIn: box.length / IN, ...(box.span ? { span: box.span === "several" ? box.span : [box.span[0] / IN, box.span[1] / IN] as const } : {}) };
+      const member: CutMember = { kind: box.kind, bearing: box.bearing, exterior: box.exterior ?? null, ...(box.roof ? { roof: true as const } : {}), depthIn: box.depth / IN, thicknessIn: box.thickness / IN, lengthIn: box.length / IN, ...(box.span ? { span: box.span === "several" ? box.span : [box.span[0] / IN, box.span[1] / IN] as const } : {}) };
       const others = (byMember.get(box) ?? []).filter((o) => o.body !== body && o.hit.shape !== "lengthwise" && o.hit.shape !== "stands_in").map((o) => o.hit.cut);
       const base = {
-        member: box.key, role: box.role, size: box.size, shape: hit.shape, cutMm: (cut.to - cut.from) * IN, edgeMm: Math.max(0, Math.min(cut.from, member.depthIn - cut.to)) * IN, depthMm: box.depth, at: hit.at, inMember: cut,
+        member: box.key, role: box.role, size: box.size, shape: hit.shape, cutMm: (cut.to - cut.from) * IN, edgeMm: Math.max(0, Math.min(cut.from, member.depthIn - cut.to)) * IN, depthMm: box.depth, at: hit.at, inMember: cut, axes: { along: box.l, across: box.d },
         shieldPlate: false, ...(body.approximation ? { approximation: body.approximation } : {}),
       };
       if (hit.shape === "stands_in") return { ...base, status: "over", clause: "", why: "it stands inside the member" };
       if (hit.shape === "lengthwise") {
         const deep = cut.alongTo - cut.alongFrom < cut.to - cut.from + 1;
-        return { ...base, status: "over", clause: cutClause(box.kind), why: deep ? "it runs down through the member's depth, not across it" : "it runs along inside the member" };
+        return { ...base, status: "over", clause: cutClause(box.kind, box.roof), why: deep ? "it runs down through the member's depth, not across it" : "it runs along inside the member" };
       }
-      const shieldPlate = record.ok && box.kind !== "other" && body.pipe && base.edgeMm / IN < SHIELD_EDGE_IN - 0.01;
+      const shieldPlate = record.ok && box.kind !== "other" && body.pipe && base.edgeMm / IN < SHIELD_EDGE_IN - CUT_EPS_IN;
       if (box.kind === "engineered") {
         const v = judgeEngineered({ label: box.size, product: box.engineered?.product ?? null, maker: box.engineered?.maker ?? null, depthMm: box.depth, lengthMm: box.length, bearingMm: box.engineered?.bearingMm ?? null, ...(box.span ? { pastSupport: true } : {}) }, cut, others, stated.rules, words, stated.problems);
-        return { ...base, shieldPlate, status: v.status, clause: record.ok ? "R502.8.2" : "", why: v.why, ...(v.missing ? { missing: v.missing } : {}) };
+        return { ...base, shieldPlate, status: v.status, clause: record.ok ? cutClause("engineered", box.roof) : "", why: v.why, ...(v.missing ? { missing: v.missing } : {}) };
       }
       if (!record.ok) return hit.shape === "severed" && box.kind !== "bottom_plate" && box.kind !== "top_plate"
         ? { ...base, status: "over", clause: "", why: "it cuts the member right through" }
         : { ...base, status: "not_checked", clause: "", why: `not judged: ${record.reason}`, missing: "a confirmed IRC 2021 Code of Record" };
       const verdict = judgeCut(member, cut, say);
       if (verdict.allowed) bands.push({ ...verdict.allowed, stud: box.kind === "stud" });
-      const near = others.map((o) => cutsTooClose(box.kind, cut, o, say)).find((x) => x !== null);
+      const near = others.map((o) => cutsTooClose(box.kind, cut, o, say, box.roof)).find((x) => x !== null);
       return { ...base, shieldPlate, status: near ? "over" : verdict.status, clause: verdict.clause, why: near ?? verdict.why, ...(box.kind === "steel" && verdict.status === "insufficient" ? { missing: `the steel design of ${box.size} with this hole` } : {}) };
     }).sort((a, b) => RANK[b.status] - RANK[a.status] || (a.member < b.member ? -1 : 1));
     const [worst] = cuts;
@@ -449,8 +460,8 @@ export function framingCutsOf(elements: Elements, set: BimElement, units: UnitSy
       const mixed = new Set(bands.map((b) => b.stud)).size > 1;
       const from = Math.max(...bands.map((b) => b.from)), to = Math.min(...bands.map((b) => b.to)), most = Math.min(...bands.map((b) => b.diameterIn));
       const wide = Math.max(...cuts.map((c) => c.cutMm)) / IN;
-      if (passes && bands.length && !mixed && wide <= most + 0.01 && to >= from) options.push({ owner: "trade", text: to - from < 0.05 ? `keep its center at the middle of the member's depth` : `keep its center ${words(from * IN)} to ${words(to * IN)} from the member's ${bands[0]?.stud ? "face" : "bottom"}` });
-      if (passes && bands.length && !mixed && wide > most + 0.01 && most > 0) options.push({ owner: "trade", text: `use a run ${words(most * IN)} or less across, or route it clear of the framing` });
+      if (passes && bands.length && !mixed && wide <= most + CUT_EPS_IN && to >= from) options.push({ owner: "trade", text: to - from < 0.05 ? `keep its center at the middle of the member's depth` : `keep its center ${words(from * IN)} to ${words(to * IN)} from the member's ${bands[0]?.stud ? "face" : "bottom"}` });
+      if (passes && bands.length && !mixed && wide > most + CUT_EPS_IN && most > 0) options.push({ owner: "trade", text: `use a run ${words(most * IN)} or less across, or route it clear of the framing` });
       if (options.length === 0) options.push({ owner: "trade", text: worst.shape === "stands_in" ? "move it clear of the framing" : "route it between the members, or clear of the framing" });
       options.push({ owner: "structural", text: isWallFraming(set) ? "deepen or double the studs, or frame an opening for it" : isFloorFraming(set) ? "frame an opening with headers and trimmers, deepen the joists, or design the member with the cut in it" : "frame an opening for it, or design the member with the cut in it" });
     }

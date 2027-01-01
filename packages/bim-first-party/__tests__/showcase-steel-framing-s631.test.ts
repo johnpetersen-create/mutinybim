@@ -44,6 +44,8 @@ describe("Showcase S-631", () => {
     expect([r.engineering, r.unresolved.map((x) => x.split(":")[0])]).toEqual(["open", ["Strapped panel A", expect.stringMatching(/lateral/i)]]);
     expect([steel(model, east).engineering, steel(model, east).unresolved.length]).toEqual(["open", 4]);
     expect(r.items.filter((i) => i.status === "worked_out")).toHaveLength(5);
+    // What presses hardest on the bottom track: the window's jack, 450 plf over 51.25 in shared by two, and not a stud's 629 lb.
+    expect(r.design.find((d) => d.target === "Bottom track's anchors")!.checks.find((c) => c.key === "bearing")).toMatchObject({ label: "What a jack at S631-N1 bears on", demand: expect.closeTo(961, 0), capacity: 4000, status: "ok" });
     for (const t of ["Common studs", "End studs", "Bridging as bracing", "Header at S631-D1, as assembled", "Jacks at S631-D1", "Kings at S631-D1", "Header at S631-N1, as assembled", "Jacks at S631-N1", "Kings at S631-N1"]) expect(r.design.map((d) => d.target)).toContain(t);
     expect(lint(model).filter((f) => f.severity === "error").map((f) => f.message)).toEqual([]);
   });
