@@ -66,7 +66,7 @@ function supportedGirderFrame(): ModelState {
   const outline = [at(5, 0), at(25, 0), at(25, 20), at(5, 20)];
   elements.push({
     id: id("DECK"), version: 1, authoredRev: {}, kind: "slab", outline, thickness: 38, classId: "struct.roof_deck",
-    values: { "struct.occupancy": "struct.roof_ordinary", mark: "DECK" },
+    values: { "struct.occupancy": "struct.roof_ordinary", "struct.deck_self_weight": 0, mark: "DECK" },
     placement: { kind: "area", levelId: id("roof"), outline, offsetMm: 0, vertical: "top", spanDirectionDeg: 0 },
   });
   const equipmentType = {

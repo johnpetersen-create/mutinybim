@@ -115,6 +115,7 @@ describe("a steel transfer bay", () => {
     const path = solve(transferBay());
     // RB-1 holds the 10 ft roof strip alone, so Deck runs 5'-0" past RB-1 on each side.
     expect(path.problems).toEqual([
+      "Deck has no stated self-weight, so its own weight isn't counted",
       expect.stringContaining("past RB-1 with no beam under"),
       expect.stringContaining("past RB-1 with no beam under"),
     ]);

@@ -340,6 +340,7 @@ export function StructuralMemberDesignSettings({ model, selectedIds, canEdit, on
   }
 
   const openType = editingTypeId ? model.elements[editingTypeId] : undefined
+  const memberLabel = members.some(({ element }) => element.kind === 'slab') ? 'structural member' : 'structural beam/column'
   const allowedKeys = STRUCTURAL_MEMBER_TYPE_SETTING_KEYS as readonly string[]
   const validateTypeValues = (values: Readonly<Record<string, ParamValue | null>>): string | null => {
     for (const [key, value] of Object.entries(values)) {
@@ -360,7 +361,7 @@ export function StructuralMemberDesignSettings({ model, selectedIds, canEdit, on
         <Badge variant="outline">{members.length} applicable</Badge>
       </div>
       <p className="text-xs text-muted-foreground">
-        {selectionCount} selected · {members.length} structural beam/column{members.length === 1 ? '' : 's'} included. Values are explicit member inputs; geometry does not supply restraint or design assumptions.
+        {selectionCount} selected · {members.length} {memberLabel}{members.length === 1 ? '' : 's'} included. Values are explicit member inputs; geometry does not supply restraint or design assumptions.
       </p>
       {exclusions}
       <FieldSet disabled={!canEdit}>

@@ -1,4 +1,4 @@
-import { elementsOfKind, elementViewCategory, organizationOf, VIEW_CATEGORY_LABELS, viewLevelElements, type BimElement, type ModelState, type ViewCategory, type ViewElement } from '@permitzip/bim-kernel'
+import { elementsOfKind, elementViewCategory, openingMarksShown, organizationOf, taggedInView, VIEW_CATEGORY_LABELS, viewLevelElements, type BimElement, type ModelState, type ViewCategory, type ViewElement } from '@permitzip/bim-kernel'
 import { similarStartFor } from '../../create-similar'
 
 /**
@@ -14,7 +14,7 @@ export type DrawingMenuTarget =
   | { readonly kind: 'viewport'; readonly viewportId: string; readonly view: ViewElement }
   | { readonly kind: 'paper' }
 
-export type DrawingMenuAction = 'properties' | 'select_like' | 'hide_element_in_view' | 'hide_in_view' | 'lock_element' | 'lock_category' | 'create_similar' | 'zoom_fit' | 'open_view' | 'remove_from_sheet' | 'add_view'
+export type DrawingMenuAction = 'properties' | 'select_like' | 'hide_element_in_view' | 'hide_in_view' | 'opening_mark' | 'lock_element' | 'lock_category' | 'create_similar' | 'zoom_fit' | 'open_view' | 'remove_from_sheet' | 'add_view'
 
 export interface DrawingMenuItem {
   readonly id: DrawingMenuAction
@@ -151,6 +151,13 @@ export function drawingMenuItems(target: DrawingMenuTarget, ctx: DrawingMenuCont
         : ctx.view.props?.hiddenCategories?.includes(hide.category)
           ? `${hide.label} is already hidden in this view.`
           : null
+  const markWhy = !ctx.canEdit
+    ? ctx.blockedReason
+    : ctx.view && !openingMarksShown(ctx.view)
+      ? 'This view hides every door and window mark. Turn on Door and window tags in its categories first.'
+      : ctx.view && taggedInView(ctx.model, ctx.view.id).has(el.id)
+        ? 'A placed tag prints here instead of the mark. Move or delete the tag.'
+        : null
   const org = organizationOf(ctx.model)
   const elLocked = org.lockedElementIds.has(el.id)
   const elCat = elementViewCategory(ctx.model.elements, el)
@@ -163,6 +170,9 @@ export function drawingMenuItems(target: DrawingMenuTarget, ctx: DrawingMenuCont
       { id: 'properties', label: 'Properties', hint: 'Selects it and shows its properties.', ...(ctx.canSelect ? {} : { disabledReason: SELECT_UNAVAILABLE }) },
       { id: 'select_like', label: 'Select all like this', hint: `${like.length} in this view`, ...(ctx.canSelect ? {} : { disabledReason: SELECT_UNAVAILABLE }) },
       { id: 'hide_element_in_view', label: 'Hide in view', hint: `Hides only ${title} in this view.`, ...(hideElementWhy ? { disabledReason: hideElementWhy } : {}) },
+      ...(el.kind === 'opening' && (ctx.view?.viewType === 'floor_plan' || ctx.view?.viewType === 'ceiling_plan')
+        ? [{ id: 'opening_mark' as const, label: 'Move or hide its mark…', hint: `Only ${title}'s mark, in this view.`, ...(markWhy ? { disabledReason: markWhy } : {}) }]
+        : []),
       { id: 'hide_in_view', label: hide ? `Hide category (${hide.label})` : 'Hide category', ...(hide ? { hint: `Hides every ${hide.label} in this view.` } : {}), ...(hideWhy ? { disabledReason: hideWhy } : {}) },
       {
         id: 'lock_element',

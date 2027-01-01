@@ -26,7 +26,7 @@ export function reconciliationRole(source?: string | null, destination?: string 
   return source === "owner" ? destination : null;
 }
 
-type RecheckRole = () => Promise<ReturnType<typeof reconciliationRole>>;
+type RecheckRole = (id: string) => Promise<ReturnType<typeof reconciliationRole>>;
 export const previewOnly = "Shared edit access allows comparison only. Use a source you own to create a branch.";
 
 export async function reconcileModels(models: WebModels, db: Db, actor: Actor, destination: string, request: z.infer<typeof reconcileRequest>,
@@ -120,26 +120,60 @@ export async function reconciliationSources(models: WebModels, db: Db, reader: s
   return { destination: main.revision, sources: sources.filter((_, i) => live[i]) };
 }
 
+/** A handoff is a hint only. The selected copy must independently pass every
+ * access and origin check when it becomes the input to a new comparison. */
+async function snapshotHandoff(db: Db, reader: string, destination: string, source: string, revision: number,
+  head: number | null, permission: RecheckRole) {
+  if (!db.forks) return { action: "unavailable" } as const;
+  const origins = await db.forks.origins(reader);
+  const snapshot = [...origins].find(([id, pin]) => id !== destination && pin.modelId === source && pin.revision === revision)?.[0];
+  if (snapshot) {
+    const role = await permission(snapshot);
+    if (role === "owner" || role === "edit") return { action: "useSnapshot", snapshot } as const;
+  }
+  if (head === null) return { action: "unavailable" } as const;
+  if (head !== revision) return { action: "compareLatest" } as const;
+  const pins = await db.forks.list(reader);
+  if (!pins) return { action: "unavailable" } as const;
+  const allowed = pins.some(pin => pin.modelId === source && pin.recipientId === reader && pin.revision === revision);
+  return { action: allowed ? "fork" : "requestPermission" } as const;
+}
+
 /** Both the browser and hosted scripts stage only the plan computed under the live host grant. */
 async function prepareReconciliation(models: WebModels, db: Db, actor: Actor, destination: string, request: z.infer<typeof reconcileRequest>,
   permission: RecheckRole) {
   const reader = actor.kind === "agent" ? agentOnBehalfOf(actor.id) ?? actor.id : actor.id;
-  const role = await permission();
+  const { snapshot } = request;
+  const input = snapshot ?? request.source;
+  const inputRevision = snapshot ? 0 : request.revision;
+  const access = async () => {
+    if (snapshot && await permission(request.source) !== "preview") return null;
+    return permission(input);
+  };
+  const role = await access();
+  if (snapshot && (role === "preview" || snapshot === destination || snapshot === request.source ||
+      request.revision === null || request.destination === undefined || request.markReviewed))
+    throw Error("Choose a retained snapshot and pin both revisions.");
   if (!role || !models.importLandDeps || destination === request.source) throw Error("Choose different models you can edit.");
   if (request.markReviewed && (request.includeDependencies || request.name || request.choices.length || request.revision === null || request.destination === undefined))
     throw Error("Mark a pinned comparison separately.");
+  if (snapshot) {
+    const pin = await forkOrigin(db, reader, snapshot);
+    if (pin?.modelId !== request.source || pin.revision !== request.revision)
+      throw Error("The retained snapshot does not match the shared revision. Compare again.");
+  }
   const main = await models.head(destination);
   if (request.destination !== undefined && request.destination !== main.revision) throw Error("Main changed. Compare again.");
-  const result = models.readRevision ? await models.readRevision(request.source, null, request.revision, reader)
-    : { model: await models.head(request.source) };
-  if (typeof result === "string" || result.model.modelId !== request.source || (request.revision !== null && result.model.revision !== request.revision))
+  const result = models.readRevision ? await models.readRevision(input, null, inputRevision, reader)
+    : { model: await models.head(input) };
+  if (typeof result === "string" || result.model.modelId !== input || (inputRevision !== null && result.model.revision !== inputRevision))
     throw Error("That source revision is unavailable.");
   const source = projectModelForAudience(result.model);
   // Only a recipient's own r0 can stand for another model. Subsequent edits
   // have a separate history even if the copy retains its original object IDs.
   const readOrigin = async () => {
     if (role === "preview" || source.revision !== 0) return null;
-    const pin = await forkOrigin(db, reader, request.source);
+    const pin = await forkOrigin(db, reader, input);
     return pin?.modelId === destination ? null : pin;
   };
   const same = (a: ForkOrigin | null, b: ForkOrigin | null) => a?.modelId === b?.modelId && a?.revision === b?.revision;
@@ -150,11 +184,13 @@ async function prepareReconciliation(models: WebModels, db: Db, actor: Actor, de
     return { upstream, forkBase: pin?.modelId === (upstream?.modelId ?? request.source) ? pin : null };
   };
   const { upstream, forkBase } = await origins();
+  if (snapshot && (upstream?.modelId !== request.source || upstream.revision !== request.revision))
+    throw Error("The retained snapshot does not match the shared revision. Compare again.");
   if ((request.expectedOrigin !== undefined && !same(request.expectedOrigin, upstream)) ||
       (request.expectedForkBase !== undefined && !same(request.expectedForkBase, forkBase)))
     throw Error("The upstream relationship changed. Compare again.");
   const recheck = async () => {
-    if (await permission() !== role || (await models.head(destination)).revision !== main.revision)
+    if (await access() !== role || (await models.head(destination)).revision !== main.revision)
       return "Access or Main changed. Compare again.";
     const current = await origins();
     return !same(current.upstream, upstream) || !same(current.forkBase, forkBase)
@@ -228,8 +264,10 @@ async function prepareReconciliation(models: WebModels, db: Db, actor: Actor, de
     branchCheck = branchImpacts.length === open.length ? "checked" : "partial";
     if (open.length > branchScope.maxBranches) branches.push("Additional branches have not been checked.");
   }
+  const handoff = !canStage ? await snapshotHandoff(db, reader, destination, input, source.revision, head, permission) : null;
   if (await recheck()) throw Error("Access or Main changed. Compare again.");
-  const review = { sync, upstream, forkBase, canStage, revision: source.revision, destination: main.revision, rows: plan.rows, problems: plan.problems,
+  const review = { sync, upstream, forkBase, canStage, ...(handoff && { handoff }), ...(snapshot && { snapshot }),
+    revision: snapshot ? revision : source.revision, destination: main.revision, rows: plan.rows, problems: plan.problems,
     missing: plan.missing, removed: plan.removed, branches, branchScope, branchCheck, branchImpacts, records: plan.writes.map(w => w.record) };
   const creates = plan.writes.filter(w => !main.elements[w.elementId]).length;
   return { review, markReviewed, stage, role, connections: plan.add, changes: { creates, edits: plan.writes.length - creates, deletes: 0 } };

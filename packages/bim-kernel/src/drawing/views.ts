@@ -1210,6 +1210,9 @@ export function openingMarksShown(view: Pick<ViewElement, "props">): boolean {
   return generatedTagsShown(view) && categoryLook(view, "opening_tags").visible;
 }
 
+/** A move right and up on the page (paper mm) as the model distance that prints it, on a plan at `scale` turned `turnDeg`. */
+export const paperMoveInModel = (move: Vec2, scale: number, turnDeg: number): Vec2 => pageAxes(turnDeg).from({ x: move.x * scale, y: move.y * scale });
+
 /**
  * Whether a plan prints the labels it makes itself, the same for the printed and the live plan: not with the view's tags
  * off, and not on an element this view already tags (a tag on another view says nothing here).
@@ -1221,6 +1224,7 @@ export function planGeneratedLabels(model: Pick<ModelState, "elements">, view: P
     /** A label among an element's plan graphics. */
     label: (el: BimElement, look?: Pick<CategoryLook, "halftone">): boolean => {
       const isOpening = el.kind === "opening" || elementViewCategory(model.elements, el) === "doors_windows";
+      if (view.props?.openingMarks?.[el.id]?.hidden) return false;
       return (isOpening ? openingTagsShown : tagsShown) && !taggedHere.has(el.id) && !referenceMemberLabelHidden(model, view, el, look);
     },
     /** An element's plan key, with its leader and box. */
@@ -1751,7 +1755,7 @@ function drawPlan(
       if (needsBody) bodies.push(el);
       // Looking up, a roof overhead has no linework, but its body still hides what stands on it.
       if (aboveCut?.(el)) continue;
-      drawPlanGraphics(p, el, graphics, { line, screened: lineToned("halftone") }, tone, generated.label(el, look), look.lineWeights.cut ?? (el.kind === "wall" ? "medium" : "heavy"));
+      drawPlanGraphics(p, el, graphics, { line, screened: lineToned("halftone") }, tone, generated.label(el, look), look.lineWeights.cut ?? (el.kind === "wall" ? "medium" : "heavy"), el.kind === "opening" ? view.props?.openingMarks?.[el.id]?.move : undefined);
       continue;
     }
     if (needsBody) bodies.push(el);
@@ -1772,10 +1776,12 @@ function drawPlan(
         break;
       }
       case "opening": {
-        if (openingTagsShown && !taggedHere.has(el.id)) {
+        const own = view.props?.openingMarks?.[el.id];
+        if (openingTagsShown && !own?.hidden && !taggedHere.has(el.id)) {
           const from = p.prims.length;
-          textIn(p, el.position, el.mark, 2, "middle", tone);
-          for (let i = from; i < p.prims.length; i++) openingMarks.push(i);
+          textIn(p, movedOnPaper(p, el.position, own?.move), el.mark, 2, "middle", tone);
+          // One a person moved stays where they put it.
+          if (!own?.move) for (let i = from; i < p.prims.length; i++) openingMarks.push(i);
         }
         const jamb = scale(openingDirection(el, model.elements), el.width / 2);
         lineIn(p, sub(el.position, jamb), add(el.position, jamb), "thin", tone);
@@ -2267,6 +2273,7 @@ function drawPlanGraphics(
   tone: Tone,
   showLabel: boolean,
   cutPen: Pen,
+  labelMove?: Vec2,
 ): void {
   for (const g of graphics) {
     switch (g.form) {
@@ -2302,9 +2309,10 @@ function drawPlanGraphics(
         placedTextIn(p, g.at, g.text, g.heightMm, g.anchor ?? "start", tone, g.bold === true, g.rotationDeg, g.paperOffsetMm);
         break;
       case "tag_place": {
-        if (g.text === undefined || !showLabel || !inside(p, g.at)) break;
-        p.tags.push({ elementId: el.id, ref: g.ref ?? "insertion", text: g.text, at: p.toPaper(g.at) });
-        placedTextIn(p, g.at, g.text, g.heightMm ?? 2.5, g.anchor ?? "start", tone, g.bold === true, g.rotationDeg, undefined);
+        const at = movedOnPaper(p, g.at, labelMove);
+        if (g.text === undefined || !showLabel || !inside(p, at)) break;
+        p.tags.push({ elementId: el.id, ref: g.ref ?? "insertion", text: g.text, at: p.toPaper(at) });
+        placedTextIn(p, at, g.text, g.heightMm ?? 2.5, g.anchor ?? "start", tone, g.bold === true, g.rotationDeg, undefined);
         break;
       }
     }
@@ -2312,6 +2320,8 @@ function drawPlanGraphics(
 }
 
 /** `textIn`, turned by `rotationDeg` (counter-clockwise in the model) and nudged on paper by `paperOffset`. */
+const movedOnPaper = (p: Pick<Painter, "scale" | "page">, at: Vec2, move: Vec2 | undefined): Vec2 => (move ? add(at, paperMoveInModel(move, p.scale, p.page.turnDeg)) : at);
+
 function placedTextIn(p: Painter, at: Vec2, text: string, size: number, anchor: "start" | "middle" | "end", tone: Tone, bold: boolean, rotationDeg: number, paperOffset: Vec2 | undefined): void {
   if (!rotationDeg && !paperOffset) {
     textIn(p, at, text, size, anchor, tone, bold);

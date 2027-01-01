@@ -281,7 +281,7 @@ function marksInView(model: ModelState, raw: ViewElement, items: readonly Drawin
   const view = resolveViewElement(model.elements, raw);
   // A plan prints an opening's own mark only where no tag in it labels the opening, whether or not that tag prints.
   const taggedHere = new Set(placed.map((t) => String(t.tag?.elementId)));
-  const unlabelled = openingMarksShown(view) ? [...marked].filter((id) => !taggedHere.has(id) && live(model, id)) : [];
+  const unlabelled = openingMarksShown(view) ? [...marked].filter((id) => !taggedHere.has(id) && !view.props?.openingMarks?.[id]?.hidden && live(model, id)) : [];
   const hosts = new Set([...taggedHere, ...unlabelled]);
   if (hosts.size === 0) return { tags: [], ownMarks: [] };
   const drawn = new Set(elementsDrawnInView(model, view, hosts).map((e) => String(e.id)));

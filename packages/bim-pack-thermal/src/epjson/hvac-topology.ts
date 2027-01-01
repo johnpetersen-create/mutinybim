@@ -53,6 +53,7 @@ import {
   dxFlowRatioOk,
   fanPowerW,
   heatingCopFromRatings,
+  combustionEfficiencyFraction,
   readHvacProductData,
   heatingSectionType,
   type HvacHeatingType,
@@ -1730,6 +1731,13 @@ export function compileHvacTopologyToEpJson(
 
   // ---------------------------------------------------------------- product data, control zone, unitary air loops
 
+  function fuelEfficiency(rp: ResolvedPart, label: string, stated: number | undefined, fallback: number): number {
+    if (stated === undefined) return fallback;
+    const fraction = combustionEfficiencyFraction(stated);
+    if (fraction !== undefined) return fraction;
+    warnings.push(`${rp.part.mark || rp.part.id}: ${label} efficiency ${stated} can't be used, so the simulation assumes ${fallback}. Give a fraction from 0.01 to 1, or a percent above 10 and up to 100.`);
+    return fallback;
+  }
   const productDataCache = new Map<ElementId, HvacProductData>();
   const productDataOf = (rp: ResolvedPart): HvacProductData => {
     let d = productDataCache.get(rp.part.id);
@@ -3128,11 +3136,11 @@ export function compileHvacTopologyToEpJson(
     } else if (useFuelHeat) {
       heatingCoilType = "Coil:Heating:Fuel";
       const coilName = `${loopName}_HeatingCoil_Fuel`;
-      const eff = readPartOrSectionNum(rp, ["heating_efficiency", "burner_efficiency", "afue"], /heat|furnace|burner/) ?? 0.82;
+      const eff = fuelEfficiency(rp, "burner", readPartOrSectionNum(rp, ["heating_efficiency", "burner_efficiency", "afue", "thermal_efficiency"], /heat|furnace|burner/), 0.82);
       putObj(objects, "Coil:Heating:Fuel", coilName, {
         availability_schedule_name: heatSchedName,
         fuel_type: "NaturalGas",
-        burner_efficiency: roundN(Math.max(0.5, Math.min(0.99, eff)), 3),
+        burner_efficiency: roundN(eff, 3),
         nominal_capacity: "Autosize",
         air_inlet_node_name: prevAirNode,
         air_outlet_node_name: afterHeatNode,
@@ -4101,7 +4109,7 @@ export function compileHvacTopologyToEpJson(
         const boilerName = makeUnique(`Boiler_${equipTag}`, usedNames);
         const hwIn = `${boilerName}_HWInNode`;
         const hwOut = `${boilerName}_HWOutNode`;
-        const eff = sp ? (readPartOrSectionNum(sp, ["thermal_efficiency", "efficiency", "afue"]) ?? 0.85) : 0.85;
+        const eff = sp ? fuelEfficiency(sp, "boiler", readPartOrSectionNum(sp, ["thermal_efficiency", "efficiency", "afue", "heating_efficiency", "burner_efficiency"]), 0.85) : 0.85;
         const effCurve = resolveAndCompileCurve(ctx, `${boilerName}_EffCurve`, ["efficiency_fplr", "boiler_eff_fplr", "eir_fplr"], sp, undefined, DEFAULT_BOILER_EFF);
 
         putObj(objects, "Boiler:HotWater", boilerName, {

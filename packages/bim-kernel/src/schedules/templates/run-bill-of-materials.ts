@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { WORK_NEW } from "../../fields/providers/placement";
 import { BUILTIN_CLASSES } from "../../registry/builtin";
 import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "../definition";
 
@@ -11,7 +12,8 @@ import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "..
  * LONG LEAD against the threshold the script gave. With `bySize: true`, one
  * row per `(system, size)` so systems carrying different products per nominal
  * size print each size's own product and length cleanly.
- * Lengths and dates only: never prices or an order.
+ * Lengths and dates only: never prices or an order. Runs that were there
+ * before the job aren't measured.
  */
 
 export const RUN_BILL_OF_MATERIALS_SCHEDULE_TEMPLATE_ID = "qto.run_bill_of_materials";
@@ -37,7 +39,7 @@ export function runBillOfMaterialsScheduleDefinition(options: RunBillOfMaterials
   if (over !== undefined && (!Number.isFinite(over) || over < 0)) throw new Error("longLeadOverWeeks must be a number of weeks, 0 or more");
   const kinds = options.systemKinds?.map((k) => k.trim()).filter((k) => k.length > 0) ?? [];
   if (options.bySize) {
-    const filters: ScheduleFilter[] = [{ path: "run_system_id", op: "present" }];
+    const filters: ScheduleFilter[] = [{ path: "run_system_id", op: "present" }, { path: "new_or_existing", op: "equals", value: WORK_NEW }];
     if (options.systemKinds !== undefined) {
       filters.push(kinds.length ? { path: "run_system_kind", op: "in", value: kinds } : { path: "run_system_id", op: "absent" });
     }
@@ -68,28 +70,28 @@ export function runBillOfMaterialsScheduleDefinition(options: RunBillOfMaterials
       grandTotals: false,
       itemize: false,
       presentation: { kind: "list" },
-      display: { textSizeMm: 2.5, emptyText: "NO RUNS" },
+      display: { textSizeMm: 2.5, emptyText: "NO NEW RUNS" },
     };
   }
-  // A system with no runs has no length: it isn't bought by length here.
-  const filters: ScheduleFilter[] = [{ path: "system_run_length", op: "present" }];
+  // A system with no new runs has no length: it isn't bought by length here.
+  const filters: ScheduleFilter[] = [{ path: "system_new_run_length", op: "present" }];
   // Omitted = all, explicit empty selection = none. Empty "in" lists are invalid.
   if (options.systemKinds !== undefined) filters.push(kinds.length
     ? { path: "system_kind", op: "in", value: kinds }
-    : { path: "system_run_length", op: "absent" });
+    : { path: "system_new_run_length", op: "absent" });
   return {
     name: options.name ?? RUN_BILL_OF_MATERIALS_SCHEDULE_NAME,
     source: { kind: "classes", classes: ["mep.system"], includeSubclasses: true },
     columns: [
       field("name", "SYSTEM", 54),
-      field("system_run_sizes", "SIZES", 26),
+      { ...field("system_new_run_sizes", "SIZES", 26), id: "system_run_sizes" },
       { id: "product", kind: "field", path: "system_product_display", heading: "PRODUCT", widthMm: 40 },
       field("system_product_model", "MODEL", 30),
       field("system_cut_sheet", "CUT SHEET", 22),
       { ...field("system_lead_weeks", "LEAD TIME (WK)", 24), precision: { kind: "decimals", digits: 0 } },
       field("system_lead_source", "LEAD TIME SOURCE", 44),
       ...(over === undefined ? [] : [{ id: "long_lead", kind: "formula" as const, heading: `LONG LEAD (OVER ${over} WK)`, expression: `if({system_lead_weeks} > ${over}, "LONG LEAD", "")`, widthMm: 34 }]),
-      { ...field("system_run_length", "LENGTH", 22), precision: { kind: "decimals", digits: 1 } },
+      { ...field("system_new_run_length", "LENGTH", 22), id: "system_run_length", precision: { kind: "decimals", digits: 1 } },
     ],
     filters,
     sort: [{ path: "name", direction: "asc" }],
@@ -97,6 +99,6 @@ export function runBillOfMaterialsScheduleDefinition(options: RunBillOfMaterials
     grandTotals: false,
     itemize: true,
     presentation: { kind: "list" },
-    display: { textSizeMm: 2.5, emptyText: "NO RUNS" },
+    display: { textSizeMm: 2.5, emptyText: "NO NEW RUNS" },
   };
 }

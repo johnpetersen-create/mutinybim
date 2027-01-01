@@ -2201,11 +2201,17 @@ export interface ResolvedConnector {
   readonly endType?: string;
 }
 
+interface FeatureBoxesRead {
+  readonly boxes: readonly ResolvedPrimitive[];
+  /** Present when at least one solid body is still missing. A skin alone has no effect on the boxes. */
+  readonly missingBody?: string;
+}
+
 /** What one modeled type's boxes hang on besides its record, and the boxes worked out so far. */
 interface TypeBoxes {
   /** What of it is shaped by a file: one that loads later makes new boxes. */
   readonly files: ReturnType<typeof shapesFromFiles>;
-  readonly boxes: Map<string, readonly ResolvedPrimitive[]>;
+  readonly boxes: Map<string, FeatureBoxesRead>;
 }
 
 const typeBoxes = new WeakMap<PartTypeDefinition, TypeBoxes>();
@@ -2215,17 +2221,20 @@ const BOXES_KEPT_PER_TYPE = 1024;
  * A modeled part's feature boxes. Working them out solves every sketch of its model, and a plan asks several times for
  * each part it draws, so parts of a type share them while the values and files the model reads are the same.
  */
-function modelBoxes(def: PartTypeDefinition, model: NonNullable<PartTypeDefinition["model"]>, values: Readonly<Record<string, ParamValue>>): readonly ResolvedPrimitive[] {
+function modelBoxes(def: PartTypeDefinition, model: NonNullable<PartTypeDefinition["model"]>, values: Readonly<Record<string, ParamValue>>): FeatureBoxesRead {
   let held = typeBoxes.get(def);
   if (!held) typeBoxes.set(def, (held = { files: shapesFromFiles(model.features), boxes: new Map() }));
   const own = modelParams(def).map((name) => `${typeof values[name]}:${values[name]}`);
   const key = JSON.stringify([own, fileShapeKeys(held.files, "fine")]);
   const hit = held.boxes.get(key);
   if (hit) return hit;
-  const boxes = featureBoxes(model, resolvePartModel(model, (d) => resolveDim(def, values, d)));
+  const resolved = resolvePartModel(model, (d) => resolveDim(def, values, d));
+  const files = held.files;
+  const missing = resolved.unloaded?.find((issue) => files.some((f) => f.kind === "imported" && f.id === issue.field));
+  const read = { boxes: featureBoxes(model, resolved), ...(missing ? { missingBody: missing.message } : {}) };
   if (held.boxes.size >= BOXES_KEPT_PER_TYPE) held.boxes.clear();
-  held.boxes.set(key, boxes);
-  return boxes;
+  held.boxes.set(key, read);
+  return read;
 }
 
 /**
@@ -2233,10 +2242,15 @@ function modelBoxes(def: PartTypeDefinition, model: NonNullable<PartTypeDefiniti
  * A modeled part answers with one box per solid feature (its bounds), in that
  * feature's material, so footprints, snapping, picking and a stand-in drawing
  * work without the geometry engine; drawing and rendering use the real mesh
- * (part-model/engine.ts).
+ * (part-model/engine.ts). A caller checking clearance can also ask about
+ * unloaded bodies. An empty or partial set of boxes cannot prove clearance.
  */
-export function resolveGeometry(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}): ResolvedPrimitive[] {
-  if (def.model) return [...modelBoxes(def, def.model, values)];
+export function resolveGeometry(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, onUnloadedBody?: (message: string) => void): ResolvedPrimitive[] {
+  if (def.model) {
+    const read = modelBoxes(def, def.model, values);
+    if (read.missingBody) onUnloadedBody?.(read.missingBody);
+    return [...read.boxes];
+  }
   const r = (d: Dim) => resolveDim(def, values, d);
   const v3 = (t: readonly [Dim, Dim, Dim]): Vec3 => [r(t[0]), r(t[1]), r(t[2])];
   return def.geometry.map((p): ResolvedPrimitive => {

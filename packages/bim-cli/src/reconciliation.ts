@@ -36,6 +36,7 @@ export async function runReconciliation(io: MutinyIo, p: Parsed, out: Out): Prom
   const input = reconciliationValuesSchema.safeParse({ source: source.model.modelId, ...values });
   if (!input.success) throw new UsageError(input.error.issues[0]?.message ?? "Check the selection.");
   const request = input.data;
+  if (request.snapshot) throw new UsageError("Verifying a retained fork requires a connected account.");
   if (request.markReviewed || request.unlink) throw new UsageError("Personal review markers require a connected account.");
   if (request.source !== source.model.modelId || (request.revision !== null && request.revision !== source.model.revision) ||
       (request.destination !== undefined && request.destination !== main.revision)) {

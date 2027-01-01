@@ -532,10 +532,9 @@ and criteria records.
   the known loads and there is no live value. `Live unavailable` and `Total
   unavailable`: that one couldn't be calculated. `Unavailable`: neither could,
   or no load was counted. `Modeled` does not mean the loads are complete:
-  one-way deck self-weight and superimposed dead load count where stated
-  (`struct.metal_deck` warns when either is left unstated; unstated dead weights
-  on other one-way decks are omitted without warning), and foundation weights are
-  omitted.
+  one-way decks omit any weight not stated on the deck or its type. The load
+  path names every missing self-weight. A metal deck also reports missing
+  superimposed dead load. Foundation weights are omitted.
 - A beam end bears on a column whose top, with its offsets, comes up to the
   beam's underside or within 50 mm below it, or a column that runs on past it.
   Only a beam that states no depth is given more: 600 mm below its height.
@@ -582,9 +581,10 @@ and criteria records.
   is not a bearing: the end is reported in `unsupportedBeamEnds` and no load
   passes down.
 - One-way rectangular decks; beams square to the span; simple spans only.
-- Footing and pedestal self-weight are not counted; one-way deck self-weight and
-  superimposed dead load are counted where stated on the deck or its type
-  (`struct.metal_deck` warns when either is left unstated).
+- Footing and pedestal self-weight are omitted. Floor slabs and decks count
+  their own weight where stated on the element or type, never from thickness.
+  `problems` names each missing self-weight, plus missing superimposed dead load
+  on metal decks.
 - A post standing on a beam: when a column's base meets a single measured beam's
   top face (centre within 50 mm and never past the post's edge, outlines
   overlapping in plan, base within 1 in. above or 1/2 in. below the beam top),

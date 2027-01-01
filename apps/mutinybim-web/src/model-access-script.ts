@@ -9,7 +9,7 @@ import { requiredPermissions, type StandingPermission } from "./assistant-permis
 import type { UserRow } from "./db";
 import { ModelAccessRefusal, type modelAccessActions } from "./model-access-actions";
 
-export const modelAccessHelp = 'To create or fork a model, check upstream changes or manage invitations, fork permissions or company access, use bim_script_reference({search:"model-access"}).';
+export const modelAccessHelp = 'To check model slots, create or fork a model, check upstream changes or manage invitations, fork permissions or company access, use bim_script_reference({search:"model-access"}).';
 const help = {
   script,
   check: { tool: "bim_check_output", args: { script } },
@@ -42,13 +42,13 @@ const help = {
     action: "fork", name: "My independent copy", requestId: "<new UUID>", revision: 12, permissionId: "<permission ID>",
   } } },
   instructions: [
-    'Read status on "new" for organizations or on a native Main model for current grants. Use modelAccess.organizations.',
+    'Read status on "new" for organizations or on a native Main model for current grants. Use modelAccess.organizations. On "new", modelAccess.modelLimit is the maximum number of models this account can own, or null for unlimited slots. Storage limits still apply.',
     'Start blank or sample. Create privately, or include both organization and grant (view or edit). Keep the same requestId on retries.',
     'To share or remove access, use the current grant as previous and choose none, view or edit. This does not publish a showcase.',
     'To invite one person, choose view or edit on Main. Viewers can only invite others to view. The owner can read outgoing and cancelInvite using the invitationId from modelAccess.invitations.',
     'The recipient signs in with the invited address and reads inbox on "new". Check the model, inviter, role and expiry in modelAccess.invitations. Use its invitationId to answerInvite with accept or decline. Never supply an invitation link.',
     'Read forkStatus on Main first. Replace 12 with the actual revision. The owner can choose an accepted direct share from modelAccess.shares and allowFork at the current revision. To stopFork use that share’s permissionId and revision from permission. If Main advanced, stop the old permission before allowing the current revision.',
-    'To fork your own model, omit permissionId. For a shared model, use modelAccess.permission.permissionId. If permission is missing or its revision differs from Main, ask the owner to allow the current revision. Keep the same requestId on retries. The copy is independent and will not sync with Main.',
+    'To fork your own model, omit permissionId. For a shared model, use modelAccess.permission.permissionId. If permission is missing or its revision differs from Main, ask the owner to allow the current revision. Keep the same requestId on retries. The copy is independent. With shared edit access, repeat host.reconciliation on the original source and destination. Use handoff.snapshot to preview the same choices against the retained revision. Updates are manual.',
     'To check upstream changes, run forkStatus on your copy. While the original personal share remains, modelAccess.upstream gives the source modelId, name, pinned revision, current Main head and revisionsSinceFork. A null upstream means no visible link. A null head means the latest revision is unknown. This count does not track which changes you have reconciled.',
     'Personal invitations, replies, changes to fork permission and making a copy always need your approval.',
     "Send apply_with.args unchanged to bim_apply_output. With standingApproval true, apply without asking again. Otherwise show the person the preview first. If asked to retry after approval, send those same arguments.",
@@ -291,7 +291,7 @@ export function modelAccessScript(options: Options) {
     if (name === "bim_script_reference") {
       // Leave example lookups to the kit so its runnable preparation script stays available.
       const lookup = z.strictObject({ topic: z.string().optional(), search: z.string().optional() }).safeParse(args);
-      if (lookup.success && /^(?:host\.)?(?:model[- ]access|(?:create|share|unshare|fork)(?: a)?(?: new)? model|company access|(?:allow|stop)[- ]?fork|fork(?:[- ]?(?:status|permissions?|origin|updates))?|upstream(?:[- ]?(?:status|changes|revision))?|revisions since fork|inbox|outgoing|(?:(?:model|answer|cancel|accept|decline)[- ]?)?invit(?:e|ation)s?)$/i.test(
+      if (lookup.success && /^(?:host\.)?(?:model[- ](?:access|slots?|limits?)|(?:create|share|unshare|fork)(?: a)?(?: new)? model|company access|(?:allow|stop)[- ]?fork|fork(?:[- ]?(?:status|permissions?|origin|updates))?|upstream(?:[- ]?(?:status|changes|revision))?|revisions since fork|inbox|outgoing|(?:(?:model|answer|cancel|accept|decline)[- ]?)?invit(?:e|ation)s?)$/i.test(
         lookup.data.search ?? lookup.data.topic ?? "",
       )) return Promise.resolve(reply(help));
     }

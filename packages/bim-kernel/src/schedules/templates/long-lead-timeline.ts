@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { PLACEMENT_PLACED } from "../../fields/providers/placement";
+import { PLACEMENT_PLACED, WORK_NEW } from "../../fields/providers/placement";
 import { LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM } from "../../qto/product-values";
 import { BUILTIN_CLASSES, PART_CATEGORY_CLASSES } from "../../registry/builtin";
 import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "../definition";
@@ -13,7 +13,8 @@ import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "..
  * the stage's planned start; ORDER BY is that date less the lead time a
  * person stored. Elements in no stage, or in a stage with no planned start,
  * print with those cells empty at the top, so they are not missed.
- * Dates and quantities only: never prices or an order.
+ * Dates and quantities only: never prices or an order. What was there before
+ * the job isn't listed.
  */
 
 export const LONG_LEAD_TIMELINE_SCHEDULE_TEMPLATE_ID = "qto.long_lead_timeline";
@@ -48,6 +49,7 @@ export function longLeadTimelineScheduleDefinition(options: LongLeadTimelineSche
     const classes = [...(includeParts ? PART_CLASSES : []), ...(includeRuns ? RUN_CLASSES : [])];
     const filters: ScheduleFilter[] = [
       { path: "timeline_item_key", op: "present" },
+      { path: "new_or_existing", op: "equals", value: WORK_NEW },
       // Only a lead time with its source counts (timeline_lead_weeks is empty without one).
       { path: "timeline_lead_weeks", op: "greater_than", value: String(over) },
     ];
@@ -99,6 +101,7 @@ export function longLeadTimelineScheduleDefinition(options: LongLeadTimelineSche
   const filters: ScheduleFilter[] = [
     { path: "placement", op: "equals", value: PLACEMENT_PLACED },
     { path: "part_type_id", op: "present" },
+    { path: "new_or_existing", op: "equals", value: WORK_NEW },
     // Only a lead time with its source counts (sourced_lead_weeks is empty without one).
     { path: "sourced_lead_weeks", op: "greater_than", value: String(over) },
   ];

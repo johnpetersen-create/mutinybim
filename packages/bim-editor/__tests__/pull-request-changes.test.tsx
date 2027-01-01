@@ -234,6 +234,30 @@ test('live review from Main opens nested revisions inline and keeps the selected
   expect(screen.queryByTestId('sheet-diff-viewer')).toBeNull()
 })
 
+test('live review compares again when a rebase brings the same revision numbers back with other work', async () => {
+  const { model, pullRequest, onComment } = fixture()
+  const before = { ...model, modelId: 'hall~west', revision: asRevision(4) }
+  const withSheet = (sheetId: string, number: string) => {
+    const added = executeCommand(model, { type: 'create_sheet', sheetId, name: number, number })
+    if (!added.ok) throw new Error(added.error.message)
+    return { ...added.model, revision: asRevision(2) }
+  }
+  const rebased = { ...pullRequest, version: 2, proposalId: 'next', baseRevision: 4 }
+  const answer = (pull: PullRequestView, after: ModelState) => ({ pull, comparison: { before, after }, viewerId: 'editor', canConfigure: false, candidates: [], pulls: [pull] })
+  const request = jest.fn().mockResolvedValueOnce(answer(pullRequest, withSheet('old', 'M-201')))
+  const props = { port: { live: true, request }, comment: onComment }
+  const { rerender } = render(<ReviewSurface {...props} pull={pullRequest} />)
+  expect(await screen.findByTestId('impacted-sheet-M-201')).toBeVisible()
+  // An answer still describing the review before the rebase is never shown as the one after it.
+  request.mockResolvedValueOnce(answer(pullRequest, withSheet('old', 'M-201')))
+  rerender(<ReviewSurface {...props} pull={rebased} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('revisions changed')
+  request.mockResolvedValueOnce(answer(rebased, withSheet('new', 'M-202')))
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByTestId('impacted-sheet-M-202')).toBeVisible()
+  expect(screen.queryByTestId('impacted-sheet-M-201')).toBeNull()
+})
+
 test('live comparisons page every sheet and keep the drawing mounted when filtering', async () => {
   const { model, pullRequest, onComment } = fixture()
   const plan = model.elements.plan

@@ -144,7 +144,7 @@ export function twoBayFrame(opts: FrameOptions = {}): ModelState {
  * per bay per column line, a column and footing at every grid point, one
  * roof deck over all of it and one rooftop unit per bay.
  */
-export function gridFrame(bays: number, opts?: { readonly elasticModulusKsi?: number }): ModelState {
+export function gridFrame(bays: number, opts?: { readonly elasticModulusKsi?: number; readonly deckWeightPsf?: number }): ModelState {
   const beamValues: Record<string, string | number> = opts?.elasticModulusKsi !== undefined ? { "struct.section": "W16X26", "struct.elastic_modulus": opts.elasticModulusKsi } : { "struct.section": "W16X26" };
   const elements: BimElement[] = [
     { ...base(GROUND), kind: "level", name: "Ground", elevationMm: 0 },
@@ -162,7 +162,8 @@ export function gridFrame(bays: number, opts?: { readonly elasticModulusKsi?: nu
     }
   }
   const outline = [ft(0, 0), ft(bays * 30, 0), ft(bays * 30, bays * 25), ft(0, bays * 25)];
-  elements.push({ ...base("DECK"), kind: "slab", outline, thickness: 38, classId: "struct.roof_deck", values: { "struct.occupancy": "struct.roof_ordinary" }, placement: { kind: "area", levelId: ROOF, outline, offsetMm: 0, vertical: "top", spanDirectionDeg: 90 } });
+  const weight = opts?.deckWeightPsf;
+  elements.push({ ...base("DECK"), kind: "slab", outline, thickness: 38, classId: "struct.roof_deck", values: { "struct.occupancy": "struct.roof_ordinary", ...(weight !== undefined ? { "struct.deck_self_weight": weight } : {}) }, placement: { kind: "area", levelId: ROOF, outline, offsetMm: 0, vertical: "top", spanDirectionDeg: 90 } });
   const type: PartTypeElement = {
     ...base("type-rtu"),
     kind: "part_type",

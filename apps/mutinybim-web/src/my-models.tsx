@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import { randomUUID } from "node:crypto";
 import { Badge, Button, buttonVariants, ChoiceChip, cn, Field, FieldHint, Input, Label, Menu, MenuItem, MenuPanel, MenuTrigger, NativeSelect, Paper, PaperDrawing } from "@permitzip/bim-ui";
 import { Ellipsis, Search } from "lucide-react";
-import type { OAuthProviderConfig, WebConfig } from "./config";
+import { accountModelLimit, type OAuthProviderConfig, type WebConfig } from "./config";
 import type { LinkedModelRow, ModelCreation, ModelRow, SharedModelRow, UserRow } from "./db";
 import type { Directory } from "./organizations";
 import { NewModelAudience, OrganizationInvites } from "./organization-views";
@@ -20,7 +20,7 @@ import type { ForkUpdate } from "./fork-permissions";
 import type { InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, TEMPLATE_START, type StarterPreview } from "./models";
-import { ConfirmForm, frameUser, providerName } from "./pages";
+import { ConfirmForm, frameUser, modelSlotOverage, providerName } from "./pages";
 import { Day, NoticeRow, page, type Flash } from "./ui";
 import { amount, StorageLink } from "./upload-views";
 import type { Usage } from "./uploads";
@@ -320,11 +320,13 @@ function NewModel({ templates, start, first, groups }: { groups: Directory["grou
   );
 }
 
-function SlotsFull({ limit, pending, hasTemplates }: { limit: number; pending: boolean; hasTemplates: boolean }) {
+function SlotsFull({ used, limit, pending, hasTemplates }: { used: number; limit: number; pending: number; hasTemplates: boolean }) {
   return (
     <li id="new-model" className={OPENS} data-testid="slots-full">
       <AskSheet actions={<Button asChild variant="outline" size="lg" className="font-normal"><a href="#models">Close</a></Button>}>
-        {limit === 1 ? "Your model slot is in use." : `All ${limit} of your model slots are in use.`} To free one, choose Delete in the ⋯ menu of a model{hasTemplates && " or template"}{pending && ", or discard one that isn't finished"}.
+        {modelSlotOverage(used, pending, limit) ?? <>
+          {limit === 1 ? "Your model slot is in use." : `All ${limit} of your model slots are in use.`} To free one, choose Delete in the ⋯ menu of a model{hasTemplates && " or template"}{pending > 0 && ", or discard one that isn't finished"}.
+        </>}
       </AskSheet>
     </li>
   );
@@ -439,7 +441,7 @@ function InvitationSheet({ invite }: { invite: InvitationCard }) {
   );
 }
 
-function OwnershipSheet({ offer, atLimit }: { offer: Transfer; atLimit: boolean }) {
+function OwnershipSheet({ offer, needed }: { offer: Transfer; needed: number }) {
   return (
     <Tile name={offer.model_name} find={`${offer.model_name} ${offer.sender_name}`} testid="ownership-offer" paper={
       <AskSheet actions={<>
@@ -449,7 +451,7 @@ function OwnershipSheet({ offer, atLimit }: { offer: Transfer; atLimit: boolean 
         <form method="post" action={`/transfers/${offer.id}/decline`}><Button type="submit" size="lg" variant="outline" className="font-normal" aria-label={`Decline ownership of ${offer.model_name}`}>Decline</Button></form>
       </>}>
         {offer.sender_name} offers you ownership and would {offer.retained === "none" ? "give up their personal access" : `keep personal ${offer.retained} access`}.{" "}
-        {atLimit ? "Your model slots are full. Free one to accept this offer." : "Accepting uses one of your model slots."} Expires <Day iso={offer.expires_at} />.
+        {needed > 0 ? `Your model slots are full. Free ${needed === 1 ? "one" : needed} to accept this offer.` : "Accepting uses one of your model slots."} Expires <Day iso={offer.expires_at} />.
       </AskSheet>
     }>
       {offer.sender_name}, ownership offer
@@ -541,7 +543,9 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
     names.push(name);
     byModel.set(model, names);
   }
-  const atLimit = models.length + pending.length >= config.modelLimit;
+  const limit = accountModelLimit(config, user.id, view.directory);
+  const used = models.length + pending.length;
+  const atLimit = limit !== null && used >= limit;
   const templatesAvailable = view.templatesAvailable !== false;
   const importAvailable = view.importAvailable !== false;
   const templates = models.filter((m) => m.is_template);
@@ -565,9 +569,9 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
         <h2 className="sr-only">Models</h2>
         <ul id="models" className={cn(GRID, "scroll-mt-24")} data-testid="models">
           {atLimit
-            ? <SlotsFull limit={config.modelLimit} pending={pending.length > 0} hasTemplates={templates.length > 0} />
+            ? <SlotsFull used={used} limit={limit} pending={pending.length} hasTemplates={templates.length > 0} />
             : <NewModel groups={user.email_confirmed_at ? view.directory?.groups ?? [] : []} templates={templatesAvailable ? templates : []} start={view.start ?? null} first={first} />}
-          {inbox.map((offer) => <OwnershipSheet key={offer.id} offer={offer} atLimit={atLimit} />)}
+          {inbox.map((offer) => <OwnershipSheet key={offer.id} offer={offer} needed={atLimit ? used - limit + 1 : 0} />)}
           {invitations.map((invite) => <InvitationSheet key={invite.id} invite={invite} />)}
           {pending.map((request) => <UnfinishedSheet key={request.model_id} request={request} />)}
           {listed.map((row) => row.own ? <OwnModel key={row.m.id} m={row.m} upstream={view.upstream?.get(row.m.id)} organizations={byModel.get(row.m.id)?.join(", ") ?? ""} /> : <SharedModel key={row.m.id} m={row.m as SharedModelRow} forkable={view.forkable?.get(row.m.id)} />)}
@@ -584,7 +588,7 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
           </p>
         </div>
         <p className="text-sm text-(--mutiny-muted)" data-testid="model-usage">
-          {models.length + pending.length} {config.unlimitedModelOwners?.has(user.id) ? "models · unlimited" : <>of {config.modelLimit} {config.modelLimit === 1 ? "model" : "models"} on a free account</>}{counted.length > 0 && `, ${counted.join(" and ")} included`}{view.usage && <StorageLink usage={view.usage} />}
+          {used} {limit === null ? (used === 1 ? "model · unlimited" : "models · unlimited") : <>of {limit} {limit === 1 ? "model" : "models"} on a free account</>}{counted.length > 0 && `, ${counted.join(" and ")} included`}{view.usage && <StorageLink usage={view.usage} />}
         </p>
       </section>
       <p hidden role="status" className="text-sm text-(--mutiny-muted)" data-find-none="" />

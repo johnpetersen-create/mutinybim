@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { BRANCH_SEPARATOR, DEFAULT_SETTINGS, metricSetDigest, parseBranchModelId, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { RENDER_QUALITY_TIER, flythroughFrameCount, type PresentationRenderJob, type ScriptExportRequest } from "@permitzip/bim-script";
+import { BRANCH_REBASED, sessionBranchStart } from "../branches";
 import type { ModelAccess, ModelArgs, PinnedSheetAccess, ScriptExportedFile, ScriptToolHost } from "../host";
 import { defaultExportProjectId, exportFileDigest, exportScriptRequests } from "./export-files";
 
@@ -147,12 +148,15 @@ export function exportSourceArgs(args: ExportTarget & { readonly branch?: string
   return { project_id: args.project_id, model_id: sourceModelId, ...(!copy ? { branch: "main" } : {}) };
 }
 
-/** Load the full authorized saved model, never a partial slice or a replay of proposed edits. */
+/**
+ * Load the full authorized saved model, never a partial slice or a replay of proposed edits. `branchStart` is where the
+ * branch's numbers started when `basis` was read: once a rebase moved it, the same revision number is other work.
+ */
 export async function confirmedExportModel(
   helpers: ScriptToolHost,
   extra: unknown,
   args: ModelArgs,
-  basis: { readonly modelId: string; readonly revision: number },
+  basis: { readonly modelId: string; readonly revision: number; readonly branchStart?: string | null | undefined },
 ): Promise<ModelState> {
   const source = exportSourceArgs(args, basis.modelId);
   return helpers.withModel(extra, { project_id: args.project_id, model_id: source.model_id ?? args.model_id, ...(source.branch ? { branch: source.branch } : {}) }, async (session) => {
@@ -160,8 +164,30 @@ export async function confirmedExportModel(
     if (model.revision !== basis.revision || model.modelId !== basis.modelId) {
       throw new Error("The exact saved revision is no longer the current model. Preview the export again.");
     }
+    if (basis.branchStart !== undefined && await sessionBranchStart(session) !== basis.branchStart) throw new Error(BRANCH_REBASED);
     return model;
   });
+}
+
+/**
+ * Files take time to write, and a rebase can land meanwhile. They hold the revision that was read, so they are right, but
+ * their revision number now means other work. This says so, or that it couldn't be checked. Null when nothing moved.
+ */
+export async function rebasedWhileWriting(
+  helpers: Pick<ScriptToolHost, "withModel">,
+  extra: unknown,
+  args: ModelArgs,
+  basis: { readonly modelId: string; readonly revision: number; readonly branchStart?: string | null | undefined },
+): Promise<string | null> {
+  if (!basis.branchStart) return null;
+  const holds = `The files hold revision ${basis.revision} as it was read before they were written.`;
+  try {
+    const source = exportSourceArgs(args, basis.modelId);
+    const now = await helpers.withModel(extra, { project_id: args.project_id, model_id: source.model_id ?? args.model_id, ...(source.branch ? { branch: source.branch } : {}) }, sessionBranchStart);
+    return now === basis.branchStart ? null : `${holds} The branch was rebased meanwhile, so revision ${basis.revision} is other work now.`;
+  } catch {
+    return `${holds} The branch couldn't be read again to check that it wasn't rebased meanwhile.`;
+  }
 }
 
 /**
@@ -211,6 +237,7 @@ export function exportsAfterSave(
   extra: unknown,
   args: ModelArgs,
   basis: ExportBasis,
+  branchStart: string | null,
   requests: readonly ScriptExportRequest[],
   drawingEngine: () => Promise<void>,
 ): Parameters<ModelAccess["edit"]>[5] {
@@ -221,8 +248,10 @@ export function exportsAfterSave(
     }
     try {
       await drawingEngine();
-      const model = await confirmedExportModel(helpers, extra, args, { modelId: basis.modelId, revision: saved.revision });
-      return exportedFileFields(await writeScriptExports(helpers, extra, args, model, requests, true));
+      const read = { modelId: basis.modelId, revision: saved.revision, branchStart };
+      const files = await writeScriptExports(helpers, extra, args, await confirmedExportModel(helpers, extra, args, read), requests, true);
+      const moved = await rebasedWhileWriting(helpers, extra, args, read);
+      return { ...exportedFileFields(files), ...(moved ? { export_note: moved } : {}) };
     } catch (error) {
       return { export_note: `The edit was saved, but file export did not finish: ${error instanceof Error ? error.message : String(error)}` };
     }

@@ -8,6 +8,7 @@ import { sampleWallProfileMm, wallProfileCoversBand, wallProfileStretch } from "
 import { boundaryFactsIn } from "../spaces/boundary-facts";
 import type { BoundaryRef, Space } from "../spaces/types";
 import type { BimElement, ElementId, Vec2 } from "../types";
+import { coveredStretchLength, uncoveredStretches, type Stretch as Span } from "../math/stretches";
 import { hostedIds } from "./hosted";
 
 /**
@@ -102,33 +103,8 @@ export interface RoomTrimTakeoff {
   readonly notMeasured: readonly { readonly spaceId: string; readonly reason: RoomNotMeasuredReason }[];
 }
 
-type Span = readonly [number, number];
-
-/** Total length the spans cover, each stretch once. */
-function coveredMm(spans: readonly Span[]): number {
-  let total = 0;
-  let reached = -Infinity;
-  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
-    total += Math.max(0, b - Math.max(a, reached));
-    reached = Math.max(reached, b);
-  }
-  return total;
-}
-
 /** Shorter than this is round-off between an opening and a corner, mm. */
 const NO_PIECE_MM = 0.01;
-
-/** The stretches of `span` the cuts leave. */
-function leftOf([from, to]: Span, cuts: readonly Span[]): Span[] {
-  const out: Span[] = [];
-  let reached = from;
-  for (const [a, b] of [...cuts].sort((x, y) => x[0] - y[0])) {
-    if (a - reached > NO_PIECE_MM) out.push([reached, a]);
-    reached = Math.max(reached, b);
-  }
-  if (to - reached > NO_PIECE_MM) out.push([reached, to]);
-  return out;
-}
 
 /** Stretches of an edge as pieces, in the edge's own direction. */
 function piecesOf(edge: BoundaryRef, span: Span, forward: boolean, stretches: readonly Span[]): TrimPiece[] {
@@ -245,7 +221,7 @@ function measureRun(elements: Elements, space: Space, edges: readonly BoundaryRe
         .map(([from, to]): Span => [Math.max(from, span[0]), Math.min(to, span[1])]).filter(([from, to]) => to > from);
       if (own.length === 0) continue;
       cuts.push(...own);
-      openings.push({ elementId: v.elementId, hostId: host.id, lengthMm: coveredMm(own) });
+      openings.push({ elementId: v.elementId, hostId: host.id, lengthMm: coveredStretchLength(own) });
     }
     if (unknown.length > 0) {
       known = false;
@@ -256,9 +232,9 @@ function measureRun(elements: Elements, space: Space, edges: readonly BoundaryRe
     } else {
       const line = hostLineOf(host, elements);
       const forward = !line || (edge.end.x - edge.start.x) * (line.end.x - line.start.x) + (edge.end.y - edge.start.y) * (line.end.y - line.start.y) >= 0;
-      pieces.push(...piecesOf(edge, span, forward, leftOf(span, cuts)));
+      pieces.push(...piecesOf(edge, span, forward, uncoveredStretches([span], cuts, NO_PIECE_MM)));
     }
-    deductedMm += coveredMm(cuts);
+    deductedMm += coveredStretchLength(cuts);
   }
   return { band, grossMm, deductedMm, netMm: known ? grossMm - deductedMm : null, sourceIds: [...sourceIds], openings, pieces, issues };
 }

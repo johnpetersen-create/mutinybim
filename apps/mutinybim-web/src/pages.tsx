@@ -603,7 +603,7 @@ export function forkPage(config: WebConfig, user: UserRow, model: ModelRow, revi
       <CardHeader>
         <CardTitle>Fork “{model.name}”</CardTitle>
         <CardDescription>
-          {permission && <>You’ll own this editable copy in My models, even if sharing ends. It won’t sync with the original. </>}
+          {permission && <>You’ll own this editable copy in My models, even if sharing ends. Updates are manual. With shared edit access, use Reconcile another model to review changes. </>}
           Create a separate model from saved revision {revision}. The design is copied without internal notes, sharing grants,
           history, or issued files. Edits to the new model do not affect the original.
         </CardDescription>
@@ -691,12 +691,19 @@ export function exportModelPage(
   );
 }
 
+/** Losing an exemption keeps every model. Freeing one slot may still leave the account full. */
+export function modelSlotOverage(used: number, pending: number, limit: number): string | null {
+  if (used <= limit) return null;
+  const unfinished = pending ? `, including ${pending} unfinished` : "";
+  const discard = pending ? " or Discard on unfinished models" : "";
+  return `You use ${used} model slots${unfinished}. Your limit is ${limit}. Existing models stay available. Free ${used - limit + 1} slots to add another. In My models, choose Delete from the ⋯ menu on models or templates${discard}.`;
+}
+
 export function importModelPage(
   config: WebConfig,
   user: UserRow,
   options: {
-    readonly atLimit: boolean;
-    readonly modelLimit: number;
+    readonly full?: { used: number; pending: number; limit: number };
     readonly flash?: Flash;
     readonly defaultName?: string;
   },
@@ -711,14 +718,16 @@ export function importModelPage(
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {options.atLimit ? (
+        {options.full ? (
           <Alert role="status" data-testid="import-slots-full">
             <AlertTitle>Model slots full</AlertTitle>
             <AlertDescription>
-              {options.modelLimit === 1
-                ? "Your model slot is in use."
-                : `All ${options.modelLimit} of your model slots are in use.`}{" "}
-              Delete a model or template under My models to free a slot before importing.
+              {modelSlotOverage(options.full.used, options.full.pending, options.full.limit) ?? <>
+                {options.full.limit === 1
+                  ? "Your model slot is in use."
+                  : `All ${options.full.limit} of your model slots are in use.`}{" "}
+                Delete a model or template under My models to free a slot before importing.
+              </>}
             </AlertDescription>
           </Alert>
         ) : (

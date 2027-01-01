@@ -1030,8 +1030,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "site-summary-sheet",
     title: "One-page site summary for Parcel B-1 (G-011)",
     fixture: "showcase",
-    builds: "Prints zoning fit, yield, cost, embodied carbon (A1–A3) and optional side-by-side design options for Parcel B-1 on one sheet, each figure with its source and state, with metric display and in-place refresh support, and Print Proof checks the page.",
-    topics: ["documents.siteSummarySheet", "site summary", "go no-go", "zoning fit", "site yield", "pro forma", "embodied carbon", "A1-A3", "side by side options", "metric", "refresh sheet", "issued for decision", "print proof", "G-011"],
+    builds: "Prints zoning fit, yield, cost, embodied carbon (A1–A3), optional side-by-side design options and an optional design risk block for Parcel B-1 on one sheet, each figure with its source and state, with metric display and in-place refresh support, and Print Proof checks the page.",
+    topics: ["documents.siteSummarySheet", "site summary", "go no-go", "zoning fit", "site yield", "pro forma", "embodied carbon", "A1-A3", "side by side options", "design risk", "risk report", "metric", "refresh sheet", "issued for decision", "print proof", "G-011"],
   },
   {
     name: "view-default-crops",
@@ -2198,6 +2198,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "mark-one-trade", title: "Mark only one trade's parts on a plan",
     builds: "Two plans of a small room with a floor drain, a lavatory and a panel. The plumbing plan sets partMarkFilter: { disciplines: [\"plumbing\"] }, so the panel still draws but prints no mark. The second plan has no filter and marks all three.",
     topics: ["partMarkFilter", "part marks", "filter marks", "marks by trade", "marks by discipline", "marks by category", "hide background marks", "equipment marks", "documents.setView", "plumbing plan"] },
+  {
+    name: "stagger-door-window-marks",
+    title: "Stagger or hide door and window marks",
+    builds: "One wall with three doors and a window, printed twice on a sheet: with every mark where the plan puts it, and with the door marks staggered 4 mm apart and the window's mark left off. The doors, the window and their stored marks are the same in both.",
+    topics: ["door mark", "window mark", "stagger marks", "hide one mark", "overlapping marks", "documents.placeOpeningMark", "documents.resetOpeningTags"],
+  },
   {
     name: "room-labels-on-one-line",
     title: "Room names and numbers on one line",

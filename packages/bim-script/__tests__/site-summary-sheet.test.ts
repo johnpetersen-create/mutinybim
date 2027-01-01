@@ -6,7 +6,7 @@ import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
 import { CIVIL_PACK, SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "@permitzip/bim-pack-civil";
 import { THERMAL_PACK } from "@permitzip/bim-pack-thermal";
 import { SITE_SUMMARY_CONTROLS } from "@permitzip/bim-pack-development";
-import { building, checks, defineScript, documents, drafting, runScript, sliceModel, units } from "../src";
+import { building, checks, defineScript, documents, drafting, routes, runScript, sliceModel, units } from "../src";
 
 it("refuses a site summary that runs off the page before adding the sheet, then prints a shorter retry", async () => {
   const packs = PackSet.create([CIVIL_PACK]);
@@ -283,5 +283,114 @@ describe("site summary carbon, options, metric and in-place refresh", () => {
     for (const label of ["asked", "given"]) expect(row(label)).toMatchObject({ value: expect.stringMatching(/^Baseline: 3(,000|\.0+)? ?\w*CO2e.* \| Other glass: 3/i), state: "unverified", source: "Made-up table" });
     expect(row("site override")).toMatchObject({ values: ["600 kgCO2e", "600 kgCO2e"], source: "Site table", state: "unverified" });
     expect(row("whole life")).toMatchObject({ value: "Baseline: Not estimated | Other glass: Not estimated", state: "not_estimated" });
+  });
+});
+
+describe("site summary optional design risk block (#2282 / #2276)", () => {
+  it("evaluates risk via checks.riskReport (imperial & metric), accepts pre-computed RiskReport, refreshes in place, and passes Print Proof", async () => {
+    const packs = PackSet.create([ARCHITECTURE_PACK, CIVIL_PACK]);
+    const model: ModelState = { modelId: "site-summary-risk", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    bindModelPacks(model.modelId, packs);
+
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const levelId = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });
+        const at = (xFt: number, yFt: number) => ({ x: units.ft(xFt), y: units.ft(yFt) });
+        ctx.edit({
+          type: "create_zone", zoneId: "lot", name: "Lot 1", purpose: SITE_LAYOUT_CLASS.parcel,
+          outline: { levelId, outline: [{ x: 0, y: 0 }, { x: 40000, y: 0 }, { x: 40000, y: 30000 }, { x: 0, y: 30000 }] },
+        });
+        building.room(ctx, { id: "room-mech", level: levelId, number: "101", name: "Mech", outline: [at(0, 0), at(20, 0), at(20, 20), at(0, 20)] });
+        const size = routes.rect(units.in(20), units.in(12));
+        routes.along(ctx, { level: levelId, domain: "duct", size, system: { id: "sup", kind: "supply_air" }, height: units.ft(9), points: [at(2, 10), at(18, 10)] });
+        routes.along(ctx, { level: levelId, domain: "duct", size, system: { id: "ret", kind: "return_air" }, height: units.ft(9), points: [at(10, 2), at(10, 18)] });
+        // One open question anchored in the room, and one unlocated open question anchored to the MEP system (no room or level).
+        ctx.edit({
+          type: "add_question",
+          questions: [
+            { questionId: "q-mech", number: "Q-1", text: "Can supply duct drop 6 in.?", askOf: "Mechanical", anchor: { point: { levelId, position: { x: 3048, y: 3048 } } } },
+            { questionId: "q-unloc", number: "Q-2", text: "Confirm basis of design?", askOf: "Owner", anchor: { elementIds: ["sup"] } },
+          ],
+        });
+
+        // 1. Default omitted: no risk block.
+        const withoutRisk = documents.siteSummarySheet(ctx, { id: "sheet-risk", number: "G-011R", parcelId: "lot" });
+
+        // 2. Refresh in place with risk: true (metric units automatically passed to checks.riskReport).
+        const withRiskMetric = documents.siteSummarySheet(ctx, {
+          number: "G-011R", parcelId: "lot", units: "metric", risk: true, refresh: true,
+        });
+        const proofMetric = documents.proofSheet(ctx, withRiskMetric.sheetId);
+
+        // 3. Pre-computed checks.riskReport pass-through (imperial, clashes + ruleset:documents + questions:open).
+        const precomputed = checks.riskReport(ctx, {
+          sources: ["clashes", "ruleset:documents", "questions:open"],
+          clashes: { types: ["hard"] },
+          units: "imperial",
+        });
+        const withPrecomputed = documents.siteSummarySheet(ctx, {
+          number: "G-011R", parcelId: "lot", units: "imperial", risk: precomputed, refresh: true,
+        });
+        const proofImperial = documents.proofSheet(ctx, withPrecomputed.sheetId);
+
+        // 4. Refresh removing risk (risk: false) removes the risk note cleanly.
+        const removedRisk = documents.siteSummarySheet(ctx, {
+          number: "G-011R", parcelId: "lot", risk: false, refresh: true,
+        });
+
+        ctx.report("withoutRisk", withoutRisk.blocks.map((b) => b.name));
+        ctx.report("withRiskMetric", withRiskMetric.blocks.find((b) => b.name === "risk"));
+        ctx.report("withPrecomputed", { block: withPrecomputed.blocks.find((b) => b.name === "risk"), raw: precomputed });
+        ctx.report("removedRisk", removedRisk.blocks.map((b) => b.name));
+        ctx.report("proofMetric", proofMetric.counts);
+        ctx.report("proofImperial", proofImperial.counts);
+      },
+    });
+
+    const result = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], serverProtocol().features), scriptHash: "sha256:site-summary-risk", values: {}, packs });
+    if (result.kind !== "edits") throw new Error(`Expected edits, got ${result.kind}`);
+    const rep = (label: string) => result.report?.find((r) => r.label === label)?.value as Record<string, unknown>;
+
+    expect(rep("withoutRisk")).toEqual(["zoning", "yield", "cost", "carbon"]);
+    const metricBlock = rep("withRiskMetric") as { name: string; state: string; rows: { key: string; label: string; value: string; source: string }[]; notes: string[] };
+    expect(metricBlock.state).toBe("computed");
+    expect(metricBlock.rows.find((r) => r.key === "unlocated")?.value).toContain("1 open question; no room or level");
+    expect(metricBlock.rows.find((r) => r.key === "bucket_1")?.value).toContain("/ 100 m²");
+    expect(metricBlock.notes[0]).toContain("100 m²");
+
+    const pre = rep("withPrecomputed") as { block: { rows: { key: string; label: string; value: string; source: string }[]; notes: string[] }; raw: { totals: Record<string, number>; buckets: { total: number; density: Record<string, number> | null }[] } };
+    expect(pre.block.rows.find((r) => r.key === "counts_by_source")?.source).toContain("ruleset:documents");
+    expect(pre.block.rows.find((r) => r.key === "counts_by_source")?.value).toContain("clash");
+    expect(pre.block.rows.find((r) => r.key === "counts_by_source")?.value).toContain("2 open questions");
+    expect(pre.block.rows.find((r) => r.key === "bucket_1")?.label).toBe("101 Mech (Level 1)");
+    expect(pre.block.rows.find((r) => r.key === "bucket_1")?.value).toContain("/ 1,000 sf");
+    // Exact density match with checks.riskReport (single owner — zero recomputation drift).
+    const rawDensity = pre.raw.buckets[0]?.density?.total;
+    expect(rawDensity).toBeGreaterThan(0);
+    const formattedDensity = rawDensity!.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+    expect(pre.block.rows.find((r) => r.key === "bucket_1")?.value).toContain(`${formattedDensity} / 1,000 sf`);
+
+    expect(rep("removedRisk")).toEqual(["zoning", "yield", "cost", "carbon"]);
+    expect(rep("proofMetric")).toMatchObject({ collision: 0, note_overhang: 0, title_block_overflow: 0 });
+    expect(rep("proofImperial")).toMatchObject({ collision: 0, note_overhang: 0, title_block_overflow: 0 });
+  });
+
+  it("refuses misspelled risk options and malformed pre-computed risk objects before reading the model", () => {
+    const read = jest.fn();
+    const ctx = { edit: () => undefined, id: () => "x", report: () => undefined, read } as unknown as Parameters<typeof documents.siteSummarySheet>[0];
+    expect(() => documents.siteSummarySheet(ctx, { number: "G-011R", risk: { srouces: ["clashes"] } as never })).toThrow(/"srouces".*"sources"/);
+    expect(() => documents.siteSummarySheet(ctx, { number: "G-011R", risk: "yes" as never })).toThrow(/risk must be true, false/);
+    expect(() => documents.siteSummarySheet(ctx, { number: "G-011R", risk: { buckets: "bad" } as never })).toThrow(/risk must be true, false/);
+    const report = {
+      units: "metric", bucket: "room", areaUnit: "m²", densityPer: "100 m²",
+      sources: ["clashes"], totals: { clashes: 1 }, buckets: [], omittedBuckets: 1,
+      unlocated: { total: 0, counts: { clashes: 0 } }, outside: 0, repeated: 0, notChecked: 0,
+    };
+    for (const invalid of [{ areaUnit: "sf" }, { densityPer: "1,000 sf" }, { buckets: [null] },
+      { totals: { clashes: -1 } }, { sources: ["clashes", "clashes"] }]) {
+      expect(() => documents.siteSummarySheet(ctx, { number: "G-011R", risk: { ...report, ...invalid } as never })).toThrow(/risk must be true, false/);
+    }
+    expect(read).not.toHaveBeenCalled();
   });
 });

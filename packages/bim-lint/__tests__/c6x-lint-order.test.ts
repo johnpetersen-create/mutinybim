@@ -140,6 +140,7 @@ const ADDED_BUILDING_CODE = [
   "architecture.stair_landing",
   "architecture.stair_flight_rise",
   "architecture.stair_headroom",
+  "architecture.stair_blocked",
   "architecture.guard_height",
   "architecture.garage_clear_height",
   "architecture.garage_vehicle_barrier",

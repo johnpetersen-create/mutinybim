@@ -103,7 +103,7 @@ function cachedReport(ctx: RuleContext, resolved: ResolvedFallHazardParams): { r
   const key = `${FALL_HAZARD_RULE}:${resolved.guardHeightMm}:${resolved.minDropMm}:${resolved.nearMm ?? 0}:${resolved.minOpeningMm}:${resolved.includeConstructionOnly}`;
   return ctx.once(key, () => {
     try {
-      const scene = ctx.once("architecture.code.scene", () => lintScene(ctx.model, ctx.obstaclesNear));
+      const scene = ctx.once("architecture.code.scene", () => lintScene(ctx.model, ctx.obstaclesNear, ctx.unreadBodies));
       const report = fallHazards(ctx.model, {
         guardHeightMm: resolved.guardHeightMm,
         minDropMm: resolved.minDropMm,

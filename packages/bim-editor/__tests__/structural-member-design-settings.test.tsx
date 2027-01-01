@@ -4,6 +4,8 @@ import { DEFAULT_SETTINGS, MAX_ELEMENT_IDS_PER_EDIT, applyChangeset, asElementId
 import { PackSet, withPackSet } from '@permitzip/bim-kernel/packs'
 import { executeCommand } from '@permitzip/bim-kernel/commands'
 import { FIRST_PARTY_ADDONS } from '@permitzip/bim-first-party'
+import { structuralLoadPath } from '@permitzip/bim-pack-structural'
+import { twoBayFrame } from '../../bim-pack-structural/__tests__/two-bay-frame'
 import { StructuralMemberDesignSettings } from '../src/editor/structural/StructuralMemberDesignSettings'
 import { aggregateStructuralField, structuralMembersOf } from '../src/editor/structural/member-settings'
 import type { SubmitCommand } from '../src/editor/views-sheets/types'
@@ -111,6 +113,30 @@ function commandSession(start: ModelState) {
 }
 
 describe('StructuralMemberDesignSettings', () => {
+  it.each(['arch.slab', 'struct.roof_deck', 'struct.floor_deck', 'struct.metal_deck'])('edits a one-way %s through the registered weight and clears its load warning', (classId) => {
+    const base = inPacks(() => twoBayFrame())
+    const floor = base.elements['DECK-1']
+    if (floor?.kind !== 'slab') throw new Error('Missing deck')
+    const start = { ...base, settings: { ...base.settings, unitSystem: 'imperial' as const }, elements: { ...base.elements, 'DECK-1': { ...floor, classId } } }
+    const editor = commandSession(start)
+    const warnings = () => inPacks(() => structuralLoadPath(editor.head()).problems.filter(p => p.includes('no stated self-weight')))
+    expect(warnings()).toHaveLength(1)
+    renderSettings(start, ['DECK-1'], editor.submit)
+    const input = screen.getByLabelText('Deck self-weight (psf)')
+    const apply = () => inPacks(() => fireEvent.click(screen.getByRole('button', { name: 'Apply to 1 member' })))
+    fireEvent.change(input, { target: { value: '-1' } })
+    apply()
+    expect(warnings()).toHaveLength(1)
+    fireEvent.change(input, { target: { value: '0' } })
+    apply()
+    expect(warnings()).toHaveLength(0)
+    fireEvent.change(input, { target: { value: '50' } })
+    apply()
+    expect(inPacks(() => structuralLoadPath(editor.head()).beams.find(b => b.id === 'B2')?.uniformDead)).toBeCloseTo(1276 * 4.4482216152605 / 0.3048)
+    inPacks(() => fireEvent.click(screen.getByRole('button', { name: 'Use type default' })))
+    expect(warnings()).toHaveLength(1)
+  })
+
   it('shows one member’s inherited values, member overrides and source, then exposes only structural fields in the existing type editor', () => {
     const model = modelOf()
     const submit = jest.fn<ReturnType<SubmitCommand>, Parameters<SubmitCommand>>(() => null)

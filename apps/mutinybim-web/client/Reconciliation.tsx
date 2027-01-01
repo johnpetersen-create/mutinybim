@@ -25,7 +25,11 @@ const impact = z.object({
   branchId: words, total: z.number(), truncated: z.boolean(),
   sample: z.array(z.object({ id: words, kind: words, nearby: z.boolean() })),
 })
-const preview = z.looseObject({ sync, upstream: origin, forkBase: origin, canStage: z.boolean(), revision: z.number(), destination: z.number(), rows: z.array(row), missing: z.array(words),
+const handoff = z.discriminatedUnion('action', [
+  z.looseObject({ action: z.literal('useSnapshot'), snapshot: words }),
+  z.looseObject({ action: z.enum(['fork', 'requestPermission', 'compareLatest', 'unavailable']) }),
+])
+const preview = z.looseObject({ sync, handoff: handoff.optional(), snapshot: words.optional(), upstream: origin, forkBase: origin, canStage: z.boolean(), revision: z.number(), destination: z.number(), rows: z.array(row), missing: z.array(words),
   branchScope: z.object({ kind: z.enum(['mapped', 'adopted']), objects: z.number(), maxBranches: z.number(), sampleLimit: z.number() }).optional(),
   branchCheck: words.optional(), branchImpacts: z.array(impact).optional(),
   problems: z.array(words), removed: z.array(words), branches: z.array(words), records: z.array(record) })
@@ -75,12 +79,12 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
     setError('')
     setPage(0)
   }
-  async function request(stage = false) {
+  async function request(stage = false, snapshot = data?.snapshot) {
     setBusy(true)
     setError('')
     try {
       const response = fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ source, revision: revision === '' ? null : Number(revision), destination: data?.destination, expectedOrigin: data?.upstream, expectedForkBase: data?.forkBase,
+        body: JSON.stringify({ source, snapshot, revision: revision === '' ? null : Number(revision), destination: data?.destination, expectedOrigin: snapshot ? { modelId: source, revision: Number(revision) } : data?.upstream, expectedForkBase: data?.forkBase,
           choices: [...choices.values()], name: stage ? name : undefined }) })
       if (stage) {
         const result = await readAnswer(response, z.looseObject({ branch: words }), 'create the branch')
@@ -98,7 +102,7 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
     setError('')
     try {
       await readAnswer(fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ source, revision: p.revision, destination: p.destination, expectedOrigin: p.upstream, expectedForkBase: p.forkBase,
+        body: JSON.stringify({ source, revision: p.revision, destination: p.destination, expectedOrigin: p.snapshot ? null : p.upstream, expectedForkBase: p.forkBase,
           markReviewed: true, choices: [] }) }), z.object({ reviewed: z.literal(true) }), 'save the review marker')
       const reviewed = { revision: p.upstream?.revision ?? p.revision, destinationRevision: p.destination }
       const status = { ...p.sync, tracking: "tracking" as const, reviewed, localRevisions: 0,
@@ -152,14 +156,28 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 flex-1 text-sm">Source model<NativeSelect value={source} onChange={e => { reset(); setSource(e.target.value); setRevision('') }}>
-            {options?.sources.map(m => <option key={m.id} value={m.id}>{m.name}{m.sync?.upstreamRevisions ? ' · +' + m.sync.upstreamRevisions + ' upstream' : m.sync ? ' · Tracked' : ''}{!m.canStage && ' · Preview only'}</option>)}
+            {options?.sources.map(m => <option key={m.id} value={m.id}>{m.name}{m.sync?.upstreamRevisions ? ' · +' + m.sync.upstreamRevisions + ' upstream' : m.sync ? ' · Tracked' : ''}{!m.canStage && ' · Shared'}</option>)}
           </NativeSelect></label>
           <label className="w-32 text-sm">Main revision<Input type="number" min="0" value={revision} placeholder="Latest" onChange={e => { reset(); setRevision(e.target.value) }} /></label>
           <Button disabled={!source} onClick={() => { reset(); setRevision('') }} variant="outline">Reset</Button>
           <Button disabled={!source} onClick={() => void request()}>{data ? 'Preview selection' : 'Compare'}</Button>
         </div>
         {options && !options.sources.length && <p>Choose another model you own or ask its owner for edit access.</p>}
-        {canStage === false && <p role="status">Preview only. You can compare this shared model and inspect changes in 3D. To create a branch, use a source you own.</p>}
+        {canStage === false && <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+          <span>Preview only.</span>
+          {!data?.handoff && <span>Compare to check for a retained copy of this revision.</span>}
+          {data?.handoff?.action === 'requestPermission' && <span>Ask the owner to allow a fork of r{data.revision} on your personal share. Then preview again.</span>}
+          {data?.handoff?.action === 'compareLatest' && <span>No retained copy of r{data.revision}. Reset and compare the latest Main to check fork access.</span>}
+          {data?.handoff?.action === 'unavailable' && <span>Could not verify fork access. Check My models and try again.</span>}
+          {data?.handoff?.action === 'fork' && <>
+            <Button asChild size="sm" variant="outline"><a href={'/models/' + encodeURIComponent(source) + '/fork'} target="_blank" rel="noopener noreferrer">Fork to My models</a></Button>
+            <span>After saving a copy, return here and preview your selection again.</span>
+          </>}
+          {data?.handoff?.action === 'useSnapshot' && <>
+            <Button size="sm" onClick={() => { if (data.handoff?.action === 'useSnapshot') void request(false, data.handoff.snapshot) }}>Use retained snapshot</Button>
+            <span>Preview these decisions using your copy of r{data.revision}. Later edits in the copy stay separate.</span>
+          </>}
+        </div>}
         {error && <p role="alert">{error}</p>}
         {busy && <p role="status">Checking model revisions…</p>}
         {data && <>

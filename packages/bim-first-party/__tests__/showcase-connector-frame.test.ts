@@ -80,6 +80,8 @@ describe("Showcase M-210: pipe square to a turned unit", () => {
     const words = (riser?.texts ?? []).map((t) => t.text);
     expect(words.filter((w) => /^FCU-/.test(w)).sort()).toEqual(["FCU-A", "FCU-B"]);
     expect(words.filter((w) => w.startsWith("CONDENSATE (M-"))).toEqual(["CONDENSATE (M-210 DEMO)", "CONDENSATE (M-210 DEMO)"]);
+    // Neither drain has a cleanout, so none is drawn.
+    expect(words).not.toContain("CO");
     expect(riser && riser.extent.max.x - riser.extent.min.x).toBeLessThanOrEqual(240.5);
     const { center, size } = frameForViewport(m, viewport, view);
     const plan = m.elements[CONNECTOR_FRAME_PLAN];

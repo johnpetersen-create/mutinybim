@@ -13,6 +13,11 @@ export function joinStretches(stretches: readonly Stretch[]): Stretch[] {
   return out;
 }
 
+/** Length covered in the stretches' units. Overlaps and repeated spans count once. */
+export function coveredStretchLength(stretches: readonly Stretch[]): number {
+  return joinStretches(stretches).reduce((total, [from, to]) => total + (to - from), 0);
+}
+
 /** What is left of `of` outside `covered`, stretches shorter than `tolerance` left out. */
 export function uncoveredStretches(of: readonly Stretch[], covered: readonly Stretch[], tolerance = 0): Stretch[] {
   const cuts = joinStretches(covered);

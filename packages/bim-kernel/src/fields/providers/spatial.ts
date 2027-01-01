@@ -1,10 +1,9 @@
 import { PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
 import { PRODUCT_SELECTION_STATES, productValues } from "../../qto/product-values";
-import { activePackSet } from "../../packs/scope";
-import { packSetReadsRecorded, type PackSet } from "../../packs/set";
 import { livePartType } from "../../parts";
 import { measureElement } from "../../qto/measure";
-import { runSegmentProduct, systemRunLength } from "../../qto/run-bill-of-materials";
+import { runSegmentProduct } from "../../qto/run-bill-of-materials";
+import { systemRunFields } from "./system-run-fields";
 import { SPOOL_VALUE_KEY, isSpoolDomain, spoolOfSegment } from "../../qto/spools";
 import { partDisplayName } from "../../part-display-name";
 import { locatingSheets as shownOnSheets } from "../../drawing/sheet-lookup";
@@ -466,29 +465,6 @@ const systemProductField = {
 
 const systemProduct = (el: BimElement) => (el.kind === "mep_system" ? productValues(el.values ?? {}) : null);
 
-// The system's runs, measured: re-read when any run changes.
-// The filter, quantity and size columns share the same measurement. Keep
-// only scalar values here so a schedule does not retain a second list of ids.
-type RunFields = { length: number; sizes: string } | null;
-const runFieldsByModel = new WeakMap<Elements, { set: PackSet; values: Map<string, RunFields> }>();
-function runFields(elements: Elements, id: string): RunFields {
-  let index;
-  if (isFrozenElements(elements) && !packSetReadsRecorded()) {
-    const set = activePackSet();
-    index = runFieldsByModel.get(elements);
-    if (!index || index.set !== set) {
-      index = { set, values: new Map<string, RunFields>() };
-      runFieldsByModel.set(elements, index);
-    }
-    const cached = index.values.get(id);
-    if (cached !== undefined) return cached;
-  }
-  const runs = systemRunLength(elements, id);
-  const result = runs ? { length: runs.quantity, sizes: runs.sizes.map((s) => s.size).join(", ") } : null;
-  index?.values.set(id, result);
-  return result;
-}
-
 const systemRunsField = {
   classes: SYSTEM_CLASS,
   group: "Quantities",
@@ -531,12 +507,24 @@ const SYSTEM_PRODUCT_FIELDS: ProviderField[] = [
   {
     ...systemRunsField, path: "system_run_length", label: "Run length", valueType: "quantity", kind: "length", unit: "m", aggregation: "sum",
     description: "Centreline length of the system's runs, slope included.",
-    read: (el, ctx) => (el.kind === "mep_system" ? runFields(ctx.elements, el.id)?.length ?? null : null),
+    read: (el, ctx) => (el.kind === "mep_system" ? systemRunFields(ctx.elements, el.id)?.length ?? null : null),
   },
   {
     ...systemRunsField, path: "system_run_sizes", label: "Run sizes", valueType: "text",
     description: "The sizes of the system's runs, longest first.",
-    read: (el, ctx) => (el.kind === "mep_system" ? textOrNull(runFields(ctx.elements, el.id)?.sizes ?? null) : null),
+    read: (el, ctx) => (el.kind === "mep_system" ? textOrNull(systemRunFields(ctx.elements, el.id)?.sizes ?? null) : null),
+  },
+  {
+    ...systemRunsField, path: "system_new_run_length", label: "New run length", valueType: "quantity", kind: "length", unit: "m", aggregation: "sum",
+    deps: { elementKinds: ["run_segment", "organization"] },
+    description: "Centreline length of the runs the job builds in the system, slope included. Empty when they were all there before the job.",
+    read: (el, ctx) => (el.kind === "mep_system" ? systemRunFields(ctx.elements, el.id, "new")?.length ?? null : null),
+  },
+  {
+    ...systemRunsField, path: "system_new_run_sizes", label: "New run sizes", valueType: "text",
+    deps: { elementKinds: ["run_segment", "organization"] },
+    description: "The sizes of the runs the job builds in the system, longest first.",
+    read: (el, ctx) => (el.kind === "mep_system" ? textOrNull(systemRunFields(ctx.elements, el.id, "new")?.sizes ?? null) : null),
   },
 ];
 

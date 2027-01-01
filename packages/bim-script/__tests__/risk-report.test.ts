@@ -17,7 +17,7 @@ const READS = { levels: true, kinds: ["room", "space", "question", "run_segment"
  * to a point. A second crossing on L1 is in no room, and one on L2 too (L2
  * has no rooms). One question is answered and does not count.
  */
-async function seed(extraRooms = 0): Promise<{ model: ModelState; supply: string }> {
+async function seed(extraRooms = 0, officeDepth = 20): Promise<{ model: ModelState; supply: string }> {
   const empty: ModelState = { modelId: "risk", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   let supply = "";
   const script = defineScript({
@@ -32,7 +32,7 @@ async function seed(extraRooms = 0): Promise<{ model: ModelState; supply: string
       const l1 = building.level(ctx, { id: "L1", name: "L1", elevation: ft(0) });
       const l2 = building.level(ctx, { id: "L2", name: "L2", elevation: ft(15) });
       building.room(ctx, { id: "room-101", level: l1, number: "101", name: "Mech", outline: [at(0, 0), at(20, 0), at(20, 20), at(0, 20)] });
-      building.room(ctx, { id: "room-102", level: l1, number: "102", name: "Office", outline: [at(20, 0), at(40, 0), at(40, 20), at(20, 20)] });
+      building.room(ctx, { id: "room-102", level: l1, number: "102", name: "Office", outline: [at(20, 0), at(40, 0), at(40, officeDepth), at(20, officeDepth)] });
       for (let i = 0; i < extraRooms; i++) {
         const x = 100 + i * 25;
         building.room(ctx, { id: "busy-" + i, level: l2, number: String(210 + i), name: "Waiting",
@@ -50,7 +50,7 @@ async function seed(extraRooms = 0): Promise<{ model: ModelState; supply: string
       cross(l1, "b", 10, 32);
       cross(l2, "c", 30, 10);
       documents.addQuestion(ctx, { id: "q-duct", text: "Can the supply duct drop 6 in. here?", askOf: "Mechanical", elementIds: [supply] });
-      if (!extraRooms) documents.addQuestion(ctx, { id: "q-wall", text: "Is this partition full height?", askOf: "Architect", point: { levelId: l1, position: pin(30, 10) } });
+      if (!extraRooms) documents.addQuestion(ctx, { id: "q-wall", text: "Is this partition full height?", askOf: "Architect", point: { levelId: l1, position: pin(30, officeDepth / 2) } });
       documents.addQuestion(ctx, { id: "q-done", text: "Ceiling height in 101?", askOf: "Architect", point: { levelId: l1, position: pin(5, 5) } });
       ctx.edit({ type: "answer_question", questionId: "q-done", answer: "9 ft." });
     },
@@ -73,6 +73,18 @@ let supply: string;
 beforeAll(async () => { ({ model, supply } = await seed()); });
 
 const HARD = { types: ["hard"] } as const;
+
+it("ranks the full population before limiting the density report", async () => {
+  const { model: smallOffice } = await seed(0, 5);
+  const options = { clashes: HARD, maxBuckets: 1 };
+  const counts = await report(smallOffice, options);
+  expect(counts.buckets[0]).toMatchObject({ key: "room:room-101", total: 2 });
+  const dense = await report(smallOffice, { ...options, orderBy: "density" });
+  expect(dense.buckets).toHaveLength(1);
+  expect(dense.buckets[0]).toMatchObject({ key: "room:room-102", total: 1, density: { total: 10 } });
+  expect(dense.totals).toEqual(counts.totals);
+  expect(dense.omittedBuckets).toBe(counts.omittedBuckets);
+});
 
 it("puts each clash and open question once in its room, else its level, with counts and density side by side", async () => {
   const r = await report(model, { clashes: HARD });

@@ -133,6 +133,25 @@ export function changeWorkReader(elements: ModelState["elements"]): (el: BimElem
 }
 
 /**
+ * Whether the job builds an element, as a price counts it: false for what was
+ * there before the job, whether it stays or is demolished.
+ *
+ * The organization is read only when the answer needs it, so a live schedule
+ * of a model with no phases of its own doesn't pay for them on each edit.
+ */
+export function newWorkReader(elements: ModelState["elements"]): (el: BimElement) => boolean {
+  const builtInOrder = !elements[EXISTING_PHASE_ID] && !elements[DEFAULT_PHASE_ID];
+  let work: ReturnType<typeof changeWorkReader> | null = null;
+  return (el) => {
+    if (!isOrganized(el)) return true;
+    const created = el.phaseCreated ?? DEFAULT_PHASE_ID;
+    if (builtInOrder && el.phaseDemolished === undefined && (created === DEFAULT_PHASE_ID || created === EXISTING_PHASE_ID)) return created === DEFAULT_PHASE_ID;
+    work ??= changeWorkReader(elements);
+    return work(el).includes("new");
+  };
+}
+
+/**
  * Elements whose work changed when the list of phases did (one moved before
  * Existing), including those whose own records are the same. Usually none: renaming a
  * phase, or adding one nothing was in, moves no element.

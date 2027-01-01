@@ -8,7 +8,7 @@
  * whose class adds no symbol are left to the cut. Pure, no three.js: plan
  * model millimetres in, segments and texts out.
  */
-import { taggedInView, viewModelLevel, activeClassRegistry, classPlanGraphicsFace, drawViewGraphics, elementValues, graphicSegments, kindRowOf, graphicsForPlan, planGraphicsContext, planGraphicsOf, planGeneratedLabels, planKeyOf, type BimElement, type ElementId, type ModelState, type PartInstance, type PlanGraphic, type PlanPen, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { paperMoveInModel, siteOf, viewRotationDeg, taggedInView, viewModelLevel, activeClassRegistry, classPlanGraphicsFace, drawViewGraphics, elementValues, graphicSegments, kindRowOf, graphicsForPlan, planGraphicsContext, planGraphicsOf, planGeneratedLabels, planKeyOf, type BimElement, type ElementId, type ModelState, type PartInstance, type PlanGraphic, type PlanPen, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { kernelToScene } from "./coords";
 import type { CategoryView } from "./live-display";
 
@@ -77,14 +77,14 @@ function drawsSymbols(el: BimElement, model: ModelState, opts: LivePlanOptions):
   return !opts.hasBody(el.id) && kindRowOf(el.kind)?.planGraphics !== undefined;
 }
 
-function take(g: PlanGraphic, owner: string, segments: LivePlanSegment[], texts: LivePlanText[], labelHidden = false): void {
+function take(g: PlanGraphic, owner: string, segments: LivePlanSegment[], texts: LivePlanText[], labelHidden = false, labelMove?: Vec2): void {
   if (g.form === "text") {
     texts.push({ at: g.at, text: g.text, heightMm: g.heightMm, rotationDeg: g.rotationDeg, owner });
     return;
   }
   if (g.form === "tag_place") {
     // The printed plan's rule: another discipline's members print without their labels unless the view asks.
-    if (!labelHidden && g.text !== undefined && g.text.trim().length > 0) texts.push({ at: g.at, text: g.text, heightMm: g.heightMm ?? 2.5, rotationDeg: g.rotationDeg, owner });
+    if (!labelHidden && g.text !== undefined && g.text.trim().length > 0) texts.push({ at: labelMove ? { x: g.at.x + labelMove.x, y: g.at.y + labelMove.y } : g.at, text: g.text, heightMm: g.heightMm ?? 2.5, rotationDeg: g.rotationDeg, owner });
     return;
   }
   if (g.pen === "none") return;
@@ -102,6 +102,7 @@ export function livePlanSymbols(model: ModelState, opts: LivePlanOptions): LiveP
   const props = plan?.viewHints;
   const generated = props && planGeneratedLabels(model, { props }, opts.view?.id ? taggedInView(model, opts.view.id) : new Set());
   const ctx = plan ?? planGraphicsContext(model, { scale: opts.scale, levelId: opts.levelId, detail: opts.detail, drawing: "view", lookingUp });
+  const turnDeg = props ? viewRotationDeg(siteOf(model), { viewType: lookingUp ? "ceiling_plan" : "floor_plan", props }) : 0;
   const segments: LivePlanSegment[] = [];
   const texts: LivePlanText[] = [];
   for (const el of elementValues(model.elements)) {
@@ -113,7 +114,9 @@ export function livePlanSymbols(model: ModelState, opts: LivePlanOptions): LiveP
     if (!drawsSymbols(el, model, opts)) continue;
     const graphics = planGraphicsOf(el, ctx);
     if (!graphics) continue;
-    for (const g of graphics) take(g, el.id, segments, texts, labelHidden);
+    const move = el.kind === "opening" ? props?.openingMarks?.[el.id]?.move : undefined;
+    const labelMove = move && paperMoveInModel(move, opts.scale, turnDeg);
+    for (const g of graphics) take(g, el.id, segments, texts, labelHidden, labelMove);
   }
   liveViewGraphics(model, props ? { ...opts, lookingUp, view: { ...opts.view, props } } : opts, segments, texts);
   return segments.length === 0 && texts.length === 0 ? EMPTY : { segments, texts };

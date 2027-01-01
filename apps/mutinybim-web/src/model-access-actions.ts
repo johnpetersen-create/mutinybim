@@ -7,7 +7,8 @@ import { EMAIL_SHAPE } from "./mailer";
 import { isLinkedAlias } from "./linked-alias";
 import type { ModelCreator } from "./model-creation";
 import { roleOf } from "./organization-permissions";
-import type { Organization } from "./organizations";
+import { reservationLimit } from "./config";
+import type { Directory, Organization } from "./organizations";
 import { canRepresent } from "./showcases";
 
 export class ModelAccessRefusal extends Error {
@@ -24,7 +25,7 @@ interface Host {
   refreshMember?: (modelId: string, person: string) => Promise<unknown>;
   db: WebStore;
   creator: Pick<ModelCreator, "create">;
-  modelLimit: (owner: string) => number;
+  modelLimit: (owner: string, directory?: Directory) => number | null | Promise<number | null>;
   refresh: (model: string) => Promise<void>;
   origin: string;
 }
@@ -120,9 +121,11 @@ export function modelAccessActions({ db, creator, modelLimit, refresh, origin, f
 
     if (action === "status") {
       const model = modelId === "new" ? null : await owned(modelId);
-      const { groups } = await db.organizations.read(user.id, model?.id);
+      const directory = await db.organizations.read(user.id, model?.id);
+      const { groups } = directory;
+      const slots = model ? {} : { modelLimit: await modelLimit(user.id, directory) };
       await recheck();
-      return { action, modelId, name: model?.name ?? null, moreOrganizations: groups.length > 100,
+      return { action, modelId, ...slots, name: model?.name ?? null, moreOrganizations: groups.length > 100,
         organizations: groups.slice(0, 100).map(group => ({
           id: group.id, name: group.name, role: roleOf(group), grant: group.grant ?? "none", canRepresent: canRepresent(group),
         })) };
@@ -150,11 +153,13 @@ export function modelAccessActions({ db, creator, modelLimit, refresh, origin, f
       }
       if (prior?.state === "ready") return ready(prior.model_id);
 
-      const group = organization ? (await db.organizations.read(user.id)).groups.find(g => g.id === organization) : undefined;
+      const directory = organization ? await db.organizations.read(user.id) : undefined;
+      const group = directory?.groups.find(g => g.id === organization);
       if (organization && !group?.role) throw membership;
+      const limit = apply ? reservationLimit(await modelLimit(user.id, directory)) : null;
       await recheck();
-      if (!apply) return { ...details, modelId, name, ready: false, ...audience(group, grant ?? "none") };
-      const result = await creator.create(user.id, requestId, name, start, modelLimit(user.id),
+      if (limit === null) return { ...details, modelId, name, ready: false, ...audience(group, grant ?? "none") };
+      const result = await creator.create(user.id, requestId, name, start, limit,
         organization && grant ? { organization_id: organization, organization_role: grant } : undefined);
       if (result === "quota") throw new ModelAccessRefusal(409, "Free a model slot before creating another model.");
       if (result === "conflict") throw conflict;

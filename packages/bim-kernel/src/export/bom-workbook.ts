@@ -371,6 +371,11 @@ export function buildBomWorkbook(model: ModelState, options: BomWorkbookOptions 
   const completeness: "Complete" | "Incomplete" | "Empty" =
     totalBomLines === 0 ? "Empty" : incompleteReasons.length === 0 ? "Complete" : "Incomplete";
 
+  const { partIds, segmentIds } = bill.existing;
+  const leftOut = [
+    ...(partIds.length > 0 ? [`${partIds.length} part${partIds.length === 1 ? "" : "s"}`] : []),
+    ...(segmentIds.length > 0 ? [`${segmentIds.length} run segment${segmentIds.length === 1 ? "" : "s"}`] : []),
+  ];
   const scopeNotes = [
     checked.families !== undefined
       ? (checked.families.length === 0 ? "Families: none (parts excluded)" : `Families: ${checked.families.join(", ")}`)
@@ -378,6 +383,7 @@ export function buildBomWorkbook(model: ModelState, options: BomWorkbookOptions 
     runsRequested
       ? (checked.runSystemKinds !== undefined ? `Runs: ${checked.runSystemKinds.join(", ")}` : "Runs: all systems")
       : "Runs: excluded",
+    ...(leftOut.length > 0 ? [`There before the job, not listed: ${leftOut.join(" and ")}`] : []),
   ].join("; ");
 
   const summaryRows: readonly (readonly WorkbookCell[])[] = [

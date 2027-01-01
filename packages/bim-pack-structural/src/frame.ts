@@ -1,3 +1,4 @@
+import { FLOOR_WEIGHT_KEY, isOneWayFloor } from "./one-way-floor";
 import { isSteelJoist } from "./steel-joist";
 import { readFootingOutline } from "./footing-outline";
 import { beamVerticalDepthMm, beamSizeComponents, elementsOfKind, kindsWrittenSince, memberSectionOutline, paramValue } from "@permitzip/bim-kernel";
@@ -227,7 +228,7 @@ function deckValues(elements: Elements, el: BimElement): Pick<FrameDeck, "selfWe
   const number = (key: string): number | null => { const v = elementTypeValue(elements, el, key); return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null; };
   const source = elementTypeValue(elements, el, "struct.deck_capacity_source");
   return {
-    selfWeightPsf: number("struct.deck_self_weight"), superimposedDeadPsf: number("struct.deck_superimposed_dead"), allowablePsf: number("struct.deck_allowable_load"),
+    selfWeightPsf: number(FLOOR_WEIGHT_KEY), superimposedDeadPsf: number("struct.deck_superimposed_dead"), allowablePsf: number("struct.deck_allowable_load"),
     maxSpanMm: number("struct.deck_max_span"), capacitySource: typeof source === "string" && source.trim() ? source.trim() : null,
   };
 }
@@ -503,7 +504,7 @@ function read(elements: Elements): Frame {
 
   for (const sl of elementsOfKind(elements, "slab")) {
     // Only a one-way deck (a span direction) is structure; other slabs are not read.
-    if (sl.placement?.kind !== "area" || sl.placement.spanDirectionDeg === undefined) continue;
+    if (!isOneWayFloor(sl)) continue;
     const at = placementOf(sl);
     const p = at?.p;
     if (!at || p?.kind !== "area" || p.spanDirectionDeg === undefined) {

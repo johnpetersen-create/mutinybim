@@ -281,7 +281,7 @@ describe("c5x two-bay frame: the load path reaches the right footings (hand chec
 
   it("reports the beams, columns and a clean walk", () => {
     const r = inPack(() => structuralLoadPath(model));
-    expect(r.problems).toEqual([]);
+    expect(r.problems).toEqual(["DECK-1 has no stated self-weight, so its own weight isn't counted"]);
     expect(r.unsupportedBeamEnds).toEqual([]);
     const b2 = r.beams.find((b) => b.id === "B2");
     expect(b2 && { start: b2.startColumnId, end: b2.endColumnId, live: round(to(b2.uniformLive, "plf")), dead: round(to(b2.uniformDead, "plf")), rtu: b2.pointLoads.map((p) => [p.from, round(to(p.load, "lbf")), round(to(p.at, "ft"))]) }).toEqual({ start: "C2A", end: "C2B", live: 500, dead: 26, rtu: [["RTU-1", 2000, 10]] });

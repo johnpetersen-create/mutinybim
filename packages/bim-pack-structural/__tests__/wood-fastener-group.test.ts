@@ -63,6 +63,86 @@ describe("each fastener at its own angle", () => {
   });
 });
 
+describe("rows follow the load", () => {
+  const wide = { start_in: null, end_in: null, low_in: -10, high_in: 10 };
+  const across = { ...EX.loads[0]!, name: "Down", y_lb: -400, at: { x_in: 0, y_in: 0 } };
+  const along = { ...EX.loads[1]!, name: "Along", x_lb: 400, at: { x_in: 0, y_in: 0 } };
+  const on = (at: readonly (readonly [number, number])[], load: WoodFastenerGroupInput["loads"][number], main: Partial<WoodFastenerGroupInput["main"]> = {}) => {
+    const c = at.reduce(([x, y], p) => [x + p[0] / at.length, y + p[1] / at.length], [0, 0]);
+    return run({ ...EX, main: { ...EX.main, outline: wide, ...main }, fasteners: at.map(([x_in, y_in]) => ({ x_in, y_in })), loads: [{ ...load, at: { x_in: c[0], y_in: c[1] } }] });
+  };
+  it("across the grain, bolts side by side along it are two rows: 5D between them at l/D 7", () => {
+    // 3.5/0.5 = 7, so 5 x 0.5 = 2.5 in.
+    expect(on([[0, 0], [2, 0]], across).errors).toMatch(/spacing between rows is 2.00 in., under the least allowed 2.50 in/);
+    expect(on([[0, 0], [2.5, 0]], across).status).toBe("passes");
+    // Along the grain the same two are one row, at the full 4D.
+    expect(on([[0, 0], [2, 0]], along).status).toBe("passes");
+  });
+  it("across the grain, bolts stacked over each other are one row: 3D, and the group action of four", () => {
+    const thin = { thickness_in: 1 };
+    expect(on([0, 1.25, 2.5, 3.75].map((y) => [0, y] as const), across, thin).errors).toMatch(/spacing in a row is 1.25 in., under the least allowed 1.50 in/);
+    const four = on([0, 1.6, 3.2, 4.8].map((y) => [0, y] as const), across, thin);
+    const one = on([[0, 0]], across, thin);
+    // 1.6 in. of the full 2 in. (4D): 0.8. Cg takes the rest off.
+    expect((four.rows[0]?.fasteners[0]?.capacityLb ?? 0) / (one.rows[0]?.fasteners[0]?.capacityLb ?? 1)).toBeLessThan(0.8);
+    expect(four.out.issues.map((x) => x.message).join()).toMatch(/run across it/);
+  });
+  it("fasteners over 5 in. apart across the grain are refused by their own distance, not by the least gap", () => {
+    // Rows at -5, -2.5 and 5: 10 in. from first to last.
+    expect(on([[0, -5], [0, -2.5], [0, 5]], along).errors).toMatch(/10.00 in. apart across the grain/);
+    expect(on([[0, -2.6], [0, 2.6]], across).errors).toMatch(/5.20 in. apart across the grain/);
+  });
+  it("uses the widest row gap at a slender bolt's edge", () => {
+    // 7D in the wood. The 4 in. gap requires 2 in. to the edge,
+    // even though the next gap is just 1 in.
+    const near = { outline: { start_in: null, end_in: null, low_in: -1, high_in: 10 } };
+    expect(on([[0, 0], [0, 4], [0, 5]], along, near).errors).toMatch(/edge distance is 1.00 in., under the least allowed 2.00 in/);
+  });
+  it("uneven spacing shares the load by its largest gap", () => {
+    const z = (xs: number[]) => on(xs.map((x) => [x, 0] as const), along, { gross_area_in2: 8 }).rows[0]?.fasteners[0]?.capacityLb ?? 0;
+    expect(z([0, 2, 12])).toBeCloseTo(z([0, 10, 20]), 6);
+    expect(z([0, 2, 12])).toBeLessThan(z([0, 2, 4]));
+  });
+  it("the smallest geometry factor serves every bolt in the group", () => {
+    // Ends at 3.5D and 5.5D for a bolt pushed toward the end: 0.5 for the first, and for both.
+    const end = { outline: { ...wide, end_in: 1.75 } };
+    const [far, near] = on([[-4, 0], [0, 0]], along, end).rows[0]?.fasteners ?? [];
+    expect(far?.capacityLb).toBeCloseTo(near?.capacityLb ?? 0, 9);
+    const clear = on([[-4, 0], [0, 0]], along).rows[0]?.fasteners[0]?.capacityLb ?? 0;
+    expect((far?.capacityLb ?? 0) / clear).toBeCloseTo(0.5, 6);
+  });
+  it("uses the measured projection for an oblique load on a long straight row", () => {
+    // Both alternative row readings span eight inches along the wood and zero across.
+    expect(on([[0, 0], [4, 0], [8, 0]], { ...along, y_lb: 400 }).errors).toBe("");
+  });
+  it("checks the higher shear from either end when twist and net load act together", () => {
+    const narrow = { outline: { start_in: -20, end_in: 20, low_in: -2.75, high_in: 2.75 } };
+    for (const twist of [1600, -1600]) {
+      // 400 lb in opposite directions from twist plus 100 lb down on each bolt.
+      const r = on([[0, 0], [4, 0]], { ...across, y_lb: -200, twist_lb_in: twist }, narrow);
+      expect(r.value("utilisation_main_shear_1")).toBeCloseTo(500 / 240.625, 2);
+    }
+  });
+  it("pairs close staggered rows for group action but keeps their real geometry", () => {
+    // Four bolts per row, offset 4 in. At a 0.8 in. row gap they share
+    // like eight at 4 in. At exactly one quarter, they stay four at 8 in.
+    const capacity = (gap: number) => on([0, 8, 16, 24].flatMap((x) => [[x, 0] as const, [x + 4, gap] as const]), along).rows[0]?.fasteners[0]?.capacityLb ?? 0;
+    const line = (n: number, spacing: number) => on(Array.from({ length: n }, (_, x) => [x * spacing, 0] as const), along).rows[0]?.fasteners[0]?.capacityLb ?? 0;
+    expect(capacity(0.8)).toBeGreaterThan(0);
+    expect(capacity(0.8)).toBeCloseTo(line(8, 4), 5);
+    expect(capacity(1)).toBeCloseTo(line(4, 8), 5);
+  });
+  it("a twist alone shears the wood between the bolts", () => {
+    // 1,600 lb-in on bolts 4 in. apart: 400 lb up and 400 lb down.
+    const twist = { ...across, y_lb: 0, twist_lb_in: 1600 };
+    const narrow = { outline: { start_in: -20, end_in: 20, low_in: -2.75, high_in: 2.75 } };
+    const r = on([[0, 0], [4, 0]], twist, narrow);
+    // Each bolt on the middle: 2.75 of 5.5 in., within five depths of an end. 2/3 x 150 x 3.5 x 2.75 x 0.25 = 240.6.
+    expect(r.value("utilisation_main_shear_1")).toBeCloseTo(400 / 240.6, 2);
+    expect(on([[0, 0], [4, 0]], twist, { ...narrow, shear: undefined }).errors).toMatch(/State its outline and its Fv'/);
+  });
+});
+
 describe("across the grain", () => {
   const on = (o: Partial<WoodFastenerGroupInput["main"]>, y = [-2, 2]) => run({ ...EX, main: { ...EX.main, ...o }, fasteners: y.flatMap((v) => [{ x_in: 0, y_in: v }, { x_in: 4, y_in: v }]) });
   it("the wood's shear at the connection, 2/3 Fv' b de (de/d)²", () => {

@@ -4,6 +4,7 @@ import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { elementViewCategory, organizationOf, VIEW_CATEGORY_LABELS, type Command, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import type { ModelEditBridge } from '../../view-input/bridge'
+import { OpeningMarkDialog } from '../OpeningMarkDialog'
 import { DrawingContextMenu } from './DrawingContextMenu'
 import { drawingMenuItems, elementTitle, hideElementInViewPatch, hideInViewPatch, likeThisIds, menuElementOf, type DrawingMenu, type DrawingMenuAction, type DrawingMenuTarget } from './drawing-menu-items'
 
@@ -53,6 +54,8 @@ function targetOf(e: MouseEvent<HTMLElement>, opts: DrawingContextMenuOptions): 
  */
 export function useDrawingContextMenu(opts: DrawingContextMenuOptions): { open: (e: MouseEvent<HTMLElement>) => void; element: ReactNode } {
   const [shown, setShown] = useState<Open | null>(null)
+  /** The door or window whose mark is being moved or hidden. */
+  const [markOf, setMarkOf] = useState<string | null>(null)
   // What the last menu was opened on: an item that asks first runs after the menu has closed.
   const lastTarget = useRef<DrawingMenuTarget | null>(null)
 
@@ -126,6 +129,7 @@ export function useDrawingContextMenu(opts: DrawingContextMenuOptions): { open: 
       } else opts.send(command, label)
       return
     }
+    if (action === 'opening_mark' && view) return setMarkOf(el.id)
     if (action === 'hide_element_in_view' && view) {
       const patch = hideElementInViewPatch(view, el)
       const command: Command = { type: 'set_view_properties', viewId: view.id, props: { hiddenElementIds: [...patch.hiddenElementIds] } }
@@ -154,5 +158,18 @@ export function useDrawingContextMenu(opts: DrawingContextMenuOptions): { open: 
     }
   }
 
-  return { open, element: <DrawingContextMenu at={shown?.at ?? null} menu={shown?.menu ?? null} onClose={() => setShown(null)} onRun={run} /> }
+  const marked = markOf ? opts.model.elements[markOf] : undefined
+  const saveMark = (command: Command, label: string): string | null => {
+    if (opts.modelEdit) return opts.modelEdit.submit(command, label)
+    return opts.send(command, label) ? null : "The mark wasn't changed. See the message above."
+  }
+  return {
+    open,
+    element: (
+      <>
+        <DrawingContextMenu at={shown?.at ?? null} menu={shown?.menu ?? null} onClose={() => setShown(null)} onRun={run} />
+        {marked && opts.view && <OpeningMarkDialog key={marked.id} model={opts.model} view={opts.view} openingId={marked.id} title={elementTitle(opts.model, marked)} onSave={saveMark} onClose={() => setMarkOf(null)} />}
+      </>
+    ),
+  }
 }

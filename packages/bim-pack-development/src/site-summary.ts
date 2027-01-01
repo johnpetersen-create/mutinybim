@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   canonicalJson,
+  compareLocationDensity,
   drawingCaps,
   layoutNote,
   materialIn,
@@ -17,15 +18,16 @@ import { formatMoney } from "@permitzip/bim-units";
 import type { ProFormaReport } from "./schematic-pro-forma";
 
 /**
- * A one-page site summary: zoning fit, yield, cost, embodied carbon (A1 to A3)
- * and optional side-by-side design options, each figure with its source and
- * state. It lines up reads that already exist and gives no verdict or score.
- * A block whose inputs are missing, unverified or withheld says so in words,
- * never as a number, and unestimated carbon never prints as zero.
+ * A one-page site summary: zoning fit, yield, cost, embodied carbon (A1 to A3),
+ * optional side-by-side design options and an optional design risk block, each
+ * figure with its source and state. It lines up reads that already exist and
+ * gives no verdict or score. A block whose inputs are missing, unverified or
+ * withheld says so in words, never as a number, and unestimated carbon never
+ * prints as zero.
  *
- * The Development add-on imports no other add-on, so the zoning and option
- * reads come in as plain structural records matching `civil.site_statistics`
- * and `checks.compareOptions`.
+ * The Development add-on imports no other add-on, so the zoning, option and
+ * risk reads come in as plain structural records matching
+ * `civil.site_statistics`, `checks.compareOptions` and `checks.riskReport`.
  */
 
 /** The civil site statistics fields the zoning and yield blocks read. */
@@ -165,6 +167,39 @@ export interface SiteSummaryOptionsRead {
   readonly warnings: readonly string[];
 }
 
+/** One located room or level bucket shaped like `checks.riskReport`'s `RiskBucket`. */
+export interface SiteSummaryRiskBucket {
+  readonly key: string;
+  readonly levelId: string;
+  readonly levelName: string;
+  readonly roomId?: string;
+  readonly roomName?: string;
+  readonly roomNumber?: string;
+  readonly area: number | null;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly total: number;
+  readonly density: Readonly<Record<string, number>> | null;
+  readonly changed?: number;
+}
+
+/** Design risk read shaped like `checks.riskReport`'s `RiskReport`. Counts and densities side by side; no composite score. */
+export interface SiteSummaryRiskRead {
+  readonly orderBy?: "count" | "density";
+  readonly bucket: "room" | "level";
+  readonly units: SiteSummaryUnits;
+  readonly areaUnit: "sf" | "m²";
+  readonly densityPer: "1,000 sf" | "100 m²";
+  readonly sources: readonly string[];
+  readonly totals: Readonly<Record<string, number>>;
+  readonly buckets: readonly SiteSummaryRiskBucket[];
+  readonly omittedBuckets: number;
+  readonly unlocated: { readonly total: number; readonly counts: Readonly<Record<string, number>> };
+  readonly outside: number;
+  readonly repeated: number;
+  readonly notChecked: number;
+  readonly changes?: { readonly label: string; readonly located: number; readonly unlocated: number };
+}
+
 /** Only the fields this page consumes. A comparison reports line coverage, not measured areas. */
 type ComparisonRow = Omit<SiteSummaryOptionRow, "carbon"> & {
   readonly carbon?: SiteSummaryOptionRow["carbon"] | {
@@ -226,6 +261,8 @@ export interface SiteSummaryInput {
   readonly carbon?: SiteSummaryCarbonRead | null;
   /** Optional side-by-side design option comparison (1 to 3 options beside baseline). */
   readonly options?: SiteSummaryOptionsRead | null;
+  /** Optional design risk read from `checks.riskReport`. Omitted or null: risk block is not included. */
+  readonly risk?: SiteSummaryRiskRead | null;
   /** Display unit system (`"imperial"` default, or `"metric"`). */
   readonly units?: SiteSummaryUnits;
 }
@@ -251,7 +288,7 @@ export interface SiteSummaryRow {
   readonly state: SiteSummaryState;
 }
 
-export type SiteSummaryBlockName = "zoning" | "yield" | "cost" | "carbon" | "options";
+export type SiteSummaryBlockName = "zoning" | "yield" | "cost" | "carbon" | "options" | "risk";
 
 export interface SiteSummaryBlock {
   readonly name: SiteSummaryBlockName;
@@ -275,10 +312,11 @@ export interface SiteSummary {
 }
 
 /** Ordered note slot ids owned by a site summary sheet. */
-export const SITE_SUMMARY_NOTE_SLOTS = ["title", "scope", "zoning", "yield", "cost", "carbon", "options", "footer"] as const;
+export const SITE_SUMMARY_NOTE_SLOTS = ["title", "scope", "zoning", "yield", "cost", "carbon", "options", "risk", "footer"] as const;
 export type SiteSummaryNoteSlot = (typeof SITE_SUMMARY_NOTE_SLOTS)[number];
 
 const MAX_SUMMARY_OPTIONS = 3;
+const MAX_RISK_SUMMARY_BUCKETS = 3;
 const FT_TO_M = 0.3048;
 const SQFT_TO_M2 = FT_TO_M * FT_TO_M;
 
@@ -293,6 +331,7 @@ const DEFAULT_SOURCE: Readonly<Record<SiteSummaryControl, string>> = {
 };
 
 const num = (n: number, digits = 0) => n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const densityNum = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 const pct = (n: number) => `${num(n, 1)}%`;
 const RANK: Readonly<Record<SiteSummaryState, number>> = { computed: 0, withheld: 1, not_estimated: 2, unverified: 3, not_set: 4 };
 
@@ -797,6 +836,144 @@ function optionsBlock(
   };
 }
 
+function formatRiskSourceCount(source: string, count: number): string {
+  if (source === "clashes") return `${num(count)} clash${count === 1 ? "" : "es"}`;
+  if (source === "questions:open") return `${num(count)} open question${count === 1 ? "" : "s"}`;
+  if (source.startsWith("ruleset:")) {
+    const ruleset = source.slice("ruleset:".length);
+    return `${num(count)} lint (${ruleset}) finding${count === 1 ? "" : "s"}`;
+  }
+  return `${num(count)} ${source}`;
+}
+
+function formatRiskCountsBreakdown(sources: readonly string[], counts: Readonly<Record<string, number>>, includeZero: boolean): string {
+  const parts: string[] = [];
+  for (const source of sources) {
+    const n = counts[source] ?? 0;
+    if (includeZero || n > 0) parts.push(formatRiskSourceCount(source, n));
+  }
+  return parts.join(", ");
+}
+
+function riskBucketLabel(bucket: SiteSummaryRiskBucket, kind: SiteSummaryRiskRead["bucket"]): string {
+  if (bucket.roomId) {
+    const room = [bucket.roomNumber, bucket.roomName].filter((s) => typeof s === "string" && s.trim().length > 0).join(" ") || bucket.roomId;
+    return `${room} (${bucket.levelName})`;
+  }
+  return kind === "room" ? `${bucket.levelName} (no room)` : bucket.levelName;
+}
+
+function riskBlock(risk: SiteSummaryRiskRead): SiteSummaryBlock {
+  if (risk.sources.length === 0) {
+    return {
+      name: "risk",
+      title: "Design risk",
+      state: "not_set",
+      rows: [],
+      notes: ["No risk sources were evaluated."],
+    };
+  }
+  const sourceList = risk.sources.join(", ");
+  const riskSource = `checks.riskReport (${sourceList})`;
+  const totalFindings = risk.sources.reduce((sum, s) => sum + (risk.totals[s] ?? 0), 0);
+  const unlocatedTotal = risk.unlocated.total;
+  const locatedTotal = Math.max(0, totalFindings - unlocatedTotal);
+  const unlocatedBreakdown = formatRiskCountsBreakdown(risk.sources, risk.unlocated.counts, false);
+
+  const rows: SiteSummaryRow[] = [
+    {
+      key: "total_findings",
+      label: "Total findings",
+      limit: null,
+      value: `${num(totalFindings)} (${num(locatedTotal)} located, ${num(unlocatedTotal)} unlocated)`,
+      result: null,
+      source: riskSource,
+      state: "computed",
+    },
+    {
+      key: "counts_by_source",
+      label: "Counts by source",
+      limit: null,
+      value: formatRiskCountsBreakdown(risk.sources, risk.totals, true),
+      result: null,
+      source: riskSource,
+      state: "computed",
+    },
+    {
+      key: "unlocated",
+      label: "Unlocated findings",
+      limit: null,
+      value: unlocatedTotal > 0
+        ? `${num(unlocatedTotal)} (${unlocatedBreakdown ? `${unlocatedBreakdown}; ` : ""}no room or level)`
+        : "0",
+      result: null,
+      source: "checks.riskReport (unlocated bucket)",
+      state: "computed",
+    },
+  ];
+
+  // Pick highest-density non-empty buckets (counts and density side by side; no blended score).
+  const nonEmpty = risk.buckets.filter((b) => b.total > 0);
+  const ranked = nonEmpty.sort(compareLocationDensity);
+  const limited = risk.omittedBuckets > 0 && risk.orderBy !== "density";
+
+  const shown = ranked.slice(0, MAX_RISK_SUMMARY_BUCKETS);
+  if (shown.length === 0) {
+    rows.push({
+      key: "top_locations",
+      label: limited ? "Supplied locations" : "Highest-density locations",
+      limit: null,
+      value: limited ? "None in supplied rows" : "None (0 located findings)",
+      result: null,
+      source: `checks.riskReport (${risk.bucket} buckets; ${sourceList})`,
+      state: "computed",
+    });
+  } else {
+    shown.forEach((b, i) => {
+      const breakdown = formatRiskCountsBreakdown(risk.sources, b.counts, false);
+      const countText = `${num(b.total)} finding${b.total === 1 ? "" : "s"}${breakdown ? ` (${breakdown})` : ""}`;
+      const densVal = b.density?.total;
+      const dens = typeof densVal === "number" && Number.isFinite(densVal) ? densVal : null;
+      const densityText = dens !== null
+        ? `${densityNum(dens)} / ${risk.densityPer}${b.area !== null ? ` (${num(b.area, 0)} ${risk.areaUnit})` : ""}`
+        : "density n/a (no area)";
+      const bucketKind = b.roomId ? "room" : "level";
+      rows.push({
+        key: `bucket_${i + 1}`,
+        label: riskBucketLabel(b, risk.bucket),
+        limit: null,
+        value: `${countText}; ${densityText}`,
+        result: null,
+        source: `checks.riskReport (${bucketKind} bucket; ${sourceList})`,
+        state: "computed",
+      });
+    });
+  }
+
+  const notes: string[] = [
+    `Counts and density per ${risk.densityPer} shown side by side; no composite score or ranking verdict.`,
+  ];
+  const remaining = Math.max(0, nonEmpty.length - shown.length) + Math.max(0, risk.omittedBuckets);
+  if (remaining > 0) {
+    if (limited) notes.push(`Density compared only within supplied locations (${num(remaining)} more in checks.riskReport).`);
+    else notes.push(`Showing ${num(shown.length)} highest-density ${shown.length === 1 ? "location" : "locations"} (${num(remaining)} more in checks.riskReport).`);
+  }
+  const qualifiers: string[] = [];
+  if (risk.notChecked > 0) qualifiers.push(`${num(risk.notChecked)} not-checked rule${risk.notChecked === 1 ? "" : "s"} excluded`);
+  if (risk.outside > 0) qualifiers.push(`${num(risk.outside)} finding${risk.outside === 1 ? "" : "s"} outside filter`);
+  if (risk.repeated > 0) qualifiers.push(`${num(risk.repeated)} shared finding${risk.repeated === 1 ? "" : "s"} counted once`);
+  if (risk.changes) qualifiers.push(`changes (${risk.changes.label}): ${num(risk.changes.located)} located, ${num(risk.changes.unlocated)} unlocated`);
+  if (qualifiers.length > 0) notes.push(`${qualifiers.join("; ")}.`);
+
+  return {
+    name: "risk",
+    title: "Design risk",
+    state: blockState(rows),
+    rows,
+    notes,
+  };
+}
+
 /** Lines up the summary blocks from reads that already exist. Pure: reads only its input. */
 export function siteSummary(input: SiteSummaryInput): SiteSummary {
   const units: SiteSummaryUnits = input.units ?? "imperial";
@@ -804,6 +981,7 @@ export function siteSummary(input: SiteSummaryInput): SiteSummary {
   const pf = input.proForma ?? null;
   const carbon = input.carbon ?? null;
   const options = input.options ?? null;
+  const risk = input.risk ?? null;
   const wholeModel = !!read && (read.controlBasis?.parcelCount !== 1 || !read.controlBasis.parkingWithinParcel || !read.controlBasis.floorsWithinParcel);
   const blocks: SiteSummaryBlock[] = [
     zoningBlock(read, input.sources, units),
@@ -812,6 +990,7 @@ export function siteSummary(input: SiteSummaryInput): SiteSummary {
     carbonBlock(carbon, read, units, wholeModel),
   ];
   if (options) blocks.push(optionsBlock(options, units, input.showAmounts === true));
+  if (risk) blocks.push(riskBlock(risk));
   const footer = [
     "No verdict. Go or no-go is the reader's call: this page lines up the facts.",
     `Figures read at model revision ${input.basis.revision}. Run the script again with refresh: true after a change to update this sheet in place.`,
@@ -892,10 +1071,16 @@ function buildSummaryNoteSpecs(summary: SiteSummary, titleBlock: SheetTitleBlock
   const unitTag = summary.units === "metric" ? "   (METRIC)" : "";
   note("title", 6, [{ text: `${parcel}${unitTag}`, bold: true }]);
   const hasOptions = summary.blocks.some((b) => b.name === "options");
+  const hasRisk = summary.blocks.some((b) => b.name === "risk");
+  const scopeItems = hasOptions && hasRisk
+    ? "Zoning fit, yield, cost, carbon, options and design risk"
+    : hasOptions
+      ? "Zoning fit, yield, cost, carbon and options"
+      : hasRisk
+        ? "Zoning fit, yield, cost, carbon and design risk"
+        : "Zoning fit, yield, cost and carbon";
   note("scope", BODY, [{
-    text: hasOptions
-      ? "Zoning fit, yield, cost, carbon and options on one page, each figure with its source and state. A block with missing, unverified or withheld inputs says so in words, not with a number."
-      : "Zoning fit, yield, cost and carbon on one page, each figure with its source and state. A block with missing, unverified or withheld inputs says so in words, not with a number.",
+    text: `${scopeItems} on one page, each figure with its source and state. A block with missing, unverified or withheld inputs says so in words, not with a number.`,
     bold: false,
   }]);
   summary.blocks.forEach((block, i) => note(block.name, BODY, siteSummaryBlockLines(block, i)));

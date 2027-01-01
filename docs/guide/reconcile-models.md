@@ -1,6 +1,6 @@
 # Reconcile independent models
 
-Open **Main** in the model whose history you want to keep. Choose **Model menu → Reconcile another model**. You need edit access here. The picker includes models you own and models shared with you for editing. **Preview only** lets you compare a shared model, inspect the proposed geometry and check effects on other branches. No branch is saved. Creating a branch requires a source you own. See the [shared model choices](images/shared-reconciliation-light.png) and [3D comparison](images/shared-reconciliation-dark.png).
+Open **Main** in the model whose history you want to keep. Choose **Model menu → Reconcile another model**. You need edit access here. The picker includes models you own and models shared with you for editing. **Preview only** lets you compare a shared model, inspect the proposed geometry and check effects on other branches. No branch is saved. Creating a branch requires a source you own, including a retained snapshot of the shared revision. See the [shared model choices](images/shared-reconciliation-light.png) and [3D comparison](images/shared-reconciliation-dark.png).
 
 1. Choose the source and enter a Main revision, or leave it blank for the latest saved revision. **Compare** pins the result. This comparison assumes the models use the same coordinate frame.
 2. Filter by kind, object ID or status. Expand a row to check fields, dependencies and affected objects. Confirm the suggested target, resolve an ambiguous match, or choose **New object**. A geometric match is a suggestion. Check the base height of stacked walls. A raised parapet can share a plan line with a wall below. If one long wall corresponds to several shorter segments, defer it and review the hosted openings together.
@@ -9,7 +9,7 @@ Open **Main** in the model whose history you want to keep. Choose **Model menu �
 
 ![A slab update selected while a conflicting wall edit stays deferred](images/reconciliation-light.png)
 
-5. Choose **Compare in model** to inspect the before and after geometry. **Back to choices** returns to your selection. For a source you own, give the branch a name and choose **Create review branch**. Stage at most 2,000 selected records per branch.
+5. Choose **Compare in model** to inspect the before and after geometry. **Back to choices** returns to your selection. For an owned source or verified snapshot, give the branch a name and choose **Create review branch**. Stage at most 2,000 selected records per branch.
 6. Open a [model pull request](review-a-pull-request.md) to review and merge into Main. The source stays independent. Other branches keep their existing bases.
 
 ![Comparing the proposed slab with the local design](images/reconciliation-dark.png)
@@ -34,7 +34,7 @@ Connect the hosted assistant as an account that can edit both models. Look up `b
 }
 ```
 
-3. For shared sources, the result is a read-only report even with a branch name. Check `reconciliation.canStage`. When false, review the selected changes and affected branches and stop. There are no apply arguments.
+3. Shared edit access alone returns a read-only report even with a branch name. When `reconciliation.canStage` is false, read `reconciliation.handoff.action` and follow [the snapshot steps](#use-a-shared-revision-in-an-existing-model).
 4. Use a destination object ID to confirm a match, `true` to use a suggested match and `false` on adopt to create a new object. Omitting a row defers it. Resolve missing dependencies and inspect affected branches. Without a name, the script reports the plan only.
 5. For an owned source, show the selection to the reviewer. Send the exact returned `apply_with.args` to `bim_apply_output` for approval. A changed destination or expired preview requires a fresh comparison. The result names a new review branch. Propose and merge it through the normal review workflow.
 
@@ -51,6 +51,26 @@ Use the same scalar filters in hosted `values`, the `branches.reconcileModel` re
 - On the host, `branchScope.kind` is `mapped` before any choices. It covers previously accepted correspondences with source updates, conflicts or removals. The check uses destination and incoming geometry and follows references in each accessible branch. Removed objects stay in place. A first comparison with no mappings has no such changes.
 - Once you supply any decision, even defer, `branchScope.kind` becomes `adopted`. Only selected changes are checked. Resolve missing dependencies before relying on the result. `branchScope.objects` counts distinct inputs and `maxBranches` and `sampleLimit` give the review bounds.
 - Check `branchCheck` and `branchImpacts`. Each checked branch reports its revision, distinct affected object total, counts by kind, nearby count and up to 20 sample IDs with a truncation flag. Nearby means within 600 mm in plan. Other hits follow references to changed or nearby objects. A partial or unavailable check leaves branches for manual review. Branch heads can move independently of the Main pins.
+
+### Use a shared revision in an existing model
+
+Keep the destination open. Your source and destination retain separate histories. Edit access lets you compare. The source owner controls whether you can keep a copy of a particular Main revision.
+
+| Shared comparison result | Next step |
+| --- | --- |
+| `requestPermission` | Ask the owner to allow a fork on your accepted personal share at the current revision. Check again with **Preview selection**. |
+| `fork` | Open **Fork to My models** in a separate tab. Create the copy, return to the original comparison and choose **Preview selection** again. In BIM Script use `host.model-access` with `forkStatus`, then `fork` with the matching permission, revision and a fresh request ID. Approve that copy separately. |
+| `useSnapshot` | Choose **Use retained snapshot**. The host checks the receipt and previews your decisions using revision 0 of your own copy. Later edits in that copy stay separate. |
+| `compareLatest` | No matching snapshot is available for this older revision. Compare current Main and review its differences before requesting permission. |
+| `unavailable` | Check the connection and fork support before retrying. |
+
+With `useSnapshot`, repeat your `host.reconciliation` request with the original source, both pins and decisions. Add `snapshot` using the returned `handoff.snapshot` ID. For example, the following values preview an adoption without creating a branch.
+
+```json
+{"source":"survey-example","revision":7,"destination":12,"snapshot":"my-retained-copy","adopt.screen":true,"includeDependencies":true}
+```
+
+Check the refreshed differences and dependencies. Keep the snapshot ID when adding a branch name for approval. Only merging the proposal makes accepted correspondences part of destination Main. A withdrawn share invalidates the linked request. An existing copy remains yours.
 
 ### Review a later authorized snapshot
 

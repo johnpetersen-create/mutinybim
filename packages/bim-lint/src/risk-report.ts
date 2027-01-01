@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  compareLocationDensity,
   elementsOfKind,
   isLiveElement,
   levelOf,
@@ -120,6 +121,7 @@ export interface RiskChanges {
 }
 
 export interface RiskReport {
+  readonly orderBy?: "count" | "density";
   readonly bucket: RiskBucketKind;
   readonly units: UnitSystem;
   readonly areaUnit: "sf" | "m²";
@@ -127,7 +129,7 @@ export interface RiskReport {
   readonly sources: readonly RiskSource[];
   /** Findings per source, located or not, inside the filter. */
   readonly totals: Readonly<Record<string, number>>;
-  /** Most findings first; ties by level then room name. A sort, not a score. */
+  /** Most findings first by default. Density sorts measurable locations first. */
   readonly buckets: readonly RiskBucket[];
   /** All locations with changes, including those below the ranked summary cutoff. Level-only changes have no room box. */
   readonly changeLocations?: readonly Pick<RiskBucket, "key" | "levelId" | "levelName" | "roomId" | "roomNumber" | "changedBoundsMm">[];
@@ -152,6 +154,8 @@ export interface RiskFindingInput {
 }
 
 export interface RiskReportOptions {
+  /** Rank all locations before applying maxBuckets. Defaults to count. */
+  readonly orderBy?: "count" | "density";
   readonly bucket?: RiskBucketKind;
   /** Level ids or names: only findings located on these levels. */
   readonly levels?: readonly string[];
@@ -557,10 +561,11 @@ export function evaluateRiskReport(
       ...(changes ? { changed: acc.changed.length, changedIds: [...acc.changed].sort().slice(0, MAX_IDS) } : {}),
     };
   });
-  all.sort((a, b) => b.total - a.total || (b.changed ?? 0) - (a.changed ?? 0) || a.levelName.localeCompare(b.levelName) || (a.roomName ?? "").localeCompare(b.roomName ?? "") || a.key.localeCompare(b.key));
+  all.sort(options.orderBy === "density" ? compareLocationDensity : (a, b) => b.total - a.total || (b.changed ?? 0) - (a.changed ?? 0) || a.levelName.localeCompare(b.levelName) || (a.roomName ?? "").localeCompare(b.roomName ?? "") || a.key.localeCompare(b.key));
   const cap = Math.max(1, Math.min(MAX_BUCKETS, Math.floor(options.maxBuckets ?? DEFAULT_BUCKETS)));
   return {
     bucket: bucketKind, units: unitMeta.units, areaUnit: unitMeta.areaUnit, densityPer: unitMeta.densityPer,
+    ...(options.orderBy === "density" ? { orderBy: options.orderBy } : {}),
     sources, totals, buckets: all.slice(0, cap), omittedBuckets: Math.max(0, all.length - cap),
     unlocated, locatedBy, outside, repeated, notChecked,
     ...(changes ? {

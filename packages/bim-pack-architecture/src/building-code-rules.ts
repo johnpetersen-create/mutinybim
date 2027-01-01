@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { recordsOfKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { clip, emitNotChecked, resolveRuleConfig, type LinkedModelIndex, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
-import { BUILDING_CODE_CHECKS, CODE_EDITION, STAIR_LANDING_RULE, type BuildingCodeCheck, type CodeCheckItem, type CodeParams, type CodeStatus, type Once } from "./building-code";
+import { BUILDING_CODE_CHECKS, CODE_EDITION, NO_SECTION, STAIR_BLOCKED_RULE, STAIR_LANDING_RULE, type BuildingCodeCheck, type CodeCheckItem, type CodeParams, type CodeStatus, type Once } from "./building-code";
 import { lintScene, modelScene, type CodeScene } from "./building-code-geometry";
 import { STAIR_KIND } from "./kinds";
 import { MAX_NAMED_STAIRS, uncheckedLinkedStairs } from "./linked-stairs";
@@ -22,7 +22,7 @@ function measure(check: BuildingCodeCheck, scene: CodeScene, el: BimElement, par
 /** Both lint claims share one measurement per check and subject, even when the info rule runs first. */
 function measurements(ctx: RuleContext, check: BuildingCodeCheck, el: BimElement, params: CodeParams): Measured {
   return ctx.once(`architecture.code.items:${check.id}:${el.id}`, () => {
-    const scene = ctx.once("architecture.code.scene", () => lintScene(ctx.model, ctx.obstaclesNear));
+    const scene = ctx.once("architecture.code.scene", () => lintScene(ctx.model, ctx.obstaclesNear, ctx.unreadBodies));
     return measure(check, scene, el, params, ctx.once);
   });
 }
@@ -44,10 +44,12 @@ const measuredRule = (check: BuildingCodeCheck): RuleDef => ({
   // A level that moves changes every rise, drop and clear height.
   reads: ["level"],
   params: check.params,
-  limits: `Parameters default to ${check.section}; a project sets its own with checks.configureRules.`,
+  limits: check.section === NO_SECTION
+    ? "Geometry only: it reads no code section. Walls and columns in linked models are not read."
+    : `Parameters default to ${check.section}; a project sets its own with checks.configureRules.`,
   run(ctx, el) {
     const read = measurements(ctx, check, el, ctx.params);
-    if ("failed" in read) return emitNotChecked(ctx, check.id, el.id, `${clip(ctx.name(el.id), 60)} not checked for ${check.section}`, read.failed);
+    if ("failed" in read) return emitNotChecked(ctx, check.id, el.id, `${clip(ctx.name(el.id), 60)} not checked for ${check.section === NO_SECTION ? "walls and columns in the way" : check.section}`, read.failed);
     for (const item of read.items) {
       if (item.status !== "fail") continue;
       ctx.emit({
@@ -57,7 +59,9 @@ const measuredRule = (check: BuildingCodeCheck): RuleDef => ({
         subject: item.subject,
         message: item.message,
         at: item.at,
-        fix: { tool: "bim_run_script", hint: `Change the model to meet ${item.section}, or record a variance with checks.configureRules.` },
+        fix: { tool: "bim_run_script", hint: item.section === NO_SECTION
+          ? "Move the wall, column or stair, or cut an opening where the stair passes through."
+          : `Change the model to meet ${item.section}, or record a variance with checks.configureRules.` },
       });
     }
   },
@@ -109,6 +113,7 @@ const unverified: RuleDef = {
             tool: "bim_run_script",
             hint: check.id === STAIR_LANDING_RULE
               ? "Confirm the stair levels and measured tread and landing depths, then check again."
+              : check.id === STAIR_BLOCKED_RULE ? "Look at the stair and what is named beside it, or load its shape and check again."
               : "Model what the check needs (guard, wall, railing or floor), then check again.",
           },
         });

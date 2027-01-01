@@ -13,6 +13,12 @@ export default defineScript({
     const source = "survey-example";
     const destination = "design-example";
     ctx.report("Compare hosted Main revisions", branches.reconcileModel(ctx, destination, { source }));
+    // Only for handoff.action === "useSnapshot". Substitute handoff.snapshot
+    // and keep the original comparison pins and decisions. Inspect before naming.
+    ctx.report("Preview the retained snapshot", branches.reconcileModel(ctx, destination, {
+      source, revision: 7, destination: 12, snapshot: "my-retained-copy", includeDependencies: true,
+      choices: [{ id: "screen", action: "adopt" }],
+    }));
     ctx.report("List tracked sources", branches.reconciliationUpdates(ctx, destination));
     ctx.report("Preview a private review marker", branches.reconcileModel(ctx, destination, {
       source, revision: 7, destination: 12, markReviewed: true,

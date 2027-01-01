@@ -7,7 +7,7 @@
  * and carbon is never a number. No verdict anywhere.
  */
 import { DEFAULT_SETTINGS, executeCommand, layoutNote, sheetDrawingArea, withUpgradePolicy, type Command, type DrawingItem, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import type { ProFormaReport, SiteSummaryBlock, SiteSummaryCarbonRead, SiteSummaryOptionsRead, SiteSummaryZoningRead } from "../src";
+import type { ProFormaReport, SiteSummaryBlock, SiteSummaryCarbonRead, SiteSummaryOptionsRead, SiteSummaryRiskRead, SiteSummaryZoningRead } from "../src";
 import { SITE_SUMMARY_CONTROLS, evaluateSiteSummaryCarbon, siteSummary, siteSummaryBlockLines, siteSummaryNoteCommands, siteSummaryRefreshCommands } from "../src";
 
 const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
@@ -457,5 +457,138 @@ describe("site summary blocks", () => {
     expect(cmds.some((c) => c.type === "create_text_note" && c.itemId === "g011-options-r2")).toBe(true);
     expect(cmds.some((c) => c.type === "delete_text_note" && c.itemId === "user-callout")).toBe(false);
     expect(cmds.some((c) => c.type === "create_sheet")).toBe(false);
+  });
+
+  it("omits the design risk block when risk is omitted or null", () => {
+    const omitted = siteSummary({ basis: BASIS, zoning: zoning(), proForma: proForma() });
+    const nulled = siteSummary({ basis: BASIS, zoning: zoning(), proForma: proForma(), risk: null });
+    expect(omitted.blocks.map((b) => b.name)).toEqual(["zoning", "yield", "cost", "carbon"]);
+    expect(nulled.blocks.map((b) => b.name)).toEqual(["zoning", "yield", "cost", "carbon"]);
+  });
+
+  it("prints the optional design risk block with counts by source, unlocated bucket, highest-density rooms/levels, and zero blended score", () => {
+    const risk: SiteSummaryRiskRead = {
+      bucket: "room",
+      units: "imperial",
+      areaUnit: "sf",
+      densityPer: "1,000 sf",
+      sources: ["clashes", "ruleset:documents", "questions:open"],
+      totals: { clashes: 4, "ruleset:documents": 2, "questions:open": 2 },
+      buckets: [
+        {
+          key: "room:r-office", levelId: "L1", levelName: "Level 1", roomId: "r-office", roomNumber: "103", roomName: "Open Office",
+          area: 2000, counts: { clashes: 2, "ruleset:documents": 0, "questions:open": 1 }, total: 3,
+          density: { clashes: 1, "ruleset:documents": 0, "questions:open": 0.5, total: 1.5 },
+        },
+        {
+          key: "room:r-plant", levelId: "L2", levelName: "Level 2", roomId: "r-plant", roomNumber: "201", roomName: "Plant",
+          area: 400, counts: { clashes: 1, "ruleset:documents": 1, "questions:open": 1 }, total: 3,
+          density: { clashes: 2.5, "ruleset:documents": 2.5, "questions:open": 2.5, total: 7.5 },
+        },
+        {
+          key: "room:r-store", levelId: "L2", levelName: "Level 2", roomId: "r-store", roomNumber: "202", roomName: "Store",
+          area: 400, counts: { clashes: 0, "ruleset:documents": 0, "questions:open": 0 }, total: 0,
+          density: { clashes: 0, "ruleset:documents": 0, "questions:open": 0, total: 0 }, changed: 2,
+        },
+        {
+          key: "level:L2", levelId: "L2", levelName: "Level 2",
+          area: null, counts: { clashes: 1, "ruleset:documents": 0, "questions:open": 0 }, total: 1, density: null,
+        },
+      ],
+      omittedBuckets: 2,
+      unlocated: { total: 1, counts: { clashes: 0, "ruleset:documents": 1, "questions:open": 0 } },
+      outside: 1,
+      repeated: 2,
+      notChecked: 3,
+      changes: { label: "Issue 1 to Issue 2", located: 4, unlocated: 1 },
+    };
+
+    const s = siteSummary({ basis: BASIS, zoning: zoning(), proForma: proForma(), risk });
+    expect(s.blocks.map((b) => b.name)).toEqual(["zoning", "yield", "cost", "carbon", "risk"]);
+    const rb = block(s.blocks, "risk");
+    expect(rb.state).toBe("computed");
+    expect(rb.title).toBe("Design risk");
+    expect(rb.rows.find((r) => r.key === "total_findings")).toMatchObject({
+      value: "8 (7 located, 1 unlocated)",
+      source: "checks.riskReport (clashes, ruleset:documents, questions:open)",
+      state: "computed",
+    });
+    expect(rb.rows.find((r) => r.key === "counts_by_source")?.value).toBe("4 clashes, 2 lint (documents) findings, 2 open questions");
+    expect(rb.rows.find((r) => r.key === "unlocated")?.value).toBe("1 (1 lint (documents) finding; no room or level)");
+    // Ranked by density (Plant 7.5/1,000 sf > Open Office 1.5/1,000 sf > Level 2 no area); empty room with changed=2 excluded.
+    expect(rb.rows.find((r) => r.key === "bucket_1")).toMatchObject({
+      label: "201 Plant (Level 2)",
+      value: "3 findings (1 clash, 1 lint (documents) finding, 1 open question); 7.5 / 1,000 sf (400 sf)",
+    });
+    expect(rb.rows.find((r) => r.key === "bucket_2")).toMatchObject({
+      label: "103 Open Office (Level 1)",
+      value: "3 findings (2 clashes, 1 open question); 1.5 / 1,000 sf (2,000 sf)",
+    });
+    expect(rb.rows.find((r) => r.key === "bucket_3")).toMatchObject({
+      label: "Level 2 (no room)",
+      value: "1 finding (1 clash); density n/a (no area)",
+    });
+    expect(rb.notes.join(" ")).toContain("Counts and density per 1,000 sf shown side by side; no composite score");
+    expect(rb.notes.join(" ")).toContain("2 more in checks.riskReport");
+    expect(rb.notes.join(" ")).toContain("only within supplied locations");
+    expect(rb.notes.join(" ")).toContain("3 not-checked rules excluded");
+    expect(rb.notes.join(" ")).toContain("1 finding outside filter");
+    expect(rb.notes.join(" ")).toContain("2 shared findings counted once");
+    expect(rb.notes.join(" ")).toContain("changes (Issue 1 to Issue 2): 4 located, 1 unlocated");
+
+    const lines = siteSummaryBlockLines(rb, 4).map((l) => l.text).join("\n");
+    expect(lines).toContain("5   DESIGN RISK   [COMPUTED]");
+    expect(lines).not.toMatch(/\b(RISK SCORE|COMPOSITE SCORE: \d|GO|NO GO|PASS|FAIL)\b/);
+
+    // Note layout fits cleanly on one sheet and mentions design risk in scope.
+    const cmds = siteSummaryNoteCommands(s, "sheet-1", "ss");
+    const notes = cmds.filter((c) => c.type === "create_text_note");
+    expect(notes.map((n) => n.itemId)).toEqual(["ss-title", "ss-scope", "ss-zoning", "ss-yield", "ss-cost", "ss-carbon", "ss-risk", "ss-footer"]);
+    expect(JSON.stringify(notes.find((n) => n.itemId === "ss-scope"))).toContain("design risk");
+  });
+
+  it("formats metric design risk density in 100 m², handles zero findings, and fails closed when no sources were evaluated", () => {
+    const metricRisk: SiteSummaryRiskRead = {
+      bucket: "level",
+      units: "metric",
+      areaUnit: "m²",
+      densityPer: "100 m²",
+      sources: ["clashes", "questions:open"],
+      totals: { clashes: 2, "questions:open": 1 },
+      buckets: [
+        {
+          key: "level:L1", levelId: "L1", levelName: "Level 1",
+          area: 150, counts: { clashes: 2, "questions:open": 1 }, total: 3,
+          density: { clashes: 1.33, "questions:open": 0.67, total: 2 },
+        },
+      ],
+      omittedBuckets: 0,
+      unlocated: { total: 0, counts: { clashes: 0, "questions:open": 0 } },
+      outside: 0,
+      repeated: 0,
+      notChecked: 0,
+    };
+    const metricSummary = siteSummary({ basis: BASIS, zoning: zoning(), units: "metric", risk: metricRisk });
+    const rb = block(metricSummary.blocks, "risk");
+    expect(rb.rows.find((r) => r.key === "unlocated")?.value).toBe("0");
+    expect(rb.rows.find((r) => r.key === "bucket_1")).toMatchObject({
+      label: "Level 1",
+      value: "3 findings (2 clashes, 1 open question); 2.0 / 100 m² (150 m²)",
+    });
+    expect(rb.notes[0]).toContain("100 m²");
+
+    const zeroRisk: SiteSummaryRiskRead = {
+      ...metricRisk,
+      totals: { clashes: 0, "questions:open": 0 },
+      buckets: [],
+    };
+    const zeroBlock = block(siteSummary({ basis: BASIS, zoning: zoning(), risk: zeroRisk }).blocks, "risk");
+    expect(zeroBlock.state).toBe("computed");
+    expect(zeroBlock.rows.find((r) => r.key === "total_findings")?.value).toBe("0 (0 located, 0 unlocated)");
+    expect(zeroBlock.rows.find((r) => r.key === "top_locations")?.value).toBe("None (0 located findings)");
+
+    const emptySources: SiteSummaryRiskRead = { ...zeroRisk, sources: [] };
+    const failClosed = block(siteSummary({ basis: BASIS, zoning: zoning(), risk: emptySources }).blocks, "risk");
+    expect(failClosed).toMatchObject({ state: "not_set", rows: [] });
   });
 });

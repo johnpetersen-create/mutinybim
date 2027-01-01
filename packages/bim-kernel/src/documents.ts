@@ -344,6 +344,8 @@ export const VIEW_SHOW_ONLY_FEATURE = "views:show_only_disciplines";
 
 /** Peers that store and draw a run's own labels where a person moved them in one view (`ViewProps.runLabelMoves`). */
 export const VIEW_RUN_LABEL_MOVES_FEATURE = "views:run_label_moves";
+/** Peers that store and draw one door's or window's own mark moved or hidden in one view (`ViewProps.openingMarks`). */
+export const VIEW_OPENING_MARKS_FEATURE = "views:opening_marks";
 
 /** Peers whose plans store and draw furniture and casework footprints (`ViewProps.componentFootprints`, an add-on's record). */
 export const VIEW_COMPONENT_FOOTPRINTS_FEATURE = "views:component_footprints";
@@ -453,6 +455,14 @@ export interface RunLabelMove {
   readonly size?: Vec2;
 }
 
+/** One door's or window's own mark in one plan: moved, hidden, or both. The door and its stored mark don't change. */
+export interface OpeningMarkPlacement {
+  /** Leave the mark off this view. A placed tag still prints. */
+  readonly hidden?: true;
+  /** Right and up on the page from where the plan prints it by itself, paper mm. */
+  readonly move?: Vec2;
+}
+
 /** Resolved effective view properties after overlaying any bound `view_template`. */
 export interface ResolvedViewProps {
   readonly props: ViewProps;
@@ -509,6 +519,7 @@ const KERNEL_VIEW_KEYS = [
   "showOnlyUnidentified",
   "gridHeadOffsetsMm",
   "runLabelMoves",
+  "openingMarks",
   "symbolScale",
   "visualStyle",
   "showHiddenLines",
@@ -858,6 +869,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly gridHeadOffsetsMm?: Readonly<Record<string, number>>;
   /** Plans: where a run's own labels print in this view when not where the drawing puts them, by run ID. The run stays put. */
   readonly runLabelMoves?: Readonly<Record<string, RunLabelMove>>;
+  /** Plans: doors' and windows' own marks moved or hidden one by one in this view, by opening ID. The `opening_tags` category still switches all of them. */
+  readonly openingMarks?: Readonly<Record<string, OpeningMarkPlacement>>;
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
   /** Absent: hidden line. */

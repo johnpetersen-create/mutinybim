@@ -100,7 +100,23 @@ describe("struct.wood_connection", () => {
     expect(b.values.flatMap((v) => v.cite).filter((c) => c.code === "NDS").every((c) => c.edition === "2024")).toBe(true);
   });
 
+  it("checks the stated outer distance against both members and the largest gap", () => {
+    const main = { ...WOOD_CONNECTION_EXAMPLE.main, thickness_in: 5.5, e_psi: 1_200_000, gross_area_in2: 30 };
+    const side = { ...WOOD_CONNECTION_EXAMPLE.side, load_to_grain_deg: 90, e_psi: 1_200_000, gross_area_in2: 8 };
+    const check = (gaps: Partial<NonNullable<WoodConnectionInput["layout"]>>) => run({
+      ...lag, main, side, per_row: 3,
+      layout: { ...lag.layout!, spacing_in_row_in: 2, loaded_edge_in: 3, ...gaps },
+    });
+    expect(errors(check({ largest_spacing_in_row_in: 1 }))).toMatch(/largest spacing.*less than/);
+    expect(errors(check({ largest_spacing_in_row_in: 4 }))).toMatch(/6.00 in. apart across the grain/);
+    expect(errors(check({ largest_spacing_in_row_in: 4, outer_across_grain_in: 4 }))).toMatch(/require at least 6.00/);
+    expect(errors(check({ largest_spacing_in_row_in: 3, outer_across_grain_in: 5 }))).toBe("");
+    expect(errors(run({ ...lag, rows: 3, layout: { ...lag.layout!, row_spacing_in: 3, outer_across_grain_in: 4 } }))).toMatch(/require at least 6.00/);
+  });
+
   it.each<[string, Partial<WoodConnectionInput>, RegExp, string]>([
+    // Across the grain a row runs across it too: 4 bolts at 2 in. are 6 in. of depth that shrinks.
+    ["a long row across the grain", { ...lag, main: { ...WOOD_CONNECTION_EXAMPLE.main, thickness_in: 5.5, load_to_grain_deg: 90, e_psi: 1_200_000, gross_area_in2: 30 }, side: { ...WOOD_CONNECTION_EXAMPLE.side, load_to_grain_deg: 90, e_psi: 1_200_000, gross_area_in2: 8 }, per_row: 4, lateral_lb: 100, layout: { ...lag.layout!, loaded_edge_in: 3, spacing_in_row_in: 2 } }, /6\.00 in\. apart across the grain/, "refused"],
     ["an end distance under half the full one", { ...lag, layout: { ...lag.layout!, end_distance_in: 1.7 } }, /end distance is 1\.70 in\., under the least allowed 1\.75/, "refused"],
     ["a point that doesn't reach six diameters", { fastener: { ...WOOD_CONNECTION_EXAMPLE.fastener, length_in: 2.4 } }, /0\.90 in\. into the member that holds it, under the least allowed 0\.97/, "refused"],
     ["a nail withdrawn from end grain", { installation: "end_grain", withdrawal_lb: 20 }, /not loaded in withdrawal from end grain/, "incomplete"],

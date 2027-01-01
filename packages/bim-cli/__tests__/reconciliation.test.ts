@@ -55,6 +55,7 @@ test("file reconciliation refuses stale pins, duplicate choices, remote scope an
     expect(await run({ ...request, ...change }, "--apply", "--out", "proposal")).toBe(1);
   }
   expect(await run({ ...request, "adopt.level-1": true })).toBe(2);
+  expect(await run({ ...request, snapshot: "copy" })).toBe(2);
   expect(await run(request, "--apply")).toBe(2);
   expect(await run(request, "--apply", "--out", "survey")).toBe(1);
   expect(await run(request, "--main")).toBe(1);

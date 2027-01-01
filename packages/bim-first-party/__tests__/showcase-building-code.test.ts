@@ -27,6 +27,7 @@ describe("Showcase A-1080: building code check", () => {
       "FAIL 1015.2, 1015.3 (Deck P2) slab edge 3: guard only 24 in. high",
       "PASS 406.5.2 (Deck P2) Garage tier Level 2",
       "PASS 1011.5.2 (Stair) Stair flight 1: 11 risers at 6.5 in., treads 11 in.",
+      "PASS (Stair) Stair flight 1: no wall or column of this model in the way, up to 6'-8\" above the nosings.",
       "FAIL 1011.2 (Stair) Stair width 36 in. is under the 44 in. minimum",
     ]) expect(text).toContain(row.replace(/"/g, '\\"'));
   });

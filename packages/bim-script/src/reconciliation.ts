@@ -10,6 +10,7 @@ const revision = z.int().nonnegative();
 
 export const reconciliationSelection = z.strictObject({
   source: reconciliationModelId,
+  snapshot: reconciliationModelId.optional(),
   revision: revision.nullable(),
   destination: revision.optional(),
   name: z.string().trim().min(1).max(72).optional(),
@@ -18,6 +19,7 @@ export const reconciliationSelection = z.strictObject({
 });
 
 export interface ReconciliationRequest {
+  readonly snapshot?: string;
   readonly source: string;
   readonly revision?: number;
   readonly destination?: number;
@@ -53,15 +55,20 @@ const filters = {
 /** Each MCP value is scalar, with a 400 character limit. Keep one decision per key. */
 export const reconciliationValuesSchema = z.looseObject({
   source: reconciliationModelId,
+  snapshot: reconciliationModelId.optional(),
   revision: revision.nullable().default(null),
   destination: revision.optional(),
   name: z.string().trim().min(1).max(72).optional(),
   ...filters,
   offset: z.int().nonnegative().default(0),
   limit: z.int().min(1).max(50).default(20),
-}).transform(({ source, revision, destination, name, markReviewed, unlink, includeDependencies, state, kind, query, focus, offset, limit, ...rest }, ctx) => {
+}).transform(({ source, snapshot, revision, destination, name, markReviewed, unlink, includeDependencies, state, kind, query, focus, offset, limit, ...rest }, ctx) => {
   const choices: ReconcileChoice[] = [];
   const assigned = new Set<string>();
+  if (snapshot && (snapshot === source || revision === null || destination === undefined || markReviewed || unlink)) {
+    ctx.addIssue({ code: "custom", message: "Use a separate owned snapshot with both revision pins and no tracking action." });
+    return z.NEVER;
+  }
   if (unlink && (destination === undefined || revision !== null || name || markReviewed || includeDependencies || state || kind || query || focus || offset || limit !== 20 || Object.keys(rest).length)) {
     ctx.addIssue({ code: "custom", message: "Stop tracking separately with only source and destination Main revision." });
     return z.NEVER;
@@ -87,7 +94,7 @@ export const reconciliationValuesSchema = z.looseObject({
     assigned.add(object);
     choices.push({ id: object, action, ...(target !== true && { target: target === false ? null : target }) });
   }
-  return { source, revision, destination, name, choices, ...(unlink && { unlink }), ...(includeDependencies && { includeDependencies }), ...(markReviewed && { markReviewed }), state, kind, query, focus, offset, limit };
+  return { source, revision, destination, name, choices, ...(snapshot && { snapshot }), ...(unlink && { unlink }), ...(includeDependencies && { includeDependencies }), ...(markReviewed && { markReviewed }), state, kind, query, focus, offset, limit };
 });
 
 export function reconciliationCall(modelId: string, request: ReconciliationRequest): ReconciliationCall {
@@ -95,7 +102,7 @@ export function reconciliationCall(modelId: string, request: ReconciliationReque
     revision: revision.optional(), choices: reconciliationSelection.shape.choices.default([]),
     ...filters, offset: z.int().optional(), limit: z.int().optional(),
   }).safeParse(request);
-  if (!checked.success || !reconciliationModelId.safeParse(modelId).success || modelId === checked.data.source)
+  if (!checked.success || !reconciliationModelId.safeParse(modelId).success || modelId === checked.data.source || modelId === checked.data.snapshot)
     throw new ScriptBuildError("Choose distinct native Main models and check the reconciliation request.");
   const { choices, ...options } = checked.data;
   const values: ReconciliationCall["values"] = {};

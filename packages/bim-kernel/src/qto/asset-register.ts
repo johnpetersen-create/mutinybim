@@ -339,15 +339,17 @@ export function assetRegister(elements: Readonly<Record<string, BimElement>>, op
   const procConfig = normalizeProcurementOptions(options.includeProcurement);
 
   // When procurement enrichment is requested, compute BOM and timeline once and index by typeId (O(N)).
+  // The register lists existing assets too, so both read everything placed.
   let bomByType: Map<string, BillOfMaterialsRow> | null = null;
   let timelineByType: Map<string, LongLeadTimelineRow> | null = null;
   let bomProblems: readonly { readonly typeId: string; readonly message: string }[] = [];
   if (procConfig !== null) {
-    const bom = billOfMaterials(elements, procConfig.thresholdWeeks !== null ? { longLeadOverWeeks: procConfig.thresholdWeeks } : {});
+    const bom = billOfMaterials(elements, { includeExisting: true, ...(procConfig.thresholdWeeks !== null ? { longLeadOverWeeks: procConfig.thresholdWeeks } : {}) });
     bomByType = new Map(bom.rows.map((r) => [r.typeId, r]));
     bomProblems = bom.problems;
     const timeline = longLeadTimeline(elements, {
       longLeadOverWeeks: 0,
+      includeExisting: true,
       ...(procConfig.statusDate !== undefined ? { statusDate: procConfig.statusDate } : {}),
     });
     timelineByType = new Map(timeline.rows.filter((r) => r.kind === "part").map((r) => [r.typeId, r]));

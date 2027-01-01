@@ -48,6 +48,7 @@ From an add-on.
 | `architecture.stair_landing` | error | 2 | `default`, `issue` | [`straight_run_cap_in`](#architecturestair_landing); limits: Parameters default to IBC 2021 1011.6; a project sets its own with checks.configureRules. | Stair landing shallower than the stair width in the direction of travel (IBC 2021 1011.6) |
 | `architecture.stair_flight_rise` | error | 2 | `default`, `issue` | [`max_rise_ft`](#architecturestair_flight_rise); limits: Parameters default to IBC 2021 1011.8; a project sets its own with checks.configureRules. | Stair flight rising more than 12 ft between landings (IBC 2021 1011.8) |
 | `architecture.stair_headroom` | error | 2 | `default`, `issue` | [`min_headroom_in`](#architecturestair_headroom); limits: Parameters default to IBC 2021 1011.3; a project sets its own with checks.configureRules. | Stair headroom under 80 in above the nosing line or a landing (IBC 2021 1011.3) |
+| `architecture.stair_blocked` | error | 2 | `default`, `issue` | [`edge_allowance_in`](#architecturestair_blocked), [`clear_height_in`](#architecturestair_blocked); limits: Geometry only: it reads no code section. Walls and columns in linked models are not read. | Wall or column standing in a stair flight or landing |
 | `architecture.guard_height` | error | 2 | `default`, `issue` | [`min_height_in`](#architectureguard_height), [`drop_in`](#architectureguard_height), [`reach_in`](#architectureguard_height), [`band_in`](#architectureguard_height), [`max_gap_in`](#architectureguard_height), [`exempt_words`](#architectureguard_height); limits: Parameters default to IBC 2021 1015.2, 1015.3; a project sets its own with checks.configureRules. | Open side of a stair, landing or floor more than 30 in above the surface below without a 42 in guard (IBC 2021 1015.2, 1015.3) |
 | `architecture.garage_clear_height` | error | 2 | `default`, `issue` | [`min_clear_height_in`](#architecturegarage_clear_height), [`sample_spacing_ft`](#architecturegarage_clear_height), [`vehicle_area_words`](#architecturegarage_clear_height); limits: Parameters default to IBC 2021 406.2.2; a project sets its own with checks.configureRules. | Parking garage clear height under 7 ft over a traffic area (IBC 2021 406.2.2) |
 | `architecture.garage_vehicle_barrier` | error | 2 | `default`, `issue` | [`min_height_in`](#architecturegarage_vehicle_barrier), [`drop_in`](#architecturegarage_vehicle_barrier), [`band_in`](#architecturegarage_vehicle_barrier), [`max_gap_in`](#architecturegarage_vehicle_barrier), [`vehicle_area_words`](#architecturegarage_vehicle_barrier); limits: Parameters default to IBC 2021 406.4.3; a project sets its own with checks.configureRules. | Parking deck edge dropping more than 1 ft without a 2'-9" vehicle barrier (IBC 2021 406.4.3; loads per ASCE 7 4.5.3 not checked) |
@@ -494,6 +495,15 @@ Stair headroom under 80 in above the nosing line or a landing (IBC 2021 1011.3).
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
 | `min_headroom_in` | number | `80` | in | 60 to 120 | Least clear height above the nosing line and landings (IBC 2021 1011.3). |
+
+### architecture.stair_blocked
+
+Wall or column standing in a stair flight or landing. Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `edge_allowance_in` | number | `1` | in | 0 to 12 | How far a wall or column may reach over the edge of a flight or landing before it is reported. A wall built against a stair often laps it by its finish. |
+| `clear_height_in` | number | `80` | in | 24 to 120 | Height above the nosing line and landings to keep free of walls and columns. |
 
 ### architecture.guard_height
 

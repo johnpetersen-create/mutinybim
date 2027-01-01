@@ -283,6 +283,13 @@ export function readHeatingType(input: HvacProductDataInput): Sourced<HvacHeatin
   return named ? { value: named, from: "part type name" } : undefined;
 }
 
+/** Accept a fraction or a percent label for a combustion efficiency, never a heat-pump COP.
+ * Shift decimal percent text before rounding so 95.35 and 0.9535 have the same binary value. */
+export function combustionEfficiencyFraction(value: number): number | undefined {
+  if (value >= 0.01 && value <= 1) return value;
+  return value > 10 && value <= 100 ? Number(`${value}e-2`) : undefined;
+}
+
 /** Everything the energy export takes from a unit's product data. */
 export function readHvacProductData(input: HvacProductDataInput): HvacProductData {
   const heatingType = readHeatingType(input);
@@ -319,13 +326,13 @@ export function readHvacProductData(input: HvacProductDataInput): HvacProductDat
   const heatingOutdoorAirM3s = readHeatingOutdoorAirflow(input);
   const afue = readParam(input, HVAC_RATING_PARAMS.afue);
   const burnerFraction = first(input, [["burner_efficiency", 1], ["heating_efficiency", 1], ["thermal_efficiency", 1]]);
-  const burnerEfficiency: Sourced<number> | undefined = afue
-    ? { value: afue.value > 1 ? afue.value / 100 : afue.value, from: afue.from }
-    : burnerFraction
-      ? { value: burnerFraction.value > 1 ? burnerFraction.value / 100 : burnerFraction.value, from: burnerFraction.from }
-      : heatingCapacityW && heatingInputW && heatingType?.value === "gas"
-        ? { value: heatingCapacityW.value / heatingInputW.value, from: `${heatingCapacityW.from} / ${heatingInputW.from}` }
-        : undefined;
+  const stated = afue ?? burnerFraction;
+  const fraction = stated && combustionEfficiencyFraction(stated.value);
+  const burnerEfficiency: Sourced<number> | undefined = stated
+    ? fraction !== undefined ? { value: fraction, from: stated.from } : undefined
+    : heatingCapacityW && heatingInputW && heatingType?.value === "gas"
+      ? { value: heatingCapacityW.value / heatingInputW.value, from: `${heatingCapacityW.from} / ${heatingInputW.from}` }
+      : undefined;
   const economizer = productEconomizer(input);
   return {
     ...(heatingType ? { heatingType } : {}),

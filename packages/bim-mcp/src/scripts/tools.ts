@@ -145,6 +145,7 @@ import {
   resolveBranchTarget,
   resolveCloseTarget,
   BRANCH_REBASED,
+  branchStartAtRead,
   branchStartOf,
   sessionBranchActions,
   sessionBranchStart,
@@ -154,7 +155,7 @@ import {
 import type { Extra } from "../caller";
 import { libraryPartTypesFor } from "./library-parts";
 import type { EditorProposalQueueInput, EditorProposalQueueResult, LibrarySaveResult, ModelAccess, ModelArgs, ScriptAnalysisResult, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
-import { confirmedExportModel, exportProjectIdFor, exportSourceArgs, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
+import { confirmedExportModel, exportProjectIdFor, exportSourceArgs, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, rebasedWhileWriting, scriptExportManifest, writeScriptExports } from "./deferred-export";
 import { exportScopeIssue, stillPreviewOf } from "./export-files";
 import { acceptingText } from "./apply-args";
 import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
@@ -1460,6 +1461,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
   });
   return helpers.withModel(extra, modelArgs, async (session) => {
     const head = session.model();
+    const branchAtRead = session.branch?.() ?? null;
     const refused = pin && checkAssistantSelection(pin, args.project_id, head);
     if (refused) throw new ScriptToolRefusal(refused.message, refused.code);
     const policy = session.upgradePolicy();
@@ -1477,9 +1479,10 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       throw new ScriptToolRefusal("The preview read this model's internal notes, and you can't read them now. Run bim_run_script again with your current access.");
     }
     const branchesAvailable = typeof session.branchesAvailable === "function" && session.branchesAvailable();
-    const branchRef = branchesAvailable ? (session.branch?.() ?? null) : null;
+    const branchRef = branchesAvailable ? branchAtRead : null;
     const liveBranches = branchesAvailable ? await listSessionBranches(session) : [];
-    const branchStart = branchStartOf(session.branch?.() ?? null, liveBranches);
+    const branchStart = branchStartAtRead(branchAtRead, liveBranches, session.branch?.() ?? null);
+    if (branchStart === undefined) throw new ScriptToolRefusal(BRANCH_REBASED, "branch_rebased");
     pinApplyAccess({ modelId: head.modelId, branch: branchRef?.branchId ?? null, branchStart, script: true, privateNotes: includePrivateNotes });
     const mergeAvailable = branchesAvailable && typeof session.mergeAvailable === "function" && session.mergeAvailable();
     let linkedSources: readonly LinkedSurfaceSource[] | undefined;
@@ -1655,7 +1658,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       slice: slice.complete ? { ...slice, exportProjectId: exportProjectIdFor(helpers, args, head) } : slice,
       head,
       readSurfaces,
-      branch: branchRef?.branchId ?? session.branch?.()?.branchId,
+      branch: branchAtRead?.branchId,
       branchRef,
       branchStart,
       branches: liveBranches,
@@ -3516,11 +3519,13 @@ async function applyAnalysisWritebacks(args: {
   readonly extra: unknown;
   readonly modelArgs: ModelArgs;
   readonly model: ModelState;
+  /** Where the branch's numbers started when `model` was read: nothing is written back once a rebase moved it. */
+  readonly branchStart: string | null;
   readonly requests: readonly ScriptAnalysisRequest[];
   readonly results: readonly ScriptAnalysisResult[];
   readonly requireGate: boolean;
 }): Promise<{ readonly results: readonly ScriptAnalysisResult[]; readonly anyWritebackSaved: boolean }> {
-  const { helpers, server, extra, modelArgs, model, requests, results, requireGate } = args;
+  const { helpers, server, extra, modelArgs, model, branchStart, requests, results, requireGate } = args;
   let currentRevision = model.revision;
   let anyWritebackSaved = false;
   const out: ScriptAnalysisResult[] = [];
@@ -3621,6 +3626,7 @@ async function applyAnalysisWritebacks(args: {
         model_id: modelArgs.model_id,
         ...(modelArgs.branch !== undefined ? { branch: modelArgs.branch } : {}),
         base_revision: expectedRev,
+        ...(branchStart ? { branch_start: branchStart } : {}),
       };
       const editResult = await helpers.edit(
         SCRIPT_APPLY_TOOL,
@@ -3677,6 +3683,7 @@ function analysesAfterSave(
   extra: unknown,
   args: ModelArgs,
   basis: Pick<ModelState, "modelId" | "revision">,
+  branchStart: string | null,
   requests: readonly ScriptAnalysisRequest[],
 ): Parameters<ModelAccess["edit"]>[5] {
   if (requests.length === 0) return undefined;
@@ -3693,7 +3700,7 @@ function analysesAfterSave(
       };
     }
     try {
-      const savedModel = await confirmedExportModel(helpers, extra, args, { modelId: basis.modelId, revision: saved.revision });
+      const savedModel = await confirmedExportModel(helpers, extra, args, { modelId: basis.modelId, revision: saved.revision, branchStart });
       const { runAnalyses } = helpers;
       const rawResults = await duringAnalyses(() => runAnalyses({
         extra,
@@ -3709,6 +3716,7 @@ function analysesAfterSave(
         extra,
         modelArgs: args,
         model: savedModel,
+        branchStart,
         requests,
         results: rawResults,
         requireGate: false,
@@ -4708,7 +4716,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             const target = { project_id: args.project_id, model_id: args.model_id };
             const result = await checkedRender(helpers, extra, { ...target, ...(effectiveBranch ? { branch: effectiveBranch } : {}) }, run, lib.callerId,
               resumable ? { args: renderArgs, requests: exportRequests, startedAt, ...(poll ? { poll } : {}) } : null, async () => {
-                const model = await confirmedExportModel(helpers, extra, target, run.head);
+                const model = await confirmedExportModel(helpers, extra, target, { modelId: run.head.modelId, revision: run.head.revision, branchStart: run.branchStart });
                 const pngRequests = exportRequests.flatMap((r): ScriptRenderRequest[] =>
                   r.target === "png" && (r.scope.kind === "sheet" || r.scope.kind === "view")
                     ? [{ kind: r.scope.kind, targetId: r.scope.kind === "sheet" ? r.scope.sheetId : r.scope.viewId, label: r.label, ...(r.image ?? {}) }]
@@ -4736,7 +4744,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               });
             if ("answer" in result) return result.answer;
             exportedFiles = result.receipt.files;
-            exportNote = result.receipt.note;
+            const moved = exportedFiles?.length ? await rebasedWhileWriting(helpers, extra, target, { modelId: run.head.modelId, revision: run.head.revision, branchStart: run.branchStart }) : null;
+            exportNote = [result.receipt.note, moved].filter(Boolean).join(" ") || undefined;
             renderRunId = result.runId;
           } catch (err) {
             exportNote = `File export failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -4894,12 +4903,13 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         // Library part types use their unmodified output hash for provenance.
         const boundHash = got.output.kind === "part_types" ? got.hash : scriptPreviewHash(editEvidence(got, run), pin, run.head.modelId, run.linkedRevisions);
         // What the approved call carries back, so a changed registration is named instead of a bare hash mismatch.
-        // An edit also carries where its branch's numbers start: after a rebase the same script can make the same output on
-        // the same number again, and that preview is new work, never a retry of the one saved before.
+        // An edit or a merge proposal also carries where its branch's numbers start: after a rebase the same script can make
+        // the same output on the same number again, and that preview is new work, never a retry of the one saved before.
         // Whether it read private notes too: the saved answer needs that access for as long as it can be read again.
+        const proposes = got.output.kind === "branch_action" && got.output.branchAction.action === "propose_merge";
         const lineArgs = {
           ...(run.linkedRevisions ? { linked_revisions: run.linkedRevisions } : {}),
-          ...(got.output.kind === "edits" && run.branchStart ? { branch_start: run.branchStart } : {}),
+          ...((got.output.kind === "edits" || proposes) && run.branchStart ? { branch_start: run.branchStart } : {}),
           ...(got.output.kind === "edits" && helpers.includePrivateNotes ? { private_notes: run.slice.includePrivateNotes === true } : {}),
         };
         // A branch name or a thread bookmark can change between preview and approval,
@@ -5873,7 +5883,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               const permission = await helpers.authorize(extra, { action: "script.run", projectId: normArgs.project_id });
               const visible = permission.ok ? await listSessionBranches(session) : [];
               const source = visible.find(b => b.modelId === run.branchRef?.modelId && branchAcceptsEdits(b.state));
-              if (!source || !run.branchRef || session.branch()?.modelId !== run.branchRef.modelId || session.revision() !== run.slice.revision) {
+              if (!source || !run.branchRef || session.branch()?.modelId !== run.branchRef.modelId || session.revision() !== run.slice.revision ||
+                  branchStartOf(source, visible) !== run.branchStart) {
                 return { status: "refused", message: "The branch changed during approval. Preview the proposal again." } as const;
               }
               return branchActions.proposeMerge({
@@ -6123,9 +6134,12 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           const executed = await helpers.withModel(
             extra,
             { project_id: normArgs.project_id, model_id: normArgs.model_id, ...(normArgs.branch !== undefined ? { branch: normArgs.branch } : {}) },
-            (session) => executeCoordinationActions(session, coordActions, {
-              humanConfirmed: coordApproved.by === "person" || coordApproved.by === "host",
-            }),
+            async (session) => {
+              if (await sessionBranchStart(session) !== (run.branchStart ?? null)) return { ok: false as const, message: BRANCH_REBASED };
+              return executeCoordinationActions(session, coordActions, {
+                humanConfirmed: coordApproved.by === "person" || coordApproved.by === "host",
+              });
+            },
           );
           if (!executed.ok) {
             return json({ status: "refused", kind: "coordination", message: executed.message, nothing_changed: true });
@@ -6200,6 +6214,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             extra,
             modelArgs: normArgs,
             model: run.head,
+            branchStart: run.branchStart ?? null,
             requests: analyses,
             results: rawResults,
             requireGate: false,
@@ -6355,8 +6370,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             },
             composeAfterSave(
               verifyForAttempt,
-              exportsAfterSave(helpers, extra, normArgs, runForAttempt.head, exportsForAttempt, () => drawingEngine(helpers)),
-              analysesAfterSave(helpers, server, extra, normArgs, runForAttempt.head, analysesForAttempt),
+              exportsAfterSave(helpers, extra, normArgs, runForAttempt.head, runForAttempt.branchStart ?? null, exportsForAttempt, () => drawingEngine(helpers)),
+              analysesAfterSave(helpers, server, extra, normArgs, runForAttempt.head, runForAttempt.branchStart ?? null, analysesForAttempt),
               runForAttempt.branchesAvailable && (coordActions.length || expected.length)
                 ? async () => {
                     const changed = changedAssumptions(runForAttempt.coordinationState, line);
@@ -6364,7 +6379,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                     if (coordActions.length) {
                       try {
                         const result = await helpers.withModel(extra, onLine(normArgs, runForAttempt.head.modelId),
-                          session => executeCoordinationActions(session, coordActions));
+                          async (session) => {
+                            if (await sessionBranchStart(session) !== (runForAttempt.branchStart ?? null)) return { ok: false as const, message: BRANCH_REBASED };
+                            return executeCoordinationActions(session, coordActions);
+                          });
                         if (result.ok) fields.coordination_results = result.results;
                         else fields.coordination_note = result.message;
                       } catch {
@@ -6571,7 +6589,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                 return { typeId: item.key, definition };
               });
               await drawingEngine(helpers);
-              const basis = args.model_id ? await confirmedExportModel(helpers, extra, { project_id: args.project_id, model_id: args.model_id }, run.head) : undefined;
+              const basis = args.model_id ? await confirmedExportModel(helpers, extra, { project_id: args.project_id, model_id: args.model_id }, { modelId: run.head.modelId, revision: run.head.revision, branchStart: run.branchStart }) : undefined;
               const compiled = compileLibraryExport(definitions, basis);
               if (!compiled.ok) throw new Error(compiled.error.message);
               const exported = await writeScriptExports(helpers, extra, args, compiled.model, requestedExports, true);
@@ -6829,8 +6847,8 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       },
       composeAfterSave(
         verifyForAttempt,
-        exportsAfterSave(helpers, extra, args, headForAttempt, exports, () => drawingEngine(helpers)),
-        analysesAfterSave(helpers, server, extra, args, headForAttempt, analyses),
+        exportsAfterSave(helpers, extra, args, headForAttempt, activeBranchStart, exports, () => drawingEngine(helpers)),
+        analysesAfterSave(helpers, server, extra, args, headForAttempt, activeBranchStart, analyses),
       ),
     );
     return {

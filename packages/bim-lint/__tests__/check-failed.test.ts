@@ -147,6 +147,16 @@ it("clash-hard: an add-on body that can't be read is named, since no pair can me
   });
 });
 
+it("clash-hard: a wall whose stored position isn't a number is named, until it is mended", () => {
+  const m = new Model();
+  withUpgradePolicy(() => true, () => m.ok({ type: "create_element", elementId: "w1", kind: "wall", levelId: "lvl-1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } }, size: { thicknessMm: 200, heightMm: 3000 } } as Command));
+  const good = m.head.elements.w1 as Extract<BimElement, { kind: "wall" }>;
+  m.put({ ...good, start: { x: NaN, y: 0 } });
+  expect(check(m, [stock("clash-hard")])).toMatchObject([{ rule: "clash-hard", elementIds: ["w1"], subject: "not-checked", message: expect.stringContaining("Its position or size isn't a number.") }]);
+  m.put(good);
+  expect(check(m, [stock("clash-hard")]).some(isNotChecked)).toBe(false);
+});
+
 it("a one-line that can't be drawn: phantom-utility says so, in a full check and when an edit might have changed it", () => {
   const m = new Model();
   m.placeRtu("rtu-1", { x: 0, y: 0 });

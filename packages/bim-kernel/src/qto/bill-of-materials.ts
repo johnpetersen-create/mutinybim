@@ -1,4 +1,5 @@
 import { BASIS_NOT_RECORDED } from "../basis/types";
+import { newWorkReader } from "../cost/phase-work";
 import { readValueBasis } from "../basis/read";
 import { livePartType, type PartTypeDefinition } from "../parts";
 import { submittalsIn } from "../submittals/records";
@@ -19,6 +20,10 @@ export * from "./run-bill-of-materials";
  * it and its lead time. Nothing here guesses. A type with no manufacturer
  * reads "Generic, not selected"; a type with no lead time has none, and only
  * a lead time a person entered, with its source, can flag a type long-lead.
+ *
+ * The bill is what the job buys, so what was there before it (the Existing
+ * phase, or an earlier one) is in no row, whether it stays or is demolished.
+ * `existing` names it.
  *
  * The lead time is stored on the part type as three type values
  * (`withLeadTime`), so it travels with the type and every schedule can read
@@ -79,6 +84,8 @@ export interface BillOfMaterials {
   readonly notSelected: readonly string[];
   /** Type ids explicitly marked as an allowance. */
   readonly allowances: readonly string[];
+  /** Placed parts and run segments the options cover that were there before the job: not bought, so in no row. Sorted. */
+  readonly existing: { readonly partIds: readonly string[]; readonly segmentIds: readonly string[] };
   /** The threshold used, weeks; null when none was given (nothing is flagged). */
   readonly longLeadOverWeeks: number | null;
   /** Stored values the bill could not use, with the reason (a lead time with no source). */
@@ -92,6 +99,8 @@ export interface BillOfMaterialsOptions {
   readonly families?: readonly string[];
   /** Also list runs by length, their product read from their system. `systemKinds`: only those kinds. Absent: no runs. */
   readonly runs?: { readonly systemKinds?: readonly string[] };
+  /** Count what was there before the job as well, for a list of everything placed rather than what to buy. */
+  readonly includeExisting?: boolean;
 }
 
 const text = (v: ParamValue | undefined): string | null => (typeof v === "string" && v.trim().length > 0 ? v.trim() : null);
@@ -164,11 +173,17 @@ export function billOfMaterials(elements: Readonly<Record<string, BimElement>>, 
   const families = options.families ? new Set(options.families.map((f) => f.trim().toLowerCase()).filter(Boolean)) : null;
   const byType = new Map<string, { type: PartTypeElement; partIds: string[]; quantity: number; measure: BillOfMaterialsRow["measure"] | null }>();
   const submittals = submittalsIn(elements);
+  const isNew = options.includeExisting ? () => true : newWorkReader(elements);
+  const existing: string[] = [];
   for (const el of elementsOfKind(elements, "part")) {
     if (el.planned !== undefined) continue;
     const type = livePartType(elements, el);
     if (!type) continue;
     if (families && !families.has(type.definition.familyName.trim().toLowerCase())) continue;
+    if (!isNew(el)) {
+      existing.push(el.id);
+      continue;
+    }
     let entry = byType.get(type.id);
     if (!entry) {
       entry = { type, partIds: [], quantity: 0, measure: null };
@@ -223,13 +238,14 @@ export function billOfMaterials(elements: Readonly<Record<string, BimElement>>, 
   });
   rows.sort((a, b) => a.family.localeCompare(b.family) || a.typeName.localeCompare(b.typeName) || a.typeId.localeCompare(b.typeId));
   const runs = options.runs
-    ? runBillRows(elements, submittals, { ...(over !== undefined ? { longLeadOverWeeks: over } : {}), ...(options.runs.systemKinds ? { systemKinds: options.runs.systemKinds } : {}) })
-    : { rows: [], problems: [] };
+    ? runBillRows(elements, submittals, { ...(options.includeExisting ? { includeExisting: true } : {}), ...(over !== undefined ? { longLeadOverWeeks: over } : {}), ...(options.runs.systemKinds ? { systemKinds: options.runs.systemKinds } : {}) })
+    : { rows: [], problems: [], existing: [] };
   return {
     rows,
     runs: runs.rows,
     notSelected: rows.filter((r) => !r.selected).map((r) => r.typeId),
     allowances: rows.filter((r) => r.selectionState === "allowance").map((r) => r.typeId),
+    existing: { partIds: existing.sort(), segmentIds: runs.existing },
     longLeadOverWeeks: over ?? null,
     problems: [...problems, ...runs.problems],
   };

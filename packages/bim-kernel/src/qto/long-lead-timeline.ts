@@ -18,7 +18,8 @@ import { runSegmentProduct } from "./run-bill-of-materials";
  * calendar weeks. Nothing is guessed: an item whose parts or segments sit in
  * no stage, or only in stages with no planned start, gets no dates and says
  * why. The clock is never read: "late" is only worked out against a status
- * date the caller gives.
+ * date the caller gives. What was there before the job isn't ordered, so it is
+ * in no row and moves no date.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -129,6 +130,8 @@ export interface LongLeadTimelineOptions {
   readonly families?: readonly string[];
   /** Also include long-lead runs bought by length (`{}` for every run system, or `{ systemKinds }` for only those kinds). Absent: parts only. */
   readonly runs?: { readonly systemKinds?: readonly string[] };
+  /** List what was there before the job as well. */
+  readonly includeExisting?: boolean;
   /** Work out `daysToOrder` and `late` against this date (YYYY-MM-DD). Absent: neither is reported. */
   readonly statusDate?: string;
 }
@@ -164,6 +167,7 @@ export function longLeadTimeline(elements: Elements, options: LongLeadTimelineOp
     longLeadOverWeeks: over,
     ...(options.families ? { families: options.families } : {}),
     ...(options.runs ? { runs: options.runs } : {}),
+    ...(options.includeExisting ? { includeExisting: true } : {}),
   });
   const rows: LongLeadTimelineRow[] = [];
   for (const row of bill.rows) {

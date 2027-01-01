@@ -240,6 +240,7 @@ viewsHideUnplacedMarks = views:hide_unplaced_marks
 viewsInstallStatusFilter = views:install_status_filter
 viewsLinkedHiddenElements = views:linked_hidden_elements
 viewsMarkerLevel = views:marker_level
+viewsOpeningMarks = views:opening_marks
 viewsPartMarkFilter = views:part_mark_filter
 viewsRangeAndBrowser = views:range_and_browser
 viewsReferenceLabels = views:reference_labels
@@ -485,6 +486,7 @@ views:hide_unplaced_marks
 views:install_status_filter
 views:linked_hidden_elements
 views:marker_level
+views:opening_marks
 views:part_mark_filter
 views:placements
 views:profile
@@ -732,6 +734,7 @@ views:hide_unplaced_marks
 views:install_status_filter
 views:linked_hidden_elements
 views:marker_level
+views:opening_marks
 views:part_mark_filter
 views:placements
 views:profile

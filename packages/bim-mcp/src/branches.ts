@@ -730,11 +730,27 @@ export function branchStartOf(branch: BranchRef | null | undefined, known: reado
 
 export const BRANCH_REBASED = "The branch was rebased since the preview, so its revisions are numbered again and the preview's base revision is other work now.";
 
+/**
+ * Read the start for the model snapshot taken before awaiting the branch list.
+ * The list can have moved on before the session sees the update, or the session
+ * can move while the list is in flight. Return undefined on disagreement.
+ */
+export function branchStartAtRead(branch: BranchRef | null, known: readonly BranchRef[], current: BranchRef | null): string | null | undefined {
+  if (branch?.modelId !== current?.modelId || branch?.baseRevision !== current?.baseRevision) return undefined;
+  if (!branch) return null;
+  const listed = known.find((b) => b.branchId === branch.branchId);
+  if (listed && (listed.modelId !== branch.modelId || listed.baseRevision !== branch.baseRevision)) return undefined;
+  return branchStartOf(branch, listed ? [listed] : []);
+}
+
 /** `branchStartOf` for the line a session is on. Main asks the server nothing. */
 export async function sessionBranchStart(session: AgentSession): Promise<string | null> {
   const branch = session.branch?.() ?? null;
   if (!branch) return null;
-  return branchStartOf(branch, typeof session.branchesAvailable === "function" ? await listSessionBranches(session) : []);
+  const known = typeof session.branchesAvailable === "function" ? await listSessionBranches(session) : [];
+  const start = branchStartAtRead(branch, known, session.branch?.() ?? null);
+  if (start === undefined) throw new Error(BRANCH_REBASED);
+  return start;
 }
 
 /** Converts a kernel `BranchRef` to the script slice's branch metadata shape. */

@@ -1,10 +1,12 @@
 import { PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
+import { newWorkReader } from "../../cost/phase-work";
 import { livePartType } from "../../parts";
 import { partDisplayName } from "../../part-display-name";
 import { partOrderBy, partStageNeed, runSegmentOrderBy } from "../../qto/long-lead-timeline";
 import { measureElement } from "../../qto/measure";
 import { PRODUCT_SELECTION_STATES, productValues } from "../../qto/product-values";
-import { runSegmentProduct, systemRunLength } from "../../qto/run-bill-of-materials";
+import { runSegmentProduct } from "../../qto/run-bill-of-materials";
+import { systemRunFields } from "./system-run-fields";
 import { BUILTIN_CLASSES } from "../../registry/builtin";
 import type { ClassId, FieldProvider } from "../../registry/types";
 import { segmentAxisLengthMm } from "../../routing/geometry";
@@ -21,6 +23,9 @@ import { locked, textOrNull } from "./support";
 
 export const PLACEMENT_PLACED = "Placed";
 export const PLACEMENT_PLANNED = "Not placed yet";
+/** Built by the job, or there before it (the Existing phase, or an earlier one). */
+export const WORK_NEW = "New";
+export const WORK_EXISTING = "Existing";
 
 /** Every class a part is recognised as (registry/builtin.ts part categories). */
 export const PART_CLASSES: readonly ClassId[] = [
@@ -207,7 +212,7 @@ export const PLACEMENT_FIELD_PROVIDER: FieldProvider = {
     },
     {
       ...timelineProductField, path: "timeline_type", label: "Type / Size", valueType: "text",
-      deps: { trackedKinds: ["part_type", "mep_system"], elementKinds: ["run_segment"] },
+      deps: { trackedKinds: ["part_type", "mep_system"], elementKinds: ["run_segment", "organization"] },
       read: (el, ctx) => {
         if (el.kind === "part") {
           ctx.trackRead?.(el.typeId);
@@ -218,8 +223,9 @@ export const PLACEMENT_FIELD_PROVIDER: FieldProvider = {
           const product = runSegmentProduct(ctx.elements, el, ctx.trackRead);
           if (!product) return null;
           if (product.hasSizeOverrides) return textOrNull(sizeLabel(el.size, ctx.unitSystem));
-          const runs = systemRunLength(ctx.elements, el.systemId);
-          return textOrNull(runs ? runs.sizes.map((s) => s.size).join(", ") : sizeLabel(el.size, ctx.unitSystem));
+          // The sizes to buy: what was there before the job names its own size only.
+          const runs = newWorkReader(ctx.elements)(el) ? systemRunFields(ctx.elements, el.systemId, "new") : null;
+          return textOrNull(runs?.sizes ?? sizeLabel(el.size, ctx.unitSystem));
         }
         return null;
       },
@@ -334,6 +340,18 @@ export const PLACEMENT_FIELD_PROVIDER: FieldProvider = {
       writer: locked("Measured from the run geometry."),
       group: "Quantities",
       read: (el, ctx) => segmentLengthM(ctx.elements, el),
+    },
+    {
+      path: "new_or_existing",
+      label: "New or existing",
+      classes: TIMELINE_CLASSES,
+      valueType: "choice",
+      choices: [WORK_NEW, WORK_EXISTING],
+      deps: { elementKinds: ["organization"] },
+      writer: locked("Change the phase it was created in."),
+      group: "Construction",
+      description: "New: the job builds it. Existing: it was there before the job, whether it stays or is demolished.",
+      read: (el, ctx) => (el.kind === "part" || el.kind === "run_segment" ? (newWorkReader(ctx.elements)(el) ? WORK_NEW : WORK_EXISTING) : null),
     },
   ],
 };

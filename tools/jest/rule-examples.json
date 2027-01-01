@@ -267,6 +267,9 @@
     "architecture.stair_riser_tread",
     "architecture.stair_width"
   ],
+  "packages/bim-pack-architecture/__tests__/stair-blocked.test.ts": [
+    "architecture.stair_blocked"
+  ],
   "packages/bim-pack-architecture/__tests__/continuous-surface-split.test.ts": [
     "architecture.continuous_surface_split"
   ],

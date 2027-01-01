@@ -26,7 +26,12 @@ import {
 } from "@permitzip/bim-mcp/local";
 import { runConnectedScript } from "../src/examples";
 import { exportScriptRequests } from "../src/scripts/export-files";
-import { confirmedExportModel, exportSourceArgs, writeScriptExports } from "../src/scripts/deferred-export";
+import type { Revision } from "@permitzip/bim-kernel";
+import { exportTargets } from "@permitzip/bim-kernel/formats";
+import type { AgentSession } from "@permitzip/bim-sync";
+import type { ScriptToolHost } from "../src/host";
+import { BRANCH_REBASED, branchStartAtRead } from "../src/branches";
+import { confirmedExportModel, exportSourceArgs, exportsAfterSave, writeScriptExports } from "../src/scripts/deferred-export";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 
@@ -80,6 +85,38 @@ describe("exportSourceArgs", () => {
   });
 });
 
+describe("a rebase while reading the branch list", () => {
+  const ref = { branchId: "child", modelId: "demo~child", baseModelId: "demo", baseRevision: 4, name: "Child", state: "open" as const, createdAt: "2026-01-01", createdBy: "sam" };
+  const moved = { ...ref, baseRevision: 5 };
+
+  it("refuses a newer session or a newer list even when the model revision is unchanged", () => {
+    expect(branchStartAtRead(ref, [{ ...ref, parentBranchId: "parent" }], ref)).toBe("parent@4");
+    expect(branchStartAtRead(ref, [ref], moved)).toBeUndefined();
+    expect(branchStartAtRead(ref, [moved], ref)).toBeUndefined();
+    expect(branchStartAtRead(ref, [ref], null)).toBeUndefined();
+  });
+
+  it("stops a stale batch before the host can write any registered format", async () => {
+    installFirstPartyAddOns();
+    const requests = exportTargets().map(({ id, label }) => ({ target: id, label, scope: { kind: "model" as const } }));
+    expect(requests.map((r) => r.target)).toContain("glb");
+    const exportFiles = jest.fn();
+    const session = {
+      model: () => ({ modelId: ref.modelId, revision: 5 }), branch: () => ref,
+      branchesAvailable: () => true, request: async () => ({ type: "branches", branches: [moved] }),
+    } as unknown as AgentSession;
+    const host = {
+      withModel: async <T>(_extra: unknown, _args: unknown, work: (s: AgentSession) => Promise<T>) => work(session),
+      exportFiles,
+    } as unknown as ScriptToolHost;
+    const afterSave = exportsAfterSave(host, {}, { project_id: "local", model_id: ref.modelId },
+      { modelId: ref.modelId, revision: 4 as Revision }, "main@4", requests, async () => {});
+    const result = await afterSave!({ status: "saved", revision: 5, rebased: false, changedIds: [] });
+    expect(result.export_note).toContain(BRANCH_REBASED);
+    expect(exportFiles).not.toHaveBeenCalled();
+  });
+});
+
 describe("script exports on a branch (hosted identity check)", () => {
   let models: LocalModelServer;
   let client: Client;
@@ -93,6 +130,8 @@ describe("script exports on a branch (hosted identity check)", () => {
     models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
     await models.seed(starterModel("demo"));
     const local = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    // Build the local runner before the MCP client starts its request clock.
+    await expect(local.runner(undefined).availability()).resolves.toMatchObject({ ok: true });
     // The hosted app refuses a file whose destination is not the exact model it was made from.
     const host = {
       ...local,
@@ -121,6 +160,9 @@ describe("script exports on a branch (hosted identity check)", () => {
     const head = (await models.head("demo"))!;
     try {
       await expect(confirmedExportModel(local, {}, args, { modelId: "demo", revision: head.revision + 1 })).rejects.toThrow(/exact saved revision/);
+      // The same revision number after a rebase is other work.
+      await expect(confirmedExportModel(local, {}, args, { modelId: "demo", revision: head.revision, branchStart: null })).resolves.toMatchObject({ revision: head.revision });
+      await expect(confirmedExportModel(local, {}, args, { modelId: "demo", revision: head.revision, branchStart: "4" })).rejects.toThrow(BRANCH_REBASED);
       const denied = { ...local, withModel: async () => { throw new Error("No copy access"); } };
       await expect(confirmedExportModel(denied, {}, args, { modelId: "demo~restricted", revision: head.revision })).rejects.toThrow(/No copy access/);
       const exportFiles = jest.fn();

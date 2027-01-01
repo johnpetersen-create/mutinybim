@@ -38,7 +38,7 @@ interface Instance {
   close(): Promise<void>;
 }
 
-async function startInstance(modelLimit = 5): Promise<Instance> {
+async function startInstance(modelLimit = 5, unlimitedModelOwners = new Set<string>()): Promise<Instance> {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "mutinybim-portable-1000-"));
   let storage!: WebStorage<ModelStore>;
   const makeConfig = (port: number): WebConfig => ({
@@ -47,6 +47,7 @@ async function startInstance(modelLimit = 5): Promise<Instance> {
     origin: `http://127.0.0.1:${port}`,
     dataDir,
     modelLimit,
+    unlimitedModelOwners,
     signupOpen: true,
     providers: [],
     quote: null,
@@ -148,6 +149,47 @@ async function commitCommand(
 const solidMesh = meshFileOf({
   positions: Float64Array.from([0, 0, 0, 800, 0, 0, 0, 800, 0, 0, 0, 800]),
   indices: Uint32Array.from([0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]),
+});
+
+test("the native import form and reservation use the signed-in owner's slot limit", async () => {
+  const owners = new Set<string>();
+  const { app, base, close } = await startInstance(25, owners);
+  try {
+    const owner = await signUp(base, "studio@example.test");
+    const other = await signUp(base, "peer@example.test");
+    const studio = (await app.db.userByEmail("studio@example.test"))!.id;
+    const peer = (await app.db.userByEmail("peer@example.test"))!.id;
+    owners.add(studio);
+    const seed = await createBlankModel(base, owner, "Original");
+    for (const ownerId of [studio, peer]) {
+      for (let i = 1; i <= 25; i++) await app.db.createModel({ id: randomUUID(), ownerId, name: `Plan ${i}` });
+    }
+    const page = async (cookie: string, route: string) => (await fetch(base + route, { headers: { cookie } })).text();
+    expect(await page(owner, "/models")).toContain('data-testid="import-package-link"');
+    const form = await page(owner, "/models/import");
+    expect(form).toContain('data-testid="import-package-form"');
+    const full = await page(other, "/models/import");
+    expect(full).toContain("All 25 of your model slots are in use.");
+    expect(full).not.toContain('data-testid="import-package-form"');
+
+    const pkg = createPortableNativePackage({
+      model: await app.models.head(seed), source: { label: "Restored", scope: "main", revision: 0 },
+    });
+    const upload = buildMultipart(
+      { creation_key: form.match(/name="creation_key" value="([^"]+)"/)![1]! },
+      { field: "package", filename: "plan.mutinybim.json", bytes: Buffer.from(JSON.stringify(pkg)) },
+    );
+    const submit = (cookie: string) => fetch(base + "/models/import", {
+      method: "POST", redirect: "manual", headers: { origin: base, cookie, "content-type": upload.contentType },
+      body: new Uint8Array(upload.body),
+    });
+    expect((await submit(other)).status).toBe(409);
+    expect((await submit(owner)).status).toBe(303);
+    expect(await app.db.countModelsOf(peer)).toBe(25);
+    expect(await app.db.countModelsOf(studio)).toBe(27);
+  } finally {
+    await close();
+  }
 });
 
 describe("portable native model export and restore across instances (#1000)", () => {

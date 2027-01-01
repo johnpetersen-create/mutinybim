@@ -33,9 +33,9 @@ const flight = (ctx: ScriptContext, risers: number) => building.stair(ctx, {
   from: { x: mm(risers * 1000), y: mm(0) }, to: { x: mm(risers * 1000 + (risers - 1) * 280), y: mm(0) },
 });
 
-it("names the nine rules in report order", () => {
+it("names the ten rules in report order", () => {
   expect(BUILDING_CODE_RULE_IDS).toEqual([
-    "architecture.stair_riser_tread", "architecture.stair_width", "architecture.stair_landing", "architecture.stair_flight_rise", "architecture.stair_headroom",
+    "architecture.stair_riser_tread", "architecture.stair_width", "architecture.stair_landing", "architecture.stair_flight_rise", "architecture.stair_headroom", "architecture.stair_blocked",
     "architecture.guard_height", "architecture.garage_clear_height", "architecture.garage_vehicle_barrier", "architecture.garage_openness",
   ]);
 });
@@ -72,4 +72,17 @@ it("reads the project's limit once checks.configureRules changes it", async () =
 it("refuses an unknown rule and a script that does not read the whole model", async () => {
   await expect(run((ctx) => { checks.buildingCode(ctx, { rules: ["architecture.stair_riser"] }); })).rejects.toThrow(/no building-code rule is named "architecture.stair_riser"/);
   await expect(run((ctx) => { checks.buildingCode(ctx); }, { levels: true })).rejects.toThrow(/checks.buildingCode needs a complete working model. Set reads: \{ all: true \}/);
+});
+
+it("names the wall and the column standing in a flight, and passes the stair beside them", async () => {
+  let report: BuildingCodeReport | undefined, across = "", post = "";
+  await run((ctx) => {
+    const blocked = flight(ctx, 18), clear = flight(ctx, 12);
+    across = building.wall(ctx, { id: "across", level: "L1", from: { x: mm(20000), y: mm(-1000) }, to: { x: mm(20000), y: mm(1000) }, thickness: mm(200), height: mm(3000) });
+    post = building.column(ctx, { id: "post", level: "L1", topLevel: "L2", at: { x: mm(21500), y: mm(0) }, section: "W8X31" });
+    report = checks.buildingCode(ctx, { rules: ["architecture.stair_blocked"], ids: [blocked, clear] });
+  });
+  expect(report!.items.map((i) => [i.status, ...i.elementIds])).toEqual([["fail", "stair-18", across], ["fail", "stair-18", post], ["pass", "stair-12"]]);
+  expect(report!.items[0]).toMatchObject({ section: "no code section", message: expect.stringContaining(`is blocked by wall ${across}, across its whole`) });
+  expect(report!.rules[0]!.parameters.map((p) => [p.name, p.value])).toEqual([["edge_allowance_in", 1], ["clear_height_in", 80]]);
 });

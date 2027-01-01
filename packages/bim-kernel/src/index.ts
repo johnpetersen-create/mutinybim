@@ -111,6 +111,7 @@ export * from "./documents/spec-census";
 export * from "./documents/metrics-package";
 export * from "./documents/anonymised-facts";
 export * from "./documents/change-summary";
+export * from "./documents/location-density";
 export * from "./commands/views";
 export * from "./commands/batch";
 export * from "./schedules/schedule";

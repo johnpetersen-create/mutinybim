@@ -50,7 +50,7 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
     if (!parsed.success || (parsed.data.project_id !== undefined && !["local", projectId].includes(parsed.data.project_id)))
       return refuse("Use host.reconciliation version 1 on a native destination Main.");
     if (tool === "bim_check_output") return reply({ status: "ok", ok: true, findings: [], script,
-      next: "Call bim_run_script on the destination Main with values.source set to a model you own or can edit. Shared sources are preview only for branch creation. Use values.updates=true to list tracked sources or markReviewed with both pins to preview a personal review marker. Use unlink with source and destination to stop personal tracking. Use includeDependencies to expand selected adoptions. See branches.reconcileModel." });
+      next: "Call bim_run_script on the destination Main with values.source set to a model you own or can edit. Shared sources are preview only. Read handoff.action. For useSnapshot include values.snapshot from handoff with the original source, both pins and choices. For fork use host.model-access forkStatus then fork separately and compare again. Use values.updates=true to list tracked sources or markReviewed with both pins to preview a personal review marker. Use unlink with source and destination to stop personal tracking. Use includeDependencies to expand selected adoptions. See branches.reconcileModel." });
     const { model_id: model, values } = parsed.data;
     if (!apply && model && values?.updates === true && Object.keys(values).length === 1) {
       if (!host.allow(user)) return refuse("Wait a minute before comparing again.");
@@ -69,7 +69,7 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
     const kept = apply ? previews.take(hash, user, grantId, args) : undefined;
     if (apply && !kept) return refuse(stale);
     const actor = agentActor(user, session.runId, session.agent);
-    const permission = async () => reconciliationRole(await session.access(source), await session.access(model));
+    const permission = async (id: string) => reconciliationRole(await session.access(id), await session.access(model));
     const prepare = async () => {
       if (unlink) {
         const pin = selection.destination;
@@ -107,6 +107,7 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
         "No model or branch will change. Deferred objects stay open.",
       ] : [
         "Source " + source + " r" + review.revision + ". Existing branches and both Main models stay unchanged.",
+        ...(review.snapshot ? ["Read only r0 of your retained copy " + review.snapshot + "."] : []),
         ...(review.upstream ? ["Fork snapshot r0 represents upstream revision " + review.upstream.revision + "."] : []),
         changes.creates + " new objects and " + changes.edits + " updates including accepted matches.",
         ...selected.slice(0, 10).map(row => row.action + " " + JSON.stringify(row.id) + " → " +
@@ -121,7 +122,7 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
             reviewed: review.upstream?.revision ?? review.revision, destination: review.destination, models_unchanged: true });
         }
         const branch = await plan.stage();
-        if (await permission() !== plan.role) throw Error(stale);
+        if (await permission(selection.snapshot ?? source) !== plan.role) throw Error(stale);
         return reply({ status: "saved", branch: branch.branchId, model_id: model, destination: review.destination,
           source, revision: review.revision, changes, message: "Open the review branch and propose a merge when ready." });
       };

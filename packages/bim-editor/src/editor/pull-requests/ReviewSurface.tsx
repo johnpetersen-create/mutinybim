@@ -23,6 +23,7 @@ interface Props {
   comment: (anchor: PullAnchor) => void
 }
 interface Pair { before: ModelState; after: ModelState }
+const CHANGED = 'The revisions changed while loading. Retry to compare the latest saved copies.'
 
 function verified(before: ModelState | undefined, after: ModelState | undefined, pin: Pick<Pull, 'branchHead' | 'mainHead' | 'branchId' | 'targetId'>): Pair {
   const source = after && parseBranchModelId(after.modelId)
@@ -30,16 +31,17 @@ function verified(before: ModelState | undefined, after: ModelState | undefined,
   if (!before || !after || !source || source.branchId !== pin.branchId ||
     (parent?.baseModelId ?? before.modelId) !== source.baseModelId || (parent?.branchId ?? null) !== pin.targetId ||
     before.revision !== pin.mainHead || after.revision !== pin.branchHead) {
-    throw new Error('The revisions changed while loading. Retry to compare the latest saved copies.')
+    throw new Error(CHANGED)
   }
   return { before, after }
 }
 
 export function ReviewSurface(props: Props) {
-  const { pull: { id, branchId, branchHead, mainHead, targetId }, port } = props
+  const { pull: { id, branchId, branchHead, mainHead, targetId, baseRevision }, port } = props
   const [expanded, setExpanded] = useState(false)
   const [retry, setRetry] = useState(0)
-  const key = JSON.stringify([id, branchId, branchHead, mainHead, targetId, retry])
+  // A rebase can bring the same revision numbers back with other work, and always moves the base.
+  const key = JSON.stringify([id, branchId, branchHead, mainHead, targetId, baseRevision, retry])
   const [load, setLoad] = useState<{ key: string; pair?: Pair; error?: string }>()
   const [selection, select] = useState(props.initial)
   const [mode, setMode] = useState<SheetDiffMode>('side-by-side')
@@ -58,12 +60,13 @@ export function ReviewSurface(props: Props) {
       if (!current) return
       if (result.pull?.id !== id) throw new Error('This review is no longer available.')
       const pair = verified(result.comparison?.before, result.comparison?.after, { branchId, targetId, branchHead, mainHead })
+      if (result.pull.baseRevision !== baseRevision) throw new Error(CHANGED)
       setLoad({ key, pair })
     }).catch(error => {
       if (current) setLoad({ key, error: error instanceof Error ? error.message : 'Could not load the comparison.' })
     })
     return () => { current = false }
-  }, [visible, ready, port, key, id, branchId, targetId, branchHead, mainHead])
+  }, [visible, ready, port, key, id, branchId, targetId, branchHead, mainHead, baseRevision])
   if (!visible) return null
   if (load?.key !== key) return <p role="status" className="flex items-center gap-2 py-6"><Spinner />Comparing revisions {mainHead} and {branchHead}…</p>
   if (!load.pair) return <p role="alert">{load.error} <Button variant="outline" size="sm" onClick={() => setRetry(n => n + 1)}>Retry</Button></p>

@@ -1,3 +1,4 @@
+import { FLOOR_WEIGHT_KEY } from "./one-way-floor";
 import { STEEL_JOIST_CLASSES, STEEL_JOIST_PARAMETERS } from "./steel-joist";
 import type { PackClass, PackParameterSet, ServiceRow } from "@permitzip/bim-pack/runtime";
 import { FOOTING_BUTTS_KEY } from "./footing-butt";
@@ -225,7 +226,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
     { key: "struct.deck_gauge", label: "Deck gauge", classes: DECKS, valueType: "text", group: "Structural", description: "The gauge number, e.g. 22 (the note adds GA).", ifc: { pset: "MutinyBIM_Structural", property: "DeckGauge" } },
     { key: "struct.deck_type", label: "Deck type", classes: DECKS, valueType: "text", group: "Structural", description: "Type or manufacturer reference, e.g. TYPE \"B\".", ifc: { pset: "MutinyBIM_Structural", property: "DeckType" } },
     { key: "struct.deck_reference", label: "General notes sheet", classes: DECKS, valueType: "text", group: "Structural", description: "The sheet the general notes are on, e.g. S0.02.", ifc: { pset: "MutinyBIM_Structural", property: "DeckNotesSheet" } },
-    { key: "struct.deck_self_weight", label: "Deck self-weight", classes: DECKS, valueType: "quantity", kind: "area_load", unit: "psf", group: "Structural", description: "The deck's own weight from the maker's table. Counted as dead load.", ifc: { pset: "MutinyBIM_Structural", property: "DeckSelfWeight" } },
+    { key: FLOOR_WEIGHT_KEY, label: "Deck self-weight", classes: [...DECKS, "arch.slab"], valueType: "quantity", kind: "area_load", unit: "psf", group: "Structural", description: "Weight per unit area of this slab or deck alone. The one-way load path counts it as dead load. Leave it blank if unknown.", ifc: { pset: "MutinyBIM_Structural", property: "DeckSelfWeight" } },
     { key: "struct.deck_superimposed_dead", label: "Superimposed dead load", classes: DECKS, valueType: "quantity", kind: "area_load", unit: "psf", group: "Structural", description: "Roofing, insulation, ceiling and anything else the deck always carries.", ifc: { pset: "MutinyBIM_Structural", property: "DeckSuperimposedDeadLoad" } },
     { key: "struct.deck_allowable_load", label: "Allowable total load", classes: DECKS, valueType: "quantity", kind: "area_load", unit: "psf", group: "Structural", description: "The allowable uniform load from the maker's table at the maximum span. Entered by the engineer with its source.", ifc: { pset: "MutinyBIM_Structural", property: "DeckAllowableLoad" } },
     { key: "struct.deck_max_span", label: "Maximum span", classes: DECKS, valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "The span the allowable load is for.", ifc: { pset: "MutinyBIM_Structural", property: "DeckMaximumSpan" } },

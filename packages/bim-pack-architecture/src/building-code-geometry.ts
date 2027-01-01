@@ -59,6 +59,8 @@ export interface CodeScene {
   near(box: Aabb): readonly CodeSolid[];
   /** Levels, lowest first. */
   readonly levels: readonly CodeLevel[];
+  /** Elements whose body couldn't be read, so no solid here stands for them. */
+  readonly unread?: readonly BimElement[];
   /** Assumed grade under anything with no surface below it: the lowest level. */
   readonly gradeMm: number;
 }
@@ -288,6 +290,11 @@ export function modelScene(model: ModelState, mode: "review" | "absence" = "revi
       } else if (absence && unread.length === before) skipped(el);
       continue;
     }
+    if (![shape.box.min, shape.box.max].every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.z))) {
+      // The grid holds no box without a place, so it would be left out without a word.
+      skipped(el);
+      continue;
+    }
     const pieces = shape.pieces;
     let cached: readonly Convex[] | null = null;
     // Kept per solid like its pieces: plates of one file in many places would otherwise push each other out of the
@@ -296,7 +303,8 @@ export function modelScene(model: ModelState, mode: "review" | "absence" = "revi
     let reader: MeshLineReader | null | undefined;
     grid.add(withHoles({ id: el.id, ...sceneKind(elements, el), box: shape.box, pieces: () => (cached ??= pieces()), ...(line ? { line: () => (reader === undefined ? (reader = line()) : reader) } : {}) }, el, holes));
   }
-  return { scene: sceneOf(model, (box) => grid.query(box), absence ? skipped : undefined), unread };
+  const scene = sceneOf(model, (box) => grid.query(box), absence ? skipped : undefined);
+  return { scene: { ...scene, unread: unread.map(({ el }) => el) }, unread };
 }
 
 /** A solid's kind in the scene: a part that stands for a slab is a slab, as a linked slab is; anything else its own kind. */
@@ -305,11 +313,12 @@ function sceneKind(elements: Elements, el: BimElement): Pick<CodeSolid, "kind"> 
 }
 
 /** A lint run's scene: the engine's own index for kernel bodies and linked obstacles. */
-export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => readonly BodyRecord[]): CodeScene {
+export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => readonly BodyRecord[], unreadBodies?: ReadonlyMap<string, unknown>): CodeScene {
   const elements = model.elements;
+  const unread = [...(unreadBodies?.keys() ?? [])].flatMap((id) => elements[id] ?? []);
   let holes: Map<string, WallHole[]> | null = null;
   const solids = new Map<string, CodeSolid>();
-  return sceneOf(model, (box) => obstaclesNear(box).flatMap((b): CodeSolid[] => {
+  const scene = sceneOf(model, (box) => obstaclesNear(box).flatMap((b): CodeSolid[] => {
     const id = b.elementId ?? (b.linked ? `linked:${b.linked.globalId}` : b.key);
     const known = solids.get(id);
     if (known) return [known];
@@ -321,6 +330,7 @@ export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => reado
     solids.set(id, solid);
     return [solid];
   }));
+  return { ...scene, unread };
 }
 
 /** Where a vertical line at (x, y) passes through a solid, as intervals (a wall's opening splits its span). */

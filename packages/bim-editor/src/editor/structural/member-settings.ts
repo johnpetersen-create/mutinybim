@@ -1,8 +1,10 @@
+import { FLOOR_WEIGHT_KEY, isOneWayFloor } from '@permitzip/bim-pack-structural/annotation'
 import { elementClass, elementValueSource, fieldProviderRegistry, type BimElement, type FieldDef, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
 import { convert, type UnitCode } from '@permitzip/bim-units'
 
 /** Structural member values surfaced by the Inspector. Project settings and legacy E are intentionally excluded. */
 export const STRUCTURAL_MEMBER_SETTING_KEYS = [
+  FLOOR_WEIGHT_KEY,
   'struct.section',
   'struct.grade',
   'struct.section_behavior',
@@ -69,13 +71,14 @@ function elementLabel(element: BimElement, id: string): string {
   return id
 }
 
-/** Structural beam/column selection, including an explanation for every excluded selection entry. */
+/** Structural beam, column and one-way floor selection, including an explanation for every excluded selection entry. */
 export function structuralMembersOf(model: ModelState, selectedIds: readonly string[]): StructuralMemberSelection {
   const members: StructuralMember[] = []
   const excluded: StructuralSelectionExclusion[] = []
   const seen = new Set<string>()
   const registry = fieldProviderRegistry()
   let hasStructuralSelection = false
+  let floorCount = 0
   for (const id of selectedIds) {
     if (seen.has(id)) continue
     seen.add(id)
@@ -85,6 +88,12 @@ export function structuralMembersOf(model: ModelState, selectedIds: readonly str
       continue
     }
     const classId = elementClass(model.elements, element)
+    if (classId && isOneWayFloor(element) && registry.field(classId, FLOOR_WEIGHT_KEY)) {
+      hasStructuralSelection = true
+      floorCount++
+      members.push({ element, classId })
+      continue
+    }
     const classRow = classId ? registry.getClass(classId) : undefined
     const structuralClass = classRow?.discipline === 'structure' || classId?.startsWith('struct.') === true
     const memberKind = element.kind === 'beam' || element.kind === 'column'
@@ -113,6 +122,7 @@ export function structuralMembersOf(model: ModelState, selectedIds: readonly str
   }
   const fields: StructuralMemberField[] = []
   for (const key of STRUCTURAL_MEMBER_SETTING_KEYS) {
+    if (key === FLOOR_WEIGHT_KEY ? floorCount === 0 : floorCount > 0 && floorCount === members.length) continue
     const def = registeredDefs.get(key)
     if (!def) continue
     const applicable: StructuralMember[] = []
@@ -185,6 +195,7 @@ export function validateStructuralMemberValue(field: FieldDef, value: ParamValue
   } else if (field.valueType === 'boolean') {
     if (typeof value !== 'boolean') return `${field.label} must be Yes or No.`
   } else if (field.valueType === 'quantity') {
+    if (field.key === FLOOR_WEIGHT_KEY) return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? null : 'Enter a nonnegative self-weight.'
     if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return `${field.label} must be a finite positive value${field.unit ? ` in ${field.unit}` : ''}.`
   } else {
     return `${field.label} is not an editable structural setting.`

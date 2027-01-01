@@ -129,7 +129,7 @@ test("review two retained snapshots against independent Main without replacing t
       if (response.status !== 200) throw Error(url + ": " + response.status + " " + await response.text());
       return await response.json() as T;
     }
-    const review = async (selection: { destination: number }, name: string) => {
+    const review = async <T extends { destination: number }>(selection: T, name: string) => {
       const { branch } = await checked<{ branch: string }>(endpoint, { ...selection, name });
       const branchHead = await app.models.headFor(destination, destination + "~" + branch);
       const mainHead = (await app.models.head(destination)).revision;
@@ -143,13 +143,17 @@ test("review two retained snapshots against independent Main without replacing t
       expect(await checked("/api/hosted/merges", { projectId: destination, request })).toMatchObject({ allLanded: true });
     };
 
+    const shared = { source, revision: 2, destination: local.revision, choices: [] };
+    expect(await checked(endpoint, shared)).toMatchObject({ canStage: false, handoff: { action: "requestPermission" } });
     const first = await snapshot();
+    expect(await checked(endpoint, shared)).toMatchObject({ canStage: false, handoff: { action: "useSnapshot", snapshot: first.pin.source } });
+    await edit(await engineer.open(first.pin.source), move("partition", 900));
     const choices: ReconcileChoice[] = [
       { id: "level-1", action: "keep" },
       { id: "partition", target: "local", action: "adopt" },
       { id: "screen", target: null, action: "adopt" },
     ];
-    const initial = { ...first.pin, destination: local.revision, choices };
+    const initial = { ...shared, snapshot: first.pin.source, choices };
     expect(await checked(endpoint, initial)).toMatchObject({
       canStage: true, upstream: first.pin.expectedOrigin, problems: [], missing: [],
       branchImpacts: [{ branchId: trade.branch.branchId, byKind: { run_segment: 1 } }],
@@ -173,7 +177,10 @@ test("review two retained snapshots against independent Main without replacing t
     await edit(engineer.main, move("local", -300));
     const revised = await app.models.head(source);
     expect(await updates()).toMatchObject({ sources: [{ id: source, sync: { upstreamRevisions: 2, accepted } }] });
+    const latest = { source, revision: 4, destination: (await app.models.head(destination)).revision, choices: [] };
+    expect((await send(endpoint, { ...latest, snapshot: first.pin.source })).status).toBe(409);
     const second = await snapshot(first);
+    expect(await checked(endpoint, latest)).toMatchObject({ handoff: { action: "useSnapshot", snapshot: second.pin.source } });
     expect(second.pin.source).not.toBe(first.pin.source);
     expect(second.pin.expectedOrigin).toEqual({ modelId: source, revision: 4 });
     const next = { ...second.pin, destination: (await app.models.head(destination)).revision };
@@ -190,7 +197,7 @@ test("review two retained snapshots against independent Main without replacing t
     expect(await checked(endpoint, selective)).toMatchObject({
       problems: [], missing: [], branchScope: { kind: "adopted", objects: 1 },
     });
-    await review(selective, "Keep coordinated partition and move screen");
+    await review({ ...latest, snapshot: second.pin.source, choices: selective.choices }, "Keep coordinated partition and move screen");
     const final = await app.models.head(destination);
     expect(final.elements.local).toMatchObject({ start: { x: -200 }, reconciliation: [{ object: "partition", revision: 4 }] });
     expect(final.elements[screen]).toMatchObject({ start: { x: 15200 }, reconciliation: [{ object: "screen", revision: 4 }] });
@@ -227,6 +234,7 @@ test("review two retained snapshots against independent Main without replacing t
     expect((await send(endpoint, { ...replay, name: "No changes" })).status).toBe(409);
     expect((await form(`/models/${source}/share/${engineer.id}/delete`, {}, owner)).status).toBe(200);
     expect(await updates()).toMatchObject({ sources: [] });
+    expect((await send(endpoint, { ...latest, snapshot: second.pin.source, destination: final.revision })).status).toBe(409);
     const revoked = await send(endpoint, { ...replay, name: "No source access" });
     expect(revoked.status).toBe(409);
     expect(await revoked.text()).toContain("upstream relationship changed");

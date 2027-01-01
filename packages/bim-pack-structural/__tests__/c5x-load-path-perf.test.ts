@@ -40,16 +40,24 @@ const equipmentLbf = (r: ReturnType<typeof structuralLoadPath>): number => r.foo
 // The time budget is `struct.load_path.one_edit.grid_20x20` in the BIM perf gate (plain node, 100 ms p50, unscaled on CI).
 // A clock here measured the Unit Tests job's CPU contention (106 ms median on CI against ~15 ms in plain node).
 describe("c5x load path on a 20 × 20 bay grid", () => {
+  it("counts the benchmark deck weight at the footings exactly once", () => {
+    const solve = (deckWeightPsf: number) => withPackSet(SET, () => structuralLoadPath(gridFrame(2, { elasticModulusKsi: 29_000, deckWeightPsf })));
+    const deadLbf = (r: ReturnType<typeof structuralLoadPath>) => r.footings.reduce((a, f) => a + to(f.load.dead, "lbf"), 0);
+    const loaded = solve(2);
+    expect(loaded.problems).toEqual([]);
+    expect(deadLbf(loaded) - deadLbf(solve(0))).toBeCloseTo(4 * 30 * 25 * 2, 5);
+  });
+
   it("re-totals the whole path after each one-unit edit", () => {
     let model = gridFrame(20);
     const first = withPackSet(SET, () => structuralLoadPath(model));
-    expect(first.problems).toEqual([]);
+    expect(first.problems).toEqual(["DECK has no stated self-weight, so its own weight isn't counted"]);
     // Every load reaches a footing: 400 units × 1,500 lb plus the roof live load and the members.
     expect(equipmentLbf(first)).toBeCloseTo(400 * 1500, 3);
     for (let n = 1; n <= 5; n++) {
       model = edit(model, n);
       const r = withPackSet(SET, () => structuralLoadPath(model));
-      expect(r.problems).toEqual([]);
+      expect(r.problems).toEqual(["DECK has no stated self-weight, so its own weight isn't counted"]);
       expect(r.footings).toHaveLength(first.footings.length);
       // RTU-0-0 now weighs 1,500 + n lb; the other 399 units are unchanged.
       expect(equipmentLbf(r)).toBeCloseTo(400 * 1500 + n, 3);
@@ -59,12 +67,12 @@ describe("c5x load path on a 20 × 20 bay grid", () => {
   it("re-totals the same grid with explicit steel beam stiffness", () => {
     let model = withExplicitBeamStiffness(gridFrame(20));
     const first = withPackSet(SET, () => structuralLoadPath(model));
-    expect(first.problems).toEqual([]);
+    expect(first.problems).toEqual(["DECK has no stated self-weight, so its own weight isn't counted"]);
     expect(equipmentLbf(first)).toBeCloseTo(400 * 1500, 3);
     for (let n = 1; n <= 5; n++) {
       model = edit(model, n);
       const r = withPackSet(SET, () => structuralLoadPath(model));
-      expect(r.problems).toEqual([]);
+      expect(r.problems).toEqual(["DECK has no stated self-weight, so its own weight isn't counted"]);
       expect(r.footings).toHaveLength(first.footings.length);
       expect(equipmentLbf(r)).toBeCloseTo(400 * 1500 + n, 3);
     }

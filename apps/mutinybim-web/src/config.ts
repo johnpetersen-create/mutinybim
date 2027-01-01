@@ -53,6 +53,7 @@ import { isIPv4 } from "node:net";
 import path from "node:path";
 import { z } from "zod";
 import { iceProvider, type IceProvider } from "@permitzip/bim-meetings/ice";
+import type { Directory } from "./organizations";
 import { storageAddress } from "./upload-target";
 import { err, ok } from "@permitzip/bim-object-store/result";
 
@@ -120,6 +121,7 @@ export interface WebConfig {
   readonly dataDir: string;
   readonly modelLimit: number;
   readonly unlimitedModelOwners?: ReadonlySet<string>;
+  readonly unlimitedModelOrganizations?: ReadonlySet<string>;
   readonly signupOpen: boolean;
   readonly providers: readonly OAuthProviderConfig[];
   readonly quote: QuoteConfig | null;
@@ -407,6 +409,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
     origin,
     dataDir: path.resolve(env.MUTINYBIM_WEB_DATA ?? "mutinybim-web-data"),
     unlimitedModelOwners: new Set((env.MUTINYBIM_WEB_UNLIMITED_MODEL_OWNERS ?? "").split(",").map(id => id.trim()).filter(Boolean)),
+    unlimitedModelOrganizations: new Set((env.MUTINYBIM_WEB_UNLIMITED_MODEL_ORGANIZATIONS ?? "").split(",").map(id => id.trim()).filter(Boolean)),
     modelLimit: Number.isInteger(modelLimit) && modelLimit > 0 ? modelLimit : 25,
     signupOpen: (env.MUTINYBIM_WEB_SIGNUP ?? "open") !== "closed",
     providers: parseProviders(env.MUTINYBIM_WEB_PROVIDERS),
@@ -494,7 +497,14 @@ export function parseScriptMachine(env: NodeJS.ProcessEnv): ScriptMachineConfig 
   return parseMachine(env, { url: "MUTINYBIM_WEB_SCRIPT_URL", secret: "MUTINYBIM_WEB_SCRIPT_SECRET", fallback: "MUTINYBIM_WEB_SCRIPT_FALLBACK" }, "script machine", "The script didn't run.");
 }
 
-/** The reservation RPC accepts signed PostgreSQL integers. */
-export function accountModelLimit(config: WebConfig, userId: string): number {
-  return config.unlimitedModelOwners?.has(userId) ? 2147483647 : config.modelLimit;
+/** Only the owner's current membership counts. A visible team or pending invitation is not membership. */
+export function accountModelLimit(config: WebConfig, userId: string, directory?: Directory): number | null {
+  if (config.unlimitedModelOwners?.has(userId)) return null;
+  const teams = config.unlimitedModelOrganizations;
+  return teams?.size && directory?.groups.some(group => group.role && teams.has(group.id)) ? null : config.modelLimit;
+}
+
+/** Reserve through the same signed PostgreSQL integer RPC without exposing its ceiling as a user limit. */
+export function reservationLimit(limit: number | null): number {
+  return limit ?? 2147483647;
 }

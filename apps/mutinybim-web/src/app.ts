@@ -86,7 +86,7 @@ import { assistantAnchor, AssistantPermissions, eligibleAssistant } from "./assi
 import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import { modelAccessActions, ModelAccessRefusal, type ForkAction } from "./model-access-actions";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
-import { accountModelLimit, localScriptHost, meetingRelayAnswer, type OAuthProviderConfig, type WebConfig } from "./config";
+import { accountModelLimit, localScriptHost, meetingRelayAnswer, reservationLimit, type OAuthProviderConfig, type WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptMachineIssue, scriptMachineScripts, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
 import { isColorScheme, isMainReviewMarker, openDb, type Db, type ModelAccess, type ModelRow, type UserRow } from "./db";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
@@ -122,7 +122,7 @@ import { findSavedVersion, SavedSummaryUnavailable, savedVersionPath, SHARE_MARK
 import { assignableRole, capabilities, permissions, rolePolicy } from "./organization-permissions";
 import { privateEstimateAnswer } from "@permitzip/bim-editor-contracts/bim/cost-source/private-book";
 import { libraryRequest } from "./organization-library";
-import type { Audience, OrganizationChange } from "./organizations";
+import type { Audience, Directory, OrganizationChange } from "./organizations";
 import { modelsPage, type LinkedModelsView } from "./my-models";
 import { openingSheet, openHref } from "./model-opening";
 import { organizationMail, oneLine, confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
@@ -1025,6 +1025,13 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     );
   }
 
+  async function modelLimit(owner: string, directory?: Directory): Promise<number | null> {
+    if (!directory && config.unlimitedModelOrganizations?.size && !config.unlimitedModelOwners?.has(owner)) {
+      directory = await db.organizations.read(owner);
+    }
+    return accountModelLimit(config, owner, directory);
+  }
+
   async function modelsView(user: UserRow, flash: Flash | null, status = 200, fresh = false, response?: string | null, start?: string | null): Promise<{ status: number; body: string }> {
     const [own, shared, linked, pending, inbox, invitations, usage, early, directory, permissions] = await Promise.all([
       db.modelsOf(user.id), db.sharedWith(user.id), linkedModelsView(user, fresh), db.pendingCreations(user.id), db.transfers.inbox(user.id),
@@ -1053,7 +1060,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       console.error("[mutinybim-web] fork origins unavailable");
       return new Map<string, ForkUpdate>();
     }) : new Map<string, ForkUpdate>();
-    return { status, body: modelsPage({ ...config, modelLimit: accountModelLimit(config, user.id) }, user, { models: own, shared, directory, upstream,
+    return { status, body: modelsPage(config, user, { models: own, shared, directory, upstream,
       forkable: new Map(permissions?.filter(pin => pin.recipientId === user.id).map(pin => [pin.modelId, pin.revision])), flash: flash ?? notice, linked, pending, inbox, invitations, usage, offer, large, start, templatesAvailable: !!templates, importAvailable: Boolean(creator.importPackage) }) };
   }
 
@@ -1173,7 +1180,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         const needed = files.reduce((sum, file) => sum + file.bytes, 0);
         if (needed > 0 && !await content.hasRoom(user.id, needed)) throw new Refusal(409, FORK_FILES_DONT_FIT);
       }
-      const limit = accountModelLimit(config, user.id);
+      const limit = reservationLimit(await modelLimit(user.id));
       await recheck();
       const result = permission && sharedFork
         ? await sharedFork(user.id, nonce, name, model, limit, permission)
@@ -1198,7 +1205,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       return html(res, view.status, view.body);
     };
     if (result === "quota") {
-      return refuse(409, `A free account keeps up to ${accountModelLimit(config, user.id)} ${accountModelLimit(config, user.id) === 1 ? "model" : "models"}. Free a slot to make another.`);
+      return refuse(409, `A free account keeps up to ${config.modelLimit} ${config.modelLimit === 1 ? "model" : "models"}. Free a slot to make another.`);
     }
     if (result === "conflict") return refuse(409, "This form already requested a different model. Use a fresh form to make another.");
     if (result === "busy") {
@@ -2054,9 +2061,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (!parsed.success) throw new Refusal(400, "Check the source revision and selection.");
       const actor = { id: user.id, name: user.display_name, kind: "human" as const };
       try {
-        const reply = await reconcileModels(models, db, actor, destination, parsed.data, async () => {
+        const reply = await reconcileModels(models, db, actor, destination, parsed.data, async id => {
           // Reading a shared model alone does not confer permission to retain it.
-          const source = await liveFileGrant(req, user, db.accessTo(user.id, parsed.data.source));
+          const source = await liveFileGrant(req, user, db.accessTo(user.id, id));
           const to = await grant();
           return reconciliationRole(source?.access, to?.access);
         });
@@ -2701,19 +2708,20 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key)) return refuse("Open My models and submit a fresh creation form.");
         const choice = form.get("audience");
         let audience: Audience | undefined;
+        const directory = choice && user.email_confirmed_at ? await db.organizations.read(user.id) : undefined;
         if (choice) {
           const split = choice.indexOf(":");
           const role = choice.slice(0, split);
           const team = choice.slice(split + 1);
-          if (split < 0 || (role !== "view" && role !== "edit") || !user.email_confirmed_at ||
-              !(await db.organizations.read(user.id)).groups.some((g) => g.id === team && g.role)) {
+          if (split < 0 || (role !== "view" && role !== "edit") || !directory?.groups.some(g => g.id === team && g.role)) {
             return refuse("That organization is unavailable. Check your membership and try again.");
           }
           audience = { organization_id: team, organization_role: role };
         }
+        const limit = reservationLimit(await modelLimit(user.id, directory));
         const result = template && templates
-          ? await templates.start(user.id, key, name, template, accountModelLimit(config, user.id), audience)
-          : await creator.create(user.id, key, name, isStarterKind(start) ? start : DEFAULT_STARTER, accountModelLimit(config, user.id), audience);
+          ? await templates.start(user.id, key, name, template, limit, audience)
+          : await creator.create(user.id, key, name, isStarterKind(start) ? start : DEFAULT_STARTER, limit, audience);
         if (audience && typeof result !== "string" && result.state === "ready" &&
             !(await db.organizations.read(user.id, result.model_id)).groups.some((g) => g.id === audience.organization_id && g.grant)) {
           return html(res, 409, messagePage(config, user, "Model created without organization access",
@@ -2751,7 +2759,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const source = from ? await models.head((await ownModel(user, from)).id) : null;
       // Asked again after the read, as a fork does: a handover can finish while the model loads.
       if (from) await ownModel(user, from);
-      const result = await templates.save(user.id, key, name, source, keeps, accountModelLimit(config, user.id));
+      const result = await templates.save(user.id, key, name, source, keeps, reservationLimit(await modelLimit(user.id)));
       if (result === "not-owned") return refuse("The model is no longer yours to save as a template. Check My models.");
       return madeModel(res, user, result, source?.modelId);
     }
@@ -2771,16 +2779,17 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         if (wantsJson) return json(res, 503, { error: "Portable native model import is unavailable on this host." });
         throw new Refusal(503, "Portable native model import is unavailable on this host.");
       }
-      const [ownModels, pendingCreations] = await Promise.all([db.modelsOf(user.id), db.pendingCreations(user.id)]);
-      const atLimit = ownModels.length + pendingCreations.length >= config.modelLimit;
-      if (method === "GET") {
-        return html(res, 200, importModelPage(config, user, { atLimit, modelLimit: config.modelLimit }));
-      }
+      const importPage = async (status: number) => {
+        const [owned, pending, limit] = await Promise.all([db.countModelsOf(user.id), db.pendingCreations(user.id), modelLimit(user.id)]);
+        const used = owned + pending.length;
+        const full = limit !== null && used >= limit ? { full: { used, pending: pending.length, limit } } : {};
+        return html(res, status, importModelPage(config, user, full));
+      };
+      if (method === "GET") return importPage(200);
       const refuseImport = (status: number, error: string, code?: string, defaultName?: string) => {
         if (wantsJson) return json(res, status, { error, ...(code ? { code } : {}) });
+        if (code === "quota") return importPage(status);
         return html(res, status, importModelPage(config, user, {
-          atLimit: false,
-          modelLimit: config.modelLimit,
           flash: { kind: "error", text: error },
           ...(defaultName ? { defaultName } : {}),
         }));
@@ -2836,7 +2845,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const prior = creator.importReceipt ? await creator.importReceipt(user.id, nonce, parsedPkg.pkg.digest) : null;
       const result = prior?.state === "ready" && prior.name === finalName
         ? prior
-        : await creator.importPackage(user.id, nonce, finalName, parsedPkg.model, parsedPkg.pkg.digest, accountModelLimit(config, user.id));
+        : await creator.importPackage(user.id, nonce, finalName, parsedPkg.model, parsedPkg.pkg.digest, reservationLimit(await modelLimit(user.id)));
 
       if (result === "quota") return refuseImport(409, "Your account has no free model slot for this import.", "quota", requestedName);
       if (result === "conflict") return refuseImport(409, "This form already requested a different import. Open a fresh import form.", "conflict", requestedName);
@@ -3111,7 +3120,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const candidate = action === "accept" ? await db.transfers.forRecipient(answerRoute[1], user.id) : null;
       let result;
       try {
-        result = await db.transfers.respond(answerRoute[1], user.id, action, accountModelLimit(config, user.id));
+        result = await db.transfers.respond(answerRoute[1], user.id, action, action === "accept" ? reservationLimit(await modelLimit(user.id)) : config.modelLimit);
       } catch (err) {
         if (candidate?.state === "open") {
           disconnect(candidate.model_id, candidate.sender_id);
@@ -4864,7 +4873,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         // An invited person can always answer in My models. Never give link credentials to a script.
         return id;
       },
-      db, creator, modelLimit: owner => accountModelLimit(config, owner), origin: config.origin,
+      db, creator, modelLimit, origin: config.origin,
       refresh: id => refreshOrganizationAccess(undefined, id),
     }),
     canPublishFilesFrom: (modelId) => models.filesCanPublishFrom(modelId),

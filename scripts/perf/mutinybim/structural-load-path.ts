@@ -37,7 +37,8 @@ function edit(model: ModelState, n: number): ModelState {
   return { ...model, elements: { ...model.elements, "RTU-0-0": { ...rtu, values: { weight: 1500 + n } } } };
 }
 
-let model = gridFrame(BAYS, { elasticModulusKsi: 29_000 });
+// Explicit synthetic inputs keep the benchmark free of missing-value diagnostics.
+let model = gridFrame(BAYS, { elasticModulusKsi: 29_000, deckWeightPsf: 2 });
 const first = withPackSet(SET, () => structuralLoadPath(model));
 if (first.problems.length > 0) throw new Error(`load path problems: ${JSON.stringify(first.problems)}`);
 if (first.beams.some((b) => b.maxLiveDeflection === undefined || b.maxDeflection === undefined)) {

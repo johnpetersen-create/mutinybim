@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ModelState } from "@permitzip/bim-kernel";
-import { BUILDING_CODE_CHECKS, CODE_EDITION, reviewBuildingCode, type CodeCheckItem } from "@permitzip/bim-pack-architecture";
+import { BUILDING_CODE_CHECKS, CODE_EDITION, NO_SECTION, reviewBuildingCode, type CodeCheckItem } from "@permitzip/bim-pack-architecture";
 
 /**
  * A-1080: a two-tier open parking deck checked against the building code
@@ -80,7 +80,7 @@ export function showcaseBuildingCodeGarage(): readonly Command[] {
 
 const LABEL: Readonly<Record<string, string>> = { [DECKS[0]]: "Deck P1", [DECKS[1]]: "Deck P2", [STAIR]: "Stair" };
 const line = (i: CodeCheckItem): string =>
-  `${i.status.toUpperCase()} ${i.section.replace(`${CODE_EDITION} `, "")} (${LABEL[i.elementIds[0] ?? ""] ?? i.elementIds[0]}) ${i.message}`;
+  `${i.status.toUpperCase()} ${i.section === NO_SECTION ? "" : `${i.section.replace(`${CODE_EDITION} `, "")} `}(${LABEL[i.elementIds[0] ?? ""] ?? i.elementIds[0]}) ${i.message}`;
 
 /** The sheet, its note worked out from the model with the code's limits. */
 export function showcaseBuildingCodeSheet(model: ModelState): readonly Command[] {

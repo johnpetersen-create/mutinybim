@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { sha256HexOf } from "@permitzip/bim-authorship";
 import { readValueBasis } from "../basis/read";
+import { newWorkReader } from "../cost/phase-work";
 import { sizeLabel } from "../routing/rules";
 import type { MepSystem, RunSegment } from "../routing/types";
 import { elementsOfKind, isFrozenElements, isLiveElement } from "../store";
@@ -262,6 +263,8 @@ export interface RunBillOptions {
   readonly longLeadOverWeeks?: number;
   /** Only systems of these kinds, case-insensitive. Absent: every system with runs. */
   readonly systemKinds?: readonly string[];
+  /** Measure what was there before the job as well. */
+  readonly includeExisting?: boolean;
 }
 
 const text = (v: ParamValue | undefined): string | null => (typeof v === "string" && v.trim().length > 0 ? v.trim() : null);
@@ -321,10 +324,11 @@ function segmentsOfSystems(elements: Elements): ReadonlyMap<string, RunSegment[]
   return grouped;
 }
 
-/** A system's runs measured: total length (metres), sizes (largest first) and segment ids. For the live fields. */
-export function systemRunLength(elements: Elements, systemId: string): { readonly quantity: number; readonly sizes: readonly BillRunSize[]; readonly segmentIds: readonly string[] } | null {
+/** A system's runs measured: total length (metres), sizes (largest first) and segment ids. `newOnly`: only what the job builds. For the live fields. */
+export function systemRunLength(elements: Elements, systemId: string, options: { readonly newOnly?: boolean } = {}): { readonly quantity: number; readonly sizes: readonly BillRunSize[]; readonly segmentIds: readonly string[] } | null {
   const runs: SystemRuns = { quantity: 0, measure: null, segmentIds: [], sizes: new Map() };
-  for (const seg of segmentsOfSystems(elements).get(systemId) ?? []) addSegment(elements, runs, seg);
+  const isNew = options.newOnly ? newWorkReader(elements) : null;
+  for (const seg of segmentsOfSystems(elements).get(systemId) ?? []) if (isNew?.(seg) ?? true) addSegment(elements, runs, seg);
   if (runs.segmentIds.length === 0) return null;
   return { quantity: round(runs.quantity), sizes: sizesOf(runs), segmentIds: runs.segmentIds.sort() };
 }
@@ -402,17 +406,22 @@ export function runBillRows(
   elements: Elements,
   submittals: readonly SubmittalElement[],
   options: RunBillOptions = {},
-): { readonly rows: readonly BillOfMaterialsRunRow[]; readonly problems: readonly { readonly typeId: string; readonly message: string }[] } {
+): { readonly rows: readonly BillOfMaterialsRunRow[]; readonly problems: readonly { readonly typeId: string; readonly message: string }[]; readonly existing: readonly string[] } {
   const over = options.longLeadOverWeeks;
   const kinds = options.systemKinds ? new Set(options.systemKinds.map((k) => k.trim().toLowerCase()).filter(Boolean)) : null;
+  const isNew = options.includeExisting ? () => true : newWorkReader(elements);
+  const existing: string[] = [];
   const bySystem: { system: MepSystem; runs: SystemRuns }[] = [];
   for (const [id, segments] of segmentsOfSystems(elements)) {
     const system = elements[id];
     if (!isLiveElement(system) || system.kind !== "mep_system") continue;
     if (kinds && !kinds.has(String(system.systemKind).toLowerCase())) continue;
     const runs: SystemRuns = { quantity: 0, measure: null, segmentIds: [], sizes: new Map() };
-    for (const seg of segments) addSegment(elements, runs, seg);
-    bySystem.push({ system, runs });
+    for (const seg of segments) {
+      if (isNew(seg)) addSegment(elements, runs, seg);
+      else existing.push(String(seg.id));
+    }
+    if (runs.segmentIds.length > 0) bySystem.push({ system, runs });
   }
   const problems: { typeId: string; message: string }[] = [];
   const rows: BillOfMaterialsRunRow[] = [];
@@ -446,5 +455,5 @@ export function runBillRows(
     }
   }
   rows.sort((a, b) => a.systemName.localeCompare(b.systemName) || a.systemId.localeCompare(b.systemId) || (a.size ?? "").localeCompare(b.size ?? ""));
-  return { rows, problems };
+  return { rows, problems, existing: existing.sort() };
 }

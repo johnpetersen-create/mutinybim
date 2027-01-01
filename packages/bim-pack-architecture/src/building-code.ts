@@ -5,11 +5,13 @@ import { checkStairArrival } from "./stair-arrival";
 import { insideSlab, resolvedStair, slabEdges, slabTop, spansAt, type CodeScene, type CodeSolid } from "./building-code-geometry";
 import { asStair, stairLandingDepth, STAIR_KIND, type StairFlightLayout, type StairLandingLayout, type StairRecord } from "./kinds";
 import { RAILING_KIND } from "./railing";
+import { blockersIn, flightZone, landingZone } from "./stair-blocked";
 
 /**
  * Building-code geometry checks for stairs, guards and parking garages.
  *
- * Each check names the IBC 2021 section it reads, and every limit is a typed
+ * Each check names the IBC 2021 section it reads (a wall or column standing in
+ * a flight is plain geometry and names none), and every limit is a typed
  * parameter defaulting to the IBC 2021 value, so a jurisdiction or project
  * that adopts other numbers sets them (`checks.configureRules`) instead of
  * editing code. A check returns one item per thing it measured:
@@ -27,11 +29,15 @@ import { RAILING_KIND } from "./railing";
 
 export const CODE_EDITION = "IBC 2021";
 
+/** The section of a check on the model's own geometry, with no code section behind it. */
+export const NO_SECTION = "no code section";
+
 export const STAIR_RISER_TREAD_RULE = "architecture.stair_riser_tread";
 export const STAIR_WIDTH_RULE = "architecture.stair_width";
 export const STAIR_LANDING_RULE = "architecture.stair_landing";
 export const STAIR_FLIGHT_RISE_RULE = "architecture.stair_flight_rise";
 export const STAIR_HEADROOM_RULE = "architecture.stair_headroom";
+export const STAIR_BLOCKED_RULE = "architecture.stair_blocked";
 export const GUARD_HEIGHT_RULE = "architecture.guard_height";
 export const GARAGE_CLEAR_HEIGHT_RULE = "architecture.garage_clear_height";
 export const GARAGE_VEHICLE_BARRIER_RULE = "architecture.garage_vehicle_barrier";
@@ -49,7 +55,7 @@ export interface CodeMarker {
 /** One measured condition. Lengths are in `unit` (inches, feet or percent). */
 export interface CodeCheckItem {
   readonly rule: string;
-  /** Code and section, e.g. "IBC 2021 1011.5.2". */
+  /** Code and section, e.g. "IBC 2021 1011.5.2", or `NO_SECTION` for a check that reads none. */
   readonly section: string;
   readonly status: CodeStatus;
   /** Ours. Empty for stairs in a linked model. */
@@ -425,6 +431,55 @@ function headroom(scene: CodeScene, el: BimElement, p: CodeParams, once: Once): 
     judge(`landing ${i + 1}`, points, { p: { x: cx, y: cy }, z: l.zTop });
   });
   return out;
+}
+
+const BLOCKED_PARAMS = {
+  edge_allowance_in: { type: "number", default: 1, unit: "in", min: 0, max: 12, description: "How far a wall or column may reach over the edge of a flight or landing before it is reported. A wall built against a stair often laps it by its finish." },
+  clear_height_in: { type: "number", default: 80, unit: "in", min: 24, max: 120, description: "Height above the nosing line and landings to keep free of walls and columns." },
+} as const satisfies Readonly<Record<string, RuleParamDef>>;
+
+/** Unread walls and columns named in one item; its message counts them all. */
+const MAX_NAMED_UNREAD = 20;
+
+function stairBlocked(scene: CodeScene, el: BimElement, p: CodeParams, once: Once): CodeCheckItem[] {
+  const section = NO_SECTION;
+  const c = stairContext(scene, el, once);
+  if (!c) return unresolvedStair(STAIR_BLOCKED_RULE, section, scene, el);
+  const edge = num(p, "edge_allowance_in", 1) * IN, height = num(p, "clear_height_in", 80) * IN;
+  const judge = (subject: string, zone: ReturnType<typeof flightZone>, middle: Vec2, middleZ: number): CodeCheckItem[] => {
+    const base = { rule: STAIR_BLOCKED_RULE, section, subject };
+    const at = marker(c.level, middle, middleZ);
+    if (!zone) return [{ ...base, status: "unverified", elementIds: [el.id], at, message: `Stair ${subject} not checked for walls and columns in the way: it has no width or run to walk on.` }];
+    const found = blockersIn(scene, el, zone);
+    if (found.length === 0) {
+      return [{ ...base, status: "pass", elementIds: [el.id], at, message: `Stair ${subject}: no wall or column of this model in the way, up to ${ftInText(height)} above the ${zone.across ? "nosings" : "landing"}.` }];
+    }
+    // One item for everything unread: a file that isn't loaded can leave out every wall it holds.
+    const unread = found.filter((b) => !b.read), [first] = unread;
+    const missed: CodeCheckItem[] = first ? [{
+      ...base, status: "unverified", elementIds: [el.id, ...unread.slice(0, MAX_NAMED_UNREAD).map((b) => b.id)], at: marker(c.level, first.p, first.z),
+      message: clip(unread.length === 1
+        ? `Stair ${subject} not checked against ${first.what} ${first.id}: its shape can't be read.`
+        : `Stair ${subject} not checked against ${unread.length} walls and columns whose shapes can't be read, ${first.id} among them.`),
+    }] : [];
+    return [...found.filter((b) => b.read).map((b): CodeCheckItem => {
+      const spot = { ...base, elementIds: [el.id, b.id], at: marker(c.level, b.p, b.z) };
+      const width = zone.across?.widthMm;
+      const takes = b.takesMm === undefined || width === undefined ? "" : b.takesMm >= width - EPS ? `, across its whole ${inText(width)} width` : `, which takes ${inText(b.takesMm)} of its ${inText(width)} width`;
+      return {
+        ...spot, status: "fail",
+        ...(b.takesMm === undefined || width === undefined ? {} : { measured: inch(b.takesMm), unit: "in" as const, values: { blocked_width_in: inch(b.takesMm), stair_width_in: inch(width) } }),
+        message: clip(`Stair ${subject} is blocked by ${b.what} ${b.id}${takes}${b.underMm > 0 ? `, from ${ftInText(b.underMm)} up` : ""}.`),
+      };
+    }), ...missed];
+  };
+  return [
+    ...c.flights.flatMap((f, i) => judge(`flight ${i + 1}`, flightZone(f, edge, height), flightPoint(f, f.runMm / 2), nosingZ(f, f.runMm / 2))),
+    ...c.landings.flatMap((l, i) => {
+      const n = l.outline.length;
+      return judge(`landing ${i + 1}`, landingZone(l, edge, height), { x: l.outline.reduce((s, q) => s + q.x, 0) / n, y: l.outline.reduce((s, q) => s + q.y, 0) / n }, l.zTop);
+    }),
+  ];
 }
 
 // ── Open edges: guards and vehicle barriers ───────────────────────────────────
@@ -1040,6 +1095,11 @@ export const BUILDING_CODE_CHECKS: readonly BuildingCodeCheck[] = [
     id: STAIR_HEADROOM_RULE, section: `${CODE_EDITION} 1011.3`, severity: "error", kinds: [STAIR_KIND], params: HEADROOM_PARAMS,
     title: "Stair headroom under 80 in above the nosing line or a landing (IBC 2021 1011.3)",
     evaluate: headroom,
+  },
+  {
+    id: STAIR_BLOCKED_RULE, section: NO_SECTION, severity: "error", kinds: [STAIR_KIND], params: BLOCKED_PARAMS,
+    title: "Wall or column standing in a stair flight or landing",
+    evaluate: stairBlocked,
   },
   {
     id: GUARD_HEIGHT_RULE, section: `${CODE_EDITION} 1015.2, 1015.3`, severity: "error", kinds: [STAIR_KIND, "slab"], params: GUARD_PARAMS,

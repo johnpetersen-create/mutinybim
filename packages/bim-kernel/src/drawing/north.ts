@@ -12,7 +12,7 @@ import type { Primitive } from "./sheet";
  * and at the true north angle on a plan-north one.
  */
 
-function isPlan(view: ViewElement): boolean {
+function isPlan(view: Pick<ViewElement, "viewType">): boolean {
   return view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
 }
 
@@ -22,7 +22,7 @@ function isPlan(view: ViewElement): boolean {
  * turned to the working angle (so the building's walls run square to the
  * paper). Sections, details and 3D views never turn.
  */
-export function viewRotationDeg(site: Pick<SiteFrame, "trueNorthDeg" | "workingAngleDeg">, view: ViewElement): number {
+export function viewRotationDeg(site: Pick<SiteFrame, "trueNorthDeg" | "workingAngleDeg">, view: Pick<ViewElement, "viewType" | "props">): number {
   if (!isPlan(view)) return 0;
   switch (view.props?.orientation) {
     case "true_north":

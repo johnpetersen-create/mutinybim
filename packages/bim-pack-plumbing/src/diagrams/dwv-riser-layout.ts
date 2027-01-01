@@ -566,6 +566,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
   for (const [drainIdx, drainRoot] of drainRoots.entries()) {
     const dm = drainMetaOf(drainRoot.service);
     drawnServices.add(drainRoot.service);
+    const condensate = drainRoot.service === "condensate";
     const attachedVentRoots: DiagramNode[] = [...(ventsForDrain.get(drainIdx) ?? [])];
 
     const fixturesByKey = new Map<string, DwvFixture>();
@@ -969,7 +970,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
       const ventRoot = ventRootByStack.get(sIdx) ?? (ventedBands.length > 0 ? attachedVentRoots[0] : undefined);
       return {
         stackIndex: sIdx,
-        soilNumbers: isMultiStack && !anyNumbered ? [`S-${wPos + 1}`] : stackNumbers(wingFixtures.flatMap((f) => (f.band === bottomBand ? [] : [f.node]))),
+        soilNumbers: isMultiStack && !anyNumbered ? [`${condensate ? dm.code : "S"}-${wPos + 1}`] : stackNumbers(wingFixtures.flatMap((f) => (f.band === bottomBand ? [] : [f.node]))),
         ventNumbers: isMultiStack && !anyNumbered ? [`V-${wPos + 1}`] : stackNumbers(wingFixtures.map((f) => f.ventNode)),
         fixturesByBand,
         sanFloorInfo,
@@ -1054,7 +1055,10 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
       }
     }
     const outPin = pinOf(drainRoot);
-    const mainStartX = bottomFixXs.length > 0 ? Math.min(coHeadX, ...bottomFixXs) : coHeadX;
+    // A building drain has a cleanout at its head. A condensate main has one only where it is modeled, and otherwise starts at what first drains into it.
+    const headCleanout = cleanouts.length > 0 || !condensate;
+    const joinXs = [...bottomFixXs, ...wingCoords.flatMap((wc) => wc.sanStackX ?? [])];
+    const mainStartX = headCleanout || joinXs.length === 0 ? Math.min(coHeadX, ...bottomFixXs) : Math.min(...joinXs);
     const baseMainEndX = bottomFixXs.length > 0 ? Math.max(sewerExitX, ...bottomFixXs) : sewerExitX;
     const outX = sewerExitX + outPin.x;
     const outY = mainY + outPin.y;
@@ -1098,7 +1102,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
     // Head & Exit Cleanouts (CO)
     const co1 = cleanouts[0];
     const co2 = cleanouts[1];
-    drawCleanout(items, { x: mainStartX, y: mainY }, co1?.id ?? `co:${drainRoot.id}:head`, "CO");
+    if (headCleanout) drawCleanout(items, { x: mainStartX, y: mainY }, co1?.id ?? `co:${drainRoot.id}:head`, "CO");
     if (cleanouts.length > 1) {
       drawCleanout(items, { x: coExitX, y: mainY }, co2?.id ?? `co:${drainRoot.id}:exit`, "CO");
     }
@@ -1278,7 +1282,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
         const stackLoad = wing.upperBands.reduce((acc, b) => acc + (wing.sanFloorInfo.get(b)?.loadNum ?? 0), 0);
         const intervals = branchIntervals(wing.upperBands.flatMap((b) => effectiveLevels[b]?.elevationMm ?? []));
         const stackId = isMultiStack ? `${drainRoot.id}:stack:${wi + 1}` : `${drainRoot.id}:stack`;
-        const stackSeg = pipeSeg(stackId, wing.soilNumbers.length ? `Soil Stack ${wing.soilNumbers.join(", ")}` : "Soil Stack", stackEdge, { x: sanStackX, y: yTop }, { x: sanStackX, y: mainY }, dm.dashed, dm.weight, dm.code);
+        const stackSeg = pipeSeg(stackId, [condensate ? "Condensate Stack" : "Soil Stack", ...(wing.soilNumbers.length ? [wing.soilNumbers.join(", ")] : [])].join(" "), stackEdge, { x: sanStackX, y: yTop }, { x: sanStackX, y: mainY }, dm.dashed, dm.weight, dm.code);
         if (!dm.dashed) drawWyeSweep(items, sanStackX, mainY, 1, stackId);
         const stackLbl = [
           ...stackLines(wing.soilNumbers, showSize && stackEdge?.label ? `${stackEdge.label} ${dm.code}` : ""),

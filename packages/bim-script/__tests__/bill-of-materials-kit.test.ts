@@ -61,6 +61,21 @@ describe("bill of materials in the kit (#2285)", () => {
     ]);
   });
 
+  it("counts only what the job builds, in the read and the schedule alike", async () => {
+    let bill: BillOfMaterials | undefined;
+    let rows: ReturnType<typeof documents.scheduleRows> | undefined;
+    await run((ctx) => {
+      placeTypes(ctx);
+      const sb1 = ctx.model.ofKind("part").find((p) => p.mark === "SB-1")!.id;
+      ctx.edit({ type: "set_element_phases", ids: [sb1], phaseCreated: "phase-existing" });
+      bill = schedule.billOfMaterials(ctx);
+      rows = documents.scheduleRows(ctx, documents.billOfMaterialsSchedule(ctx, { id: "view-bom" }));
+    });
+    expect(bill!.rows.map((r) => [r.family, r.quantity])).toEqual([["Exhaust fan", 1], ["Switchboard", 1]]);
+    expect([bill!.existing.partIds.length, bill!.existing.segmentIds.length]).toEqual([1, 0]);
+    expect(rows!.rows.map((r) => [r.display.family, r.display.count])).toEqual([["Exhaust fan", "1 ea"], ["Switchboard", "1 ea"]]);
+  });
+
   it("keeps empty and blank family selections empty even before any lead times exist", async () => {
     await run((ctx) => {
       placeTypes(ctx);

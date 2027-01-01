@@ -48,6 +48,14 @@ test("personal review markers require both pins and exclude object decisions and
     expect(reconciliationValuesSchema.safeParse({ ...pin, ...bad }).success).toBe(false);
 });
 
+test("a retained snapshot needs distinct models and both original pins", () => {
+  const pinned = { source: "survey", revision: 7, destination: 4, snapshot: "owned-copy" };
+  expect(reconciliationCall("design", pinned).values).toEqual(pinned);
+  for (const bad of [{ revision: undefined }, { destination: undefined }, { snapshot: "survey" },
+    { snapshot: "design" }, { snapshot: "x~branch" }, { markReviewed: true }, { unlink: true }])
+    expect(() => reconciliationCall("design", { ...pinned, ...bad })).toThrow();
+});
+
 test("find synchronization without knowing its name", () => {
   for (const query of ["upstream synchronization", "list tracked sources", "available model updates", "cross model sync status"])
     expect(searchReference(query, 3).map(h => h.name)).toContain("branches.reconciliationUpdates");

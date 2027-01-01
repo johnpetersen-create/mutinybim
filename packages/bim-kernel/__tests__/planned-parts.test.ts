@@ -199,12 +199,15 @@ describe("topology consumers include planned parts", () => {
   it("the Placement field reads Placed / Not placed yet and the planned level", () => {
     const b = referenceDistribution();
     const planned = stampPlanned(b.head, ["l1"]);
-    const [placement, level] = PLACEMENT_FIELD_PROVIDER.fields ?? [];
+    const fields = PLACEMENT_FIELD_PROVIDER.fields ?? [];
+    const placement = fields.find((field) => field.path === "placement");
+    const level = fields.find((field) => field.path === "planned_level");
     const read = (path: typeof placement, id: string) => path?.read?.(planned.elements[id] as BimElement, { elements: planned.elements });
     expect(read(placement, "l1")).toBe("Not placed yet");
     expect(read(placement, "h1")).toBe("Placed");
     expect(read(level, "l1")).toBe("Level 1");
     expect(read(level, "h1")).toBeNull();
+    expect(read(fields.find((field) => field.path === "new_or_existing"), "l1")).toBe("New");
   });
 });
 
