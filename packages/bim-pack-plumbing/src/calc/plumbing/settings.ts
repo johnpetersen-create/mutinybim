@@ -1,10 +1,11 @@
+import { IPC_DRAIN_SLOPES } from "./drain-slopes";
 import type { PipeDesign } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { ipcCite, type IpcEdition, ifgcCite, type IfgcEdition, GAS_PROPERTIES, ipcTables } from "@permitzip/bim-calc";
 import { ASHRAE_CURVES, BUILDING_TYPES, defaultDemandCurve, firmCurve, LEGACY_FIT, type BuildingType, type CurvePoint, type DemandCurve, type DemandCurveId } from "../packs/hunter/curves";
 import type { GasKind, Citation } from "@permitzip/bim-calc";
 
-const { TABLE_704_1, TABLE_709_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES, TABLE_710_1_2 } = ipcTables;
+const { TABLE_709_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES, TABLE_710_1_2 } = ipcTables;
 
 /**
  * Plumbing design settings and the pack → kernel adapter.
@@ -128,7 +129,7 @@ export function plumbingDesignFromPack(req: PlumbingDesignRequest): PlumbingDesi
     return { fixture: f.fixture, ...(f.wsfu !== undefined ? { wsfu: f.wsfu } : {}), ...(dfu !== undefined && dfu !== null ? { dfu } : {}), ...(f.mbh !== undefined ? { mbh: f.mbh } : {}) };
   });
   const design: PipeDesign = {
-    slopes: TABLE_704_1.map((s) => ({ maxNominalIn: s.maxNominalIn, inPerFt: s.inPerFt })),
+    slopes: IPC_DRAIN_SLOPES.map((row) => ({ ...row })),
     capacityTable,
     ...(fixtureTable.length > 0 ? { fixtureTable } : {}),
     ...(curve && curve.id !== "legacy_fit" ? { demandMethod: "table" as const, demandTable: curve.points.map((p) => ({ fu: p.wsfu, gpm: p.gpm })) } : {}),

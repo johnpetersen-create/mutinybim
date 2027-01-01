@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { isPlaced, type ModelState } from "@permitzip/bim-kernel";
 import { resolveAirTerminalFlow } from "../air-terminal-flow";
 export interface DiffuserJetsSpec {
   readonly elementId: string; readonly connectorId: string; readonly typeId: string;
@@ -53,6 +53,9 @@ export interface DiffuserJetsResult {
 export function diffuserJets(model: ModelState, spec: DiffuserJetsSpec): DiffuserJetsResult {
   const part = model.elements[spec.elementId];
   if (part?.kind !== "part" || part.typeId !== spec.typeId) throw Error("Match the diffuser type to the documented product.");
+  if (!isPlaced(part)) throw Error("Place the diffuser before resolving jets.");
+  if (part.phaseDemolished) throw Error("Use a diffuser that is not demolished.");
+  if (part.provenance?.linkedCopy) throw Error("Use a local diffuser, not a linked copy, to resolve jets.");
   const result = resolveAirTerminalFlow(model.elements, spec.elementId);
   const matches = result.connectors.filter(c => c.role === "supply_air" && c.connectorId === spec.connectorId);
   const connector = matches[0];

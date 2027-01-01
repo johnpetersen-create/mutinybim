@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { lengthText, openingBottomOffsetMm, unitSystemOf, type Opening } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
-import type { RuleDef } from "@permitzip/bim-pack/runtime";
 import {
   liveOpeningWorldPoint,
   nearestDoorDistanceMm,
@@ -18,7 +17,7 @@ import {
 } from "../geometry";
 import { ARCH_SHARED_PARAM, RESIDENTIAL_LINT, RESIDENTIAL_PACK_ID, RESIDENTIAL_PARAM } from "../ids";
 import { resolveResidentialThresholds } from "../provisions/thresholds";
-import { emitFinding, isBathroom, isSleepingRoom, MM2_PER_FT2 } from "../shared";
+import { type ScreeningRule, emitFinding, isBathroom, isSleepingRoom, MM2_PER_FT2 } from "../shared";
 
 const inches = (mm: number): number => to(qty("length", mm, "mm"), "in");
 
@@ -38,7 +37,7 @@ function isSafetyGlazed(elements: Elements, op: Opening): boolean {
   );
 }
 
-export const EGRESS_WINDOW_RULE: RuleDef = {
+export const EGRESS_WINDOW_RULE: ScreeningRule = {
   id: RESIDENTIAL_LINT.egressWindow,
   version: 3,
   pack: RESIDENTIAL_PACK_ID,
@@ -47,10 +46,11 @@ export const EGRESS_WINDOW_RULE: RuleDef = {
   scope: "element",
   kinds: ["room"],
   reads: ["wall", "opening", "level", "determination", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (el.kind !== "room" || !retained(el)) return;
     const elements = ctx.model.elements;
     if (!isSleepingRoom(elements, el)) return;
+    screened?.();
 
     const thresholds = resolveResidentialThresholds(ctx.model);
     const { egress } = thresholds;
@@ -133,7 +133,7 @@ export const EGRESS_WINDOW_RULE: RuleDef = {
   },
 };
 
-export const SAFETY_GLAZING_RULE: RuleDef = {
+export const SAFETY_GLAZING_RULE: ScreeningRule = {
   id: RESIDENTIAL_LINT.safetyGlazing,
   version: 4,
   pack: RESIDENTIAL_PACK_ID,
@@ -142,10 +142,12 @@ export const SAFETY_GLAZING_RULE: RuleDef = {
   scope: "element",
   kinds: ["opening"],
   reads: ["wall", "room", "opening", "level", "determination", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     const elements = ctx.model.elements;
     if (el.kind !== "opening" || !stands(elements, el)) return;
-    if (!isGlazedOpening(elements, el) || isSafetyGlazed(elements, el)) return;
+    if (!isGlazedOpening(elements, el)) return;
+    screened?.();
+    if (isSafetyGlazed(elements, el)) return;
 
     const thresholds = resolveResidentialThresholds(ctx.model);
     const { safetyGlazing } = thresholds;
@@ -213,7 +215,7 @@ export const SAFETY_GLAZING_RULE: RuleDef = {
   },
 };
 
-export const HABITABLE_GLAZING_RULE: RuleDef = {
+export const HABITABLE_GLAZING_RULE: ScreeningRule = {
   id: RESIDENTIAL_LINT.habitableGlazing,
   version: 3,
   pack: RESIDENTIAL_PACK_ID,
@@ -222,7 +224,7 @@ export const HABITABLE_GLAZING_RULE: RuleDef = {
   scope: "element",
   kinds: ["room"],
   reads: ["wall", "opening", "level", "determination", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (el.kind !== "room" || !retained(el)) return;
     const elements = ctx.model.elements;
     const explicitHab = readBooleanValue(elements, el, RESIDENTIAL_PARAM.isHabitable);
@@ -231,6 +233,7 @@ export const HABITABLE_GLAZING_RULE: RuleDef = {
 
     const floorAreaFt2 = roomAreaFt2(el);
     if (floorAreaFt2 <= 0) return;
+    screened?.();
 
     const thresholds = resolveResidentialThresholds(ctx.model);
     const { habitable: limits } = thresholds;
@@ -290,7 +293,7 @@ export const HABITABLE_GLAZING_RULE: RuleDef = {
   },
 };
 
-export const IRC_LINT_RULES: readonly RuleDef[] = [
+export const IRC_LINT_RULES: readonly ScreeningRule[] = [
   EGRESS_WINDOW_RULE,
   SAFETY_GLAZING_RULE,
   HABITABLE_GLAZING_RULE,

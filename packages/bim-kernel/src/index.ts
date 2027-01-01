@@ -610,6 +610,7 @@ export type {
 } from "./branches/merge-types";
 export * from "./branches/rebase";
 export * from "./branches/history-graph";
+export * from "./branches/revision-status";
 // Dated coordination over explicitly supplied, content-pinned native models.
 export * from "./coordination/federation";
 export * from "./coordination/federation-scene";

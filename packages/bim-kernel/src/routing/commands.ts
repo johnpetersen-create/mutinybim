@@ -1,5 +1,6 @@
 import { canonicalJson } from "../canonical";
 import { z } from "zod";
+import { connectorOffBodyReason } from "../part-model/connector-placement";
 import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { finish, guard, refuse, registerEditHook, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { KernelError, TrackedReader, requireKind, requireLivePartType } from "../model";
@@ -324,6 +325,8 @@ class RouteBuilder {
         }
         const fit = connectorRunFit(conn, size);
         if (typeof fit === "object") refuse("profile_incompatible", fit.refused, [part.id]);
+        const offBody = connectorOffBodyReason(type.definition, part.values, ep.connectorId, unitSystemOf(this.model));
+        if (offBody) refuse("unsupported_geometry", `${cname} ${offBody}`, [part.id]);
         const own = fit === "direct" ? null : connectorSize(conn, size);
         return { kind: "part", ref: { elementId: part.id, port: ep.connectorId }, position: w.position, outward: w.direction, size: own, label: cname, ...(part.partition ? { zone: part.partition.zone } : {}) };
       }

@@ -16,7 +16,7 @@ import {
   type PhaseStatus,
 } from "@permitzip/bim-kernel";
 import { asRoof } from "@permitzip/bim-pack-architecture";
-import type { PackReadDef, RuleDef } from "@permitzip/bim-pack/runtime";
+import type { PackReadDef } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { DECK_PARAM } from "../decks/parameters";
 import { ENERGY_UA_AUDIT_READ } from "./energy";
@@ -32,7 +32,7 @@ import {
   type Elements,
 } from "../geometry";
 import { ARCH_ROOF_KIND, ARCH_SHARED_PARAM, RESIDENTIAL_PACK_ID } from "../ids";
-import { emitFinding, FT_MM, MM2_PER_FT2, round2 } from "../shared";
+import { type ScreeningRule, emitFinding, FT_MM, MM2_PER_FT2, round2 } from "../shared";
 import {
   ENERGY_REMODEL_LINT,
   ENERGY_REMODEL_PARAM,
@@ -416,7 +416,7 @@ export const REMODEL_SCOPE_READ: PackReadDef = {
  * Flags any opening created in a later kernel phase than its load-bearing host
  * wall unless `residential.shoring_and_header_planned` is confirmed true.
  */
-export const REMODEL_BEARING_CUT_IN_RULE: RuleDef = {
+export const REMODEL_BEARING_CUT_IN_RULE: ScreeningRule = {
   id: ENERGY_REMODEL_LINT.remodelBearingCutIn,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -425,7 +425,7 @@ export const REMODEL_BEARING_CUT_IN_RULE: RuleDef = {
   scope: "element",
   kinds: ["opening"],
   reads: ["opening", "wall", "level", "organization", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (el.kind !== "opening") return;
     const elements = ctx.model.elements;
     if (!stands(elements, el)) return;
@@ -440,6 +440,7 @@ export const REMODEL_BEARING_CUT_IN_RULE: RuleDef = {
     if (opIdx <= phaseIdx(hostPhaseId)) return;
 
     if (readBooleanValue(elements, host, ARCH_SHARED_PARAM.loadBearing) !== true) return;
+    screened?.();
     const shoringPlanned =
       readBooleanValue(elements, el, ENERGY_REMODEL_PARAM.shoringAndHeaderPlanned) === true ||
       readBooleanValue(elements, host, ENERGY_REMODEL_PARAM.shoringAndHeaderPlanned) === true;

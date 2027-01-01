@@ -70,7 +70,7 @@ describe("structural.ndsTimberColumnCheck and structural.ndsTimberColumnBlock", 
       run(ctx) {
         structural.ndsTimberColumnCheck(ctx, {
           preset: "df_larch_no1",
-          b_in: 5.5,
+          b_in: 3.5,
           d_in: 5.5,
           lx_ft: 10,
           P_kips: 20,
@@ -89,7 +89,7 @@ describe("structural.ndsTimberColumnCheck and structural.ndsTimberColumnBlock", 
     expect(() =>
       structural.ndsTimberColumnBlock({
         preset: "df_larch_no1",
-        b_in: 5.5,
+        b_in: 3.5,
         d_in: 5.5,
         lx_ft: 10,
         P_kips: 20,

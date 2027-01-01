@@ -1381,10 +1381,18 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod, openingFits: compiled.summary.openingFits, zones: compiled.summary.counts.zones, splitRooms: compiled.summary.splitRooms });\n  },\n});\n`,
   },
   {
+    name: "thermal.planInterzoneExchange",
+    summary: "Plan multi-zone CFD for two to four separated rooms. Each return feeds the next supply in a closed loop. The host checks weather, flow and export identity before one human review of the full route.",
+    topics: ["multi-zone CFD", "multizone coupling", "interzone airflow", "coupled rooms", "room to room airflow", "duct recirculation", "interzone heat transfer", "multi room OpenFOAM"],
+    searchPhrases: ["multi-zone CFD", "multizone coupling", "interzone airflow", "coupled rooms", "room to room airflow", "duct recirculation", "interzone heat transfer", "multi room OpenFOAM"],
+    signature: "planInterzoneExchange(ctx: ScriptContext, spec: InterzoneSpec): InterzonePlan",
+    example: kitExampleSource("interzone-exchange"),
+  },
+  {
     name: "thermal.planRoomExchange",
-    summary: "Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. Use withLiveJets with terminals for variable-flow diffuser studies.",
-    topics: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling", "supply return exhaust", "active air terminals", "ventilated room CFD", "occupied zone samples", "seat temperature and velocity", "live HVAC coupling", "turbulent diffuser jets", "mean radiant temperature", "operative temperature", "radiant exposure", "longwave room radiation", "variable flow diffuser", "live turbulent jets", "dynamic HVAC jets", "diffuser operating points"],
-    searchPhrases: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling", "supply return exhaust", "active air terminals", "ventilated room CFD", "occupied zone samples", "seat temperature and velocity", "live HVAC coupling", "turbulent diffuser jets", "mean radiant temperature", "operative temperature", "radiant exposure", "longwave room radiation", "variable flow diffuser", "live turbulent jets", "dynamic HVAC jets", "diffuser operating points"],
+    summary: "Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. Use withLiveJets with terminals for variable-flow diffuser studies. Set withOutdoorAir with terminals for a live outdoor-air system.",
+    topics: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling", "supply return exhaust", "active air terminals", "ventilated room CFD", "occupied zone samples", "seat temperature and velocity", "live HVAC coupling", "turbulent diffuser jets", "mean radiant temperature", "operative temperature", "radiant exposure", "longwave room radiation", "variable flow diffuser", "live turbulent jets", "dynamic HVAC jets", "diffuser operating points", "outdoor air coupling", "OA inlet", "mixed supply air", "outdoor air fraction", "relief airflow", "OA coupling", "fresh air intake", "outdoor air CFD"],
+    searchPhrases: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling", "supply return exhaust", "active air terminals", "ventilated room CFD", "occupied zone samples", "seat temperature and velocity", "live HVAC coupling", "turbulent diffuser jets", "mean radiant temperature", "operative temperature", "radiant exposure", "longwave room radiation", "variable flow diffuser", "live turbulent jets", "dynamic HVAC jets", "diffuser operating points", "outdoor air coupling", "OA inlet", "mixed supply air", "outdoor air fraction", "relief airflow", "OA coupling", "fresh air intake", "outdoor air CFD"],
     signature: "planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan",
     example: kitExampleSource("room-exchange"),
   },
@@ -1879,7 +1887,8 @@ export function scriptAddOnReadTopic(name: string) {
     const read = readEntry(packId, pack.version, row);
     const example = pack.firstParty || isFirstPartyPackId(packId)
       ? KIT_EXAMPLES.find((x) => x.topics.includes(row.id))?.source
-      : OPT_IN_EXAMPLE_SOURCES[row.id.replace(/[._]/g, "-")] ?? (row.id === `${packId}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined);
+      : OPT_IN_EXAMPLE_SOURCES[row.id.replace(/[._]/g, "-")]
+        ?? (row.id === `${packId}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES[`${packId}-live-sheets`] ?? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined);
     return example ? { ...read, example } : read;
   }
   return undefined;
@@ -2996,6 +3005,14 @@ function tiedHitOrder(a: ReferenceHit, b: ReferenceHit): number {
 /** Most functions a bare namespace word ("branch") lists in full by default; bigger families keep the short default. */
 const SMALL_NAMESPACE_FAMILY = 12;
 
+/** Put the common workflow first for a bare namespace. Descriptions and
+ * option names change as the kit grows, so word counts alone cannot keep
+ * these actions reachable in the short list. Exact and trade queries still
+ * use the usual ranking. */
+const NAMESPACE_OVERVIEWS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["branches.", ["branches.current", "branches.list", "branches.status", "branches.create", "branches.checkout", "branches.rebase", "branches.proposeMerge", "branches.approvals"]],
+]);
+
 /** What the reference has on a topic ("how do I make a rooftop unit"), best first: recipes, kit functions and commands. */
 export function searchReference(query: string, requestedLimit?: number): readonly ReferenceHit[] {
   const limit = requestedLimit ?? 8;
@@ -3006,7 +3023,7 @@ export function searchReference(query: string, requestedLimit?: number): readonl
   // like "branches.*" may expand the caller's result limit.
   const nsPrefix = explicitPrefix ?? KIT_NAMESPACE_SEARCH_PREFIXES.get(phrase) ?? null;
   if (q.length === 0 && !nsPrefix) return [];
-  const hits: { hit: ReferenceHit; score: number }[] = [];
+  const hits: { hit: ReferenceHit; score: number; priority?: number }[] = [];
   const recipes = allKitRecipes();
   // When the query names a recipe, prefer the helpers that recipe uses
   // over equally tagged functions that only mention the same subject.
@@ -3035,6 +3052,7 @@ export function searchReference(query: string, requestedLimit?: number): readonl
       : score(q, phrase, [{ text: x.topics.join(" "), weight: 2 }, { text: x.title, weight: 2 }]);
     if (s > 0) hits.push({ hit: { kind: "example", name: x.name, title: x.title, builds: x.builds, read: `bim_script_reference({ example: "${x.name}" })` }, score: s });
   }
+  const overview = nsPrefix && !explicitPrefix ? NAMESPACE_OVERVIEWS.get(nsPrefix) : undefined;
   let nsMatches = 0;
   for (const e of KIT_ENTRIES) {
     const inNs = nsPrefix !== null && e.name.toLowerCase().startsWith(nsPrefix);
@@ -3045,7 +3063,8 @@ export function searchReference(query: string, requestedLimit?: number): readonl
       : baseScore + (inNs ? 25 : 0) + (directTopic ? 4 : 0);
     if (inNs) nsMatches += 1;
     const matched = matchedOptions(q, options);
-    if (s > 0) hits.push({ hit: { kind: "function", name: e.name, summary: e.summary, signature: e.signature, example: e.example, ...(matched.length > 0 ? { options: matched } : {}) }, score: s });
+    const position = inNs && overview ? overview.indexOf(e.name) : -1;
+    if (s > 0) hits.push({ hit: { kind: "function", name: e.name, summary: e.summary, signature: e.signature, example: e.example, ...(matched.length > 0 ? { options: matched } : {}) }, score: s, priority: position < 0 ? Number.MAX_SAFE_INTEGER : position });
   }
   for (const read of scriptAddOnReads()) {
     const inNs = nsPrefix !== null && read.name.toLowerCase().startsWith(nsPrefix);
@@ -3073,7 +3092,7 @@ export function searchReference(query: string, requestedLimit?: number): readonl
   // An explicit "branches.*" lists the whole family; a bare namespace word with no limit asked does too while the family is small.
   const effectiveLimit = nsPrefix && nsMatches > limit && (explicitPrefix || (requestedLimit === undefined && nsMatches <= SMALL_NAMESPACE_FAMILY)) ? nsMatches : limit;
   return hits
-    .sort((a, b) => b.score - a.score || tiedHitOrder(a.hit, b.hit))
+    .sort((a, b) => (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER) || b.score - a.score || tiedHitOrder(a.hit, b.hit))
     .slice(0, effectiveLimit)
     .map((h) => h.hit);
 }
@@ -3850,7 +3869,8 @@ export type RcBeamBarSize = "#3" | "#4" | "#5" | "#6" | "#7" | "#8" | "#9" | "#1
 export type RcBeamSectionBehavior = "rectangular" | "rectangular_in_flange" | "t_beam";
 export type RcBeamDuctilityClass = "tension_controlled" | "transition" | "compression_controlled";
 export type RcBeamAsMinStatus = "PASS" | "RELIEVED_9_6_1_3" | "FAIL";
-export type RcBeamStatus = "PASS" | "FAIL";
+export type RcBeamMinShearSteelStatus = "PASS" | "NOT_REQUIRED" | "NOT_PROVEN" | "FAIL";
+export type RcBeamStatus = "PASS" | "FAIL" | "INCOMPLETE";
 export interface RcBeamSourcedValue { readonly value: number; readonly source: string }
 export interface RcBeamTensionBarsSpec { readonly count: number; readonly bar_size: RcBeamBarSize }
 export interface RcBeamStirrupsSpec { readonly legs: number; readonly bar_size: RcBeamBarSize; readonly spacing_in: number; readonly fyt_psi?: RcBeamSourcedValue }
@@ -3875,12 +3895,13 @@ export interface RcBeamResult {
   readonly mnKipFt: number; readonly phiMnKipFt: number; readonly muKipFt: number; readonly flexureUtilization: number; readonly flexureOk: boolean;
   readonly asMinIn2: number; readonly asReqIn2: number | null; readonly fourThirdsAsReqIn2: number | null; readonly asMinStatus: RcBeamAsMinStatus; readonly asMinOk: boolean;
   readonly rootFcShearPsi: number; readonly hasStirrups: boolean; readonly stirrupsLabel: string | null;
-  readonly avIn2: number; readonly fytPsi: number | null; readonly spacingIn: number | null; readonly avMinIn2: number | null; readonly hasMinShearReinf: boolean;
+  readonly avIn2: number; readonly fytPsi: number | null; readonly fytDesignPsi: number | null; readonly spacingIn: number | null; readonly avMinIn2: number | null; readonly hasMinShearReinf: boolean;
+  readonly minShearTriggerKip: number; readonly minShearSteelStatus: RcBeamMinShearSteelStatus;
   readonly vcEquation: "Table 22.5.5.1(a)" | "Table 22.5.5.1(c)"; readonly lambdaS: number; readonly lambdaSApplied: boolean; readonly rhoW: number;
   readonly vcKip: number; readonly vsKip: number; readonly vsMaxKip: number; readonly vsLimitOk: boolean;
   readonly vnKip: number; readonly phiShear: number; readonly phiVcKip: number; readonly phiVnKip: number;
   readonly vuKip: number; readonly shearUtilization: number; readonly shearOk: boolean;
-  readonly sMaxIn: number; readonly shearExceedsHalfPhiVc: boolean; readonly spacingChecked: boolean; readonly spacingOk: boolean;
+  readonly sMaxIn: number; readonly shearExceedsHalfPhiVc: boolean; readonly spacingChecked: boolean; readonly spacingCountedOn: boolean; readonly phiVcNoStirrupsKip: number; readonly spacingOk: boolean;
   readonly outputs: Readonly<Record<string, RcBeamOutputItem>>;
 }
 export interface RcBeamCheckResult { readonly calc: "struct.rc_beam"; readonly status: RcBeamStatus; readonly detail: RcBeamResult; readonly calculation: RunResult }
@@ -6067,6 +6088,12 @@ export interface SourceDocumentPin { readonly id: string; readonly revision: str
 /** Whole minor units of one currency, such as USD cents. */
 export interface MoneyAmount { readonly minor: number; readonly currency: string }
 export interface CostReportScope { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string }
+export interface BranchRevisionStatus {
+  readonly branchId: string; readonly parentBranchId: string | null; readonly parentOnly: boolean;
+  readonly baseRevision: number; readonly headRevision: number | null; readonly parentRevision: number | null;
+  readonly ahead: number | null; readonly behind: number | null;
+  readonly status: "current" | "ahead" | "behind" | "diverged" | "merged" | "closed" | "parent_merged" | "parent_closed" | "protected" | "unknown";
+}
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
 /** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its pending merge (state "open" or "partly_merged"), null when none, absent when the host can't tell. Open proposals may already be approved. */
 export interface SliceBranchInfo { readonly mine?: boolean; readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: SliceBranchProposal | null }
@@ -6108,6 +6135,8 @@ export type SliceVariantReview = { state: "verified_prefix"; purpose: "review_on
 /** Shared editors can compare and inspect impact. Only an owned source can offer a branch with both pins and a name. */
 export interface ReconciliationRequest {
   readonly markReviewed?: boolean;
+  readonly unlink?: boolean;
+  readonly includeDependencies?: boolean;
   readonly source: string;
   readonly revision?: number;
   readonly destination?: number;
@@ -6245,8 +6274,8 @@ export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly 
 export interface BranchRebaseSpec { readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 /** branches.mergeInto: source (default: current branch) into target, by id or exact name. target is never "main" (use branches.proposeMerge). ours = target, theirs = source; ours on a whole element also keeps the target's copy of an element without a conflict (e.g. one locked on the target: a locked_on_target conflict). A single group may keep explicit target ids, up to ${MAX_MERGE_INTO_CHOICES} total choices including ordinary entries. */
 export interface BranchMergeIntoSpec { readonly source?: string; readonly target: string; readonly summary?: string; readonly resolutions?: readonly (BranchRebaseResolution | { readonly choose: "ours"; readonly elementIds: readonly string[] })[]; readonly includeIds?: readonly string[]; readonly closeSource?: boolean }
-/** branches.approvals / branches.setApprovals: "each_step" (default) asks for approval. "none" allows unattended agent work on verified development branches, including comments with pictures on their own pull requests. Main and requests for review always ask unless matched by branches.setReviewRules. */
-export type BranchApprovals = "each_step" | "none";
+/** branches.approvals / branches.setApprovals: "each_step" (default) asks for approval. "none" allows unattended agent work on verified development branches, including comments with pictures on their own pull requests. "none_including_merges" also covers explicit proposals and approvals from the active development branch into Main subject to merge access and protection rules. Direct Main edits still ask. */
+export type BranchApprovals = "each_step" | "none" | "none_including_merges";
 export interface BranchApprovalsSpec { readonly approvals: BranchApprovals }
 /** branches.reviewRules / branches.setReviewRules (#4417): independent rule on Main listing source branch names or glob patterns (* and ?) allowed to submit and update merge reviews automatically without a separate confirmation. Empty on unconfigured models (ask every time). Never allows unattended edits or approves/lands a merge. */
 export interface BranchReviewRules { readonly autoSubmitBranches: readonly string[] }
@@ -6524,10 +6553,10 @@ export interface SlabAnnotationSpec {
   readonly reference?: string | null; readonly notes?: string | null; readonly instructions?: string | null; readonly onGrade?: boolean | null;
 }
 export interface DeckAnnotationSpec {
-  readonly spanDirectionDeg?: number; readonly profile?: string | null; readonly gauge?: string | null; readonly deckType?: string | null; readonly reference?: string | null; readonly instructions?: string | null;
+  readonly as?: "roof_deck" | "floor_deck" | "slab_on_deck"; readonly spanDirectionDeg?: number; readonly profile?: string | null; readonly gauge?: string | null; readonly deckType?: string | null; readonly reference?: string | null; readonly instructions?: string | null;
   readonly selfWeightPsf?: number | null; readonly superimposedDeadPsf?: number | null; readonly allowableLoadPsf?: number | null; readonly maxSpan?: Measure | null; readonly capacitySource?: string | null;
 }
-export interface MetalDeckSpec extends Omit<DeckAnnotationSpec, "spanDirectionDeg"> {
+export interface MetalDeckSpec extends Omit<DeckAnnotationSpec, "spanDirectionDeg" | "as"> {
   readonly level: string; readonly points: readonly PlanPoint[]; readonly holes?: readonly (readonly PlanPoint[])[]; readonly spanDirectionDeg: number;
   readonly depth?: Measure; readonly occupancy?: string; readonly baseOffset?: Measure; readonly id?: string; readonly mark?: string;
 }
@@ -9457,7 +9486,7 @@ export interface LinkedRef { readonly modelId: string; readonly globalId: string
 export interface Finding { readonly id: string; readonly rule: string; readonly subject?: string; readonly fix?: { readonly tool: string; readonly hint: string }; readonly severity: string; readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[]; readonly severityFrom?: "error" | "warning" | "info"; readonly setBy?: readonly ("firm" | "project" | "session")[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number; readonly hasPoint?: boolean }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
 export interface Level extends BimElement { readonly kind: "level"; readonly name: string; readonly elevationMm: number; readonly buildingStory?: boolean }
-export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; branchQuestions?: true | string[]; coordination?: boolean; orderedVariants?: { base: VariantPin; order: { id: string; saved: VariantPin }[]; selected: string[] }; compareToBase?: { base: VariantPin; options: { id: string; saved: VariantPin }[]; elementIds: string[]; interfaces?: { id: string; label: string; elementIds: string[] }[]; metrics?: boolean }; optionCopies?: true | string[]; savedVersionGuard?: { version: string | number; previousVersion?: string | number }; linkedPoints?: { xMm: number; yMm: number }[]; pointClouds?: true | string[]; undo?: number | true; issuedAgain?: true; versionDelta?: { from: string; to: string; all?: boolean; system?: string }; asBuiltDifferences?: { from: string; to?: string; elementIds?: string[]; kinds?: string[]; levelIds?: string[] }; stageAt?: { ids: string[]; at: (string | number)[] }; metricsSeries?: { readonly set: MetricSet; readonly milestones: readonly MetricsSeriesMilestoneRef[] }; riskTrend?: { versions: string[]; sources?: RiskSource[]; bucket?: "room" | "level"; levels?: string[]; rooms?: string[]; units?: "imperial" | "metric"; maxBuckets?: number }; sharedOnly?: boolean }
+export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; branchStatus?: true | string[]; branchQuestions?: true | string[]; coordination?: boolean; orderedVariants?: { base: VariantPin; order: { id: string; saved: VariantPin }[]; selected: string[] }; compareToBase?: { base: VariantPin; options: { id: string; saved: VariantPin }[]; elementIds: string[]; interfaces?: { id: string; label: string; elementIds: string[] }[]; metrics?: boolean }; optionCopies?: true | string[]; savedVersionGuard?: { version: string | number; previousVersion?: string | number }; linkedPoints?: { xMm: number; yMm: number }[]; pointClouds?: true | string[]; undo?: number | true; issuedAgain?: true; versionDelta?: { from: string; to: string; all?: boolean; system?: string }; asBuiltDifferences?: { from: string; to?: string; elementIds?: string[]; kinds?: string[]; levelIds?: string[] }; stageAt?: { ids: string[]; at: (string | number)[] }; metricsSeries?: { readonly set: MetricSet; readonly milestones: readonly MetricsSeriesMilestoneRef[] }; riskTrend?: { versions: string[]; sources?: RiskSource[]; bucket?: "room" | "level"; levels?: string[]; rooms?: string[]; units?: "imperial" | "metric"; maxBuckets?: number }; sharedOnly?: boolean }
 export interface LinkedPointSample {
   xMm: number; yMm: number;
   status: "hit" | "ambiguous" | "no_hit" | "partial" | "unavailable";
@@ -17785,6 +17814,7 @@ export interface FireHydraulicsSupplyOutput {
 }
 export interface FireHydraulicsResult {
   readonly runKey: string;
+  /** PASS only when the supply margin passes and every head, on the remote branch and on added equivalent branch lines, gets its design density and minimum pressure; supply.status is the supply margin alone. */
   readonly status: "PASS" | "FAIL";
   readonly remoteHeadPressurePsi: number;
   readonly remoteHeadFlowGpm: number;
@@ -18637,6 +18667,8 @@ export interface SpaceAnalyticalBoundaries {
   readonly spaceRole: SpaceRole;
   readonly levelId?: string;
   readonly verticalBounds: SpaceVerticalBounds;
+  /** Present for multiple valid outlines, in room ID order. */
+  readonly outlineBounds?: readonly SpaceVerticalBounds[];
   readonly surfaces: readonly AnalyticalSurface[];
   readonly closureFluxM2: number;
   readonly watertight: boolean;
@@ -20554,6 +20586,10 @@ export interface CivilSheetPileWallBlock {
   readonly template: "civil.sheet_pile_wall";
   readonly options: Readonly<Record<string, string | number>>;
 }
+export interface CivilStormBlocksSpec {
+  /** Rain by block, from 0 min, all one length. Dry time is a block with no rain. A plain number is inches. */
+  readonly blocks: readonly { readonly startMin: number; readonly endMin: number; readonly depth: Measure | number }[];
+}
 export type CivilDeepFoundationType = "drilled_shaft" | "driven_pipe_closed" | "driven_concrete_square" | "driven_h_pile";
 export type CivilSoilLayerType = "clay" | "sand" | "rock_socket";
 export type CivilFoundationDesignMethod = "LRFD" | "ASD";
@@ -20628,7 +20664,9 @@ export interface CivilGravitySewerBlock {
   readonly options: Readonly<Record<string, string | number>>;
 }
 export interface CivilDetentionRoutingSpec {
-  readonly area: Measure | number; readonly rainfallIn: number; readonly curveNumber: number;
+  /** Give storm (rain over time) or rainfallIn (a single burst, whose peak reads far higher), not both. */
+  readonly storm?: CivilDesignStormSpec | CivilStormBlocksSpec; readonly rainfallIn?: number;
+  readonly area: Measure | number; readonly curveNumber: number;
   readonly tcMin: number; readonly dtMin?: number;
   readonly basin: Record<string, unknown>; readonly outlets: readonly Record<string, unknown>[];
 }
@@ -26364,9 +26402,22 @@ export interface ScriptAnalysisRequest {
 export type BuildingTerrain = "Country" | "Suburbs" | "City" | "Ocean" | "Urban";
 export type ThermalMassMode = "layered_mass" | "material_mass" | "composite_mass" | "no_mass" | "default";
 export type CompileEpJsonHvacMode = "ideal_loads" | "auto" | "detailed";
+export interface InterzoneSpec {
+  readonly rooms: readonly { readonly spaceId: string; readonly caseId: string }[];
+  readonly maxCellM: number;
+  readonly start: number;
+  readonly intervals: number;
+  readonly substeps: number;
+}
+export type InterzonePlan = { readonly refused: string } | {
+  readonly status: "review";
+  readonly plans: readonly Exclude<RoomExchangePlan, { readonly refused: string }>[];
+};
+
 export interface RoomExchangeSpec {
   readonly withTerminals?: boolean;
   readonly withRadiation?: boolean;
+  readonly withOutdoorAir?: boolean;
   readonly withLiveJets?: boolean;
   readonly spaceId: string;
   readonly caseId: string;
@@ -27481,6 +27532,8 @@ export interface DesignOptionCarbon {
   readonly coverage: DesignOptionCarbonCoverage;
   readonly missingCount: number;
   readonly unfactored: readonly string[];
+  /** Elements the source has a factor for that were there before the job: they add no carbon, and are in no other figure here. Absent when there are none. */
+  readonly existingElementCount?: number;
   readonly lines: readonly DesignOptionCarbonLine[];
 }
 export interface DesignOptionMaintenanceRate {

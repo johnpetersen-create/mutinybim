@@ -25,6 +25,7 @@ import {
   matchBranchPattern,
   normalizeBranchReviewPatterns,
   readModelSettings,
+  writeModelSettings,
   readPortableNativePackage,
   sameBranchReviewRules,
   serializePortableNativePackage,
@@ -139,6 +140,21 @@ describe("branch review submission rules (#4417)", () => {
     expect(sameBranchReviewRules(branchReviewRulesOf(cleared.model.settings), DEFAULT_BRANCH_REVIEW_RULES)).toBe(true);
   });
 
+  test("merge permission requires an exact opt-in on Main and does not change auto-submission rules", () => {
+    const before = makeModel("source", { ...DEFAULT_SETTINGS, branchApprovals: "none" });
+    const enable = { type: "set_branch_approvals", approvals: "none_including_merges", expected: "none" } as const;
+    const updated = executeCommand(before, enable);
+    if (!updated.ok) throw new Error(updated.error.message);
+    expect(updated.summary?.join(" ")).toContain("approving merges into Main");
+    expect(branchReviewRulesOf(updated.model.settings)).toEqual(DEFAULT_BRANCH_REVIEW_RULES);
+    const stored = writeModelSettings(updated.model.settings);
+    expect(branchApprovalsOf(readModelSettings(JSON.stringify(stored)))).toBe("none_including_merges");
+    expect(branchApprovalsOf(readModelSettings({ ...stored, branchApprovals: "unknown" }))).toBe("each_step");
+    expect(executeCommand(updated.model, { ...enable, approvals: "each_step" })).toMatchObject({ ok: false, error: { code: "conflict" } });
+    const revoked = { ...DEFAULT_SETTINGS, branchApprovals: "each_step" } as const;
+    expect(threeWayMergeSettings(before.settings, revoked, updated.model.settings).nextSettings).toBeNull();
+  });
+
   test("readModelSettings sanitizes stored branchReviewRules and drops malformed entries", () => {
     const read = readModelSettings({
       ...DEFAULT_SETTINGS,
@@ -151,6 +167,7 @@ describe("branch review submission rules (#4417)", () => {
     const configured = makeModel("source-model", {
       ...DEFAULT_SETTINGS,
       unitSystem: "metric",
+      branchApprovals: "none_including_merges",
       branchReviewRules: { autoSubmitBranches: ["agent/*", "Coord A"] },
     });
 
@@ -165,10 +182,12 @@ describe("branch review submission rules (#4417)", () => {
       source: { scope: "main", label: "Portable test", revision: configured.revision },
       exportedAt: "2026-12-30T00:00:00.000Z",
     });
+    expect(branchApprovalsOf(pkg.model.settings)).toBe(DEFAULT_BRANCH_APPROVALS);
     expect(branchReviewRulesOf(pkg.model.settings)).toEqual({ autoSubmitBranches: [] });
     const parsed = await readPortableNativePackage(serializePortableNativePackage(pkg));
     expect(parsed).toMatchObject({ ok: true });
     if (parsed.ok) {
+      expect(branchApprovalsOf(parsed.model.settings)).toBe(DEFAULT_BRANCH_APPROVALS);
       expect(branchReviewRulesOf(parsed.model.settings)).toEqual({ autoSubmitBranches: [] });
     }
 

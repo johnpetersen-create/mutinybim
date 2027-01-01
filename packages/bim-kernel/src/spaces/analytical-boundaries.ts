@@ -43,7 +43,7 @@ import {
 } from "./boundary-semantics";
 import { childrenOf, leafSpaces } from "./nesting";
 import { CURTAIN_WALL_OPENING_TYPE, openingFills, type OpeningFills } from "./opening-fill";
-import { boxOf, cleanOutline, containsPoint, MM2_PER_M2, outlineAreaMm2, selfIntersects, spaceOutlines } from "./space-geometry";
+import { boxOf, cleanOutline, containsPoint, MM2_PER_M2, outlineAreaMm2, selfIntersects, roomsOfSpace, spaceOutlines } from "./space-geometry";
 import { spaceAt, spaceMeasure, spacesOnLevel } from "./space-index";
 import type { BoundaryRef, Space } from "./types";
 import { planPiecesOutside } from "./uncovered-plan";
@@ -300,11 +300,11 @@ export interface UnfilledExteriorOpening {
 /** Every opening to outdoors that has a part with nothing in it, by room and wall face or roof slope. */
 export function unfilledExteriorOpenings(spaces: readonly Pick<SpaceAnalyticalBoundaries, "spaceId" | "surfaces">[]): readonly UnfilledExteriorOpening[] {
   return spaces.flatMap((sp) => sp.surfaces.flatMap((s) => {
-    if ((s.category !== "exterior_wall" && s.category !== "roof") || s.adjacency.kind !== "outside") return [];
+    if ((s.category !== "exterior_wall" && s.category !== "roof" && s.category !== "ceiling") || s.adjacency.kind !== "outside") return [];
     const areas = new Map<ElementId, number>();
     for (const sub of s.subSurfaces) if (isUnfilledOpening(sub)) areas.set(sub.elementId, (areas.get(sub.elementId) ?? 0) + sub.grossAreaM2);
     for (const o of s.roofedOpenings ?? []) if (o.reason === "empty") areas.set(o.elementId, (areas.get(o.elementId) ?? 0) + o.areaM2);
-    const host = s.category === "roof" ? "roof" as const : "wall" as const;
+    const host = s.category === "exterior_wall" ? "wall" as const : "roof" as const;
     return [...areas].map(([elementId, areaM2]) => ({ elementId, in: host, spaceId: sp.spaceId, hostSurfaceId: s.id, areaM2 }));
   }));
 }
@@ -330,6 +330,7 @@ export interface RoofedOpening {
 }
 
 export interface AnalyticalSurface {
+  /** Top IDs include the category: correcting a ceiling-only top changes its suffix from :roof to :ceiling. */
   readonly id: string;
   readonly spaceId?: ElementId;
   readonly category: AnalyticalSurfaceCategory;
@@ -358,7 +359,7 @@ export interface AnalyticalSurface {
    */
   readonly glazedWall?: GlazedWallReason;
   readonly subSurfaces: readonly AnalyticalSubSurface[];
-  /** On a roof: the openings over the room that are counted as roof, and why. Absent when there are none. */
+  /** On an exterior top surface: the roof openings over the room that are counted as roof, and why. Absent when there are none. */
   readonly roofedOpenings?: readonly RoofedOpening[];
   /** Roof geometry behind clouds and soffits, where their projected cover differs from a continuous seal. */
   readonly behindPartialCeilings?: {
@@ -379,7 +380,10 @@ export interface SpaceAnalyticalBoundaries {
   readonly spaceName: string;
   readonly spaceRole: SpaceRole;
   readonly levelId?: ElementId;
+  /** Representative bounds of the first valid outline in room ID order. */
   readonly verticalBounds: SpaceVerticalBounds;
+  /** One entry per outline for a space spanning multiple rooms, in surface ID order. */
+  readonly outlineBounds?: readonly SpaceVerticalBounds[];
   readonly surfaces: readonly AnalyticalSurface[];
   /** Vector area closure residual |∑ (grossAreaM2_i * normal_i)| in m²; 0 for any closed watertight polyhedron. */
   readonly closureFluxM2: number;
@@ -1101,9 +1105,17 @@ function wallNominalHeightMm(el: BimElement): number | null {
 
 // ---------------------------------------------------------------- vertical bounds resolution
 
+// Give outline indices and the representative bound a stable order across room list edits.
+function analyticalOutlines(elements: Elements, space: Space): Array<readonly Vec2[]> {
+  if (space.bounds.kind !== "rooms") return spaceOutlines(elements, space);
+  return roomsOfSpace(elements, space)
+    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    .map(room => room.outline);
+}
+
 /**
  * Resolve a space's vertical bounds (base elevation, top elevation, height, and
- * provenance source) using the priority chain:
+ * provenance source) for the first valid outline in room ID order using the priority chain:
  * `ceilingHeightMm` -> `slabToSlabMm` -> roof/ceiling/slab underside via `surfacesAt`
  * -> next building story level above -> median bounding wall height -> `DEFAULT_SPACE_HEIGHT_MM`.
  */
@@ -1117,8 +1129,8 @@ export function resolveSpaceVerticalBounds(
   const level = levelOfId(elements, levelId);
   const baseElevationMm = level?.elevationMm ?? 0;
 
-  const outlines = spaceOutlines(elements, space).map(normalizeCcwOutline).filter((o) => o.length >= 3);
-  const probe = outlines[0] ? roofedPointIn(model, outlines[0], interiorPointOfOutline(outlines[0])) : { x: 0, y: 0 };
+  const outline = analyticalOutlines(elements, space).map(normalizeCcwOutline).find(o => o.length >= 3);
+  const probe = outline ? roofedPointIn(model, outline, interiorPointOfOutline(outline)) : { x: 0, y: 0 };
 
   const at = surfacesAt(
     model,
@@ -1126,6 +1138,20 @@ export function resolveSpaceVerticalBounds(
     opts?.linked ?? [],
   );
 
+  return verticalBoundsAt(elements, space, outline ?? [], at, opts);
+}
+
+function verticalBoundsAt(
+  elements: Elements,
+  space: Space,
+  outline: readonly Vec2[],
+  at: ReturnType<typeof surfacesAt>,
+  opts?: AnalyticalBoundaryOptions,
+  resolved?: { edges: readonly EdgeSpec[]; levels: readonly Level[] },
+): SpaceVerticalBounds {
+  const levelId = spaceLevelIdOf(space);
+  const level = levelOfId(elements, levelId);
+  const baseElevationMm = level?.elevationMm ?? 0;
   let hasRoofAbove = false;
   let roofElementId: ElementId | undefined;
   let ceilingElementId: ElementId | undefined;
@@ -1215,10 +1241,11 @@ export function resolveSpaceVerticalBounds(
   }
 
   // 4. Next building story level elevation above
-  const storiesAbove = elementsOfKind(elements, "level")
-    .filter((l) => isBuildingStoryLevel(l) && l.elevationMm > baseElevationMm + LEN_EPS_MM)
-    .sort((a, b) => a.elevationMm - b.elevationMm);
-  const nextStory = storiesAbove[0];
+  let nextStory: Level | undefined;
+  for (const l of resolved?.levels ?? elementsOfKind(elements, "level")) {
+    if (l.elevationMm > baseElevationMm + LEN_EPS_MM && isBuildingStoryLevel(l) &&
+        (!nextStory || l.elevationMm < nextStory.elevationMm)) nextStory = l;
+  }
   if (nextStory) {
     return {
       baseElevationMm,
@@ -1241,17 +1268,17 @@ export function resolveSpaceVerticalBounds(
       const h = wallNominalHeightMm(el);
       if (h !== null) wallHeights.push(h);
     }
-  } else if (outlines.length > 0) {
-    const wallsOnLvl = roomWallsOnLevel(elements, levelId, level?.name, opts);
+  } else if (outline.length > 0) {
+    const walls = resolved ? [] : roomWallsOnLevel(elements, levelId, level?.name, opts);
     const seen = new Set<string>();
-    for (const o of outlines) {
-      for (let i = 0; i < o.length; i++) {
-        const w = matchWallToEdge(elements, wallsOnLvl, o[i] as Vec2, o[(i + 1) % o.length] as Vec2);
-        if (!w || seen.has(w.id)) continue;
-        seen.add(w.id);
-        const h = wallNominalHeightMm(w);
-        if (h !== null) wallHeights.push(h);
-      }
+    for (const [i, start] of outline.entries()) {
+      const end = outline[(i + 1) % outline.length];
+      if (!end) continue;
+      const wall = resolved ? resolved.edges[i]?.host : matchWallToEdge(elements, walls, start, end);
+      if (!wall || seen.has(wall.id)) continue;
+      seen.add(wall.id);
+      const height = wallNominalHeightMm(wall);
+      if (height !== null) wallHeights.push(height);
     }
   }
   const medWallH = median(wallHeights);
@@ -2112,7 +2139,7 @@ function extractOutlineSurfaces(
   model: ModelState,
   space: Space,
   edges: readonly EdgeSpec[],
-  verticalBounds: SpaceVerticalBounds,
+  baseZ: number,
   idPrefix: string,
   allLevels: readonly Level[],
   lowestStoryElevationMm: number,
@@ -2120,6 +2147,7 @@ function extractOutlineSurfaces(
   opts?: AnalyticalBoundaryOptions,
   wallFaces?: WallFace[],
 ): {
+  readonly verticalBounds: SpaceVerticalBounds;
   readonly surfaces: AnalyticalSurface[];
   readonly floorAreaM2: number;
   readonly topRefPoint: Vec3;
@@ -2129,7 +2157,16 @@ function extractOutlineSurfaces(
   const n = edges.length;
   const outline2: Vec2[] = edges.map((e) => e.start);
   const probe = interiorPointOfOutline(outline2);
-  const baseZ = verticalBounds.baseElevationMm;
+  const readAt = (point: Vec2) => surfacesAt(
+    model,
+    { point, ...(spaceLevelIdOf(space) ? { levelId: spaceLevelIdOf(space) } : {}), elevationMm: baseZ },
+    opts?.linked ?? [],
+  );
+  const atProbe = readAt(probe);
+  // The roof is read off its openings, as the room's height is, so both come from one roof.
+  const roofProbe = roofedPointIn(model, outline2, probe);
+  const atRoof = roofProbe === probe ? atProbe : readAt(roofProbe);
+  const verticalBounds = verticalBoundsAt(elements, space, outline2, atRoof, opts, { edges, levels: allLevels });
   const voidLinks: VerticalVoidLink[] = [];
 
   // Resolve top surface element for per-vertex elevation sampling (sloped roof / sloped ceiling).
@@ -2331,15 +2368,6 @@ function extractOutlineSurfaces(
   const belowSpace = findAdjacentSpaceOnLevel(elements, lowerLevels, probe, space.id);
   const spaceIsVoid = isAirVoidSpace(space);
 
-  const readAt = (point: Vec2) => surfacesAt(
-    model,
-    { point, ...(spaceLevelIdOf(space) ? { levelId: spaceLevelIdOf(space) } : {}), elevationMm: baseZ },
-    opts?.linked ?? [],
-  );
-  const atProbe = readAt(probe);
-  // The roof is read off its openings, as the room's height is, so both come from one roof.
-  const roofProbe = roofedPointIn(model, outline2, probe);
-  const atRoof = roofProbe === probe ? atProbe : readAt(roofProbe);
   const floorSourceId = !spaceIsVoid && atProbe.ok && atProbe.floor ? originElementId(atProbe.floor.source) : undefined;
   const floorSourceEl = floorSourceId ? elements[floorSourceId] : undefined;
 
@@ -2400,6 +2428,11 @@ function extractOutlineSurfaces(
     .sort((a, b) => a.elevationMm - b.elevationMm);
   const aboveSpace = findAdjacentSpaceOnLevel(elements, upperLevels, probe, space.id);
   const aboveIsVoid = aboveSpace !== null && isAirVoidSpace(aboveSpace);
+  // Only an automatic, local ceiling supplies the category. Explicit heights
+  // and linked surfaces without a local ceiling ID keep the exterior fallback.
+  const ceilingIsTop = verticalBounds.source === "ceiling_surface"
+    && verticalBounds.ceilingElementId !== undefined
+    && !verticalBounds.hasRoofAbove;
 
   let topCategory: "ceiling" | "roof";
   let topAdjacency: SurfaceAdjacency;
@@ -2413,7 +2446,7 @@ function extractOutlineSurfaces(
     topAdjacency = voidLink ? voidLink.lowerSurfaceAdjacency : { kind: "air_boundary", adjacentSpaceId: aboveSpace.id };
     topBoundaryOverride = "air_boundary";
   } else {
-    topCategory = aboveSpace ? "ceiling" : "roof";
+    topCategory = aboveSpace || ceilingIsTop ? "ceiling" : "roof";
     topAdjacency = aboveSpace
       ? { kind: "surface", adjacentSpaceId: aboveSpace.id }
       : { kind: "outside" };
@@ -2424,7 +2457,7 @@ function extractOutlineSurfaces(
   const topElId = aboveIsVoid
     ? undefined
     : topCategory === "roof"
-      ? (roofAboveId ?? topSurfaceElId ?? structAboveId)
+      ? (roofAboveId ?? verticalBounds.roofElementId ?? topSurfaceElId ?? structAboveId)
       : (topSurfaceElId ?? structAboveId);
   const topEl = topElId ? elements[topElId] : undefined;
   const topLayerSetId = materialLayerSetIdOf(elements, topEl);
@@ -2449,7 +2482,7 @@ function extractOutlineSurfaces(
   surfaces.push(...(topAdjacency.kind === "outside" ? openTopFacets(model, topFacets, space, outline2, baseZ, upperLevels, roofHoles) : topFacets));
 
   const refPt: Vec3 = floorVerts[0] ?? [0, 0, baseZ];
-  return { surfaces, floorAreaM2: floorMetrics.areaM2, topRefPoint: refPt, voidLinks };
+  return { surfaces, verticalBounds, floorAreaM2: floorMetrics.areaM2, topRefPoint: refPt, voidLinks };
 }
 
 // ---------------------------------------------------------------- space analytical boundary extraction
@@ -2917,10 +2950,10 @@ function extractSpaceBoundariesInternal(
   const elements = model.elements;
   const levelId = spaceLevelIdOf(space);
   const level = levelOfId(elements, levelId);
-  const verticalBounds = resolveSpaceVerticalBounds(model, space, opts);
+  const outlineBounds: SpaceVerticalBounds[] = [];
   const spaceRole = spaceRoleOf(space);
 
-  const normalizedOutlines = spaceOutlines(elements, space)
+  const normalizedOutlines = analyticalOutlines(elements, space)
     .map(normalizeCcwOutlineWithOrientation)
     .filter((o) => o.ccw.length >= 3);
   if (normalizedOutlines.length === 0) return null;
@@ -2934,7 +2967,8 @@ function extractSpaceBoundariesInternal(
   if (space.bounds.kind === "bounded" && space.bounds.boundary.length >= 3) {
     const edges = buildEdgesForBoundedSpace(elements, space, opts);
     if (edges.length < 3) return null;
-    const res = extractOutlineSurfaces(model, space, edges, verticalBounds, space.id, allLevels, lowestStoryElevationMm, roofHoles, opts);
+    const res = extractOutlineSurfaces(model, space, edges, level?.elevationMm ?? 0, space.id, allLevels, lowestStoryElevationMm, roofHoles, opts);
+    outlineBounds.push(res.verticalBounds);
     allSurfaces.push(...res.surfaces);
     shellSurfaces.push(...res.surfaces);
     voidLinks.push(...res.voidLinks);
@@ -2947,16 +2981,18 @@ function extractSpaceBoundariesInternal(
       if (edges.length < 3) continue;
       const prefix = normalizedOutlines.length === 1 ? space.id : `${space.id}:outline:${oIdx}`;
       const faces: WallFace[] = [];
-      const res = extractOutlineSurfaces(model, space, edges, verticalBounds, prefix, allLevels, lowestStoryElevationMm, roofHoles, opts, faces);
+      const res = extractOutlineSurfaces(model, space, edges, level?.elevationMm ?? 0, prefix, allLevels, lowestStoryElevationMm, roofHoles, opts, faces);
+      outlineBounds.push(res.verticalBounds);
       shellSurfaces.push(...res.surfaces);
       voidLinks.push(...res.voidLinks);
-      allSurfaces.push(...subdivideOutlineWalls(elements, space, faces, wallsOnLvl, verticalBounds, opts), ...res.surfaces.slice(faces.length));
+      allSurfaces.push(...subdivideOutlineWalls(elements, space, faces, wallsOnLvl, res.verticalBounds, opts), ...res.surfaces.slice(faces.length));
       totalFloorAreaM2 += res.floorAreaM2;
       if (!refPoint) refPoint = res.topRefPoint;
     }
   }
 
-  if (allSurfaces.length === 0) return null;
+  const verticalBounds = outlineBounds[0];
+  if (!verticalBounds || allSurfaces.length === 0) return null;
 
   // Watertightness closure flux & exact signed divergence volume.
   let fluxX = 0;
@@ -3000,6 +3036,7 @@ function extractSpaceBoundariesInternal(
       spaceRole,
       ...(levelId ? { levelId } : {}),
       verticalBounds,
+      ...(outlineBounds.length > 1 ? { outlineBounds } : {}),
       surfaces: allSurfaces,
       closureFluxM2,
       watertight,

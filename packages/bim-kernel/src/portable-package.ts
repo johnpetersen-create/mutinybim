@@ -434,6 +434,7 @@ export function auditModelExternalAssets(
  * unattended branch approval settings are stripped before leaving the source.
  */
 export function createPortableNativePackage(input: CreatePortableNativePackageInput): PortableNativePackage {
+  if (input.model.partialRead) throw new Error("A package needs the whole model, and this copy holds only part of it.");
   const sanitized = independentFork(input.model, PORTABLE_PACKAGE_MODEL_ID);
   const label = input.source.label?.trim().slice(0, 200);
   const branchName = input.source.scope === "branch" ? input.source.branchName?.trim().slice(0, 200) : undefined;
@@ -630,6 +631,10 @@ export async function readPortableNativePackage(
       code: "invalid_model",
       error: `This portable package has invalid model settings (${err instanceof Error ? err.message : String(err)}).`,
     };
+  }
+
+  if (pkgData.model.partialRead) {
+    return { ok: false, code: "invalid_model", error: "This portable package holds only part of a model. Export it again from the whole model." };
   }
 
   const rawModel: ModelState = { ...pkgData.model, settings };

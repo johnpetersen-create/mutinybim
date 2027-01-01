@@ -1,4 +1,4 @@
-import { elementIntegrityIssues, type BimElement, type ElementKind, type ConnectorIntegrityCheck, type ConnectorIntegrityIssue, type RunPoint } from "@permitzip/bim-kernel";
+import { elementIntegrityIssues, unitSystemOf, placedConnectorProblems, partConnector, type BimElement, type ElementKind, type ConnectorIntegrityCheck, type ConnectorIntegrityIssue, type RunPoint } from "@permitzip/bim-kernel";
 import { p3 } from "../geometry/convex";
 import { clip, feet } from "./format";
 import { emitNotChecked } from "./not-checked";
@@ -76,6 +76,32 @@ function emitAll(ctx: RuleContext, el: BimElement, rule: string, checks: readonl
   }
 }
 
+/** A placed part's pipe and duct connectors outside its body, facing into it or along its face, at the size it is placed (#409). */
+function emitMisplaced(ctx: RuleContext, el: BimElement): void {
+  if (el.kind !== "part" || !inEdit(ctx, el)) return;
+  const type = ctx.model.elements[el.typeId];
+  if (type?.kind !== "part_type") return;
+  const name = clip(ctx.name(el.id), 60);
+  try {
+    for (const problem of placedConnectorProblems(type.definition, el.values, unitSystemOf(ctx.model))) {
+      const at = partConnector(el, type, problem.connectorId)?.position;
+      const joined = el.links?.[problem.connectorId];
+      const run = joined && ctx.model.elements[joined.elementId];
+      ctx.emit({
+        rule: MISPLACED,
+        severity: "warning",
+        elementIds: run ? [el.id, run.id] : [el.id],
+        subject: problem.connectorId,
+        at: { level: ctx.levelNameOf(el), x_ft: feet(at?.x ?? el.position.x), y_ft: feet(at?.y ?? el.position.y), z_ft: feet(at?.z ?? el.offsetMm) },
+        message: clip(`${name}'s ${problem.label} ${problem.message}${run ? `. ${ctx.name(run.id)} is joined there` : ""}`, 260),
+      });
+    }
+  } catch (err) {
+    emitNotChecked(ctx, MISPLACED, el.id, `${name}'s connector positions not checked`, err);
+  }
+}
+
+const MISPLACED = "connector-misplaced";
 const KINDS: readonly ElementKind[] = ["part", "run_segment", "run_fitting"];
 
 export const connectorRules: readonly RuleDef[] = [
@@ -122,5 +148,16 @@ export const connectorRules: readonly RuleDef[] = [
     kinds: ["part"],
     reads: ["part_type"],
     run: (ctx, el) => emitAll(ctx, el, "connector-service-mismatch", ["service_mismatch"]),
+  },
+  {
+    id: MISPLACED,
+    version: 1,
+    pack: "systems",
+    severity: "warning",
+    title: "A placed part's connector outside its own body, facing into it or along its face",
+    scope: "element",
+    kinds: ["part"],
+    reads: ["part_type"],
+    run: emitMisplaced,
   },
 ];

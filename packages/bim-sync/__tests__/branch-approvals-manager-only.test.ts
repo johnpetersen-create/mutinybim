@@ -87,11 +87,22 @@ describe("the branch approval rule is the model owner's to change (#1402)", () =
     expect(manager.outcomes[0]?.status).toBe("committed");
     expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("none");
 
-    // Nor can an editor turn it back off.
-    editor.client.submit({ type: "set_branch_approvals", approvals: "each_step", expected: "none" });
+    const allowMerges = { type: "set_branch_approvals", approvals: "none_including_merges", expected: "none" } as const;
+    editor.client.submit(allowMerges);
     await settle();
     expect(editor.outcomes[2]).toMatchObject({ status: "rejected", error: { message: BRANCH_APPROVALS_MANAGER_ONLY } });
     expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("none");
+
+    manager.client.submit(allowMerges);
+    await settle();
+    expect(manager.outcomes[1]?.status).toBe("committed");
+    expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("none_including_merges");
+
+    // Nor can an editor turn it back off.
+    editor.client.submit({ type: "set_branch_approvals", approvals: "each_step", expected: "none_including_merges" });
+    await settle();
+    expect(editor.outcomes[3]).toMatchObject({ status: "rejected", error: { message: BRANCH_APPROVALS_MANAGER_ONLY } });
+    expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("none_including_merges");
   });
 
   it("is set on Main only, against the rule in force", () => {

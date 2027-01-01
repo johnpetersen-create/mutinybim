@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { reviewOutdoorAir } from "./outdoor-air.mjs";
 import { checkHVAC, checkLiveCase, hvacBalance, hvacReport } from "./live-hvac.mjs";
 import { JetRangeError, jetAtFlow } from "./jet-profile.mjs";
 import { examineExchange } from "./surface-exchange.mjs";
@@ -24,7 +25,7 @@ const report = z.looseObject({
 });
 
 const adapter = fileURLToPath(new URL("./energyplus_exchange.py",import.meta.url));
-function replay(model,start,loads,weather,signal,terminalLoads,liveHVAC) {
+export function replay(model,start,loads,weather,signal,terminalLoads,liveHVAC) {
   return new Promise((resolve,reject) => {
     const child = execFile("python3",["-B",adapter,...(weather ? [weather] : [])],
       {signal,timeout:60000,maxBuffer:1024*1024}, (error,stdout) => {
@@ -51,7 +52,7 @@ function replay(model,start,loads,weather,signal,terminalLoads,liveHVAC) {
   });
 }
 
-function checkPrefix(parent,trial,accepted) {
+export function checkPrefix(parent,trial,accepted) {
   if (trial.zone !== parent.zone || trial.dimensionsM.some((v,i) => v !== parent.dimensionsM[i]) ||
       accepted.some((step,i) => JSON.stringify(step) !== JSON.stringify(trial.steps[i]))) {
     throw Error("The accepted EnergyPlus history changed.");
@@ -65,6 +66,17 @@ function checkPrefix(parent,trial,accepted) {
   return step;
 }
 
+export function checkAir(air,gains,durationS,acceptedCount) {
+  const scaleJ = Math.abs(gains)*durationS+Math.abs(air.ventilation?.netJ ?? 0)+Object.values(air.energyJ).reduce((s,q) => s+Math.abs(q),0);
+  if (air.start !== acceptedCount*durationS || air.end-air.start !== durationS) {
+    throw Error("OpenFOAM and EnergyPlus intervals differ.");
+  }
+  if (air.maxCo > 0.5) throw Error("Courant number "+air.maxCo+" exceeds 0.5. Refine the timestep.");
+  if (Math.abs(air.residualJ) > Math.max(0.05*durationS,0.01*scaleJ)) {
+    throw Error("Sensible storage imbalance of "+air.residualJ+" J. Review mesh and timestep.");
+  }
+}
+
 // Each trial starts from the same committed air fields and identical EnergyPlus
 // history. A failed window never returns its partial fields as a coupled result.
 export async function solveWindow({model,weather,dimensionsM,spec,originM,occupied,terminals,liveHVAC,jets},signal = AbortSignal.timeout(1800000)) {
@@ -74,6 +86,7 @@ export async function solveWindow({model,weather,dimensionsM,spec,originM,occupi
     maxCellM:number.positive(),substeps:z.int().min(1).max(2000)}).parse(spec);
   const { start, intervals, substeps, maxCellM } = spec;
   checkLiveCase(liveHVAC,terminals,jets);
+  reviewOutdoorAir(spec,liveHVAC,model);
   const terminalLoads = terminals === undefined || liveHVAC ? undefined : [];
   const native = Array(intervals).fill(null);
   const parent = await replay(model,start,native,weather,signal,terminalLoads && native,liveHVAC);
@@ -114,14 +127,7 @@ export async function solveWindow({model,weather,dimensionsM,spec,originM,occupi
             throw Error("OpenFOAM trial failed. Check the engine, restart and heat samples.");
           }
           deadline.throwIfAborted();
-          const scaleJ = Math.abs(gains)*durationS+Math.abs(air.ventilation?.netJ ?? 0)+Object.values(air.energyJ).reduce((s,q) => s+Math.abs(q),0);
-          if (air.start !== accepted.length*durationS || air.end-air.start !== durationS) {
-            throw Error("OpenFOAM and EnergyPlus intervals differ.");
-          }
-          if (air.maxCo > 0.5) throw Error("Courant number "+air.maxCo+" exceeds 0.5. Refine the timestep.");
-          if (Math.abs(air.residualJ) > Math.max(0.05*durationS,0.01*scaleJ)) {
-            throw Error("Sensible storage imbalance of "+air.residualJ+" J. Review mesh and timestep.");
-          }
+          checkAir(air,gains,durationS,accepted.length);
           previousW = terminalW;
           terminalW = (air.ventilation?.netJ ?? 0)/durationS;
           return {stepId,advanced:false,surfaces:patches.map((p,i) => ({

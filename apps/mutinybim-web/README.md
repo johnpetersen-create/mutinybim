@@ -208,9 +208,10 @@ const preview = await call("bim_run_script", { ...target, values })
 
 Review the preview and submit `preview.apply_with.args` unchanged to
 `bim_apply_output` for approval. On your own model an eligible development
-branch can follow the existing unattended rule. The preview then shows
-`lands_without_approval`. Main always asks. An owner cannot waive another
-account’s private estimate approval. Check status again from a fresh connection.
+branch follows the unattended rule while you can edit it, even after its parent
+merges. The preview shows `lands_without_approval` when this rule applies.
+Main and branches under a manually closed parent still ask. An owner cannot
+waive another account’s private estimate approval. Check status again from a fresh connection.
 It returns the new revision, active state and rate count only. Use the current
 revision on every replacement or removal. To clear, preview with
 `{ action: "clear", expectedRevision: status.revision }` and no parts.

@@ -345,6 +345,7 @@ import { showcaseFoundationChecks, showcaseFoundationLayout, showcaseFoundationL
 import { showcaseMasonry, showcaseMasonrySheet } from "./showcase-masonry";
 import { showcaseMasonrySupports, showcaseMasonrySupportsSheet } from "./showcase-masonry-supports";
 import { showcaseSteelFraming, showcaseSteelFramingSheet } from "./showcase-steel-framing";
+import { showcaseSlabOnDeck } from "./showcase-slab-on-deck";
 import { showcaseSteelDecks, showcaseSteelDeckSheets } from "./showcase-steel-decks";
 import { showcaseMetalDeck } from "./showcase-metal-deck";
 import { showcaseResidentialChoices, showcaseResidentialConnectors, showcaseResidentialDesign, showcaseResidentialDesignSheets } from "./showcase-residential-design";
@@ -438,6 +439,7 @@ import { showcaseShowOnlySheet } from "./showcase-show-only";
 import { showcaseLocalLinkedObjectsSheet } from "./showcase-local-linked-objects";
 import { showcaseLinkedPropertiesAdviceSheet } from "./showcase-linked-properties-advice";
 import { showcaseLayoutPointsSheet } from "./showcase-layout-points";
+import { showcaseSprinklerDemand } from "./showcase-sprinkler-demand";
 import { showcaseDaylightStudySheet } from "./showcase-daylight-study";
 import { showcaseFpMinimum } from "./showcase-fp-minimum";
 import { showcaseSprinklerHeads, showcaseSprinklerHeadsSheet } from "./showcase-sprinkler-heads";
@@ -572,6 +574,7 @@ import { showcaseSplitSchedule, showcaseSplitScheduleNotes } from "./showcase-sp
 import { PIPE_GRADE_SYSTEM, showcasePipeGradeRuns, showcasePipeGradeSheet } from "./showcase-pipe-grade";
 import { RUN_END_MEASURE_SYSTEM, showcaseRunEndMeasureRuns, showcaseRunEndMeasureSheet } from "./showcase-run-end-measure";
 import { showcaseHorizontalBranchRuns, showcaseHorizontalBranchSheet } from "./showcase-horizontal-branches";
+import { EQUIPMENT_CONNECTORS_SYSTEM, showcaseEquipmentConnectorRuns, showcaseEquipmentConnectorSheet } from "./showcase-equipment-connectors";
 import { DRAIN_DIRECTION_SYSTEM, showcaseDrainDirectionFix, showcaseDrainDirectionRuns, showcaseDrainDirectionSheet } from "./showcase-drain-direction";
 import { showcaseHideCategories } from "./showcase-hide-categories";
 import { UPWARD_OUTLETS_SYSTEM, showcaseUpwardOutletRuns, showcaseUpwardOutletSheet } from "./showcase-upward-outlets";
@@ -627,6 +630,7 @@ import { showcaseDesignOptionsSheet } from "./showcase-design-options";
 import { showcaseDesignValueSheet } from "./showcase-design-value";
 import { showcaseSeismicBaseShearSheet } from "./showcase-seismic-base-shear";
 import { showcaseLateralCalcsSheets } from "./showcase-lateral-calcs";
+import { showcaseRcBeamSheet } from "./showcase-rc-beam";
 import { showcaseRcBeamTorsionSheet } from "./showcase-rc-beam-torsion";
 import { velocityPlans, velocitySheet } from "./showcase-velocity-playback";
 import { showcaseTracerPlans, showcaseTracerSheet } from "./showcase-tracer";
@@ -4088,7 +4092,7 @@ function buildShowcase(modelId: string): ModelState {
     DWV_RULES_SYSTEM, DWV_MATERIAL_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM,
     VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SLOPE_DRAIN_SYSTEM,
     VENT_HEADER_SYSTEM, VENT_HEADER_DRAIN_SYSTEM, DOOR_CLEARANCE_SYSTEM, ...CLEANOUT_SYSTEMS, IFC_PIPE_CHOICES_SANITARY_SYSTEM, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, HOUSE_IDS.plumbing.drain,
-    MEDITERRANEAN_DRAIN_SYSTEM, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, DRAIN_DIRECTION_SYSTEM, RECONNECT_BRANCH_SYSTEM, PIPE_GROUND_SYSTEM, ...SERVICE_NETWORKS_DRAINS, RUN_PARTS_STORM_SYSTEM,
+    MEDITERRANEAN_DRAIN_SYSTEM, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, DRAIN_DIRECTION_SYSTEM, RECONNECT_BRANCH_SYSTEM, EQUIPMENT_CONNECTORS_SYSTEM, PIPE_GROUND_SYSTEM, ...SERVICE_NETWORKS_DRAINS, RUN_PARTS_STORM_SYSTEM,
   ];
   // Fire-alarm connectivity on Level 1: a control panel, two smoke detectors, a pull station and a horn/strobe,
   // an SLC for the initiating devices and an NAC for the notification appliance. Free-standing in the open
@@ -5132,7 +5136,7 @@ function buildShowcase(modelId: string): ModelState {
       textSize: 4,
       paragraphs: [
         { runs: [{ text: "NATIVE SUBSYSTEM REVIEW", bold: true }] },
-        { runs: [{ text: "Run reconcile-models. The screen matches, the post is new. Use reconcile-branch to track reviewed revisions and filter conflicts. Staging requires an owned source." }] },
+        { runs: [{ text: "Run reconcile-models. The screen matches, the post is new. Use reconcile-branch to track or unlink reviews, include dependencies and filter conflicts. Staging requires an owned source." }] },
         { runs: [{ text: "Run the native-subsystem-layout kit example. It places exact catalog parts and checks the named native connectors and routes on two levels." }] },
         { runs: [{ text: "GREENHOUSE: confirm the hydronic buffer-to-growpipe and gutter-to-drain runs. The screen and climate references align. The fertigation route is unresolved." }] },
         { runs: [{ text: "ASSEMBLY BOUNDARIES: separately named equipment groups pass only when their exact native path is joined." }] },
@@ -6970,12 +6974,13 @@ function buildShowcase(modelId: string): ModelState {
     { "ci-2": Math.round(10 * FT), "smh-1": Math.round(62 * FT) },
     { returnPeriodYr: 10, includeEgl: false },
   );
-  const showcaseStorm = runDesignStorm({ duration_min: 1440, return_period_yr: 10 }).detail;
+  const showcaseStormInput = { duration_min: 1440, return_period_yr: 10 };
+  const showcaseStorm = runDesignStorm(showcaseStormInput).detail;
   const showcaseStormDepths = (key: "stormIn" | "publishedIn") =>
     [5, 60, 120, 1440].map((min) => showcaseStorm.nested.find((n) => n.durationMin === min)?.[key].toFixed(2)).join(" / ");
   const detentionStorm = {
     area_acres: 1.8,
-    rainfall_in: showcaseStorm.totalDepthIn,
+    storm: showcaseStormInput,
     curve_number: 84,
     tc_min: 12,
   };
@@ -7823,7 +7828,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "STORMWATER DETENTION ROUTING (NRCS TR-55 & MODIFIED PULS)", bold: true }] },
         { runs: [{ text: `10-YR, 24-HR DESIGN STORM (ALTERNATING BLOCKS), WETTEST 5 MIN / 1 HR / 2 HR / 24 HR: ${showcaseStormDepths("stormIn")} in (RAINFALL TABLE: ${showcaseStormDepths("publishedIn")} in)` }] },
         { runs: [{ text: `BASIN: 1.80 ac, CN = 84, 24-hr P = ${showcaseStorm.totalDepthIn.toFixed(2)} in, Tc = 12.0 min -> TR-55 Runoff Q = ${showcaseDetention.detail.runoff.runoffDepthIn.toFixed(2)} in` }] },
-        { runs: [{ text: `INFLOW PEAK: ${showcaseDetention.detail.routing.peakInflowCfs.toFixed(2)} cfs   |   ROUTED OUTFLOW PEAK: ${showcaseDetention.detail.routing.peakOutflowCfs.toFixed(2)} cfs (${showcaseDetention.detail.routing.attenuationPct.toFixed(1)}% ATTENUATION)` }] },
+        { runs: [{ text: `INFLOW PEAK (STORM TIMED IN 5 MIN BLOCKS): ${showcaseDetention.detail.routing.peakInflowCfs.toFixed(2)} cfs   |   ROUTED OUTFLOW PEAK: ${showcaseDetention.detail.routing.peakOutflowCfs.toFixed(2)} cfs (${showcaseDetention.detail.routing.attenuationPct.toFixed(1)}% ATTENUATION)` }] },
         { runs: [{ text: `PEAK WSEL: ${showcaseDetention.detail.routing.peakStageFt.toFixed(2)} ft   |   MAX STORAGE: ${showcaseDetention.detail.routing.maxStorageFt3.toFixed(0)} ft³ (${showcaseDetention.detail.routing.maxStorageAcFt.toFixed(3)} ac-ft)` }] },
         { runs: [{ text: `VOLUME RESIDUAL: ${showcaseDetention.detail.routing.volumeBalanceResidualFt3.toExponential(2)} ft³   |   20 ft³ TEST BASIN: ${storageTrial}` }] },
         { runs: [{ text: `NEAR-DRY CHAMBER TEST (SEPARATE FROM SITE): PEAK STORAGE ${chamberControl.maxStorageFt3.toFixed(3)} ft³   |   PEAK FLOW ${chamberControl.peakOutflowCfs.toFixed(6)} cfs` }] },
@@ -9882,6 +9887,8 @@ function buildShowcase(modelId: string): ModelState {
   // S-634 to S-638, S-640 and S-656: floors and roofs framed in cold-formed steel, checked under S-631's AISI records.
   m = runCmds(m, showcaseSteelDecks());
   m = runCmds(m, showcaseSteelDeckSheets());
+  // S-552 (#475): a slab as drawn, one stated to be on metal deck, and one stated to be bare deck.
+  m = runCmds(m, showcaseSlabOnDeck());
   // A-202: partitions whose tops stop short of the slab or flat roof over them (wall-top-structure-gap).
   m = runCmds(m, showcaseWallHeadGap());
   // A-203: a ceiling out through a roof, a truss through brick and one through a roof, each beside a clear one.
@@ -10287,6 +10294,9 @@ function buildShowcase(modelId: string): ModelState {
   // P-151 (#382): drains joined through a wye with no elbow and with one, and a 45° bend off a 30° leg.
   m = runCmds(m, showcaseDrainageAnglesRuns());
   m = runCmds(m, showcaseDrainageAnglesSheet(m));
+  // P-161 (#409): equipment piped at its own inlet, at two depths and on a drawn stub.
+  m = runCmds(m, showcaseEquipmentConnectorRuns());
+  m = runCmds(m, showcaseEquipmentConnectorSheet(m));
   // P-163 (#412): two tank drains at the right grade that fell back to their tanks, turned round by setting the same grade.
   m = runCmds(m, showcaseDrainDirectionRuns());
   m = runCmds(m, showcaseDrainDirectionFix());
@@ -10493,6 +10503,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSeismicBaseShearSheet());
   // S-702 & S-703 (#2318): ASCE 7-22 Ch. 27 wind MWFRS directional pressures, diaphragm shear, and shear wall unit shear live blocks.
   m = runCmds(m, showcaseLateralCalcsSheets());
+  // S-704: a concrete beam with no minimum stirrups reads not proven, never a pass (struct.rc_beam).
+  m = runCmds(m, showcaseRcBeamSheet());
   // S-705: a torsion check that leaves out a flange too thin to help, and says so (struct.rc_beam_torsion).
   m = runCmds(m, showcaseRcBeamTorsionSheet());
   // M-330: live annual energy performance and two synthetic utility years against the model's analytical estimate, month by month, as live blocks.
@@ -11548,6 +11560,8 @@ function buildShowcase(modelId: string): ModelState {
   // FP-612 (#418): two pairs of branches leaving opposite sides of a sprinkler main, each pair on one cross.
   m = runCmds(m, showcaseOpposedBranches());
   m = runCmds(m, showcaseOpposedBranchesSheet(m));
+  // FP-614: the sprinkler demand calculation twice on one supply; the branch with a head short of water fails.
+  m = runCmds(m, showcaseSprinklerDemand());
   // G-469 (#2340): Built in and Demolished in reviewed on a mixed selection (the Group assignment review walls and Level 1), nothing applied.
   m = runCmds(m, showcaseBulkPhaseReview(m));
   // G-476 (#2340): one instance field (acoustic rating) reviewed on the same walls and Level 1, nothing applied.

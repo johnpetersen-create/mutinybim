@@ -17,7 +17,6 @@ import {
   type Wall,
 } from "@permitzip/bim-kernel";
 import { asRailing, asRoof, asStair, railingSpec } from "@permitzip/bim-pack-architecture";
-import type { RuleDef } from "@permitzip/bim-pack/runtime";
 import {
   levelKeyOf,
   liveOpeningWorldPoint,
@@ -36,7 +35,7 @@ import {
 } from "../geometry";
 import { ARCH_RAILING_KIND, ARCH_ROOF_KIND, ARCH_SHARED_PARAM, ARCH_STAIR_KIND, RESIDENTIAL_PACK_ID, RESIDENTIAL_PARAM } from "../ids";
 import { resolveResidentialThresholds } from "../provisions/thresholds";
-import { emitFinding, IN_MM, isSleepingRoom } from "../shared";
+import { type ScreeningRule, emitFinding, IN_MM, isSleepingRoom } from "../shared";
 import { stairMetrics } from "../stairs";
 import {
   ENERGY_REMODEL_LINT,
@@ -167,7 +166,7 @@ function hasHabitableRoomAbove(elements: Elements, idx: IrcExtraIndex, garage: R
  * IRC R302.5.1 & R302.6 screening: checks walls shared between an
  * `accessory_garage` room and an `irc_dwelling` room.
  */
-export const GARAGE_DWELLING_SEPARATION_RULE: RuleDef = {
+export const GARAGE_DWELLING_SEPARATION_RULE: ScreeningRule = {
   id: ENERGY_REMODEL_LINT.garageDwellingSeparation,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -176,7 +175,7 @@ export const GARAGE_DWELLING_SEPARATION_RULE: RuleDef = {
   scope: "element",
   kinds: ["wall", "room"],
   reads: ["wall", "room", "opening", "level", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     const elements = ctx.model.elements;
     if (!stands(elements, el)) return;
     const idx = ircIndexOf(elements);
@@ -184,6 +183,7 @@ export const GARAGE_DWELLING_SEPARATION_RULE: RuleDef = {
     // separation, even in a garage with no shared vertical dwelling wall.
     if (el.kind === "room") {
       if (effectiveRoomScope(elements, el) !== "accessory_garage" || !hasHabitableRoomAbove(elements, idx, el)) return;
+      screened?.();
       const thickness = readNumberValue(elements, el, ENERGY_REMODEL_PARAM.garageSeparationGypsumMm);
       const typeX = readBooleanValue(elements, el, ENERGY_REMODEL_PARAM.garageCeilingTypeX);
       if (!typeX || thickness === undefined || thickness < GARAGE_HABITABLE_ABOVE_GYPSUM_MM - 1e-6) {
@@ -208,6 +208,7 @@ export const GARAGE_DWELLING_SEPARATION_RULE: RuleDef = {
     const pairs = garageSeparations(elements, el, rooms);
     const first = pairs[0];
     if (!first) return;
+    screened?.();
 
     const units = unitSystemOf(ctx.model);
     const mid = liveOpeningWorldPoint(el, { offset: (first.start + first.end) / 2 });
@@ -275,7 +276,7 @@ export const GARAGE_DWELLING_SEPARATION_RULE: RuleDef = {
  * to a property line require 1-hr fire resistance, limited eave projections,
  * and no openings when closer than 3 ft (914.4 mm).
  */
-export const PROPERTY_LINE_SEPARATION_RULE: RuleDef = {
+export const PROPERTY_LINE_SEPARATION_RULE: ScreeningRule = {
   id: ENERGY_REMODEL_LINT.propertyLineSeparation,
   version: 2,
   pack: RESIDENTIAL_PACK_ID,
@@ -284,7 +285,7 @@ export const PROPERTY_LINE_SEPARATION_RULE: RuleDef = {
   scope: "element",
   kinds: ["wall"],
   reads: ["wall", "opening", "level", "element_type", "determination"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (el.kind !== "wall") return;
     const elements = ctx.model.elements;
     if (!stands(elements, el)) return;
@@ -292,7 +293,8 @@ export const PROPERTY_LINE_SEPARATION_RULE: RuleDef = {
     if (readBooleanValue(elements, el, ARCH_SHARED_PARAM.isExternal) === false) return;
 
     const distMm = readNumberValue(elements, el, ENERGY_REMODEL_PARAM.fireSeparationDistanceMm);
-    if (distMm === undefined) return;
+    if (distMm === undefined) return screened?.("unchecked");
+    screened?.();
     const sprinklered = readBooleanValue(elements, el, ENERGY_REMODEL_PARAM.sprinkleredDwelling) === true;
     const limits = resolveResidentialThresholds(ctx.model).separation;
     const unrestrictedMm = (sprinklered ? limits.sprinkleredIn : limits.wallIn) * IN_MM;
@@ -442,7 +444,7 @@ function findOverheadClearanceMm(
  * `residential.occupancy_scope === "irc_dwelling"` so it never collides with
  * `bim-pack-architecture`'s IBC commercial stair and guard checks.
  */
-export const IRC_STAIR_AND_GUARD_RULE: RuleDef = {
+export const IRC_STAIR_AND_GUARD_RULE: ScreeningRule = {
   id: ENERGY_REMODEL_LINT.ircStairAndGuard,
   version: 2,
   pack: RESIDENTIAL_PACK_ID,
@@ -451,7 +453,7 @@ export const IRC_STAIR_AND_GUARD_RULE: RuleDef = {
   scope: "element",
   kinds: [ARCH_STAIR_KIND, ARCH_RAILING_KIND],
   reads: [ARCH_STAIR_KIND, ARCH_RAILING_KIND, "level", "slab", ARCH_ROOF_KIND, "element_type", "determination"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     const elements = ctx.model.elements;
     if (!stands(elements, el)) return;
     if (readOccupancyScope(elements, el) !== "irc_dwelling") return;
@@ -459,6 +461,7 @@ export const IRC_STAIR_AND_GUARD_RULE: RuleDef = {
 
     const railing = asRailing(el);
     if (railing) {
+      screened?.();
       const { heightMm } = railingSpec(railing, elements);
       const role = readStringValue(elements, el, ENERGY_REMODEL_PARAM.guardLocation);
       const limits = resolveResidentialThresholds(ctx.model).guard;
@@ -481,6 +484,7 @@ export const IRC_STAIR_AND_GUARD_RULE: RuleDef = {
 
     const stair = asStair(el);
     if (!stair) return;
+    screened?.();
     const { start, end, widthMm } = stair;
     const metrics = stairMetrics(elements, stair);
     const riserMm = metrics?.riserMm;
@@ -531,7 +535,7 @@ export const IRC_STAIR_AND_GUARD_RULE: RuleDef = {
   },
 };
 
-export const IRC_EXTRA_LINT_RULES: readonly RuleDef[] = [
+export const IRC_EXTRA_LINT_RULES: readonly ScreeningRule[] = [
   GARAGE_DWELLING_SEPARATION_RULE,
   PROPERTY_LINE_SEPARATION_RULE,
   IRC_STAIR_AND_GUARD_RULE,

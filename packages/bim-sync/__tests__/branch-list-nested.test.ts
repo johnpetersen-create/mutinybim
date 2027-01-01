@@ -40,6 +40,30 @@ const listOf = async (service: BranchService, lineage?: PrincipalLineage, includ
 };
 
 describe("a branch of a branch is listed and addressable", () => {
+  it("reads current heads without opening filtered history, even across a merged parent", async () => {
+    const { registry, unified, plumbing } = await unifiedSet();
+    const changesBetween = jest.fn(async () => []);
+    const unavailable = async (): Promise<never> => { throw new Error("Read only"); };
+    const service = new BranchService({
+      modelId: "site-1", registry, history: { ...history, changesBetween },
+      mergeInto: { line: unavailable, decided: unavailable, land: unavailable },
+      historyOfBranch: async id => {
+        const branch = id === plumbing.branchId ? plumbing : unified;
+        return { branch, history: { ...history, changesBetween, headRevision: async () => branch === plumbing ? 107 : 99 } };
+      },
+    });
+    const read = (lineage: PrincipalLineage) => service.handle({
+      type: "history_log", requestId: "r", includeStatus: true, mainBefore: 0, lanes: [{ branchId: plumbing.branchId, before: 0 }],
+    }, { actorId: "viewer", canWrite: false, lineage });
+    expect(await read(caller(() => true))).toMatchObject({
+      branchStatus: [{ branchId: plumbing.branchId, parentBranchId: unified.branchId, status: "diverged", ahead: 102, behind: 94 }],
+    });
+    expect(await read(caller(id => id !== unified.branchId))).toMatchObject({ branchStatus: [], branchCommits: {} });
+    registry.markMerged(unified.modelId);
+    expect(await read(caller(() => true))).toMatchObject({ branchStatus: [{ status: "parent_merged", behind: null }] });
+    expect(changesBetween).not.toHaveBeenCalled();
+  });
+
   it("lists the child branch with its parent for a caller with per-copy rights", async () => {
     const { unified, plumbing, service } = await unifiedSet();
     const listed = await listOf(service, caller(() => true));

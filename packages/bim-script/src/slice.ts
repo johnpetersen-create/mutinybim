@@ -10,6 +10,7 @@ import { sliceBranchQuestionsSchema, type SliceBranchQuestions } from "./branch-
 import { sliceCoordinationSchema, type SliceCoordination } from "./branch-coordination";
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
 import {
+  branchRevisionStatusSchema, type BranchRevisionStatus,
   COMPARE_TO_BASE_CATEGORIES,
   metricsPackageSeriesIntact,
   modelDiffElementCounts, type ModelDiffElementCounts, type ModelDiffKindCounts,
@@ -466,6 +467,8 @@ export interface ModelSlice {
   readonly branch?: SliceBranchInfo | null;
   /** Hosted branches known on this model slice (undefined when server does not support branches). */
   readonly branches?: readonly SliceBranchInfo[];
+  /** Authoritative branch heads on a bounded, report-only read. */
+  readonly branchStatus?: readonly BranchRevisionStatus[];
   /** Authorized model review rows, only when explicitly requested and supported by the host. */
   readonly pullRequests?: readonly ScriptPullRequest[];
   /** `reads.branchQuestions`, as far as the caller may read. Absent on a host without branches or without this read. */
@@ -625,6 +628,8 @@ export interface SliceModelOptions {
   readonly branch?: SliceBranchInfo | null;
   /** Hosted branches known on the model when read from a branch-capable model server. */
   readonly branches?: readonly SliceBranchInfo[];
+  /** Authoritative branch heads on a bounded, report-only read. */
+  readonly branchStatus?: readonly BranchRevisionStatus[];
   /** Authorized model review rows, only when explicitly requested and supported by the host. */
   readonly pullRequests?: readonly ScriptPullRequest[];
   /** `reads.branchQuestions`: the elements its questions are pinned to that this model has join the slice, so a reply can be pinned to them. */
@@ -894,6 +899,7 @@ export const modelSliceSchema = z.object({
     byParty: z.record(z.string().min(1).max(120), z.object({ records: z.number().int().min(0), notes: z.number().int().min(0) })).optional(),
   }).optional(),
   branch: sliceBranchInfoSchema.nullable().optional(),
+  branchStatus: z.array(branchRevisionStatusSchema).max(16).optional(),
   branches: z.array(sliceBranchInfoSchema).max(500).optional(),
   pullRequests: z.array(scriptPullRequestSchema).optional(),
   branchQuestions: sliceBranchQuestionsSchema.optional(),
@@ -1567,7 +1573,8 @@ function sliceNow(
     ...(calcs.length > 0 ? { calcs: calcs.map((c) => c.id) } : {}),
     ...(Object.keys(elements).length === modelElementCount && connections.length === model.connections.length ? { complete: true } : {}),
     ...(removedFloorPlans.length > 0 ? { removedFloorPlans } : {}),
-    ...(options.areaOnly ? { areaOnly: true as const } : {}),
+    // `complete` compares with the model given, which may itself be one area of a larger one.
+    ...(options.areaOnly || model.partialRead ? { areaOnly: true as const } : {}),
     ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
     ...(sliceWithheld ? { audienceWithheld: sliceWithheld } : {}),
     ...(options.branch !== undefined ? { branch: options.branch } : {}),
@@ -1577,6 +1584,7 @@ function sliceNow(
     ...(reads.compareToBase?.metrics && options.compareToBaseSnapshots ? { compareToBaseSnapshots: options.compareToBaseSnapshots } : {}),
     ...(reads.optionCopies && options.optionCopies ? { optionCopies: options.optionCopies } : {}),
     ...(reads.savedVersionGuard && options.savedVersionGuard ? { savedVersionGuard: options.savedVersionGuard } : {}),
+    ...(options.branchStatus !== undefined ? { branchStatus: options.branchStatus } : {}),
     ...(options.branchQuestions !== undefined ? { branchQuestions: options.branchQuestions } : {}),
     ...(options.coordination !== undefined ? { coordination: options.coordination } : {}),
     ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),

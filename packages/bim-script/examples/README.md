@@ -50,7 +50,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 | [`eave-drain.ts`](eave-drain.ts) | Hangs a rectangular gutter on one selected shed roof eave with `plumbing.drainEave` and connects its round outlet to a named storm inlet with a vertical gravity downpipe. No hydraulic sizing. |
 | [`site-drain-slope.ts`](site-drain-slope.ts) | A 12 in. site storm drain in two reaches that falls at 0.5% from its first point, with the slope read back from the site utilities. |
 | [`crop-3d-view.ts`](crop-3d-view.ts) | Crop a saved 3D view to two model-coordinate corners, then aim its camera at the box. |
-| [`drain-least-slope.ts`](drain-least-slope.ts) | A 3 in. sanitary drain at the 1/8 in. per ft IPC Table 704.1 allows, beside one at the usual 1/4. See Showcase P-001. |
+| [`drain-least-slope.ts`](drain-least-slope.ts) | A 3 in. sanitary drain at the 1/8 in. per ft IPC Table 704.1 allows, beside one at the usual 1/4, and an 8 in. drain at 1/16 beside one at the usual 1/8. See Showcase P-001. |
 | [`signed-drain-fall.ts`](signed-drain-fall.ts) | Check signed downstream pipe fall against a design and check that design against a separate minimum. |
 | [`plumbing-riser.ts`](plumbing-riser.ts) | Toilet rooms on two floors. The script counts their fixture units and sizes the branches, the stack and the building drain with the plumbing code's tables. It draws them sloped 1/4 in per ft, connects every fixture, works out the water demand, and tags the drain with its size, slope and fixture units. |
 | [`mark-one-trade.ts`](mark-one-trade.ts) | A plumbing plan that marks only the plumbing parts with `partMarkFilter`: the panel still draws, without its mark. A second plan of the same room marks everything. |

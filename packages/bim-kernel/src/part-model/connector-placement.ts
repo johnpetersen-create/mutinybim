@@ -1,5 +1,8 @@
 import type { RevolveOp } from "@permitzip/bim-geometry";
-import { localBounds, resolveConnectors, resolveDim, resolveGeometry, type PartTypeDefinition } from "../parts";
+import { lengthText, type UnitSystem } from "../display-units";
+import { localBounds, resolveConnectors, resolveDim, resolveGeometry, type PartTypeDefinition, type ResolvedConnector } from "../parts";
+import { AIR_RUN_DOMAIN } from "../routing/types";
+import type { ParamValue } from "../types";
 import { partGeometryReady, partMesh } from "./engine";
 import { allPlanes, boundsOf, inFrame, resolvePartModel, type ResolvedPartModel } from "./resolve";
 import { isSolidProgramModel } from "./schema-3";
@@ -125,6 +128,12 @@ export function connectorPlacementWarnings(size: string, box: PlacementBox, conn
 // its bounding box. Verify a reported collision against the solved solid
 // before asking the user to move a connector off that surface.
 function onExteriorFace(mesh: ReturnType<typeof partMesh>, c: PlacedConnectorFrame): boolean {
+  return (meshFacing(mesh, c)?.facing ?? 0) > 1e-4;
+}
+
+/** The same for a solved solid's own faces. */
+function meshFacing(mesh: ReturnType<typeof partMesh>, c: PlacedConnectorFrame): FaceFacing | null {
+  let best: FaceFacing | null = null;
   const { positions: v, indices } = mesh;
   const [x = 0, y = 0, z = 0] = c.position;
   const [dx = 0, dy = 0, dz = 0] = c.direction;
@@ -139,7 +148,7 @@ function onExteriorFace(mesh: ReturnType<typeof partMesh>, c: PlacedConnectorFra
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const area2 = nx * nx + ny * ny + nz * nz;
     const facing = nx * dx + ny * dy + nz * dz;
-    if (area2 === 0 || facing <= 0 || facing * facing < 1e-8 * area2) continue;
+    if (!(area2 > 0)) continue;
     const px = x - ax, py = y - ay, pz = z - az;
     const distance = nx * px + ny * py + nz * pz;
     if (distance * distance > SLACK_MM * SLACK_MM * area2) continue;
@@ -148,9 +157,12 @@ function onExteriorFace(mesh: ReturnType<typeof partMesh>, c: PlacedConnectorFra
     const uv = ux * vx + uy * vy + uz * vz;
     const s = (pu * (vx * vx + vy * vy + vz * vz) - pv * uv) / area2;
     const r = (pv * (ux * ux + uy * uy + uz * uz) - pu * uv) / area2;
-    if (s >= -1e-6 && r >= -1e-6 && s + r <= 1.000001) return true;
+    if (s >= -1e-6 && r >= -1e-6 && s + r <= 1.000001) {
+      const n = Math.sqrt(area2);
+      best = better(best, { facing: facing / n, normal: [nx / n, ny / n, nz / n] });
+    }
   }
-  return false;
+  return best;
 }
 
 // A complete turn sweeps each radial end edge into a flat cap. At its
@@ -203,48 +215,228 @@ function exposedCapFacing(solid: ResolvedPartModel, c: PlacedConnectorFrame): bo
   return step?.op.kind === "revolve" && !step.transform ? turnedCapFacing(step.op, c) : undefined;
 }
 
-/** Connector placement warnings for every size of a part definition, checked against each size's solid pieces. */
-export function partConnectorWarnings(def: PartTypeDefinition): string[] {
-  return definitionTypes(def).flatMap(({ definition }) => {
-    if (!definition.connectors.length) return [];
-    const model = definition.model;
-    // Reuse one solve for the conservative boxes and the cap profiles. Recover
-    // the axis only when the sketch unambiguously describes a single disk.
-    let axis: PlacementBox["cylinderAxis"];
-    if (model && !isSolidProgramModel(model) && model.features.length === 1) {
-      const feature = model.features[0];
-      if (feature?.kind === "extrude") {
-        const sketch = model.sketches.find(s => s.id === feature.sketch);
-        if (sketch?.entities.length === 1 && sketch.entities[0]?.kind === "circle") {
-          axis = allPlanes(model).find(p => p.id === sketch.plane)?.axis;
-        }
+type Vec = readonly [number, number, number];
+/** How squarely a direction leaves the face a connector stands on (1 straight out, 0 along it, -1 straight in), and that face's outward normal. */
+interface FaceFacing {
+  readonly facing: number;
+  readonly normal: Vec;
+}
+const better = (best: FaceFacing | null, next: FaceFacing) => (!best || next.facing > best.facing ? next : best);
+
+/** The box or cylinder face a point lies on that its direction leaves best; on an edge or a seam that is one of several. Null on none. */
+function piecesFacing(c: PlacedConnectorFrame, pieces: readonly PlacementBox[]): FaceFacing | null {
+  const [p, d] = [c.position, c.direction];
+  let best: FaceFacing | null = null;
+  const take = (normal: Vec) => { best = better(best, { facing: normal.reduce((sum, n, i) => sum + n * (d[i] ?? 0), 0), normal }); };
+  const along = (axis: number, sign: number): Vec => [axis === 0 ? sign : 0, axis === 1 ? sign : 0, axis === 2 ? sign : 0];
+  for (const b of pieces) {
+    if (distanceTo(p, b) > SLACK_MM) continue;
+    if (b.cylinderAxis) {
+      const { wall, cap, i, k, u, v } = cylinderDistances(p, b, b.cylinderAxis);
+      const r = Math.hypot(u, v);
+      if (Math.abs(wall) <= SLACK_MM && r > 0) {
+        const [nu, nv] = [u / r, v / r];
+        take(i === 1 ? [0, nu, nv] : i === 2 ? [nv, 0, nu] : [nu, nv, 0]);
+      }
+      if (Math.abs(cap) <= SLACK_MM) take(along(k, (p[k] ?? 0) > ((b.min[k] ?? 0) + (b.max[k] ?? 0)) / 2 ? 1 : -1));
+      continue;
+    }
+    for (let i = 0; i < 3; i++) {
+      if (Math.abs((p[i] ?? 0) - (b.min[i] ?? 0)) <= SLACK_MM) take(along(i, -1));
+      if (Math.abs((b.max[i] ?? 0) - (p[i] ?? 0)) <= SLACK_MM) take(along(i, 1));
+    }
+  }
+  return best;
+}
+
+/** How far a point is from a solid piece; 0 on it or inside it. */
+function distanceTo(p: readonly number[], b: PlacementBox): number {
+  if (b.cylinderAxis) {
+    const { wall, cap } = cylinderDistances(p, b, b.cylinderAxis);
+    return Math.hypot(Math.max(0, -wall), Math.max(0, -cap));
+  }
+  return Math.hypot(...[0, 1, 2].map((i) => Math.max((b.min[i] ?? 0) - (p[i] ?? 0), 0, (p[i] ?? 0) - (b.max[i] ?? 0))));
+}
+
+/** From an opening's centre to its farthest edge; null when it has no size. */
+function openingReach(c: ResolvedConnector): number | null {
+  const reach = c.shape === "round" ? (c.diameter ?? 0) / 2 : Math.hypot(c.width ?? 0, c.height ?? 0) / 2;
+  return reach > 0 ? reach : null;
+}
+
+type PartValues = Readonly<Record<string, ParamValue>>;
+
+/** One size's solid pieces and overall box, as its connectors are checked against them. */
+function solidPieces(definition: PartTypeDefinition, values: PartValues) {
+  const model = definition.model;
+  // Reuse one solve for the conservative boxes and the cap profiles. Recover
+  // the axis only when the sketch unambiguously describes a single disk.
+  let axis: PlacementBox["cylinderAxis"];
+  if (model && !isSolidProgramModel(model) && model.features.length === 1) {
+    const feature = model.features[0];
+    if (feature?.kind === "extrude") {
+      const sketch = model.sketches.find(s => s.id === feature.sketch);
+      if (sketch?.entities.length === 1 && sketch.entities[0]?.kind === "circle") {
+        axis = allPlanes(model).find(p => p.id === sketch.plane)?.axis;
       }
     }
-    const resolved = model && resolvePartModel(model, d => resolveDim(definition, {}, d));
-    const prims = resolved ? [] : resolveGeometry(definition);
-    const pieces = resolved
-      ? resolved.featureBounds.map(b => ({ ...b, cylinderAxis: axis }))
-      : prims.map(p => ({ ...localBounds([p]), cylinderAxis: p.kind === "cylinder" ? p.axis : axis }));
-    const box = resolved?.featureBounds.length
-      ? boundsOf(resolved.featureBounds.flatMap(b => [b.min, b.max]))
-      : localBounds(prims);
-    const turned = resolved?.program.steps.some(s => s.op.kind === "revolve");
-    let mesh: ReturnType<typeof partMesh> | null | undefined;
-    return resolveConnectors(definition).flatMap(c => {
-      const warnings = connectorPlacementWarnings(definition.typeName, box, [c], pieces);
-      if (!warnings.length || !resolved || resolved.unloaded?.length) return warnings;
-      const outward = turned ? exposedCapFacing(resolved, c) : undefined;
-      if (outward !== undefined) return outward ? [] : warnings;
-      if (!partGeometryReady()) return warnings;
-      if (mesh === undefined) {
-        try {
-          mesh = partMesh(definition);
-        } catch {
-          // Missing imported geometry or a draft that cannot build. Keep the conservative check.
-          mesh = null;
-        }
+  }
+  const resolved = model && resolvePartModel(model, d => resolveDim(definition, values, d));
+  const prims = resolved ? [] : resolveGeometry(definition, values);
+  const pieces = resolved
+    ? resolved.featureBounds.map(b => ({ ...b, cylinderAxis: axis }))
+    : prims.map(p => ({ ...localBounds([p]), cylinderAxis: p.kind === "cylinder" ? p.axis : axis }));
+  const box = resolved?.featureBounds.length
+    ? boundsOf(resolved.featureBounds.flatMap(b => [b.min, b.max]))
+    : localBounds(prims);
+  // Imported geometry that isn't loaded: nobody can say where the body is.
+  const known = !resolved?.unloaded?.length;
+  return { resolved, pieces, box, known };
+}
+
+/**
+ * A run leaves a face at 15 degrees or more. Flatter than that it lies against the body, so it is a problem unless the
+ * face ends first: once the run is one and a half openings out, all of it is clear of the body (a pipe across a small head).
+ */
+const MIN_FACING = Math.sin((15 * Math.PI) / 180);
+const CLEAR_WITHIN = 3;
+
+/** The connectors a pipe or air run leaves; a wired point has no opening to face. */
+const OPENING_DOMAINS: ReadonlySet<string> = new Set([AIR_RUN_DOMAIN, "pipe"]);
+
+/** Why a run can't leave this connector the way it points, or null when it can or its face isn't known. */
+function directionProblem(c: ResolvedConnector, pieces: readonly PlacementBox[], mesh: ReturnType<typeof partMesh> | null): string | null {
+  const reach = openingReach(c);
+  const length = Math.hypot(...c.direction);
+  if (reach === null || !(length > 0) || !OPENING_DOMAINS.has(c.domain)) return null;
+  const [dx = 0, dy = 0, dz = 0] = c.direction.map((d) => d / length);
+  const unit = { ...c, direction: [dx, dy, dz] as const };
+  const face = mesh ? meshFacing(mesh, unit) : piecesFacing(unit, pieces);
+  if (!face || face.facing >= MIN_FACING - 1e-12) return null;
+  const [x = 0, y = 0, z = 0] = c.position;
+  const out = CLEAR_WITHIN * reach;
+  const ahead = [x + dx * out, y + dy * out, z + dz * out];
+  // A short tangent may clear a narrow face immediately. A run aimed into
+  // the face still crosses the body even if the far sample is clear again.
+  const inward = face.facing <= -MIN_FACING + 1e-12;
+  if (!inward && pieces.every((b) => distanceTo(ahead, b) >= reach)) return null;
+  const degrees = Math.round((Math.asin(Math.min(1, Math.abs(face.facing))) * 180) / Math.PI);
+  const normal = face.normal.map((n) => Math.round(n * 1000) / 1000 + 0).join(", ");
+  return inward
+    ? `faces into the part, so a run would go through it; point it outward: direction (${normal})`
+    : `points along its face (${degrees} degrees off it), so a run would follow the wall; point it outward: direction (${normal})`;
+}
+
+/** One size's faces to check directions against: its solved solid where it has one, else its boxes and cylinders. Null when neither says where they are. */
+function facesOf(definition: PartTypeDefinition, values: PartValues, solid: ReturnType<typeof solidPieces>): { readonly mesh: ReturnType<typeof partMesh> | null } | null {
+  if (!solid.known) return null;
+  if (!solid.resolved || solid.pieces.every((b) => b.cylinderAxis)) return { mesh: null };
+  if (!partGeometryReady()) return null;
+  try {
+    return { mesh: partMesh(definition, values) };
+  } catch {
+    // A draft that can't be built has no faces to read yet.
+    return null;
+  }
+}
+
+/** The catalogue size's connector problems: the shared placement warnings, then directions that run along the body. */
+function sizeWarnings(definition: PartTypeDefinition): string[] {
+  if (!definition.connectors.length) return [];
+  const solid = solidPieces(definition, {});
+  const { resolved, pieces, box } = solid;
+  const turned = resolved?.program.steps.some(s => s.op.kind === "revolve");
+  let mesh: ReturnType<typeof partMesh> | null | undefined;
+  let faces: ReturnType<typeof facesOf> | undefined;
+  return resolveConnectors(definition, {}).flatMap(c => {
+    const warnings = connectorPlacementWarnings(definition.typeName, box, [c], pieces);
+    if (!warnings.length) {
+      if (faces === undefined) faces = facesOf(definition, {}, solid);
+      const wrong = faces && directionProblem(c, pieces, faces.mesh);
+      return wrong ? [`${definition.typeName}: ${c.label} ${wrong}.`] : [];
+    }
+    if (!resolved || resolved.unloaded?.length) return warnings;
+    const outward = turned ? exposedCapFacing(resolved, c) : undefined;
+    if (outward !== undefined) return outward ? [] : warnings;
+    if (!partGeometryReady()) return warnings;
+    if (mesh === undefined) {
+      try {
+        mesh = partMesh(definition);
+      } catch {
+        // Missing imported geometry or a draft that cannot build. Keep the conservative check.
+        mesh = null;
       }
-      return mesh && onExteriorFace(mesh, c) ? [] : warnings;
-    });
+    }
+    return mesh && onExteriorFace(mesh, c) ? [] : warnings;
   });
+}
+
+/**
+ * How far a connector stands outside the part altogether; 0 on or inside it, null when nobody can say. The open space
+ * between a part's pieces counts as the part: a basin's supply is often set beside the shape drawn for it.
+ */
+function outsideBody(c: ResolvedConnector, { pieces, box, known }: ReturnType<typeof solidPieces>): number | null {
+  const only = pieces.length === 1 ? pieces[0] : undefined;
+  // A part with nothing drawn has no body to be outside of.
+  if (!known || pieces.length === 0 || ![...box.min, ...box.max].every(Number.isFinite)) return null;
+  return distanceTo(c.position, only ?? box);
+}
+
+/** Connector placement warnings for every size of a part definition, checked against each size's solid pieces. */
+export function partConnectorWarnings(def: PartTypeDefinition): string[] {
+  return definitionTypes(def).flatMap(({ definition }) => sizeWarnings(definition));
+}
+
+export interface PlacedConnectorProblem {
+  readonly connectorId: string;
+  readonly label: string;
+  /** What is wrong and how to put it right, without the part's name. */
+  readonly message: string;
+}
+
+// Bound the history of sizes retained while an editor keeps changing a live type.
+const MAX_CACHED_PLACEMENTS_PER_TYPE = 128;
+const placedProblems = new WeakMap<PartTypeDefinition, Map<string, readonly PlacedConnectorProblem[]>>();
+
+/**
+ * A placed part's pipe and air connectors a run can't leave properly: outside the part altogether, facing into it, or
+ * pointing along its face. Its own values resize the body and move the connectors, so a type that is right at its
+ * catalogue size can be wrong here. In the part's own frame, so turning or mounting it changes nothing. Kept per type and values.
+ */
+export function placedConnectorProblems(def: PartTypeDefinition, values: PartValues = {}, units: UnitSystem = "imperial"): readonly PlacedConnectorProblem[] {
+  let byValues = placedProblems.get(def);
+  if (!byValues) placedProblems.set(def, byValues = new Map<string, readonly PlacedConnectorProblem[]>());
+  // The solver may load after the first look, and a solid's faces are only known then.
+  const key = `${units}:${def.model && partGeometryReady() ? "solved" : ""}${JSON.stringify(Object.entries(values).sort(([a], [b]) => (a < b ? -1 : 1)))}`;
+  let found = byValues.get(key);
+  if (!found) {
+    const connectors = resolveConnectors(def, values).filter((c) => OPENING_DOMAINS.has(c.domain));
+    const solid = connectors.length ? solidPieces(def, values) : null;
+    const faces = solid && facesOf(def, values, solid);
+    found = !solid ? [] : connectors.flatMap((c) => {
+      const off = outsideBody(c, solid) ?? 0;
+      const message = off > SLACK_MM
+        ? `is ${units === "metric" ? lengthText(off, units) : inch(off) + " in"} outside the part's own body; put it on a face, or draw the stub it stands on`
+        : faces && directionProblem(c, solid.pieces, faces.mesh);
+      return message ? [{ connectorId: c.id, label: c.label, message }] : [];
+    });
+    if (byValues.size >= MAX_CACHED_PLACEMENTS_PER_TYPE) {
+      const oldest = byValues.keys().next();
+      if (!oldest.done) byValues.delete(oldest.value);
+    }
+    byValues.set(key, found);
+  }
+  return found;
+}
+
+/**
+ * Why a run can't join this connector of a placed part, or null when it can: it stands so far outside the part that
+ * nothing of its opening can touch it, so the run would end in the air.
+ */
+export function connectorOffBodyReason(def: PartTypeDefinition, values: PartValues, connectorId: string, units: UnitSystem): string | null {
+  const c = resolveConnectors(def, values, connectorId)[0];
+  const reach = c && openingReach(c);
+  const off = c && reach ? outsideBody(c, solidPieces(def, values)) : null;
+  if (!c || !reach || off === null || off <= reach + SLACK_MM) return null;
+  return `is ${lengthText(off, units)} off the part's own body, so a run joined there would end in the air. In ${def.typeName}, move ${c.label} onto a face, pointing out, or draw the stub it stands on, then route again`;
 }

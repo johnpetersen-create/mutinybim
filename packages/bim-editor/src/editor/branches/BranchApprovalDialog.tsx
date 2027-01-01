@@ -2,10 +2,12 @@
 
 import { useId, useState } from 'react'
 import {
+  BRANCH_APPROVALS,
   branchApprovalsOf,
   branchReviewRulesOf,
   coordinationPolicyEquals,
   coordinationPolicyOf,
+  isBranchApprovals,
   normalizeBranchReviewPatterns,
   sameBranchReviewRules,
   type BranchApprovals,
@@ -43,6 +45,12 @@ export interface BranchApprovalControl {
   readonly submitCoordinationPolicy?: (policy: CoordinationPolicy) => string | null
 }
 
+const approvalLabels: Record<BranchApprovals, { option: string; saved: string; action: string }> = {
+  each_step: { option: 'Ask at each step (default)', saved: 'approval at each step', action: 'Require approval at each step' },
+  none: { option: 'Unattended branch work only', saved: 'unattended branch work only', action: 'Allow branch work only' },
+  none_including_merges: { option: 'Unattended + Main merges', saved: 'unattended branch work and merges into Main', action: 'Allow unattended merges into Main' },
+}
+
 function parsePatternsInput(raw: string): string[] {
   return raw
     .split(/[,\n]+/)
@@ -74,7 +82,7 @@ export function BranchApprovalDialog({ main, pending, submit, submitReviewRules,
   const choice = draft && !stale ? draft.rule : current
   const reviewText = reviewDraft && !reviewStale ? reviewDraft.text : savedReviewText
   const policyChoice = policyDraft && !stale ? policyDraft.policy : currentPolicy
-  const unattended = choice === 'none'
+  const allowMerges = choice === 'none_including_merges'
   const ruleChanged = current !== choice
   const policyChanged = Boolean(submitCoordinationPolicy) && !coordinationPolicyEquals(currentPolicy, policyChoice)
   const updatePolicy = (patch: Partial<CoordinationPolicy>) => {
@@ -93,21 +101,24 @@ export function BranchApprovalDialog({ main, pending, submit, submitReviewRules,
       <DialogContent container={portal} data-mutiny-approval="branch-approvals" className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Branch approvals</DialogTitle>
-          <DialogDescription>Applies to all eligible development branches in this model. Main, proposals to Main, closing a branch, exports and sign-offs still require approval.</DialogDescription>
+          <DialogDescription>Applies to current and future development branches. Direct edits to Main, policy changes, closing a branch, exports and sign-offs still require approval.</DialogDescription>
         </DialogHeader>
-        <p className="text-sm font-medium">Saved rule on Main · Rev {main.revision} · {current === 'none' ? 'unattended work allowed' : 'approval at each step'}</p>
+        <p className="text-sm font-medium">Saved rule on Main · Rev {main.revision} · {approvalLabels[current].saved}</p>
         <Field>
           <Label htmlFor={id}>Agent work on development branches</Label>
           <NativeSelect id={id} value={choice} disabled={pending} onChange={(event) => {
             setError(null)
-            setDraft({ rule: event.currentTarget.value === 'none' ? 'none' : 'each_step', revision: main.revision })
+            const value = event.currentTarget.value
+            setDraft({ rule: isBranchApprovals(value) ? value : 'each_step', revision: main.revision })
           }}>
-            <option value="each_step">Ask at each step (default)</option>
-            <option value="none">Allow unattended work</option>
+            {BRANCH_APPROVALS.map(rule => <option key={rule} value={rule}>{approvalLabels[rule].option}</option>)}
           </NativeSelect>
         </Field>
-        {unattended && <Alert variant="destructive"><AlertDescription>
-          Authorized editors’ agents can edit and delete model elements, merge between branches and rebase without asking each time. This includes future eligible branches. Private, shop and submittal copies still require approval.
+        {choice !== 'each_step' && <Alert variant="destructive"><AlertDescription>
+          <p>Authorized agents can edit and delete elements, merge between development branches and rebase without asking. Private, shop and submittal copies still require approval.</p>
+          {allowMerges
+            ? <p>Agents can also submit, update and merge proposals from open development branches into Main without another confirmation. Permissions, required human reviews and merge checks still apply.</p>
+            : <p>Merging into Main still requires confirmation.</p>}
         </AlertDescription></Alert>}
         {submitCoordinationPolicy && (
           <>
@@ -115,7 +126,7 @@ export function BranchApprovalDialog({ main, pending, submit, submitReviewRules,
             <div className="flex flex-col gap-2" data-testid="coordination-policy-controls">
               <p className="text-sm font-medium">Cross-branch agent coordination</p>
               <p className="text-xs text-muted-foreground">Routine coordination creates no model revisions. Confirming a proposed question resolution into a project decision always asks a person.</p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Field>
                   <Label htmlFor={coordAssignId}>Work assignments</Label>
                   <NativeSelect id={coordAssignId} value={policyChoice.assignments} disabled={pending} onChange={(e) => updatePolicy({ assignments: readMode(e.currentTarget.value) })}>
@@ -157,7 +168,7 @@ export function BranchApprovalDialog({ main, pending, submit, submitReviewRules,
                 Saved review rule on Main · Rev {main.revision} ·{' '}
                 {currentReviews.autoSubmitBranches.length > 0
                   ? `auto-submit: ${currentReviews.autoSubmitBranches.join(', ')}`
-                  : 'confirmation required for every branch'}
+                  : 'no automatic review patterns'}
               </p>
               <Field>
                 <Label htmlFor={reviewId}>Automatic review submissions and updates</Label>
@@ -172,9 +183,8 @@ export function BranchApprovalDialog({ main, pending, submit, submitReviewRules,
                   }}
                 />
                 <FieldHint>
-                  Independent of unattended edits. Separate branch names or glob patterns (* and ?) with commas.
-                  Matching open development branches can submit and update reviews without a separate confirmation, keeping the same discussion, expiring outdated decisions and refreshing checks.
-                  Leave blank to ask every time. Private copies still ask, and approving or landing a merge into Main always requires a separate decision.
+                  Separate branch names or patterns (* and ?) with commas. Matching open development branches can submit and update reviews without confirmation.
+                  Unattended merges into Main also allow those submissions and updates, even with this list empty.
                 </FieldHint>
               </Field>
               {reviewStale ? (
@@ -196,7 +206,7 @@ export function BranchApprovalDialog({ main, pending, submit, submitReviewRules,
                   }}
                 >
                   {parsedReview.ok && parsedReview.patterns.length === 0
-                    ? 'Require review confirmation for all branches'
+                    ? 'Clear automatic review patterns'
                     : 'Save automatic review rule'}
                 </Button>
               </div>
@@ -215,7 +225,7 @@ export function BranchApprovalDialog({ main, pending, submit, submitReviewRules,
             setError(refusal)
             setDraft(null)
             setPolicyDraft(null)
-          }}>{ruleChanged ? (unattended ? 'Allow unattended work' : 'Require approval at each step') : 'Save coordination permissions'}</Button>
+          }}>{ruleChanged ? approvalLabels[choice].action : 'Save coordination permissions'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

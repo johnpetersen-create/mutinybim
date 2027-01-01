@@ -392,7 +392,9 @@ Built in.
 | `connector-shape-size-mismatch` | warning | 1 | `default`, `issue` | none | Two joined parts whose openings differ in shape or size, with no transition |
 | `connector-end-type-mismatch` | warning | 1 | `default`, `issue` | none | Joined ends whose end types don't join, or join only with a fitting that isn't there |
 | `connector-service-mismatch` | warning | 1 | `default`, `issue` | none | A part joined to a part on another system (supply joined to return) |
+| `connector-misplaced` | warning | 1 | `default`, `issue` | none | A placed part's connector outside its own body, facing into it or along its face |
 | `drain-over-drainage-units` | error | 1 | `default`, `issue` | none | A drawn drain carrying more drainage units than the firm's table allows at its size and slope |
+| `large-drain-flat-slope` | info | 1 | `default`, `issue` | none | Drains of 8 in. or more laid flatter than 1/8 in. per ft: check that the local code allows it |
 | `sewer-walk` | error | 1 | `default`, `issue` | none | A drawn drain that can't reach the sewer connection by gravity, or needs a backwater valve on the way |
 | `water-straight-drop` | info | 1 | `default`, `issue` | none | An open domestic water drop turns under its own main |
 

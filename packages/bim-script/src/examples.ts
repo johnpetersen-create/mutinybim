@@ -81,9 +81,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "envelope-compiler-notes", title: "Where the EnergyPlus input uses defaults", fixture: "showcase",
     builds: "Reads the Showcase envelope schedule and lists the EnergyPlus compiler's notes: surfaces on a category default construction, and doors and windows on the default U-factor or SHGC or left off adiabatic surfaces, each with a count and at most five element ids. The number of notes is on sheet M-303. Runs no solver and changes nothing.",
     topics: ["envelope", "energyplus", "compiler notes", "compilerWarnings", "default construction", "default U-factor", "default SHGC", "door", "window", "M-303"] },
+  { name: "interzone-exchange", title: "Review a multi-zone CFD loop", fixture: "showcase",
+    builds: "Plan multi-zone CFD for two to four separated rooms. Each return feeds the next supply in a closed loop. The host checks weather, flow and export identity before one human review of the full route.",
+    topics: ["multi-zone CFD", "multizone coupling", "interzone airflow", "coupled rooms", "room to room airflow", "duct recirculation", "interzone heat transfer", "multi room OpenFOAM"] },
   { name: "room-exchange", title: "Review a coupled room study before running the solvers", fixture: "showcase",
-    builds: "Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. Use withLiveJets with terminals for variable-flow diffuser studies.",
-    topics: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling", "supply return exhaust", "active air terminals", "ventilated room CFD", "occupied zone samples", "seat temperature and velocity", "live HVAC coupling", "turbulent diffuser jets", "mean radiant temperature", "operative temperature", "radiant exposure", "longwave room radiation", "variable flow diffuser", "live turbulent jets", "dynamic HVAC jets", "diffuser operating points"] },
+    builds: "Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. Use withLiveJets with terminals for variable-flow diffuser studies. Set withOutdoorAir with terminals for a live outdoor-air system.",
+    topics: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling", "supply return exhaust", "active air terminals", "ventilated room CFD", "occupied zone samples", "seat temperature and velocity", "live HVAC coupling", "turbulent diffuser jets", "mean radiant temperature", "operative temperature", "radiant exposure", "longwave room radiation", "variable flow diffuser", "live turbulent jets", "dynamic HVAC jets", "diffuser operating points", "outdoor air coupling", "OA inlet", "mixed supply air", "outdoor air fraction", "relief airflow", "OA coupling", "fresh air intake", "outdoor air CFD"] },
   { name: "room-mesh", title: "Generate a structured mesh for a rectangular room", fixture: "showcase",
     builds: "Build a bounded OpenFOAM blockMeshDict for a closed axis-aligned rectangular space from its analytical shell. Use whole-face patches for a benchmark only. Refuse unsupported geometry and excessive cell counts.",
     topics: ["room mesh", "blockMesh", "CFD domain"] },
@@ -116,7 +119,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["load point", "loadPointId", "stacked loads", "overlapping labels", "documents.planLabels", "building.placeTemplateLoads"] },
   { name: "drawing-offsets", title: "Drawing offsets",
     builds: "Check a wall against DWG and PDF backgrounds or review existing Showcase links.",
-    topics: ["drawings", "off-linked-drawing", "PDF", "DWG", "DXF", "wall alignment", "compare model walls and columns", "linked architectural background"] },
+    topics: ["drawings", "off-linked-drawing", "walls off the linked drawing", "PDF", "DWG", "DXF", "wall alignment", "compare model walls and columns", "linked architectural background"] },
   { name: "room-boundaries", title: "Map one EnergyPlus timestep to room CFD boundaries", fixture: "showcase",
     builds: "Read a single EnergyPlus ESO timestep for named supply nodes and inside faces. Produce room patch temperatures in K and airflow in m\u00b3/s using the supplied density. Review the mapping before solving.",
     topics: ["EnergyPlus to CFD", "supply node temperature", "inside face temperature"] },
@@ -502,6 +505,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "high-pipe-branch", title: "A branch 33 m above the level its pipe belongs to",
     builds: "A cold water main 33,000 mm above Level 1 that still belongs to Level 1, and a branch joined to it at the same height. Run heights are checked against the building's lowest and highest levels, with 30 m to spare either way, not against a fixed 30 m from the run's own level.",
     topics: ["high-rise", "tall building", "30 m limit", "30000 mm", "height limit", "route height", "tower", "routes.branch", "high pipe", "run far above its level"] },
+  { name: "equipment-connector-check", title: "Check where equipment's connectors land, then pipe it",
+    builds: "Four synthetic pits whose depth is set where they are placed. Two inlets follow the depth and are piped. The third is at a fixed height, so in a shallow pit it is under the base, and the fourth points along the wall it is on. checks.clashReport lists both as connector-misplaced, with the distance or the direction to give, and the script leaves them unpiped.",
+    topics: ["connector-misplaced", "connector outside equipment", "connector off the body", "connector direction", "tangent connector", "pointing along the wall", "inlet below the pit", "sump inlet", "resized equipment", "wrong connector position", "faces into the part", "checks.clashReport", "equipment.place"] },
   { name: "horizontal-branches", title: "Join horizontal branches at, below and above a main",
     builds: "A 2 in. chilled water main with four horizontal branches joined by one routes.connectInto: at its height from 6 in. away, 4 in. below (45° bends), and 2 ft below and above (square bends). Reports the bends each one took. A gravity drain refuses a branch from below.",
     topics: ["horizontal branch", "branch from below", "branch from above", "same height", "tee", "side tap", "connect_into", "routes.connectInto", "chilled water branch", "no room to drop", "45 offset branch"] },
@@ -1921,7 +1927,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "branch-approval-rule",
     title: "Branch approval rule",
-    builds: "Reports whether agent work on this model's branches asks a person at each step (step \"inspect\"), or, for the model's owner on Main, sets it (step \"set\"): \"none\" lets edits, branch-to-branch merges, rebases and comments on the branch’s own pull requests land without a per-step approval; \"each_step\" asks, as on Main. Main always asks.",
+    builds: "Inspect the model’s branch approval rule or set it as the owner on Main. The default each_step requires confirmation. The none option permits unattended edits, branch-to-branch merges, rebases and comments on the branch’s own pull requests. The none_including_merges option also permits authorized proposals and approvals into Main subject to merge protections.",
     topics: ["branch", "branches", "approval", "approvals", "protected branch", "branch protection", "no approval on branch", "owner", "settings"],
   },
   {
@@ -1965,6 +1971,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Draw one saved design option on a draft review sheet",
     builds: "Draws a live Level 1 plan, south elevation, 3D view and reviewed-room schedule on a draft sheet. Set reads.stageAt.at to the saved version name or id. The note records the source at creation and names the save only when the branch still matches it. All sheets follow later edits. After saving again, update the version and choose a new sheet number. Issues, approves and merges nothing.",
     topics: ["design options", "option review sheet", "option branches", "saved version", "draft note", "review sheet", "branches.current", "schedule.stageAt", "G-979"],
+  },
+  {
+    name: "branch-status",
+    title: "Check which branches are ahead or behind",
+    builds: "Reports current branch and parent revisions, divergence and ended parents. No edits.",
+    topics: ["branch", "branches", "ahead", "behind", "diverged", "sync", "rebase", "branch status"],
   },
   {
     name: "branch-messages",
@@ -2149,9 +2161,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "drain-least-slope",
-    title: "3 in. drain at its least slope",
-    builds: "A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows, beside one drawn at the usual 1/4, with the project's code basis and minimum slopes.",
-    topics: ["plumbing", "drain slope", "minimum slope", "704.1", "3 inch drain", "sanitary"],
+    title: "3 in. and 8 in. drains at their least slope",
+    builds: "A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows, beside one drawn at the usual 1/4, and an 8 in. drain at 1/16 beside one at the usual 1/8, with the project's code basis and minimum slopes.",
+    topics: ["plumbing", "drain slope", "minimum slope", "704.1", "3 inch drain", "8 inch drain", "large drain", "1/16 in. per ft", "sanitary"],
   },
   {
     name: "drainage-angles",
@@ -3160,6 +3172,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["structural", "wood", "timber", "lumber", "header", "joist", "beam", "built-up", "plies", "LVL", "NDS", "allowable stress design", "bending", "shear", "bearing", "deflection", "size a beam", "calculation block", "struct.wood_beam"],
   },
   {
+    name: "wood-timber-post",
+    title: "Solid timber post with wind on both axes (NDS)",
+    builds: "Checks a solid sawn timber post with struct.wood_beam_column: column stability on both axes and bending from wind on the strong and weak axes. The loads and design values are sample numbers: replace them with your Table 4D values.",
+    topics: ["structural", "wood", "timber", "post", "timber column", "6x6", "beam-column", "biaxial bending", "NDS", "struct.wood_beam_column"],
+  },
+  {
     name: "storm-layout",
     title: "Storm network",
     builds: "Routes a catch basin through a two-invert manhole to an outfall with a straight off-axis pipe at 0.5% fall.",
@@ -3339,7 +3357,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "nds-timber-column",
     title: "NDS-2024 timber column buckling (CP) and combined bending (Eq. 3.9-3)",
-    builds: "Runs struct.nds_timber_column via structural.ndsTimberColumnCheck across sawn lumber (6x6 DF-Larch No. 1 ASD snow), glulam (6.75x12 24F-V4 DF beam-column wind), LRFD wet-service biaxial bending failure, and excessive slenderness (le/d > 50, §3.7.1.4), then places a live calculation sheet block on a new sheet via structural.ndsTimberColumnBlock + documents.placeCalcBlock.",
+    builds: "Runs struct.nds_timber_column via structural.ndsTimberColumnCheck across sawn lumber (6x6 synthetic timber, ASD snow), glulam (6.75x12 24F-V4 DF beam-column wind), LRFD wet-service biaxial bending failure, and excessive slenderness (le/d > 50, §3.7.1.4), then places a live calculation sheet block on a new sheet via structural.ndsTimberColumnBlock + documents.placeCalcBlock.",
     topics: ["structural calc", "timber column", "wood column", "glulam column", "sawn lumber", "column buckling", "column stability", "CP", "NDS-2024", "Eq. 3.7-1", "Eq. 3.9-3", "combined axial and bending", "biaxial bending", "slenderness", "ASD", "LRFD", "structural.ndsTimberColumnCheck", "structural.ndsTimberColumnBlock", "struct.nds_timber_column", "calc block"],
   },
   {
@@ -3993,8 +4011,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "structural-annotation",
     title: "Structural keys: reactions, studs, moment ends, reference TOS",
-    builds: "Two steel beams and a column on a framing plan with a reference top of steel. G-1 prints W18X35 (24) C=3/4\" with reactions 15 and 12.5 at its two ends, a [65 KSI] grade note and a moment triangle at both ends; G-2 sits 6 in. below the reference, prints [-6\"], has stored camber 0 (nothing printed) and a moment triangle at its end only. The column prints its section over its base plate and grade. A roof deck is named 1.5B 22 GA and runs left to right. Everything printed was entered; nothing is calculated.",
-    topics: ["structural annotation", "compact beam key", "reaction", "stud count", "grade note", "moment connection", "moment triangle", "reference TOS", "top of steel", "relative offset", "base plate", "column annotation", "building.annotateBeam", "building.annotateColumn", "documents.structuralAnnotation", "struct.reaction_start", "struct.connection_start", "camber", "structure"],
+    builds: "Two steel beams and a column on a framing plan with a reference top of steel. G-1 prints W18X35 (24) C=3/4\" with reactions 15 and 12.5 at its two ends, a [65 KSI] grade note and a moment triangle at both ends; G-2 sits 6 in. below the reference, prints [-6\"], has stored camber 0 (nothing printed) and a moment triangle at its end only. The column prints its section over its base plate and grade. A roof deck is named 1.5B 22 GA and runs left to right. Everything printed was entered; nothing is calculated. A 5 in. concrete slab is stated to be on metal deck: it stays a slab and prints one note for its bars, its deck and its span.",
+    topics: ["slab on deck", "structural annotation", "compact beam key", "reaction", "stud count", "grade note", "moment connection", "moment triangle", "reference TOS", "top of steel", "relative offset", "base plate", "column annotation", "building.annotateBeam", "building.annotateColumn", "documents.structuralAnnotation", "struct.reaction_start", "struct.connection_start", "camber", "structure"],
   },
   {
     name: "move-wall-beside-door",

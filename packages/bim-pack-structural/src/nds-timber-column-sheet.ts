@@ -241,8 +241,8 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
       r.bendingYUtilization <= 1 ? "PASS" : "FAIL",
     ],
     [
-      "Combined interaction (Eq. 3.9-3)",
-      `1 - fc/FcE1 = ${fmt(r.magnificationDenom1, 3)}${r.isBiaxial ? `, denom2 = ${fmt(r.magnificationDenom2, 3)}` : ""}`,
+      "Combined interaction (3.9-3, 3.9-4)",
+      `1 - fc/FcE1 = ${fmt(r.magnificationDenom1, 3)}, denom2 = ${fmt(r.magnificationDenom2, 3)}`,
       "DCR <= 1.000",
       combined,
       r.combinedOk && r.eulerBucklingOk ? "PASS" : "FAIL",
@@ -281,7 +281,7 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
     checks: [],
     citations: [
       { section: "AWC NDS-2024 3.7, Eq. 3.7-1, 3.7.1.4", edition: "2024", note: text("Solid column slenderness limit (le/d <= 50), critical buckling stress FcE, and column stability factor CP") },
-      { section: "AWC NDS-2024 3.9.2, Eq. 3.9-3, 3.3.3", edition: "2024", note: text("Combined axial compression and biaxial bending interaction with beam stability CL and volume factor CV") },
+      { section: "AWC NDS-2024 3.9.2, Eq. 3.9-3 and 3.9-4, 3.3.3, 15.4.1", edition: "2024", note: text("Combined axial compression and biaxial bending interaction with beam stability CL and volume factor CV") },
       { section: "AWC NDS-2024 Tables 4.3.1 / 5.3.1 / Appendix N", edition: "2024", note: text(`${r.designValueSource}`) },
       ...run.issues.filter((issue) => issue.severity === "warning").map((issue) => ({
         section: "Advisory",
@@ -313,7 +313,7 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
 
 export const NDS_TIMBER_COLUMN_SHEET: CalcSheetTemplateRow = {
   id: NDS_TIMBER_COLUMN_SHEET_ID,
-  label: "AWC NDS-2024 timber column buckling & combined bending",
+  label: "NDS-2024 column from a stated force and moments",
   discipline: "structure",
   build: (_model, request) => ndsTimberColumnSheetSpec(request),
   additionalReads: () => () => false,

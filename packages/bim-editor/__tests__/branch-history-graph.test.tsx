@@ -634,6 +634,26 @@ describe('Nested branch history', () => {
     expect(inspect()).not.toHaveTextContent(/from Main|behind Main|up to date with Main/)
   })
 
+  it('reports actual distances even when search and the history window omit the parent and edits', async () => {
+    const channel: BranchChannel = {
+      branchesAvailable: () => true, branch: () => null,
+      request: async msg => {
+        if (msg.type === 'branch_list') return { type: 'branches', requestId: 'r', branches: [parent, child] }
+        if (msg.type !== 'history_log' || !msg.includeStatus) throw new Error(msg.type)
+        return {
+          type: 'history_log_result', requestId: 'r', mainHead: 5, mainCommits: [], branchCommits: { detail: [] },
+          branchStatus: [{ status: 'diverged', branchId: 'detail', baseRevision: 8, parentBranchId: 'struct',
+            parentOnly: false, headRevision: 130, parentRevision: 20, ahead: 122, behind: 12 }],
+        }
+      },
+    }
+    render(<BranchHistoryGraph {...props} channel={channel} connected />)
+    fireEvent.change(screen.getByLabelText('Search branches'), { target: { value: 'Detail' } })
+    await waitFor(() => expect(screen.getByTestId('graph-lane-detail')).toHaveTextContent('+122 ahead · 12 behind'))
+    fireEvent.click(screen.getByTestId('graph-lane-detail'))
+    expect(inspect()).toHaveTextContent('Structure now at Rev 20')
+  })
+
   it('uses parent history once and shows the correct merge and rebase destination even with an older session ref', async () => {
     const current = { ...child, parentBranchId: undefined }
     const model = { ...props.model, modelId: child.modelId, revision: asRevision(11) }

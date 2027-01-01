@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import {
   branchCreator,
+  branchRevisionStatus,
+  type BranchRevisionStatus,
   buildHistoryGraph,
   collapseHistoryRows,
   defaultReversalBranchName,
@@ -64,9 +66,25 @@ export interface BranchHistoryGraphProps {
 
 interface HistoryLogPayload {
   readonly hasOlder?: boolean
+  readonly branchStatus?: readonly BranchRevisionStatus[]
+  readonly rebaseReparents?: true
   readonly mainHead: number
   readonly mainCommits: readonly HistoryCommitSummary[]
   readonly branchCommits: Readonly<Record<string, readonly HistoryCommitSummary[]>>
+}
+
+function statusLabel(row: BranchRevisionStatus | undefined): string {
+  if (!row) return 'Status unavailable'
+  const ahead = row.ahead === null ? '' : `+${row.ahead} ahead · `
+  switch (row.status) {
+    case 'closed': return 'Closed'
+    case 'merged': return 'Merged'
+    case 'parent_merged': return ahead + 'Parent merged · review update'
+    case 'parent_closed': return ahead + 'Parent closed'
+    case 'protected': return ahead + 'Parent closed · return restricted to that parent'
+    case 'unknown': return ahead + 'Status unavailable'
+    default: return ahead + `${row.behind} behind` + (row.parentOnly ? ' · Parent only' : '')
+  }
 }
 
 const ROW_H = 52
@@ -281,7 +299,7 @@ function HistoryBrowser({
     setTrace(null)
     setHistoryLimit(HISTORY_LIMIT)
     const lanes = z.array(z.string()).parse(JSON.parse(pageKey)).map(branchId => ({ branchId }))
-    ask(channel, { type: 'history_log', limit: HISTORY_LIMIT, lanes }, 'history_log_result')
+    ask(channel, { type: 'history_log', includeStatus: true, limit: HISTORY_LIMIT, lanes }, 'history_log_result')
       .then(res => { if (generation === generationRef.current) setLog(res) })
       .catch((err: unknown) => {
         if (generation !== generationRef.current) return
@@ -303,7 +321,7 @@ function HistoryBrowser({
     try {
       if (!Object.hasOwn(log.branchCommits, source) && source !== rootId) {
         const res = await ask(channel, {
-          type: 'history_log', limit: HISTORY_LIMIT, mainBefore: 0, lanes: [{ branchId: source }],
+          type: 'history_log', includeStatus: true, limit: HISTORY_LIMIT, mainBefore: 0, lanes: [{ branchId: source }],
         }, 'history_log_result')
         if (generation !== requestGeneration.current || pendingTrace.current !== node.id) return
         if (res.mainHead !== log.mainHead) { refresh(); return }
@@ -314,6 +332,9 @@ function HistoryBrowser({
         const retained = Object.entries(log.branchCommits).filter(([id]) => keep.has(id))
         setLog({
           ...log, hasOlder: log.hasOlder === undefined ? undefined : log.hasOlder || res.hasOlder,
+          branchStatus: log.branchStatus && [
+            ...log.branchStatus.filter(row => keep.has(row.branchId)), ...(res.branchStatus ?? []),
+          ],
           branchCommits: { ...Object.fromEntries(retained), [source]: commits },
         })
       }
@@ -338,7 +359,7 @@ function HistoryBrowser({
       const ids = new Set([...pageBranches, ...visibleBranches].map(b => b.branchId))
       const lanes = [...ids].map(branchId => ({ branchId, before: log.branchCommits[branchId]?.[0]?.revision ?? 0 }))
       const res = await ask(channel, {
-        type: 'history_log', limit: MAX_HISTORY_LIMIT,
+        type: 'history_log', includeStatus: true, limit: MAX_HISTORY_LIMIT,
         ...(log.hasOlder !== undefined ? { mainBefore: log.mainCommits[0]?.revision ?? 0, lanes } : { lanes: lanes.map(({ branchId }) => ({ branchId })) }),
       }, 'history_log_result')
       if (generation !== requestGeneration.current) return
@@ -453,7 +474,25 @@ function HistoryBrowser({
   const selectedLane = selectedNode ? laneMap.get(selectedNode.lineageId) ?? null : null
   const parentId = selectedLane?.parentLineageId
   const parentName = parentId && parentId !== HISTORY_MAIN_LINEAGE_ID ? branchLabels.get(parentId) ?? 'Parent branch' : 'Main'
-  const parentVisible = parentId && laneMap.has(parentId)
+  const statuses = useMemo(() => {
+    const rows = new Map<string, BranchRevisionStatus>()
+    if (!log || !connected) return rows
+    for (const row of log.branchStatus ?? []) {
+      const branch = branchById.get(row.branchId)
+      if (branch?.baseRevision === row.baseRevision && (branch.parentBranchId ?? null) === row.parentBranchId) rows.set(row.branchId, row)
+    }
+    // Older peers report only the active session's parent head. Other lanes
+    // cannot be inferred from a truncated or inaccessible history window.
+    if (!log.branchStatus && currentBranch && model?.modelId === currentBranch.modelId) {
+      const active = branchById.get(currentBranch.branchId)
+      if (active) rows.set(active.branchId, branchRevisionStatus(active, Number(model.revision),
+        active.parentBranchId ? branchById.get(active.parentBranchId) : undefined, log.mainHead))
+    }
+    return rows
+  }, [log, connected, currentBranch, branchById, model?.modelId, model?.revision])
+  const selectedStatus = selectedLane ? statuses.get(selectedLane.lineageId) : undefined
+  const restack = selectedStatus?.status === 'parent_merged' && log?.rebaseReparents
+  const parentEnded = selectedStatus && ['parent_closed', 'parent_merged', 'protected'].includes(selectedStatus.status)
   const selectedBranch = selectedNode && selectedNode.lineageId !== HISTORY_MAIN_LINEAGE_ID
     ? branchById.get(selectedNode.lineageId) ?? null
     : null
@@ -767,9 +806,7 @@ function HistoryBrowser({
                     <span className="mt-0.5 block text-[11px] font-normal whitespace-normal text-muted-foreground tabular-nums">
                       {lane.laneIndex === 0 ? `Revision ${lane.headRevision}` :
                         lane.state === 'closed' || lane.state === 'merged' ? lane.state === 'merged' ? 'Merged' : 'Closed' :
-                        lane.parentLineageId && !laneMap.has(lane.parentLineageId)
-                          ? `From ${branchLabels.get(lane.parentLineageId) ?? 'Main'} · r${lane.baseRevision}`
-                          : `+${lane.headRevision - (lane.baseRevision ?? 0)} ahead · ${lane.behindCount} behind`}
+                        statusLabel(statuses.get(id))}
                       {lane.state === 'merge_proposed' && ' · In review'}
                     </span>
                   </span>
@@ -1017,16 +1054,8 @@ function HistoryBrowser({
                 {selectedLane.laneIndex > 0 ? (
                   <div className="rounded border border-border bg-muted/40 p-2 text-[11px] text-muted-foreground">
                     Forked from <strong className="text-foreground">{parentName} Rev {selectedLane.baseRevision}</strong> ·{' '}
-                    <span className="font-mono text-foreground">+{selectedLane.headRevision - (selectedLane.baseRevision ?? 0)} ahead</span>
-                    {!parentVisible ? (
-                      <> · {parentName} outside this view</>
-                    ) : selectedLane.behindCount > 0 ? (
-                      <>
-                        {' '}· <span className="font-mono text-warning-700 dark:text-warning-400">-{selectedLane.behindCount} behind {parentName}</span>
-                      </>
-                    ) : (
-                      <> · up to date with {parentName}</>
-                    )}
+                    <span className="font-mono text-foreground">{statusLabel(selectedStatus)}</span>
+                    {selectedStatus?.parentRevision != null && <> · {parentName} now at Rev {selectedStatus.parentRevision}</>}
                   </div>
                 ) : null}
 
@@ -1056,7 +1085,7 @@ function HistoryBrowser({
               </div>
 
               <div className="flex flex-col gap-1.5 border-t border-border pt-2.5 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal">
-                {selectedBranch && isOpenBranch(selectedBranch) && currentBranch?.branchId === selectedBranch.branchId && selectedLane.behindCount > 0 && canEdit ? (
+                {selectedBranch && isOpenBranch(selectedBranch) && currentBranch?.branchId === selectedBranch.branchId && (restack || (selectedStatus?.behind ?? 0) > 0) && canEdit ? (
                   <Button
                     type="button"
                     size="sm"
@@ -1066,11 +1095,11 @@ function HistoryBrowser({
                     data-testid="graph-inspect-rebase"
                   >
                     {rebasing ? <Spinner /> : <GitPullRequestArrow className="mr-1.5 size-3.5" aria-hidden />}
-                    {rebasing ? `Updating from ${rootName}…` : `Update from ${rootName} (-${selectedLane.behindCount} behind)`}
+                    {rebasing ? 'Updating…' : restack ? 'Rebase onto next open ancestor' : `Update from ${rootName} (-${selectedStatus?.behind} behind)`}
                   </Button>
                 ) : null}
 
-                {selectedBranch && isOpenBranch(selectedBranch) && currentBranch?.branchId === selectedBranch.branchId && onProposeMerge && canEdit ? (
+                {selectedBranch && isOpenBranch(selectedBranch) && currentBranch?.branchId === selectedBranch.branchId && !parentEnded && onProposeMerge && canEdit ? (
                   <Button
                     type="button"
                     size="sm"

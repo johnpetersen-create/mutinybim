@@ -467,14 +467,20 @@ describe("sloped fixture drains anchored to a fixed part follow a moved stack (#
     const lav = builtinPartType("builtin:plumbing-lavatory@1");
     if (!lav) throw new Error("missing builtin lavatory");
     // Rear horizontal waste connector facing south toward the stack.
-    const wallLav = {
+    const wallLav: typeof lav.definition = {
       ...lav.definition,
-      connectors: lav.definition.connectors.map((c) => (c.id === "w" ? { ...c, position: [0, 0, 500] as [number, number, number], direction: [0, -1, 0] as [number, number, number] } : c)),
+      // From the tailpiece at +680 mm, drop to the horizontal arm at +500 mm.
+      geometry: [
+        ...lav.definition.geometry,
+        { kind: "cylinder", axis: "z", center: [0, 20, -90], radius: IN, height: 180 },
+        { kind: "cylinder", axis: "y", center: [0, 10, -180], radius: IN, height: 20 },
+      ],
+      connectors: lav.definition.connectors.map((c) => (c.id === "w" ? { ...c, position: [0, 0, -180] as [number, number, number], direction: [0, -1, 0] as [number, number, number] } : c)),
     };
     const m = apply({ modelId: "wall-trap-arm", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
       { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
       { type: "route_run", ...base, idPrefix: "stk", levelId: "L1", size: pipe(3), elevationMm: -1 * FT, points: [{ x: ft(10), y: ft(6) }, { x: ft(10), y: ft(6), elevationMm: 10 * FT }] },
-      { type: "place_part", partId: "lav-1", typeId: "custom:wall-lav@1", partType: wallLav, levelId: "L1", position: { x: ft(10), y: ft(10) }, mark: "L-1" },
+      { type: "place_part", partId: "lav-1", typeId: "custom:wall-lav@1", partType: wallLav, levelId: "L1", position: { x: ft(10), y: ft(10) }, offsetMm: 680, mark: "L-1" },
       { type: "route_run", ...base, idPrefix: "arm", levelId: "L1", size: pipe(2), points: [{ x: ft(10), y: ft(10) }, { x: ft(10), y: ft(6) }], from: { kind: "part", partId: "lav-1", connectorId: "w" }, to: { kind: "run_branch", segmentId: "stk-s1" }, slopeInPerFt: 0.25, flow: "with_points" },
     ] as Command[]);
     expect(validateModel(m)).toEqual([]);

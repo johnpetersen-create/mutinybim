@@ -236,6 +236,10 @@ describe("portable native model package", () => {
         unbundled: pkg.assets.unbundled,
       },
     };
+    const partPayload = { ...futurePayload, model: { ...pkg.model, partialRead: true } };
+    const part = await readPortableNativePackage(JSON.stringify({ ...partPayload, digest: sha384Digest(utf8Bytes(canonicalJson(partPayload))) }));
+    expect(part).toMatchObject({ ok: false, code: "invalid_model", error: expect.stringContaining("only part of a model") });
+
     const futurePkg = { ...futurePayload, digest: sha384Digest(utf8Bytes(canonicalJson(futurePayload))) };
 
     const read = await readPortableNativePackage(JSON.stringify(futurePkg), {

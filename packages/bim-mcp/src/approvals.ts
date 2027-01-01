@@ -94,7 +94,7 @@ export interface ApprovalProposal {
   readonly changesBranchApprovals?: true;
   /** Changing automatic branch review submission rules always needs explicit consent, even in a local demo. */
   readonly changesBranchReviewRules?: true;
-  /** Approving and executing a hosted branch merge into Main or a parent branch always needs explicit human consent. */
+  /** Only an explicit Main merge grant can replace the per-merge prompt. */
   readonly approvesBranchMerge?: true;
   /** Confirming a source-cited question resolution into a project decision always needs explicit human consent (#2793). */
   readonly confirmsQuestionDecision?: true;
@@ -133,7 +133,9 @@ export interface BranchRuleGrant {
   readonly projectId: string;
   readonly baseModelId: string;
   readonly branchId: string;
-  readonly approvals: "none";
+  readonly approvals: "none" | "none_including_merges";
+  /** Bound only after verifying the planned source and Main destination. */
+  readonly mainAction?: "propose_merge" | "approve_merge";
 }
 
 /** What lets a matching development branch submit or update a merge review without a separate confirmation (#4417). */
@@ -150,11 +152,17 @@ export interface BranchReviewRuleGrant {
 export function branchRuleApplies(proposal: ApprovalProposal): boolean {
   const grant = proposal.branchRule;
   const on = proposal.modelId ? parseBranchModelId(proposal.modelId) : null;
-  return !!on && grant?.approvals === "none" && grant.projectId === proposal.projectId &&
-    grant.baseModelId === on.baseModelId && grant.branchId === on.branchId &&
-    (!proposal.pullComment || proposal.pullSourceBranchId === on.branchId) &&
-    !proposal.submitsBranchReview &&
-    !proposal.changesBranchApprovals && !proposal.changesBranchReviewRules && !proposal.approvesBranchMerge && !proposal.confirmsQuestionDecision && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
+  if (!on || !grant || grant.projectId !== proposal.projectId ||
+      grant.baseModelId !== on.baseModelId || grant.branchId !== on.branchId ||
+      proposal.changesBranchApprovals || proposal.changesBranchReviewRules ||
+      proposal.confirmsQuestionDecision || proposal.reviewedActionReceipt || proposal.exportDetails?.length) return false;
+  if (proposal.submitsBranchReview || proposal.approvesBranchMerge) {
+    return grant.approvals === "none_including_merges" && !proposal.pullComment &&
+      !(proposal.submitsBranchReview && proposal.approvesBranchMerge) &&
+      grant.mainAction === (proposal.approvesBranchMerge ? "approve_merge" : "propose_merge");
+  }
+  return (grant.approvals === "none" || grant.approvals === "none_including_merges") &&
+    !grant.mainAction && (!proposal.pullComment || proposal.pullSourceBranchId === on.branchId);
 }
 
 /** Independent grant for submitting or updating a merge review on a matching open development branch (#4417). */
@@ -186,7 +194,7 @@ export function coordinationPolicyAutoApplies(proposal: ApprovalProposal): boole
 }
 
 /** Said on a result that landed under the branch rule. */
-export const BRANCH_RULE_NOTE = "Landed without a per-step approval: the model owner enabled unattended work on eligible development branches with branches.setApprovals. Main still asks.";
+export const BRANCH_RULE_NOTE = "Landed without a per-step approval: the model owner enabled unattended work on eligible development branches with branches.setApprovals. Direct Main edits still ask.";
 
 /** Said on a review submission or update that landed under Main's independent branch review rule (#4417). */
 export const BRANCH_REVIEW_RULE_NOTE = "Submitted without a separate confirmation: Main's branch review rule allows automatic review submissions and updates for this branch. Approving or landing the merge still requires a separate decision.";
@@ -349,7 +357,7 @@ export interface GateCall {
  * The gate that decides one apply. `--approve auto` lands changes without
  * asking, except a result that exports files, changes the branch approval
  * or review submission rules, approves and executes a hosted branch merge, or confirms a project
- * question decision: those ask the person.
+ * question decision: those go through the elicitation gate.
  * The apply asks this gate and the preview reports it (`approvalAsks`), so
  * the two can't disagree.
  */

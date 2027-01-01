@@ -11,7 +11,7 @@ import { translatedFlatLine } from "./placement/line-face";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { connectorEndsTable } from "./kinds/ends";
 import { hostedAt } from "./kinds/hosted";
-import { asElementId, branchApprovalsOf, coordinationPolicyEquals, coordinationPolicyOf, coordinationPolicyWords, type BranchApprovals, type ModelState } from "./types";
+import { asElementId, BRANCH_APPROVALS, branchApprovalsOf, coordinationPolicyEquals, coordinationPolicyOf, coordinationPolicyWords, type BranchApprovals, type ModelState } from "./types";
 import { COORDINATION_POLICY_ON_MAIN_ONLY, coordinationPolicySchema } from "./branches/coordination";
 import { parseBranchModelId } from "./branches/types";
 import {
@@ -27,9 +27,14 @@ import {
 /** Why `set_branch_approvals` is refused on a branch: the rule belongs to Main and its owner. */
 export const BRANCH_APPROVALS_ON_MAIN_ONLY = "The branch approval rule is set on Main by the model's owner, not on a branch. Switch to Main to change it.";
 
-/** The rule in words: "allow unattended agent edits, deletes, merges and rebases on eligible development branches" or "ask a person at each step". */
+/** Describe the full scope of a change to the owner before it lands. */
 export function branchApprovalsWords(rule: BranchApprovals): string {
-  return rule === "none" ? "allow unattended agent edits, deletes, merges and rebases on eligible development branches" : "ask a person to approve each agent step";
+  const branchWork = "allow unattended agent edits, deletes, merges and rebases on eligible development branches";
+  switch (rule) {
+    case "none_including_merges": return `${branchWork}, including proposing and approving merges into Main subject to branch protections`;
+    case "none": return branchWork;
+    case "each_step": return "ask a person to approve each agent step";
+  }
 }
 import { directEdits, finish, guard, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
 import { executePartCommand, partCommandSchemas, type CommandContext, type PartCommand } from "./part-commands";
@@ -108,7 +113,7 @@ const profileSchema = z.discriminatedUnion("shape", [
   z.object({ shape: z.literal("round"), diameter: z.number().positive() }),
 ]);
 const unitSystemSchema = z.enum(["imperial", "metric"]);
-const branchApprovalsSchema = z.enum(["each_step", "none"]);
+const branchApprovalsSchema = z.enum(BRANCH_APPROVALS);
 
 /** Every intent command that is one edit on its own (no batches): what a `batch_edits` step may be. */
 const editStepOptions = strictCommands([
@@ -123,7 +128,7 @@ const editStepOptions = strictCommands([
   }),
   z.object({
     type: z.literal("set_branch_approvals"),
-    approvals: branchApprovalsSchema.describe("each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches"),
+    approvals: branchApprovalsSchema.describe("each_step asks for approval. none allows unattended development branch work. none_including_merges also covers proposals and approvals into Main subject to merge protections."),
     expected: branchApprovalsSchema.describe("The rule in force now (each_step on a model that never set it)"),
   }),
   z.object({

@@ -149,6 +149,36 @@ describe('structural annotation controls', () => {
     expect(values(s.model, 'S1')['struct.slab_rebar_size']).toBe('#5')
   })
 
+  it('a slab is stated to be on metal deck, or bare deck, and one that holds concrete is not turned into bare deck', () => {
+    const base = inPacks(() => twoBayFrame()) as ModelState
+    const deck = base.elements['DECK-1'] as BimElement
+    const slab = (id: string, thickness: number, v: Record<string, unknown>) => ({ ...deck, id, classId: 'arch.slab', thickness, values: v }) as unknown as BimElement
+    const m = { ...base, elements: { ...base.elements, S1: slab('S1', 152.4, { 'material.id': 'architecture.concrete_slab' }), S2: slab('S2', 38.1, {}) } }
+    const s = mount(['S1'], m)
+    expect(screen.queryByLabelText('Deck profile')).toBeNull()
+    fireEvent.change(screen.getByLabelText('This slab is'), { target: { value: 'roof_deck' } }); s.rerender()
+    expect(screen.getByRole('alert').textContent).toMatch(/can't be bare steel deck: its material is architecture\.concrete_slab/)
+    expect(s.sent).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('This slab is'), { target: { value: 'slab_on_deck' } }); s.rerender()
+    expect(s.model.elements.S1).toMatchObject({ classId: 'arch.slab', thickness: 152.4, values: { 'material.id': 'architecture.concrete_slab', 'struct.slab_on_deck': 'yes' } })
+    expect(screen.getByText(/The slab note names this deck/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'Vertical' })); s.rerender()
+    fireEvent.change(screen.getByLabelText('Deck profile'), { target: { value: '1.5VL' } }); fireEvent.blur(screen.getByLabelText('Deck profile')); s.rerender()
+    expect(values(s.model, 'S1')['struct.deck_profile']).toBe('1.5VL')
+    fireEvent.change(screen.getByLabelText('This slab is'), { target: { value: '' } }); s.rerender()
+    expect(values(s.model, 'S1')['struct.slab_on_deck']).toBeUndefined()
+    expect(screen.queryByLabelText('Deck profile')).toBeNull()
+  })
+
+  it('a thin slab with no material becomes bare floor deck in one change', () => {
+    const base = inPacks(() => twoBayFrame()) as ModelState
+    const deck = base.elements['DECK-1'] as BimElement
+    const s = mount(['S2'], { ...base, elements: { ...base.elements, S2: { ...deck, id: 'S2', classId: 'arch.slab', thickness: 38.1, values: {} } as unknown as BimElement } })
+    fireEvent.change(screen.getByLabelText('This slab is'), { target: { value: 'floor_deck' } }); s.rerender()
+    expect(s.sent).toEqual([{ type: 'set_element_class', elementIds: ['S2'], classId: 'struct.floor_deck' }])
+    expect(screen.getByLabelText('Deck profile')).toBeTruthy()
+  })
+
   it('a column and its footing can have their tags put on one side, and back to automatic', () => {
     const s = mount(['C1A', 'F1A'])
     fireEvent.change(screen.getByLabelText('Tag side'), { target: { value: 'down_right' } }); s.rerender()

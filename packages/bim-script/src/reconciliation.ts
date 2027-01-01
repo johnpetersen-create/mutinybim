@@ -13,6 +13,7 @@ export const reconciliationSelection = z.strictObject({
   revision: revision.nullable(),
   destination: revision.optional(),
   name: z.string().trim().min(1).max(72).optional(),
+  includeDependencies: z.boolean().optional(),
   choices: z.array(z.strictObject({ id, action: z.enum(["adopt", "keep", "defer"]), target: id.nullable().optional() })).max(2000),
 });
 
@@ -23,6 +24,8 @@ export interface ReconciliationRequest {
   readonly name?: string;
   readonly choices?: readonly ReconcileChoice[];
   readonly markReviewed?: boolean;
+  readonly unlink?: boolean;
+  readonly includeDependencies?: boolean;
   readonly state?: "new" | "ambiguous" | "match" | "accepted" | "updated" | "local edits" | "conflict";
   readonly kind?: string;
   readonly query?: string;
@@ -39,6 +42,8 @@ export interface ReconciliationCall {
 
 const filters = {
   markReviewed: z.boolean().optional(),
+  unlink: z.boolean().optional(),
+  includeDependencies: z.boolean().optional(),
   state: z.enum(["new", "ambiguous", "match", "accepted", "updated", "local edits", "conflict"]).optional(),
   kind: z.string().trim().min(1).max(80).optional(),
   query: z.string().trim().min(1).max(200).optional(),
@@ -54,10 +59,14 @@ export const reconciliationValuesSchema = z.looseObject({
   ...filters,
   offset: z.int().nonnegative().default(0),
   limit: z.int().min(1).max(50).default(20),
-}).transform(({ source, revision, destination, name, markReviewed, state, kind, query, focus, offset, limit, ...rest }, ctx) => {
+}).transform(({ source, revision, destination, name, markReviewed, unlink, includeDependencies, state, kind, query, focus, offset, limit, ...rest }, ctx) => {
   const choices: ReconcileChoice[] = [];
   const assigned = new Set<string>();
-  if (markReviewed && (name || revision === null || destination === undefined || Object.keys(rest).length)) {
+  if (unlink && (destination === undefined || revision !== null || name || markReviewed || includeDependencies || state || kind || query || focus || offset || limit !== 20 || Object.keys(rest).length)) {
+    ctx.addIssue({ code: "custom", message: "Stop tracking separately with only source and destination Main revision." });
+    return z.NEVER;
+  }
+  if (markReviewed && (includeDependencies || name || revision === null || destination === undefined || Object.keys(rest).length)) {
     ctx.addIssue({ code: "custom", message: "Mark a pinned comparison as reviewed separately from branch choices." });
     return z.NEVER;
   }
@@ -78,7 +87,7 @@ export const reconciliationValuesSchema = z.looseObject({
     assigned.add(object);
     choices.push({ id: object, action, ...(target !== true && { target: target === false ? null : target }) });
   }
-  return { source, revision, destination, name, choices, ...(markReviewed && { markReviewed }), state, kind, query, focus, offset, limit };
+  return { source, revision, destination, name, choices, ...(unlink && { unlink }), ...(includeDependencies && { includeDependencies }), ...(markReviewed && { markReviewed }), state, kind, query, focus, offset, limit };
 });
 
 export function reconciliationCall(modelId: string, request: ReconciliationRequest): ReconciliationCall {

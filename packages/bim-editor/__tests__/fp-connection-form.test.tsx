@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment jsdom */
 import { render, screen } from '@testing-library/react'
-import { asRevision, contentDigestOfSync, utf8Bytes, asConnectionId, asElementId, buildSheetBaseScene, builtinFormTemplate, canonicalJson, type ModelState } from '@permitzip/bim-kernel'
+import { asRevision, contentDigestOfSync, utf8Bytes, asConnectionId, asElementId, buildSheetBaseScene, builtinFormTemplate, canonicalJson, sliceModel, type ModelState } from '@permitzip/bim-kernel'
 import { fpSupplyCommand, fpTeeCommand } from '@permitzip/bim-first-party'
 import { applyCommand as apply, fixture } from '../../bim-first-party/__tests__/fp-fixture'
 import { FormScheduleViewer } from '../src/editor/schedules/FormScheduleViewer'
@@ -73,4 +73,31 @@ it('keeps the ordinary sheet cache across a revision-only change', () => {
   const next = { ...m, revision: asRevision(m.revision + 1) }
   const draw = (state: ModelState) => buildSheetBaseScene(state, 'ordinary', { projectName: 'Study' })
   expect(draw(next)).toBe(draw(m))
+})
+
+it('keeps one area copy and the whole model apart in the sheet cache, and caches both', () => {
+  const m = connectedForm()
+  // The same records and connections, marked as one session's areas.
+  const area = { ...sliceModel(m, { areas: [{ level: 'Deck' }] }), elements: m.elements, connections: m.connections }
+  const draw = (state: ModelState) => buildSheetBaseScene(state, 'sheet', { projectName: 'Study' })
+  const whole = draw(m)
+  const partial = draw(area)
+  expect(printed(m)).toMatch(/Margin[1-9]/i)
+  expect(printed(area)).toMatch(/INCOMPLETE_SCOPE/i)
+  expect(printed(area)).not.toMatch(/Margin[1-9]/i)
+  expect(draw(area)).toBe(partial)
+  expect(draw(m)).toBe(whole)
+})
+
+it.each(['fp_balanced_study', 'fp_loss_detail'])('fills {name} in a custom %s header, in the viewer and on the printed sheet', kind => {
+  const m = connectedForm()
+  const view = m.elements.view
+  if (view?.kind !== 'view') throw Error('Missing view')
+  const template = { ...builtinFormTemplate(kind), header: { columns: 1, fields: [{ label: 'System', value: 'Study of {name}' }] } }
+  const named: ModelState = { ...m, elements: { ...m.elements, view: { ...view, props: { ...view.props, formSchedule: { kind, elementId: 's', template } } } } }
+  const ui = render(editor(named))
+  for (const shown of [ui.container.textContent ?? '', printed(named)]) {
+    expect(shown.replace(/\s/g, '')).toMatch(/StudyofFPwet/i)
+    expect(shown).not.toContain('{name}')
+  }
 })

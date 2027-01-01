@@ -65,6 +65,14 @@ test('the owner on Main reads the rule, and how far it reaches beside the way to
   expect(replace).not.toHaveBeenCalled()
 })
 
+test.each([null, branch])('shows the merge grant and direct edit restriction in the menu on %p', async (current) => {
+  render(header(channelOn(current, () => 'none_including_merges'), false))
+  const rule = await line(await menu())
+  expect(rule).toHaveTextContent('merge eligible changes into Main without asking')
+  expect(rule).toHaveTextContent('Direct edits to Main still ask')
+  expect(item()).toBeNull()
+})
+
 test('the owner on a branch goes to Main for the choice, which is still theirs to make', async () => {
   const view = render(header(channelOn(branch, () => 'each_step'), true))
   const open = await menu()

@@ -8,7 +8,6 @@ import {
   type HostVoid,
   type PackReadDef,
   type ProvisionSetRow,
-  type RuleDef,
 } from "@permitzip/bim-pack/runtime";
 import {
   areaConvexPieces,
@@ -51,7 +50,7 @@ import {
 import { ARCH_ROOF_KIND, ARCH_SHARED_PARAM, RESIDENTIAL_PACK_ID } from "../ids";
 import { chainParameters, chooseProvisionSet, type ProvisionChoice } from "../provisions/amendments";
 import { slabNetAreaMm2 } from "../roofing-foundation/takeoff";
-import { emitFinding, FT_MM, MM2_PER_FT2, round2, round4 } from "../shared";
+import { type ScreeningRule, emitFinding, FT_MM, MM2_PER_FT2, round2, round4 } from "../shared";
 import {
   ENERGY_ENVELOPE_VOCABULARY_ID,
   ENERGY_REMODEL_CALC_ID,
@@ -2365,7 +2364,10 @@ export const ENERGY_UA_TRADEOFF_CALC = defineCalc({
   },
 });
 
+export const UA_AUDIT_CACHE_KEY = "residential.energy.ua_audit";
+
 export interface UaTradeoffAudit {
+  readonly fingerprintStatus: "current" | "stale" | "not recorded";
   readonly uaPassed: boolean;
   readonly hasInvalidPassRecord: boolean;
   readonly currentFingerprint: string;
@@ -2420,7 +2422,7 @@ function readUniqueInputNumber(inputs: readonly InputRef[], key: string): Parsed
   return { status: "ok", value: first };
 }
 
-function auditWithExtractedBase(
+export function auditWithExtractedBase(
   model: Pick<ModelState, "elements">,
   partial: boolean,
 ): { readonly audit: UaTradeoffAudit; readonly effectiveSnapshot: EnvelopeSnapshot } {
@@ -2644,6 +2646,7 @@ function auditWithExtractedBase(
   return {
     effectiveSnapshot,
     audit: {
+      fingerprintStatus: invalidByRecordId.size ? "stale" : validCount ? "current" : "not recorded",
       uaPassed: !hasExplicitFail && validCount > 0 && invalidByRecordId.size === 0,
       hasInvalidPassRecord: invalidByRecordId.size > 0,
       currentFingerprint: effectiveSnapshot.fingerprint,
@@ -2672,7 +2675,7 @@ export function auditRecordedUaTradeoff(model: Pick<ModelState, "elements">, par
  * whole-building Total UA tradeoff pass is recorded, or relying on a stale /
  * unfingerprinted Total UA determination.
  */
-export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
+export const ENVELOPE_THERMAL_CHECK_RULE: ScreeningRule = {
   id: ENERGY_REMODEL_LINT.envelopeThermalCheck,
   version: 4,
   pack: RESIDENTIAL_PACK_ID,
@@ -2682,7 +2685,7 @@ export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
   get kinds() {
     return [
       ...new Set(["wall", "opening", "slab", "ceiling", ARCH_ROOF_KIND, "determination", ...envelopeVoidKinds()]),
-    ] as NonNullable<RuleDef["kinds"]>;
+    ] as NonNullable<ScreeningRule["kinds"]>;
   },
   get reads() {
     return [
@@ -2701,13 +2704,13 @@ export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
         "determination",
         ...envelopeVoidKinds(),
       ]),
-    ] as NonNullable<RuleDef["reads"]>;
+    ] as NonNullable<ScreeningRule["reads"]>;
   },
-  run(ctx, el) {
+  run(ctx, el, screened) {
     const elements = ctx.model.elements;
     if (!stands(elements, el)) return;
 
-    const uaAudit = ctx.once("residential.energy.ua_audit", () => auditRecordedUaTradeoff(ctx.model, Boolean(ctx.partial)));
+    const uaAudit = ctx.once(UA_AUDIT_CACHE_KEY, () => auditRecordedUaTradeoff(ctx.model, Boolean(ctx.partial)));
     const { thresholds, uaPassed, hasInvalidPassRecord, effectiveClimateZone } = uaAudit;
     const shgcRule = shgcRuleForZone(thresholds, effectiveClimateZone);
     const flag = (elementIds: readonly string[], at: { readonly x: number; readonly y: number }, problem: string, subject?: string): void =>
@@ -2730,6 +2733,7 @@ export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
 
     const hostedFiller = el.kind !== "opening" ? uaAudit.hostedFillersById.get(el.id) : undefined;
     if (hostedFiller) {
+      screened?.();
       const uaSuffix = hasInvalidPassRecord
         ? `while recorded ${ENERGY_REMODEL_CALC_ID} study is stale or unverified`
         : `with no recorded ${ENERGY_REMODEL_CALC_ID} pass`;
@@ -2779,6 +2783,7 @@ export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
 
     if (el.kind === "wall") {
       if (!isThermalEnvelopeWall(elements, el)) return;
+      screened?.();
       const pt = elementPoint(el);
       const wallType = readWallThermalType(elements, el);
       const wallMaxU = wallMaxUForType(wallType, thresholds);
@@ -2810,6 +2815,7 @@ export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
     if (el.kind === "opening") {
       const host = elements[el.hostId];
       if (host?.kind !== "wall" || !isThermalEnvelopeWall(elements, host)) return;
+      screened?.();
       const pt = liveOpeningWorldPoint(host, el);
       const label = el.mark ? `${el.openingType} ${el.mark}` : `${el.openingType} ${el.id}`;
       const shgc = readNumberValue(elements, el, ARCH_SHARED_PARAM.shgc);
@@ -2845,6 +2851,7 @@ export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
     }
 
     if (el.kind === "slab") {
+      screened?.();
       const pt = elementPoint(el);
       const edgeR = readNumberValue(elements, el, ENERGY_REMODEL_PARAM.slabEdgeRValue);
       const insulDepthFt = readNumberValue(elements, el, ENERGY_REMODEL_PARAM.slabInsulationDepthFt);
@@ -2919,6 +2926,7 @@ export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
 
     if (el.kind === "ceiling") {
       if (!isThermalEnvelopeCeiling(elements, el)) return;
+      screened?.();
       const pt = elementPoint(el);
       if (uaAudit.overlappingHostIds.includes(el.id)) {
         flag([el.id], pt, `Residential ceiling ${el.id} has overlapping hosted skylights; separate overlapping cuts before relying on Total UA tradeoff`, "overlapping_skylights");
@@ -2942,6 +2950,7 @@ export const ENVELOPE_THERMAL_CHECK_RULE: RuleDef = {
         flag([el.id], pt, `Residential roof/ceiling ${el.id} has overlapping hosted skylights; separate overlapping cuts before relying on Total UA tradeoff`, "overlapping_skylights");
       }
       if (uaAudit.coveredRoofIds.has(el.id)) return;
+      screened?.();
       if (!((uFactor !== undefined && uFactor > 0) || (rValue !== undefined && rValue > 0))) {
         flag([el.id], pt, `Residential roof/ceiling ${el.id} is missing ${ARCH_SHARED_PARAM.thermalTransmittance} or ${ARCH_SHARED_PARAM.rValue}`);
         return;
@@ -2959,6 +2968,7 @@ const uaAuditReadInputSchema = z.strictObject({}).optional();
 
 export interface EnergyUaAuditReadResult {
   readonly format: "residential.energy-ua-audit/v1";
+  readonly fingerprintStatus: UaTradeoffAudit["fingerprintStatus"];
   readonly uaPassed: boolean;
   readonly hasInvalidPassRecord: boolean;
   readonly currentFingerprint: string;
@@ -2994,6 +3004,7 @@ export const ENERGY_UA_AUDIT_READ: PackReadDef = {
     const { audit, effectiveSnapshot } = auditWithExtractedBase(model, false);
     const result: EnergyUaAuditReadResult = {
       format: "residential.energy-ua-audit/v1",
+      fingerprintStatus: audit.fingerprintStatus,
       uaPassed: audit.uaPassed,
       hasInvalidPassRecord: audit.hasInvalidPassRecord,
       currentFingerprint: effectiveSnapshot.fingerprint,

@@ -1,7 +1,7 @@
 'use client'
 
 import { elementClass, elementsOfKind, quantityValues, type BimElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
-import { beamCamberInches, deckOf, deckSpanCommand, enteredText, footingCandidates, footingFor, hasKeySide, isBareDeck, KEY_SIDE_KEY, N_PER_KIP, SLAB_TYPE_KEYS, slabAnnotationStyle, slabTypeMark, STRUCTURAL_ANNOTATION_HINTS_KEY, structuralAnnotationOf, type TosReference } from '@permitzip/bim-pack-structural/annotation'
+import { beamCamberInches, deckOf, deckSpanCommand, deckStatement, enteredText, footingCandidates, footingFor, hasKeySide, isBareDeck, isSlabOnDeck, KEY_SIDE_KEY, N_PER_KIP, SLAB_TYPE_KEYS, slabAnnotationStyle, slabTypeMark, STRUCTURAL_ANNOTATION_HINTS_KEY, structuralAnnotationOf, type DeckStatement, type TosReference } from '@permitzip/bim-pack-structural/annotation'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { NativeSelect } from '@permitzip/bim-ui'
 import { Alert, AlertDescription } from '../../ui/alert'
@@ -122,7 +122,9 @@ function DeckDirection({ model, deck, canEdit, onSubmit }: { readonly model: Mod
           onClear={() => setProblem(onSubmit({ type: 'set_element_values', elementIds: [deck.id], values: { [key]: null } }, `Clear the ${label.toLowerCase()}`))} />
       ))}
       <FieldDescription>
-        {!isBareDeck(model.elements, deck)
+        {isSlabOnDeck(deck)
+          ? 'The slab note names this deck. A blank line shows where the profile goes until you enter it.'
+          : !isBareDeck(model.elements, deck)
           ? 'These values stay on the deck. Only bare steel decks show the profile and gauge in a plan note.'
           : deck.classId === 'struct.roof_deck'
             ? 'A bare roof deck shows a blank line on the plan until you describe it.'
@@ -171,6 +173,9 @@ const SLAB_CHOICES = [
   { key: SLAB_TYPE_KEYS.onGrade, label: 'On grade', options: [['yes', 'Yes'], ['no', 'No']] },
 ] as const
 
+/** What a slab is, as somebody states it. Only "on metal deck" keeps it a slab; bare deck changes its class. */
+const SLAB_IS: readonly (readonly [DeckStatement, string])[] = [['slab_on_deck', 'Concrete slab on metal deck'], ['roof_deck', 'Bare steel roof deck'], ['floor_deck', 'Bare steel floor deck']]
+
 /** What a slab's plan note prints and which of its forms it takes. Each control writes this slab; what it leaves alone comes from its type. */
 function SlabNote({ model, slab, canEdit, onSubmit }: { readonly model: ModelState; readonly slab: BimElement; readonly canEdit: boolean; readonly onSubmit: SubmitCommand }): ReactNode {
   const [problem, setProblem] = useState<string | null>(null)
@@ -191,6 +196,20 @@ function SlabNote({ model, slab, canEdit, onSubmit }: { readonly model: ModelSta
           <ToggleGroupItem value="short">Short note</ToggleGroupItem>
           {slabTypeMark(model.elements, slab) ? <ToggleGroupItem value="mark">Type mark</ToggleGroupItem> : null}
         </ToggleGroup>
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="struct-slab-is">This slab is</FieldLabel>
+        <NativeSelect id="struct-slab-is" value={isSlabOnDeck(slab) ? 'slab_on_deck' : ''} disabled={!canEdit} onChange={(e) => {
+          const to = SLAB_IS.find(([as]) => as === e.target.value)
+          if (!to) return set(SLAB_TYPE_KEYS.onDeck, null, 'deck')
+          const said = deckStatement(model.elements, slab, to[0])
+          if ('refused' in said) return setProblem(`This slab ${said.refused}.`)
+          if (said.command) setProblem(onSubmit(said.command, `Make it a ${to[1].toLowerCase()}`))
+        }}>
+          <option value="">A slab</option>
+          {SLAB_IS.map(([as, name]) => <option key={as} value={as}>{name}</option>)}
+        </NativeSelect>
+        <FieldDescription>To note its metal deck, say what it is. It keeps its shape, thickness and values.</FieldDescription>
       </Field>
       {word(SLAB_TYPE_KEYS.rebarSize, 'Bar size', '#5')}
       <ValueInput id={SLAB_TYPE_KEYS.rebarSpacingMm} label="Bar spacing (inches)" placeholder="12" value={spacing > 0 ? String(Math.round((spacing / 25.4) * 1000) / 1000) : ''} disabled={!canEdit} inputMode="decimal"
@@ -225,7 +244,12 @@ export function StructuralAnnotationControls({ model, selectedIds, canEdit, onSu
   useEffect(() => setProblem(null), [selectedIds])
   const deck = selectedIds.length === 1 && selectedIds[0] !== undefined ? deckOf(model.elements[selectedIds[0]]) : null
   const slab = selectedIds.length === 1 && selectedIds[0] !== undefined ? model.elements[selectedIds[0]] : undefined
-  if (slab?.kind === 'slab' && !deck) return <SlabNote key={slab.id} model={model} slab={slab} canEdit={canEdit} onSubmit={onSubmit} />
+  if (slab?.kind === 'slab' && (!deck || isSlabOnDeck(slab))) return (
+    <>
+      <SlabNote key={slab.id} model={model} slab={slab} canEdit={canEdit} onSubmit={onSubmit} />
+      {deck ? <DeckDirection key={`${deck.id}-deck`} model={model} deck={deck} canEdit={canEdit} onSubmit={onSubmit} /> : null}
+    </>
+  )
   if (deck) return <DeckDirection key={deck.id} model={model} deck={deck} canEdit={canEdit} onSubmit={onSubmit} />
   const turning = selectedIds.flatMap((id) => { const el = model.elements[id]; return el && hasKeySide(el) ? [el] : [] })
   const side = turning.length > 0 ? <KeySideField model={model} elements={turning} canEdit={canEdit} onSubmit={onSubmit} /> : null

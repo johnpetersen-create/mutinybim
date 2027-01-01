@@ -425,6 +425,33 @@ describe("bim-script branches kit (#672)", () => {
     expect(dts).toContain("setReviewRules(ctx: ScriptContext, spec: BranchReviewRulesSpec): void;");
   });
 
+  it("requires a separate Main change to include unattended merges and pins the current setting", async () => {
+    const model = { ...baseModel(), settings: { ...DEFAULT_SETTINGS, branchApprovals: "none" as const } };
+    const setScript = defineScript({
+      kind: "layout",
+      reads: {},
+      parameters: {},
+      run(ctx) {
+        ctx.report("before", branches.approvals(ctx));
+        branches.setApprovals(ctx, { approvals: "none_including_merges" });
+      },
+    });
+    const run = (branch: SliceBranchInfo | null) => runScript(setScript, {
+      slice: sliceModel(model, {}, [], [], {}, { branch, branches: KNOWN_BRANCHES }),
+      values: {},
+      scriptHash: "sha256:merge-approvals",
+    });
+    const output = await run(null);
+    expect(output).toMatchObject({
+      kind: "edits",
+      report: [{ label: "before", value: "none" }],
+      batches: [{ commands: [{ type: "set_branch_approvals", approvals: "none_including_merges", expected: "none" }] }],
+    });
+    await expect(run(KNOWN_BRANCHES[0]!)).rejects.toThrow("the rule is set on Main");
+    expect(kitDeclarations()).toContain('"none_including_merges"');
+    expect(searchReference("yolo merge")[0]?.name).toBe("branches.setApprovals");
+  });
+
   it("supports branches.reviewRules, branches.setReviewRules, confirm on proposeMerge, and rank 1-2 discovery (#4417)", async () => {
     const mainSlice = sliceModel(baseModel(), {}, [], [], {}, { branch: null, branches: KNOWN_BRANCHES });
     const setScript = defineScript({

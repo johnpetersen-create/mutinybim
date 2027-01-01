@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { optionPieces, readOptionPieces, type CalcSheetBuildRequest, type CalcSheetInput, type CalcSheetSpec, type CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
+import { unitSystemOf, nominalDnText, stockSizeText } from "@permitzip/bim-kernel";
+import { convert } from "@permitzip/bim-units";
 import { round } from "@permitzip/bim-calc";
 import {
   FIRE_HYDRAULICS_SHEET_ID,
   FIRE_PIPE_SCHEDULE_LABELS,
+  FIRE_SHORT_BRANCHES_LISTED,
   FireHydraulicsInputError,
+  fireHeadShortfallText,
+  fireReportUnits,
   fireHydraulicsInputSchema,
   runFireHydraulics,
   type FireHydraulicsInput,
+  type FireHydraulicsShortAddedBranch,
   type FireHydraulicsSegmentResult,
 } from "../calc/plumbing/fire-hydraulics";
 
@@ -69,29 +75,38 @@ export function fireHydraulicsInputFromOptions(
   return { input: parsed.data, ...(mark !== undefined ? { mark } : {}) };
 }
 
-function sizeLabel(seg: FireHydraulicsSegmentResult): string {
-  const nom = seg.nominalSizeIn !== null ? `${seg.nominalSizeIn}"` : "custom";
+function sizeLabel(seg: FireHydraulicsSegmentResult, metric: boolean): string {
+  const nom = seg.nominalSizeIn !== null ? metric ? nominalDnText(convert(seg.nominalSizeIn, "in", "mm")) : `${seg.nominalSizeIn}"` : "custom";
   const sch = seg.pipeSchedule ? ` ${FIRE_PIPE_SCHEDULE_LABELS[seg.pipeSchedule].replace(" (SDR 13.5)", "").replace(" (Cement-Lined)", "")}` : "";
-  return `${nom}${sch} (${seg.internalDiameterIn}")`;
+  const bore = stockSizeText(convert(seg.internalDiameterIn, "in", "mm"), metric ? "metric" : "imperial");
+  return `${nom}${sch} (${bore})`;
 }
 
 function fmt(n: number, digits = 2): string {
   return round(n, digits).toFixed(digits);
 }
 
+/** "XM + branch 2: 3 heads, most short H1 (13.50 of 19.60 gpm)". The Warnings table lists every head. */
+function shortBranchText(b: FireHydraulicsShortAddedBranch, minOperatingPsi: number, u: ReturnType<typeof fireReportUnits>): string {
+  const share = (h: (typeof b.heads)[number]): number => Math.min(h.dischargeGpm / h.requiredDensityFlowGpm, h.pressurePsi / minOperatingPsi);
+  const worst = b.heads.reduce((a, h) => (share(h) < share(a) ? h : a));
+  return `${b.segment}: ${b.heads.length > 1 ? `${b.heads.length} heads, most short ` : ""}${worst.id} (${fireHeadShortfallText(worst, minOperatingPsi, u)})`;
+}
+
 /**
  * Builds the live `plumbing.fire_hydraulics` calculation sheet block:
  * - Design Basis inputs (hazard/density, remote head, branch K-factor, hose allowances, totals)
  * - Branch & Main Segment Schedule (compact table, zero overlap)
- * - Water Supply Margin Summary (demand vs available, margin, utilization, PASS/FAIL)
+ * - Water Supply Margin Summary (demand vs available, margin, utilization, short heads, overall PASS/FAIL)
  */
-export function fireHydraulicsSheetSpec(request: CalcSheetBuildRequest): CalcSheetSpec | { readonly refused: string } {
+export function fireHydraulicsSheetSpec(request: CalcSheetBuildRequest, metric = false): CalcSheetSpec | { readonly refused: string } {
   const decoded = fireHydraulicsInputFromOptions(request.options);
   if ("refused" in decoded) return decoded;
 
+  const u = fireReportUnits(metric);
   let detail: ReturnType<typeof runFireHydraulics>["detail"];
   try {
-    detail = runFireHydraulics(decoded.input).detail;
+    detail = runFireHydraulics(decoded.input, u).detail;
   } catch (err) {
     if (err instanceof FireHydraulicsInputError) return { refused: err.message };
     throw err;
@@ -107,51 +122,53 @@ export function fireHydraulicsSheetSpec(request: CalcSheetBuildRequest): CalcShe
     maximumFractionDigits: digits,
   });
 
+  const areas = [...new Set(detail.heads.map(h => h.coverageAreaSqft))];
+  const coverage = areas.length > 2 ? "varied coverage" : areas.map(n => metric ? fmt(convert(n, "ft2", "m2"), 2) : n).join(" / ") + (metric ? " m2" : " ft2");
   const inputs: CalcSheetInput[] = [
-    typed("density", "Design density", "1", db.designDensityGpmSqft, `${db.hazardLabel}, ${db.systemType} system (gpm/ft2)`, 3),
+    typed("density", "Design density", metric ? "mm/min" : "1", metric ? convert(db.designDensityGpmSqft, "gpm/ft2", "mm/min") : db.designDensityGpmSqft, `${db.hazardLabel}, ${db.systemType} system${metric ? "" : " (gpm/ft2)"}, ${coverage}`, 3),
     typed(
       "remote_p",
       `Remote head ${rh.id} pressure`,
-      "psi",
-      round(rh.pressurePsi, 3),
+      u.pressure,
+      round(u.p(rh.pressurePsi), 3),
       rh.floorGoverned
-        ? `NFPA 13 28.2.4.11 min ${db.minOperatingPsi} psi floor governs; Q=${fmt(rh.flowGpm, 2)} gpm`
-        : `Density governs (Q=${fmt(rh.flowGpm, 2)} gpm, K=${detail.heads[0]?.kFactor})`,
+        ? `NFPA 13 28.2.4.11 min ${round(u.p(db.minOperatingPsi), 3)} ${u.pressure} floor governs; Q=${fmt(u.q(rh.flowGpm), 2)} ${u.flow}`
+        : `Density governs (Q=${fmt(u.q(rh.flowGpm), 2)} ${u.flow}, K=${detail.heads[0] ? fmt(u.k(detail.heads[0].kFactor), 3) : "unknown"}${metric ? " L/min/bar^0.5" : ""})`,
       2,
     ),
     typed(
       "branch_q",
       "Remote branch flow",
-      "gpm",
-      round(bs.branchFlowGpm, 2),
-      `${bs.headCount} heads, P_cm=${fmt(bs.crossMainPressurePsi, 2)} psi, K_branch=${fmt(bs.branchKFactor, 3)}, ${bs.activeBranchLines} active line(s)`,
+      u.flow,
+      round(u.q(bs.branchFlowGpm), 2),
+      `${bs.headCount} heads, P_cm=${fmt(u.p(bs.crossMainPressurePsi), 2)} ${u.pressure}, K_branch=${fmt(u.k(bs.branchKFactor), 3)}${metric ? " L/min/bar^0.5" : ""}, ${bs.activeBranchLines} active line(s)`,
       2,
     ),
     typed(
       "hose_q",
       "Hose allowances",
-      "gpm",
-      round(db.insideHoseGpm + db.outsideHoseGpm, 1),
-      `Inside ${fmt(db.insideHoseGpm, 0)} gpm + outside ${fmt(db.outsideHoseGpm, 0)} gpm`,
+      u.flow,
+      round(u.q(db.insideHoseGpm + db.outsideHoseGpm), 1),
+      `Inside ${fmt(u.q(db.insideHoseGpm), 0)} ${u.flow} + outside ${fmt(u.q(db.outsideHoseGpm), 0)} ${u.flow}`,
       1,
     ),
-    typed("friction", "Total pipe & fitting friction", "psi", round(totals.totalFrictionLossPsi, 3), "NFPA 13 28.2.2.1 Hazen-Williams + Table 28.2.3.1.1 / 28.2.3.2.1", 2),
-    typed("elevation", "Static elevation head", "psi", round(totals.totalElevationPsi, 3), "0.433 psi/ft (positive = head above supply)", 2),
+    typed("friction", "Total pipe & fitting friction", u.pressure, round(u.p(totals.totalFrictionLossPsi), 3), "NFPA 13 28.2.2.1 Hazen-Williams + Table 28.2.3.1.1 / 28.2.3.2.1", 2),
+    typed("elevation", "Static elevation head", u.pressure, round(u.p(totals.totalElevationPsi), 3), metric ? `${fmt(u.p(0.433) / u.l(1), 3)} kPa/m (positive = head above supply)` : "0.433 psi/ft (positive = head above supply)", 2),
     typed(
       "device",
       "Device / backflow fixed loss",
-      "psi",
-      round(totals.totalDeviceLossPsi, 3),
+      u.pressure,
+      round(u.p(totals.totalDeviceLossPsi), 3),
       totals.totalDeviceLossPsi > 0 ? "Explicit entered device/backflow loss" : "None entered",
       2,
     ),
-    typed("demand_p", "Total demand pressure at POC", "psi", round(supply.demandPsi, 3), `At Q_total = ${fmt(supply.totalFlowGpm, 1)} gpm (sprinkler+inside ${fmt(supply.sprinklerAndInsideFlowGpm, 1)} gpm)`, 2),
-    typed("avail_p", "Available supply pressure", "psi", round(supply.availablePsi, 3), `${supply.source}${supply.extrapolated ? " [EXTRAPOLATED]" : ""}`, 2),
+    typed("demand_p", "Total demand pressure at POC", u.pressure, round(u.p(supply.demandPsi), 3), `At Q_total = ${fmt(u.q(supply.totalFlowGpm), 1)} ${u.flow} (sprinkler+inside ${fmt(u.q(supply.sprinklerAndInsideFlowGpm), 1)} ${u.flow})`, 2),
+    typed("avail_p", "Available supply pressure", u.pressure, round(u.p(supply.availablePsi), 3), `${supply.source}${supply.extrapolated ? " [EXTRAPOLATED]" : ""}`, 2),
     typed(
       "max_vel",
       "Peak pipe velocity",
-      "ft/s",
-      round(totals.maxVelocityFps, 2),
+      u.velocity,
+      round(u.v(totals.maxVelocityFps), 2),
       totals.maxVelocitySegment ? `In ${totals.maxVelocitySegment}` : "Peak across all segments",
       2,
     ),
@@ -160,31 +177,39 @@ export function fireHydraulicsSheetSpec(request: CalcSheetBuildRequest): CalcShe
   const allSegments = [...detail.branchSegments, ...detail.mainSegments];
   const segmentRows = allSegments.map((seg) => [
     seg.name,
-    sizeLabel(seg),
+    sizeLabel(seg, metric),
     String(seg.cFactor),
-    fmt(seg.flowGpm, 1),
-    `${fmt(seg.lengthFt, 1)} + ${fmt(seg.fittingEquivalentLengthFt, 1)}`,
-    fmt(seg.frictionPsiPerFt, 4),
-    fmt(seg.frictionLossPsi, 2),
-    fmt(seg.elevationLossPsi, 2),
-    fmt(seg.velocityFps, 1),
+    fmt(u.q(seg.flowGpm), 1),
+    `${fmt(u.l(seg.lengthFt), 1)} + ${fmt(u.l(seg.fittingEquivalentLengthFt), 1)}`,
+    fmt(u.p(seg.frictionPsiPerFt) / u.l(1), 4),
+    fmt(u.p(seg.frictionLossPsi), 2),
+    fmt(u.p(seg.elevationLossPsi), 2),
+    fmt(u.v(seg.velocityFps), 1),
   ]);
 
+  const unlisted = detail.shortAddedBranches.length - FIRE_SHORT_BRANCHES_LISTED;
+  const shortHeads = [
+    ...detail.heads.filter((h) => !h.densityMet).map((h) => `${h.id} (${fireHeadShortfallText(h, db.minOperatingPsi, u)})`),
+    ...detail.shortAddedBranches.slice(0, FIRE_SHORT_BRANCHES_LISTED).map((b) => shortBranchText(b, db.minOperatingPsi, u)),
+    ...(unlisted > 0 ? [`and ${unlisted} more main ${unlisted === 1 ? "segment" : "segments"}`] : []),
+  ];
+
   const supplyRows: readonly (readonly string[])[] = [
-    ["Sprinkler + Inside Hose Flow", `${fmt(supply.sprinklerAndInsideFlowGpm, 2)} gpm`],
-    ["Outside Hose Allowance", `${fmt(supply.outsideHoseGpm, 1)} gpm`],
-    ["Total Combined Demand Flow", `${fmt(supply.totalFlowGpm, 2)} gpm`],
-    ["Required Demand Pressure at POC", `${fmt(supply.demandPsi, 2)} psi`],
-    ["Available Supply Pressure at Q_total", `${fmt(supply.availablePsi, 2)} psi`],
-    ["Pressure Margin (Available - Demand)", `${supply.marginPsi >= 0 ? "+" : ""}${fmt(supply.marginPsi, 2)} psi (req >= ${fmt(supply.safetyMarginPsi, 1)} psi)`],
+    ["Sprinkler + Inside Hose Flow", `${fmt(u.q(supply.sprinklerAndInsideFlowGpm), 2)} ${u.flow}`],
+    ["Outside Hose Allowance", `${fmt(u.q(supply.outsideHoseGpm), 1)} ${u.flow}`],
+    ["Total Combined Demand Flow", `${fmt(u.q(supply.totalFlowGpm), 2)} ${u.flow}`],
+    ["Required Demand Pressure at POC", `${fmt(u.p(supply.demandPsi), 2)} ${u.pressure}`],
+    ["Available Supply Pressure at Q_total", `${fmt(u.p(supply.availablePsi), 2)} ${u.pressure}`],
+    ["Pressure Margin (Available - Demand)", `${supply.marginPsi >= 0 ? "+" : ""}${fmt(u.p(supply.marginPsi), 2)} ${u.pressure} (req >= ${fmt(u.p(supply.safetyMarginPsi), 1)} ${u.pressure})`],
     ["Supply Utilization (Demand / Available)", supply.utilization === null ? "N/A (exceeds Q_max)" : `${fmt(supply.utilization * 100, 1)}%`],
-    ["Hydraulic Status", supply.status],
+    ["Heads Short of Water", shortHeads.join(", ") || "None"],
+    ["Hydraulic Status", detail.status],
   ];
 
   const sections = [
     {
       title: "Branch & Main Segment Schedule",
-      headers: ["Segment", "Size / ID", "C", "Q (gpm)", "L + Le (ft)", "p (psi/ft)", "dPf (psi)", "dPe (psi)", "Vel (fps)"],
+      headers: metric ? ["Segment", "Size / ID", "C", "Q (L/min)", "L + Le (m)", "p (kPa/m)", "dPf (kPa)", "dPe (kPa)", "Vel (m/s)"] : ["Segment", "Size / ID", "C", "Q (gpm)", "L + Le (ft)", "p (psi/ft)", "dPf (psi)", "dPe (psi)", "Vel (fps)"],
       rows: segmentRows,
     },
     {
@@ -203,23 +228,24 @@ export function fireHydraulicsSheetSpec(request: CalcSheetBuildRequest): CalcShe
       : []),
   ];
 
+  const marginKey = metric ? "margin_kpa" : "margin_psi";
   return {
     template: FIRE_HYDRAULICS_SHEET_ID,
-    title: `NFPA 13 Fire Sprinkler Hydraulics${decoded.mark ? ` - ${decoded.mark}` : ""} (${supply.status})`,
+    title: `NFPA 13 Fire Sprinkler Hydraulics${decoded.mark ? ` - ${decoded.mark}` : ""} (${detail.status})`,
     inputs,
     lookups: [],
     steps: [
-      { key: "margin_psi", label: "Pressure margin (P_avail - P_demand)", formula: "{avail_p} - {demand_p}", unit: "psi" },
+      { key: marginKey, label: "Pressure margin (P_avail - P_demand)", formula: "{avail_p} - {demand_p}", unit: u.pressure },
     ],
     checks: [],
     citations: [
-      { section: "NFPA 13 28.2.2.1", edition: "2022", note: "Hazen-Williams p = 4.52 Q^1.85 / (C^1.85 d^4.87) psi/ft and supply curve N^1.85" },
+      { section: "NFPA 13 28.2.2.1", edition: "2022", note: metric ? "Hazen-Williams, US equation evaluated in gpm and inches, pressure loss shown in kPa/m, supply curve N^1.85" : "Hazen-Williams p = 4.52 Q^1.85 / (C^1.85 d^4.87) psi/ft and supply curve N^1.85" },
       { section: "NFPA 13 Tables 28.2.3.1.1 & 28.2.3.2.1", edition: "2022", note: "Fitting equivalent lengths (C=120 base) with (C/120)^1.85 adjustment" },
-      { section: "NFPA 13 28.2.4 & 28.2.4.11", edition: "2022", note: "Remote branch K-factor balancing with 7.0 psi minimum head pressure floor" },
+      { section: "NFPA 13 28.2.4 & 28.2.4.11", edition: "2022", note: "Branch flows solved at each junction pressure with the specified minimum head pressure" },
       { section: "Scope", note: "Tree / remote-branch hydraulic demand; looped or gridded Hardy-Cross networks are out of scope." },
     ],
     sections,
-    result: { key: "margin_psi", label: `Pressure margin (${supply.status}) [psi]` },
+    result: { key: marginKey, label: `Pressure margin (${detail.status}) [${u.pressure}]` },
   };
 }
 
@@ -227,7 +253,7 @@ export const FIRE_HYDRAULICS_TEMPLATE: CalcSheetTemplateRow = {
   id: FIRE_HYDRAULICS_SHEET_ID,
   label: "NFPA 13 fire sprinkler hydraulics",
   discipline: "plumbing",
-  build: (_model, request) => fireHydraulicsSheetSpec(request),
+  build: (model, request) => fireHydraulicsSheetSpec(request, unitSystemOf(model) === "metric"),
   // Self-contained inputs stored on the block: no model element edit alters the calculation.
   additionalReads: () => () => false,
 };

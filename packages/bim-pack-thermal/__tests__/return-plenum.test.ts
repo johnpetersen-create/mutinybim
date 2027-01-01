@@ -44,6 +44,26 @@ function pairs(m: ModelState): number {
 }
 
 describe("a return plenum in the energy model", () => {
+  it("uses the whole zone volume for mixed heights and checks the ceiling touching the plenum", () => {
+    const outline = (x: number) => [{ x, y: 0 }, { x: x + 4000, y: 0 }, { x: x + 4000, y: 5000 }, { x, y: 5000 }];
+    const rooms = [0, 6000].map((x, i) => ({
+      ...core, id: id("r" + i), kind: "room" as const, name: "Studio", number: String(i), outline: outline(x), areaSqM: 20,
+    }));
+    const ceilings = rooms.map((r, i) => ({
+      ...core, id: id("c" + i), kind: "ceiling" as const, levelId: id("L1"), outline: r.outline,
+      form: "flat" as const, heightMm: i === 0 ? 2400 : 2700,
+    }));
+    for (const roomIds of [rooms.map(r => r.id), rooms.map(r => r.id).reverse()]) {
+      const suite: Space = {
+        ...room("S", "L1", 0, 10, 2700), ceilingHeightMm: undefined, bounds: { kind: "rooms", roomIds },
+      };
+      const building = model(level("L1", 0, true), level("CLG", 2700, false), ...rooms, ...ceilings,
+        suite, room("P", "CLG", 6, 10, 900, PLENUM));
+      expect(objects(building, "Zone").Zone_S_S).toMatchObject({ ceiling_height: 2.55, volume: 102 });
+      expect(plenumGeometry(building, extractModelAnalyticalBoundaries(building)).roomsUnder.get(id("P"))).toEqual(["S"]);
+    }
+  });
+
   it("is a zone with no people, thermostat, outdoor air or system of its own, and no floor area in the total", () => {
     const compiled = compileModelToEpJson(underRoof);
     const zones = objects(underRoof, "Zone");

@@ -42,14 +42,14 @@ export type SpaceBounds =
   | { readonly kind: "bounded"; readonly levelId: ElementId; readonly seed: Vec2; readonly outline: readonly Vec2[]; readonly boundary: readonly BoundaryRef[]; readonly open?: BoundedOpen };
 
 /**
- * Set when an edit left the seed in no closed region: the space keeps its
- * last outline, and this says where it opened. Cleared when the walls close
- * around the seed again.
+ * Set when an edit left the seed in no closed region, or inside a wall: the
+ * space keeps its last outline, and this says where it opened. Cleared when
+ * the walls close around the seed again.
  */
 export interface BoundedOpen {
-  /** Model mm: the loose end nearest the seed, else the middle of the element that changed. */
+  /** Model mm: the loose end nearest the seed, else the middle of the element that changed; the seed itself when a wall covers it. */
   readonly near: Vec2;
-  /** The bounding element that changed or left the gap. */
+  /** The bounding element that changed, left the gap or covers the seed. */
   readonly elementId?: ElementId;
 }
 

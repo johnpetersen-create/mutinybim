@@ -282,7 +282,7 @@ export type ScriptBranchAction =
   | { readonly action: "create"; readonly name: string; readonly fromRevision?: number; readonly from?: string }
   | { readonly action: "checkout"; readonly target: string }
   | { readonly action: "propose_merge"; readonly target?: string; readonly summary?: string; readonly confirm?: boolean }
-  /** #850: approval-gated hosted branch merge execution into Main or the branch's parent. Always requires explicit human approval and respects project merge policy. */
+  /** #850: approval-gated hosted branch merge execution into Main or the branch's parent. Subject to the branch approval rule and all project merge protections. */
   | { readonly action: "approve_merge"; readonly branch?: string; readonly proposalId?: string; readonly note?: string }
   | { readonly action: "rebase_from_main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] }
   | { readonly action: "reopen"; readonly target: string }

@@ -132,6 +132,10 @@ export const pipeDesignSchema = z.object({
   ...pipeSizingOverrideSchema,
 });
 
+/** nominalInOf rounds to 0.001 in. DN 200 reads 7.874 in, so the
+ * preceding band ends one nominal increment earlier. */
+export const LAST_NOMINAL_BELOW_DN200_IN = 7.873;
+
 /** Built-in values used when neither the project nor the firm gives one. General engineering values: verify for permit work. */
 export const PIPE_DESIGN_DEFAULTS = {
   frictionMethod: "hazen_williams",
@@ -141,10 +145,13 @@ export const PIPE_DESIGN_DEFAULTS = {
   maxVelocityFps: 8,
   hotMaxVelocityFps: 5,
   demandMethod: "hunter_formula",
-  // The 1/8 in. per ft band starts at 3 in. by the published table the add-on cites. A pack's `minSlope` holds a stricter adopted rule.
+  // The least allowed, not what is drawn: `pipeSlopeRule` still draws at 1/8 in. per ft from 8 in. up. The 1/8 band starts at 3 in.
+  // and the 1/16 band at 8 in. by the published table the add-on cites; group DN 200 (7.874 in.) with 8 in. and DN 160 (6.3 in.)
+  // below it. A pack's `minSlope` holds a stricter adopted rule.
   slopes: [
     { maxNominalIn: 2.5, inPerFt: 0.25 },
-    { maxNominalIn: 1000, inPerFt: 0.125 },
+    { maxNominalIn: LAST_NOMINAL_BELOW_DN200_IN, inPerFt: 0.125 },
+    { maxNominalIn: 1000, inPerFt: 0.0625 },
   ],
   fillRatio: 0.5,
   rainfallInPerHr: 2,

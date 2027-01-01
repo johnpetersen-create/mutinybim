@@ -479,7 +479,7 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   junctions: [...WALL_ATTACHMENT_RULES, "wall-top-structure-gap"],
   // "connector-open-end" is not a lint rule: one finding per open run end or free part connector, the
   // same ends checks.openEnds lists, so a connectors check never reports 0 while ends are open.
-  connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "connector-open-end"],
+  connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "connector-misplaced", "connector-open-end"],
   // Add-on rules join by their `coordinationGroup` (the Structural add-on's member clashes, bearing and beam ends on nothing).
   structure: [],
   // Contributed by the Architecture add-on (coordinationGroup "door_clearance"): Beams, MEP and components in a door's swing or landing

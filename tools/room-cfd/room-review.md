@@ -27,3 +27,6 @@ For [mean radiant and operative estimates](reviewed-exchange.md#mean-radiant-and
 pair the plan's `withRadiation` request with a protected `radiation` record.
 Review the method, the clothing surface temperature in K and the assumption
 that grilles radiate at the surrounding face temperature before approval.
+
+For an ordered return-to-supply loop across two to four rooms, follow the
+[interzone review](interzone.md). The operator approves the complete route once.

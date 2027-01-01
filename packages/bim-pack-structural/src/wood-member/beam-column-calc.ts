@@ -9,7 +9,7 @@ import { asce7 } from "./load-combinations";
 import { SAMPLE_MEMBER_VALUES, stated, WOOD_MEMBER_NOTICE, type DesignStatus } from "./wood-member-calc";
 
 export const WOOD_BEAM_COLUMN_NOT_CHECKED =
-  "Not checked: what the top and bottom bear on beyond the crushing stated, the ties for uplift, the fastening of plies held by sheathing, notches and bored holes, wind in both directions unless each is given as its own design, and fire design.";
+  "Not checked: what the top and bottom bear on beyond the crushing stated, the ties for uplift, the fastening of plies held by sheathing, notches and bored holes, wind in both directions unless each is given as its own design, bow under a weak-axis side load, and fire design.";
 
 export function runWoodBeamColumn(raw: unknown): CalcOutput<WoodBeamColumnResult | null> {
   const p = woodBeamColumnInputSchema.safeParse(raw);
@@ -46,7 +46,7 @@ export function runWoodBeamColumn(raw: unknown): CalcOutput<WoodBeamColumnResult
     { label: "Design values", detail: `${r.source}. ${Object.entries(r.factors).filter(([, f]) => Math.abs(f - 1) > 1e-9).map(([k, f]) => `${k} ${fmt(f, 3)}`).join(", ")}`, cite: [source] },
     ...r.cases.map((c): CalcStep => ({
       label: c.name,
-      detail: `P ${fmt(c.axialLb, 0)} lb, M ${fmt(c.momentLbIn / 12, 0)} lb·ft. ${c.axialLb < 0 ? `Net tension: ft ${fmt(-c.fc, 0)} psi` : `fc ${fmt(c.fc, 0)} vs Fc' ${fmt(c.fcAllow, 0)} psi`}, fb ${fmt(c.fb1, 0)} vs Fb' ${fmt(c.fb1Allow, 0)} psi${Number.isFinite(c.interaction) ? `; together ${fmt(c.interaction, 3)} and ${fmt(c.stability, 3)}` : ""}`,
+      detail: `P ${fmt(c.axialLb, 0)} lb, M ${fmt(c.momentLbIn / 12, 0)} lb·ft. ${c.axialLb < 0 ? `Net tension: ft ${fmt(-c.fc, 0)} psi` : `fc ${fmt(c.fc, 0)} vs Fc' ${fmt(c.fcAllow, 0)} psi`}, fb ${fmt(c.fb1, 0)} vs Fb' ${fmt(c.fb1Allow, 0)} psi${c.fb2 > 0 ? `, weak-axis fb ${fmt(c.fb2, 0)} psi` : ""}${Number.isFinite(c.interaction) ? `; together ${fmt(c.interaction, 3)} and ${fmt(c.stability, 3)}` : ""}`,
       cite: [asce7(i.asce7.edition, c.clause), cite(c.axialLb < 0 ? "3.9.1" : "3.9.2", c.axialLb < 0 ? "bending and axial tension" : "bending and axial compression")],
     })),
     ...r.checks.map((c): CalcStep => ({ label: c.label, detail: c.words, cite: c.cite })),
@@ -99,8 +99,8 @@ export const WOOD_BEAM_COLUMN_CALC = defineCalc({
   id: WOOD_BEAM_COLUMN_CALC_ID,
   version: WOOD_BEAM_COLUMN_VERSION,
   domain: "struct",
-  title: "Wood stud, post or pack with axial load and bending (NDS 2018 or 2024, ASD or LRFD)",
-  summary: "A wood stud, post or built-up pack under axial load with wind, a side load or an eccentric seat: column stability on both axes, nailed and bolted built-up columns, bending with compression, bending with net tension, shear, bearing at each end and bow, over every ASCE 7 basic combination. Uses the values the engineer states. A design aid.",
+  title: "Wood stud, post, timber or pack with axial load and bending (NDS 2018 or 2024, ASD or LRFD)",
+  summary: "A wood stud, post, solid timber or built-up pack under axial load with wind, side loads on either axis or an eccentric seat: column stability on both axes, nailed and bolted built-up columns, bending with compression, bending with net tension, shear, bearing at each end and bow, over every ASCE 7 basic combination. Uses the values the engineer states. A design aid.",
   codeFamily: null,
   needsModel: false,
   input: woodBeamColumnInputSchema,

@@ -7,7 +7,8 @@ import {
 import { to } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { CivilCitation } from "./citations";
-import { alternatingBlockStorm, rainfallDepthsFromIdf, type RainfallDepth } from "./design-storm";
+import { alternatingBlockStorm, designStormInput, MAX_STORM_BLOCKS, rainfallDepthsFromIdf, runDesignStorm, type RainfallDepth } from "./design-storm";
+import { DETENTION_ROUTING_CALC_ID, DETENTION_ROUTING_REFERENCES, DETENTION_ROUTING_VERSION } from "./detention-references";
 import { GRAVITY_FPS2, type StormHydraulicsResult } from "./hec22";
 import { FT2_PER_ACRE } from "./hydrology";
 import { CIVIL_CLASS } from "./ids";
@@ -15,7 +16,8 @@ import { CIVIL_CLASS } from "./ids";
 /**
  * Detention, NRCS TR-55 Hydrology, Outfall Riprap & EPA SWMM Adapter:
  * - USDA NRCS TR-55 Curve Number runoff depth (`tr55RunoffDepthIn`) and
- *   SCS dimensionless curvilinear unit hydrograph (`tr55UnitHydrograph`).
+ *   SCS dimensionless curvilinear unit hydrograph (`tr55UnitHydrograph`), or
+ *   the flood hydrograph of a storm that falls over time (`tr55StormHydrograph`).
  * - Modified Puls (`2S/Δt + O`) stage-storage-discharge detention routing
  *   (`routeDetentionBasin`) for open ponds (conic / average-end-area) and
  *   underground pipe/chamber vaults with crushed-stone void storage, using
@@ -34,6 +36,15 @@ export const TR55_CN_CITATION: CivilCitation = {
   clause: "Chapter 2 & Chapter 16 (CN Runoff & SCS Dimensionless Unit Hydrograph)",
   detail: "Curve Number runoff Q = (P - 0.2S)² / (P + 0.8S) with S = 1000/CN - 10, routed via the SCS dimensionless curvilinear unit hydrograph",
   text: "USDA NRCS TR-55 Curve Number runoff and SCS dimensionless curvilinear unit hydrograph",
+};
+
+export const STORM_HYDROGRAPH_CITATION: CivilCitation = {
+  source: "method",
+  code: "USDA NRCS NEH Part 630",
+  edition: "March 2007",
+  clause: "Chapter 16, Example 16-1 and Equation 16A-13",
+  detail: "Composite flood hydrograph: runoff from cumulative rainfall at each time step, each step's runoff through the unit hydrograph, and the results added. Step 0.133 Tc, no greater than 0.25 Tp",
+  text: "USDA NRCS NEH Part 630 Chapter 16 composite flood hydrograph",
 };
 
 export const MODIFIED_PULS_CITATION: CivilCitation = {
@@ -153,6 +164,9 @@ export interface HydrographPoint {
   readonly flowCfs: number;
 }
 
+/** Limit each time grid (rainfall and response) independently: ten days at half a minute, with room to spare. */
+const MAX_HYDROGRAPH_STEPS = 30_000;
+
 export interface HydrographResult {
   readonly points: readonly HydrographPoint[];
   readonly dtMin: number;
@@ -187,6 +201,11 @@ export function tr55UnitHydrograph(
 
   const endTimeMin = Math.max(dt * 4, Math.ceil((5.0 * timeToPeakMin) / dt) * dt);
   const stepCount = Math.round(endTimeMin / dt);
+  // A short storm can still have a very long response. Check the response
+  // itself before allocating points, including for the single-burst path.
+  if (!Number.isSafeInteger(stepCount) || stepCount > MAX_HYDROGRAPH_STEPS) {
+    throw new RangeError(`[civil/detention] unit hydrograph exceeds ${MAX_HYDROGRAPH_STEPS} steps. Give a longer dt_min or check tc_min`);
+  }
 
   const raw: Array<{ timeMin: number; u: number }> = [];
   for (let i = 0; i <= stepCount; i++) {
@@ -224,6 +243,110 @@ export function tr55UnitHydrograph(
     volumeFt3: targetVolumeFt3,
     volumeAcFt,
   };
+}
+
+/** One block of a storm, its rain falling evenly from `startMin` to `endMin`. */
+export interface StormRainBlock {
+  readonly startMin: number;
+  readonly endMin: number;
+  readonly depthIn: number;
+}
+
+function refuseStorm(message: string): never {
+  throw new RangeError(`[civil/detention] storm: ${message}`);
+}
+
+/** Minutes as a person would write them. */
+const shownMin = (minutes: number): number => Number(minutes.toFixed(4));
+
+/** The blocks' average length, after refusing blocks that aren't one storm from 0 in even steps. */
+function stormBlockMin(blocks: readonly StormRainBlock[]): number {
+  const [first] = blocks;
+  if (!first) return refuseStorm("give at least one block");
+  if (blocks.length > MAX_STORM_BLOCKS) refuseStorm(`it has ${blocks.length} blocks, more than ${MAX_STORM_BLOCKS}. Use longer blocks`);
+  const length = first.endMin - first.startMin;
+  // Times written to 3 or 4 decimals may miss by this much, about 0.06 seconds. A real gap is longer.
+  const slack = Math.min(0.001, Math.abs(length) * 0.01) * (1 + 1e-6);
+  let previousEnd = 0;
+  let total = 0;
+  blocks.forEach((b, i) => {
+    const name = `block ${i + 1}`;
+    if (!Number.isFinite(b.startMin) || !Number.isFinite(b.endMin)) refuseStorm(`${name} needs a start and an end in minutes`);
+    if (!(b.endMin > b.startMin)) refuseStorm(`${name} ends at ${shownMin(b.endMin)} min, which isn't after it starts`);
+    if (Math.abs(b.startMin - previousEnd) > slack) {
+      refuseStorm(i === 0 ? `${name} starts at ${shownMin(b.startMin)} min, not 0` : `${name} starts at ${shownMin(b.startMin)} min, but block ${i} ends at ${shownMin(previousEnd)} min. Give dry time as a block with no rain`);
+    }
+    if (Math.abs(b.endMin - b.startMin - length) > slack) refuseStorm(`${name} is ${shownMin(b.endMin - b.startMin)} min long, but block 1 is ${shownMin(length)} min. Give blocks of one length`);
+    if (!Number.isFinite(b.depthIn) || b.depthIn < 0) refuseStorm(`${name} has a depth of ${b.depthIn} in. Rain can't be negative`);
+    previousEnd = b.endMin;
+    total += b.depthIn;
+  });
+  if (!Number.isFinite(total)) refuseStorm("total rainfall must be finite");
+  if (!(total > 0)) refuseStorm("there is no rain in its blocks");
+  return previousEnd / blocks.length;
+}
+
+/**
+ * Flood hydrograph of a storm that falls over time (NEH 630 Ch. 16, Example
+ * 16-1). Runoff at each time step comes from all the rain so far, so rain that
+ * soaks in first is taken once. Each step's added runoff goes through the unit
+ * hydrograph for that step, and the results are added up.
+ *
+ * Time step: the longest that divides a block evenly and is no longer than
+ * 0.133 Tc (NEH 630 Equation 16A-13). A given `dtMin` need not divide the
+ * block: rain is read off the storm's cumulative curve, so none is lost.
+ *
+ * `peakCfs` and `timeToPeakMin` are the flood's, from the start of the storm.
+ */
+export function tr55StormHydrograph(
+  areaAcres: number,
+  curveNumber: number,
+  tcMin: number,
+  blocks: readonly StormRainBlock[],
+  dtMin?: number,
+): HydrographResult {
+  requirePositive(tcMin, "time of concentration Tc (min)");
+  const blockMin = stormBlockMin(blocks);
+  const dt = dtMin ?? blockMin / Math.ceil(blockMin / (0.133 * tcMin));
+  requirePositive(dt, "time step dt (min)");
+  const steps = Math.max(1, Math.ceil((blocks.length * blockMin) / dt - 1e-9));
+  if (steps > MAX_HYDROGRAPH_STEPS) refuseStorm(`a ${shownMin(blocks.length * blockMin)}-minute storm in ${shownMin(dt)}-minute steps has ${steps} steps, more than ${MAX_HYDROGRAPH_STEPS}. Give a longer dt_min`);
+
+  const cumulativeIn = [0];
+  let totalIn = 0;
+  for (const b of blocks) cumulativeIn.push((totalIn += b.depthIn));
+  const rainBy = (minutes: number): number => {
+    const at = minutes / blockMin;
+    const whole = Math.floor(at);
+    const before = cumulativeIn[whole];
+    const after = cumulativeIn[whole + 1];
+    return before === undefined || after === undefined ? totalIn : before + (at - whole) * (after - before);
+  };
+
+  const unit = tr55UnitHydrograph(areaAcres, 1, tcMin, dt).points;
+  const rates = Float64Array.from(unit, p => p.flowCfs);
+  const flow = new Float64Array(steps + rates.length - 1);
+  let runoffIn = 0;
+  for (let i = 0; i < steps; i++) {
+    const soFar = tr55RunoffDepthIn(i === steps - 1 ? totalIn : rainBy((i + 1) * dt), curveNumber).runoffDepthIn;
+    const added = soFar - runoffIn;
+    if (added <= 0) continue;
+    runoffIn = soFar;
+    for (let k = 0; k < rates.length; k++) flow[i + k] = (flow[i + k] ?? 0) + added * (rates[k] ?? 0);
+  }
+
+  let peakCfs = 0;
+  let timeToPeakMin = 0;
+  const points = Array.from(flow, (flowCfs, i): HydrographPoint => {
+    const timeMin = i * dt;
+    if (flowCfs > peakCfs) {
+      peakCfs = flowCfs;
+      timeToPeakMin = timeMin;
+    }
+    return { timeMin, flowCfs };
+  });
+  const volumeAcFt = (areaAcres * runoffIn) / 12;
+  return { points, dtMin: dt, peakCfs, timeToPeakMin, volumeFt3: volumeAcFt * FT2_PER_ACRE, volumeAcFt };
 }
 
 // ---------------------------------------------------------------------------
@@ -895,29 +1018,117 @@ const outletSchema = z.discriminatedUnion("kind", [
     .strict(),
 ]);
 
+/** A storm that falls over time: the inputs of `civil.design_storm`, or its blocks. */
+const detentionStormSchema = z
+  .object({
+    ...designStormInput.shape,
+    duration_min: designStormInput.shape.duration_min.optional(),
+    /** Rain by block, from 0 min, all one length. Dry time is a block with no rain. */
+    blocks: z.array(z.object({ start_min: z.number(), end_min: z.number(), depth_in: z.number() }).strict()).min(1).optional(),
+  })
+  .strict()
+  .superRefine((storm, ctx) => {
+    const { blocks, ...own } = storm;
+    const given = Object.values(own).some((v) => v !== undefined);
+    if (blocks ? given : own.duration_min === undefined) {
+      ctx.addIssue({ code: "custom", message: "give either blocks or duration_min with return_period_yr or depths" });
+    } else if (!blocks && (own.return_period_yr === undefined) === (own.depths === undefined)) {
+      ctx.addIssue({ code: "custom", message: "give either return_period_yr or depths" });
+    }
+  });
+
 export const detentionRoutingInput = z
   .object({
     area_acres: z.number().positive(),
-    rainfall_in: z.number().positive(),
+    /** All the rain, as a single burst that falls in one time step. Give this or `storm`. */
+    rainfall_in: z.number().positive().optional(),
+    /** Rain that falls over time. Give this or `rainfall_in`. */
+    storm: detentionStormSchema.optional(),
     curve_number: z.number().gt(0).lte(100),
     tc_min: z.number().positive(),
     dt_min: z.number().positive().optional(),
     basin: z.discriminatedUnion("kind", [pondBasinSchema, chamberBasinSchema]),
     outlets: z.array(outletSchema).min(1),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.storm !== undefined && v.rainfall_in !== undefined) ctx.addIssue({ code: "custom", message: "give either storm or rainfall_in, not both" });
+    if (v.storm === undefined && v.rainfall_in === undefined) ctx.addIssue({ code: "custom", message: "give storm or rainfall_in" });
+  });
 
 export type DetentionRoutingCalcInput = z.output<typeof detentionRoutingInput>;
 
+/** Which rain ran off. Peaks from a single burst and a timed storm aren't comparable. */
+export type DetentionRain =
+  | { readonly pattern: "single_burst" }
+  | { readonly pattern: "timed_storm"; readonly durationMin: number; readonly blockMin: number; readonly blockCount: number };
+
 export interface DetentionRoutingCalcDetail {
+  readonly rain: DetentionRain;
   readonly runoff: Tr55RunoffResult;
   readonly hydrograph: HydrographResult;
   readonly routing: DetentionRoutingResult;
 }
 
-export function runDetentionRouting(input: DetentionRoutingCalcInput): CalcOutput<DetentionRoutingCalcDetail> {
-  const runoff = tr55RunoffDepthIn(input.rainfall_in, input.curve_number);
+interface DetentionInflow {
+  readonly rain: DetentionRain;
+  readonly runoff: Tr55RunoffResult;
+  readonly hydrograph: HydrographResult;
+  /** Ends the hydrograph step, saying how the rain fell. */
+  readonly rainStep: string;
+  readonly issues: CalcOutput<DetentionRoutingCalcDetail>["issues"];
+  readonly cite: readonly CivilCitation[];
+}
+
+function burstInflow(input: DetentionRoutingCalcInput, rainfallIn: number): DetentionInflow {
+  const runoff = tr55RunoffDepthIn(rainfallIn, input.curve_number);
   const hydrograph = tr55UnitHydrograph(input.area_acres, runoff.runoffDepthIn, input.tc_min, input.dt_min);
+  return {
+    rain: { pattern: "single_burst" },
+    runoff,
+    hydrograph,
+    rainStep: ` Single burst: all ${rainfallIn.toFixed(2)} in of rain is taken to fall in one ${Number(hydrograph.dtMin.toFixed(3))}-minute step, however long the real storm is. Give storm to let it fall over time. Don't compare this peak with a timed storm's.`,
+    issues: [],
+    cite: [TR55_CN_CITATION],
+  };
+}
+
+function stormInflow(input: DetentionRoutingCalcInput, storm: NonNullable<DetentionRoutingCalcInput["storm"]>): DetentionInflow {
+  const { blocks: given, ...own } = storm;
+  const built = given ? null : runDesignStorm(designStormInput.parse(own));
+  const blocks: readonly StormRainBlock[] = given?.map((b) => ({ startMin: b.start_min, endMin: b.end_min, depthIn: b.depth_in })) ?? built?.detail.blocks ?? [];
+  const hydrograph = tr55StormHydrograph(input.area_acres, input.curve_number, input.tc_min, blocks, input.dt_min);
+  const runoff = tr55RunoffDepthIn(blocks.reduce((sum, b) => sum + b.depthIn, 0), input.curve_number);
+  const blockMin = stormBlockMin(blocks);
+  const wettest = Math.max(...blocks.map((b) => b.depthIn));
+  const step = Number(hydrograph.dtMin.toFixed(3));
+  const longest = 0.25 * (hydrograph.dtMin / 2 + 0.6 * input.tc_min);
+  const cite = [TR55_CN_CITATION, STORM_HYDROGRAPH_CITATION];
+  return {
+    rain: { pattern: "timed_storm", durationMin: blocks.length * blockMin, blockMin, blockCount: blocks.length },
+    runoff,
+    hydrograph,
+    rainStep: ` Timed storm: ${blocks.length} blocks of ${shownMin(blockMin)} min over ${shownMin(blocks.length * blockMin)} min, wettest ${((wettest * 60) / blockMin).toFixed(2)} in/h. Runoff comes from the rain so far, every ${step} min. Don't compare this peak with a single burst's.`,
+    issues: [
+      ...(built?.issues ?? []),
+      ...(hydrograph.dtMin > longest * (1 + 1e-9)
+        ? [{ severity: "warning" as const, message: `The ${step}-minute time step is longer than 0.25 of the unit hydrograph's time to peak (${longest.toFixed(2)} min), so the peak can read low. Leave dt_min out, or give a shorter one.`, cite: [STORM_HYDROGRAPH_CITATION] }]
+        : []),
+    ],
+    cite: [...cite, ...(built?.values[0]?.cite ?? [])],
+  };
+}
+
+function detentionInflow(input: DetentionRoutingCalcInput): DetentionInflow {
+  if (input.storm !== undefined && input.rainfall_in !== undefined) throw new RangeError("[civil/detention] give either storm or rainfall_in, not both");
+  if (input.storm !== undefined) return stormInflow(input, input.storm);
+  if (input.rainfall_in !== undefined) return burstInflow(input, input.rainfall_in);
+  throw new RangeError("[civil/detention] give storm or rainfall_in");
+}
+
+export function runDetentionRouting(input: DetentionRoutingCalcInput): CalcOutput<DetentionRoutingCalcDetail> {
+  const { rain, runoff, hydrograph, rainStep, issues, cite: inflowCite } = detentionInflow(input);
+  const rainName = rain.pattern === "timed_storm" ? "timed storm" : "single burst";
 
   const basin: DetentionBasinSpec =
     input.basin.kind === "pond"
@@ -970,13 +1181,11 @@ export function runDetentionRouting(input: DetentionRoutingCalcInput): CalcOutpu
   const routing = routeDetentionBasin({ inflow: hydrograph.points, dtMin: hydrograph.dtMin, basin, outlets });
 
   // An unsupported routing step throws before any calculated results are presented.
-  const issues: CalcOutput<DetentionRoutingCalcDetail>["issues"][number][] = [];
-
   return {
     values: [
       { key: "runoff_depth_in", label: "TR-55 runoff depth", value: runoff.runoffDepthIn, unit: "in", cite: [TR55_CN_CITATION] },
-      { key: "peak_inflow_cfs", label: "Peak inflow", value: routing.peakInflowCfs, unit: "cfs", cite: [TR55_CN_CITATION] },
-      { key: "peak_outflow_cfs", label: "Peak routed outflow", value: routing.peakOutflowCfs, unit: "cfs", cite: [MODIFIED_PULS_CITATION] },
+      { key: "peak_inflow_cfs", label: `Peak inflow, ${rainName}`, value: routing.peakInflowCfs, unit: "cfs", cite: inflowCite },
+      { key: "peak_outflow_cfs", label: `Peak routed outflow, ${rainName}`, value: routing.peakOutflowCfs, unit: "cfs", cite: [MODIFIED_PULS_CITATION] },
       { key: "attenuation_pct", label: "Peak attenuation", value: routing.attenuationPct, unit: "%", cite: [MODIFIED_PULS_CITATION] },
       { key: "peak_stage_ft", label: "Peak water surface stage", value: routing.peakStageFt, unit: "ft", cite: [MODIFIED_PULS_CITATION] },
       { key: "max_storage_ft3", label: "Maximum active storage", value: routing.maxStorageFt3, unit: "ft3", cite: [MODIFIED_PULS_CITATION] },
@@ -991,8 +1200,8 @@ export function runDetentionRouting(input: DetentionRoutingCalcInput): CalcOutpu
       },
       {
         label: "SCS inflow hydrograph",
-        detail: `Area ${input.area_acres.toFixed(2)} ac, Tc = ${input.tc_min.toFixed(1)} min -> peak inflow ${hydrograph.peakCfs.toFixed(2)} cfs at Tp = ${hydrograph.timeToPeakMin.toFixed(1)} min, volume ${hydrograph.volumeFt3.toFixed(0)} ft³ (${hydrograph.volumeAcFt.toFixed(4)} ac-ft).`,
-        cite: [TR55_CN_CITATION],
+        detail: `Area ${input.area_acres.toFixed(2)} ac, Tc = ${input.tc_min.toFixed(1)} min -> peak inflow ${hydrograph.peakCfs.toFixed(2)} cfs at ${rain.pattern === "timed_storm" ? "" : "Tp = "}${hydrograph.timeToPeakMin.toFixed(1)} min, volume ${hydrograph.volumeFt3.toFixed(0)} ft³ (${hydrograph.volumeAcFt.toFixed(4)} ac-ft).${rainStep}`,
+        cite: inflowCite,
       },
       {
         label: "Modified Puls routing",
@@ -1001,7 +1210,7 @@ export function runDetentionRouting(input: DetentionRoutingCalcInput): CalcOutpu
       },
     ],
     issues,
-    detail: { runoff, hydrograph, routing },
+    detail: { rain, runoff, hydrograph, routing },
   };
 }
 
@@ -1026,16 +1235,17 @@ export const DETENTION_ROUTING_EXAMPLE: z.input<typeof detentionRoutingInput> = 
 };
 
 export const DETENTION_ROUTING_CALC = defineCalc({
-  id: "civil.detention_routing",
-  version: "1.1.1",
+  id: DETENTION_ROUTING_CALC_ID,
+  version: DETENTION_ROUTING_VERSION,
   domain: "civil",
   title: "TR-55 runoff and Modified Puls detention routing",
   summary:
-    "Computes USDA NRCS TR-55 Curve Number runoff depth, SCS dimensionless unit hydrograph, and Modified Puls stage-storage-discharge detention routing for open ponds or underground chamber vaults. Routing outside the modeled storage-indication range is refused; no overflow or emptying path is invented.",
+    "Computes USDA NRCS TR-55 Curve Number runoff depth, SCS dimensionless unit hydrograph, and Modified Puls stage-storage-discharge detention routing for open ponds or underground chamber vaults. Give `storm` to let the rain fall over time, from a design storm's inputs or its blocks; `rainfall_in` is a single burst, whose peak reads far higher. Routing outside the modeled storage-indication range is refused; no overflow or emptying path is invented.",
   codeFamily: null,
   needsModel: false,
   input: detentionRoutingInput,
   example: DETENTION_ROUTING_EXAMPLE,
+  references: DETENTION_ROUTING_REFERENCES,
   run: (input) => runDetentionRouting(input),
 });
 

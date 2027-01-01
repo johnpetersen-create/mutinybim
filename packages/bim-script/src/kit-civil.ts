@@ -160,6 +160,24 @@ const lengthMm = (value: Measure | number, what: string) => Math.round(lengthOpt
 const lengthFt = (value: Measure | number, what: string) => lengthOptionIn(value, "ft", what);
 const lengthIn = (value: Measure | number, what: string) => lengthOptionIn(value, "in", what);
 
+/** A design storm's options as `civil.design_storm` reads them. */
+const designStormInputs = (spec: Partial<CivilDesignStormSpec>) => ({
+  ...(spec.durationMin !== undefined ? { duration_min: spec.durationMin } : {}),
+  ...(spec.stepMin !== undefined ? { step_min: spec.stepMin } : {}),
+  ...(spec.returnPeriodYr !== undefined ? { return_period_yr: spec.returnPeriodYr } : {}),
+  ...(spec.depths !== undefined
+    ? { depths: spec.depths.map((d) => ({ duration_min: d.durationMin, depth_in: lengthIn(d.depth, `${d.durationMin}-minute rainfall depth`) })) }
+    : {}),
+});
+
+/** Passes on whatever was given, so the calc refuses a storm with both blocks and a duration. */
+const detentionStormInputs = (storm: Partial<CivilDesignStormSpec & CivilStormBlocksSpec>) => ({
+  ...designStormInputs(storm),
+  ...(storm.blocks !== undefined
+    ? { blocks: storm.blocks.map((b, i) => ({ start_min: b.startMin, end_min: b.endMin, depth_in: lengthIn(b.depth, `Storm block ${i + 1} depth`) })) }
+    : {}),
+});
+
 /** A minimum a check measures against. A damaged one must stop the script: read as zero, it would pass everything. */
 function minimumIn(value: Measure | number, unit: "ft" | "in", what: string): number {
   const amount = lengthOptionIn(value, unit, what);
@@ -355,6 +373,9 @@ const PRESSURE_HYDRAULICS_OPTIONS = knownOptionKeys<CivilPressureHydraulicsSpec>
   length: true, diameter: true, flowGpm: true, hazenWilliamsC: true, material: true, inletPressurePsi: true, elevationChange: true, fitting: true,
   testPressurePsi: true, soilBearingPsf: true, safetyFactor: true, coverDepth: true, soilUnitWeightPcf: true, soilFrictionAngleDeg: true,
 });
+const DETENTION_ROUTING_OPTIONS = knownOptionKeys<CivilDetentionRoutingSpec>({ area: true, storm: true, rainfallIn: true, curveNumber: true, tcMin: true, dtMin: true, basin: true, outlets: true });
+const DETENTION_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec & CivilStormBlocksSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true, blocks: true });
+const STORM_BLOCK_OPTIONS = knownOptionKeys<CivilStormBlocksSpec["blocks"][number]>({ startMin: true, endMin: true, depth: true });
 const GROUNDCOVER_OPTIONS = knownOptionKeys<CivilGroundcoverSpec>({ level: true, points: true, holes: true, depth: true, top: true, species: true, mark: true, id: true });
 
 /** The Civil add-on's landscape library ids (`landscape-library.ts`). Stored in models: never renamed. */
@@ -852,11 +873,23 @@ export interface CivilDesignStormSpec {
   readonly depths?: readonly { readonly durationMin: number; readonly depth: Measure | number }[];
 }
 
+/** Rain by block, from 0 min, all one length. Dry time is a block with no rain. A plain number is inches. */
+export interface CivilStormBlocksSpec {
+  readonly blocks: readonly { readonly startMin: number; readonly endMin: number; readonly depth: Measure | number }[];
+}
+
 export interface CivilDetentionRoutingSpec {
   readonly area: Measure | number;
-  readonly rainfallIn: number;
+  /** Rain that falls over time: what `civil.designStorm` takes, or blocks. Give this or `rainfallIn`. */
+  readonly storm?: CivilDesignStormSpec | CivilStormBlocksSpec;
+  /** All the rain as a single burst in one time step. Its peak reads far higher than a timed storm's. Give this or `storm`. */
+  readonly rainfallIn?: number;
   readonly curveNumber: number;
   readonly tcMin: number;
+  /**
+   * Time step. For a storm it is, by default, the longest that divides a block evenly and is no longer than 0.133 Tc.
+   * One longer than 0.25 of the unit hydrograph's time to peak is warned about. It need not divide the block: no rain is lost.
+   */
   readonly dtMin?: number;
   readonly basin: Record<string, unknown>;
   readonly outlets: readonly Record<string, unknown>[];
@@ -2440,31 +2473,38 @@ export const civil = {
 
   /**
    * Builds an alternating-block design storm from rainfall depths by duration (`civil.design_storm`), so every
-   * shorter duration inside it holds its published depth. `total_depth_in` is the rainfall for `civil.detentionRouting`.
+   * shorter duration inside it holds its published depth.
+   * To run it into a basin, give the same spec to `civil.detentionRouting` as `storm`, not its total depth.
    */
   designStorm(ctx: ScriptContext, spec: CivilDesignStormSpec): RunResult {
     assertKnownOptions(spec, DESIGN_STORM_OPTIONS, "civil.designStorm");
     for (const d of spec.depths ?? []) assertKnownOptions(d, STORM_DEPTH_OPTIONS, "civil.designStorm rainfall depth");
     return ctx.calc({
       calc: "civil.design_storm",
-      inputs: {
-        duration_min: spec.durationMin,
-        ...(spec.stepMin !== undefined ? { step_min: spec.stepMin } : {}),
-        ...(spec.returnPeriodYr !== undefined ? { return_period_yr: spec.returnPeriodYr } : {}),
-        ...(spec.depths !== undefined
-          ? { depths: spec.depths.map((d) => ({ duration_min: d.durationMin, depth_in: lengthIn(d.depth, `${d.durationMin}-minute rainfall depth`) })) }
-          : {}),
-      },
+      inputs: designStormInputs(spec),
     });
   },
 
-  /** Runs TR-55 CN runoff and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`). Returns a failed run if the routing step leaves the modeled storage range. */
+  /**
+   * Runs TR-55 CN runoff and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
+   * Give `storm` to let the rain fall over time. `rainfallIn` drops it all in one burst. Give an existing and a proposed
+   * site the same kind of rain, as a burst's peak and a timed storm's aren't comparable. Returns a failed run if the
+   * routing step leaves the modeled storage range.
+   */
   detentionRouting(ctx: ScriptContext, spec: CivilDetentionRoutingSpec): RunResult {
+    assertKnownOptions(spec, DETENTION_ROUTING_OPTIONS, "civil.detentionRouting");
+    const storm: Partial<CivilDesignStormSpec & CivilStormBlocksSpec> | undefined = spec.storm;
+    if (storm) {
+      assertKnownOptions(storm, DETENTION_STORM_OPTIONS, "civil.detentionRouting storm");
+      for (const d of storm.depths ?? []) assertKnownOptions(d, STORM_DEPTH_OPTIONS, "civil.detentionRouting storm rainfall depth");
+      for (const b of storm.blocks ?? []) assertKnownOptions(b, STORM_BLOCK_OPTIONS, "civil.detentionRouting storm block");
+    }
     return ctx.calc({
       calc: "civil.detention_routing",
       inputs: {
         area_acres: areaAcres(spec.area, "Drainage area"),
-        rainfall_in: spec.rainfallIn,
+        ...(spec.rainfallIn !== undefined ? { rainfall_in: spec.rainfallIn } : {}),
+        ...(storm !== undefined ? { storm: detentionStormInputs(storm) } : {}),
         curve_number: spec.curveNumber,
         tc_min: spec.tcMin,
         ...(spec.dtMin !== undefined ? { dt_min: spec.dtMin } : {}),

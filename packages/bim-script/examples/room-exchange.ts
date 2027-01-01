@@ -9,6 +9,7 @@ export default defineScript({
   parameters: {
     spaceId: { type: "text", label: "Space ID", default: "sp-217" },
     withRadiation: { type: "boolean", label: "Review radiant and operative temperatures", default: false },
+    withOutdoorAir: { type: "boolean", label: "Review outdoor air mixed into the live supply", default: false },
     withLiveJets: { type: "boolean", label: "Request variable-flow jets with terminals", default: false },
     withTerminals: { type: "boolean", label: "Use the approved case's air terminals", default: false },
     caseId: { type: "text", label: "Host thermal case ID", default: "example-only" },
@@ -17,13 +18,13 @@ export default defineScript({
     intervals: { type: "number", label: "Intervals", default: 2 },
     substeps: { type: "number", label: "Air steps per interval", default: 600 },
   },
-  run(ctx, { spaceId, caseId, maxCellM, start, intervals, substeps, withLiveJets, withRadiation, withTerminals }) {
+  run(ctx, { spaceId, caseId, maxCellM, start, intervals, substeps, withOutdoorAir, withLiveJets, withRadiation, withTerminals }) {
     if (!ctx.model.find(spaceId)) {
       ctx.report("Input", "Select a sealed rectangular space in the active model and supply its host thermal case ID.");
       return;
     }
     ctx.report("Review the exchange before running", thermal.planRoomExchange(ctx, {
-      spaceId, caseId, maxCellM, start, intervals, substeps, withLiveJets, withRadiation, withTerminals,
+      spaceId, caseId, maxCellM, start, intervals, substeps, withOutdoorAir, withLiveJets, withRadiation, withTerminals,
     }));
   },
 });

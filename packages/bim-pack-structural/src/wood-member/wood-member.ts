@@ -30,7 +30,7 @@ import { adjustedValues, memberSourceLine, memberValueSetSchema, sectionOf, serv
  */
 
 export const WOOD_MEMBER_CALC_ID = "struct.wood_member";
-export const WOOD_MEMBER_VERSION = "1.0.0";
+export const WOOD_MEMBER_VERSION = "1.1.0";
 
 type Citation = CalcOutput<unknown>["values"][number]["cite"][number];
 
@@ -96,6 +96,8 @@ export const woodMemberInputSchema = z.strictObject({
   storage_live_load: z.boolean().default(false),
   top_edge: edge("top"),
   bottom_edge: edge("bottom").optional(),
+  /** Glulam's Ey,min. Needed where an edge in compression is held only at intervals: the beam buckles about its weak axis. */
+  weak_axis_emin_psi: z.number().finite().min(100_000).max(2_000_000).optional(),
   ...serviceShape,
   /** Leave out load within one depth of a support, as the NDS permits when the member bears on one face and is loaded on the other. */
   shear_near_supports: z.enum(["counted", "left_out"]).default("counted"),
@@ -359,15 +361,21 @@ export function woodMember(i: WoodMemberParsed, edition: NdsEdition): { readonly
   /* Bending. */
   const buckling = i.plies_buckle_as_one ? breadth : section?.thicknessIn ?? breadth;
   const clOf = (edgeInput: WoodMemberParsed["top_edge"], spanIn: number) => {
-    if (joist || !adj || edgeInput === "continuously_braced" || depth <= buckling) return { rb: 0, cl: () => 1 };
+    if (joist || !adj || edgeInput === "continuously_braced" || depth <= buckling) return { rb: 0, cl: () => 1, noEmin: false };
     const lu = edgeInput === "at_supports" ? spanIn : Math.min(spanIn, edgeInput.unbraced_length_ft * 12);
     const rb = Math.sqrt((effectiveLength(lu, depth, "other") * depth) / buckling ** 2);
-    const fbE = (1.2 * adj.emin) / rb ** 2;
-    return { rb, cl: (fbStar: number) => beamStabilityFactor(fbE, fbStar) };
+    // Lateral buckling is out of plane, so glulam takes its weak-axis Emin (Ey,min), with the same factors as Ex,min.
+    const weak = i.values.family === "glulam" ? i.weak_axis_emin_psi : undefined;
+    const noEmin = i.values.family === "glulam" && weak === undefined;
+    const emin = i.values.family === "glulam" && weak !== undefined ? (adj.emin / i.values.ex_min_psi) * weak : adj.emin;
+    const fbE = (1.2 * emin) / rb ** 2;
+    return { rb, cl: (fbStar: number) => beamStabilityFactor(fbE, fbStar), noEmin };
   };
   const glulam = i.values.family === "glulam" ? i.values : null;
   const cvOf = (lengthIn: number) => (glulam ? Math.min(1, ((21 / (lengthIn / 12)) * (12 / depth) * (5.125 / Math.min(breadth, 10.75))) ** (1 / (glulam.southern_pine ? 20 : 10))) : adj?.factors.cv ?? 1);
   let worstRb = 0;
+  // The edges in compression whose buckling can't be worked out for want of Ey,min.
+  const noEmin = new Set<"top" | "bottom">();
   const spanResults: MemberSpanResult[] = [];
   const creep = i.creep_factor ?? (i.wet_service ? 2 : 1.5);
   const gravity = loadCombinations({ method: "ASD", edition: i.asce7.edition, present: present.filter((c) => c !== "W" && c !== "Wu" && c !== "Ev" && c !== "Eh") });
@@ -394,6 +402,8 @@ export function woodMember(i: WoodMemberParsed, edition: NdsEdition): { readonly
     const [pos, neg] = ([1, -1] as const).map((sign) => { const e = search(s, combinations, moment, [sign], limit(sign)); return e.value > 1e-3 ? e : null; }) as [MemberExtreme | null, MemberExtreme | null];
     if (pos) worstRb = Math.max(worstRb, top.rb);
     if (neg) worstRb = Math.max(worstRb, bottom.rb);
+    if (pos && top.noEmin) noEmin.add("top");
+    if (neg && bottom.noEmin) noEmin.add("bottom");
     const shear = search(s, combinations, shearOf, [1, -1], (c) => (joist ? joist.shear_lb * c.cd : ((adj?.fv(c) ?? 0) * (section?.areaIn2 ?? 0)) / 1.5));
     const chord = (u: Unit, x: number) => {
       const y = (z0: number) => u.response.at(z0).y;
@@ -421,12 +431,13 @@ export function woodMember(i: WoodMemberParsed, edition: NdsEdition): { readonly
   const bendCite = joist ? cite("7.3.1", "adjusted I-joist resistances") : cite("3.3.1", "bending stress within the adjusted bending design value");
   const posW = worstSpan((s) => s.positive);
   const negW = worstSpan((s) => s.negative);
-  if (posW) checks.push({ key: "bending_positive", label: "Bending, bottom in tension", utilisation: posW.e.utilisation, cite: [bendCite], ...momentWords(posW) });
+  for (const edgeName of noEmin) open.push(`The ${edgeName} edge is in compression and held only at intervals. State weak_axis_emin_psi, the glulam's Ey,min: the bending check on that edge is left out without it.`);
+  if (posW && !noEmin.has("top")) checks.push({ key: "bending_positive", label: "Bending, bottom in tension", utilisation: posW.e.utilisation, cite: [bendCite], ...momentWords(posW) });
   if (negW) {
     if (joist && i.bottom_edge !== "continuously_braced") open.push("The bottom flange is in compression over a support or beside an overhang. An I-joist's compression flange must be held along its length there: state bottom_edge \"continuously_braced\" once something holds it, or design the flange by the maker's method.");
     if (!joist && i.bottom_edge === undefined) open.push("The top is in tension somewhere (over a support, in an overhang, or under uplift), so the bottom edge can buckle. State bottom_edge. The checks here take it as held only at the supports.");
     if (glulam && !adj?.fbNeg) open.push("The top is in tension somewhere and the glulam set gives no Fbx-. State fbx_neg_psi from the layup's source: Fbx+ does not apply with the tension laminations on the wrong face.");
-    else checks.push({ key: "bending_negative", label: "Bending, top in tension", utilisation: negW.e.utilisation, cite: [bendCite], ...momentWords(negW) });
+    else if (!noEmin.has("bottom")) checks.push({ key: "bending_negative", label: "Bending, top in tension", utilisation: negW.e.utilisation, cite: [bendCite], ...momentWords(negW) });
   }
   if (worstRb > 0) checks.push({ key: "slenderness", label: "Beam slenderness", utilisation: worstRb / RB_MAX, cite: [cite("3.3.3.7", "slenderness ratio at most 50")], ...say(() => `RB ${worstRb.toFixed(1)} vs ${RB_MAX}`) });
 

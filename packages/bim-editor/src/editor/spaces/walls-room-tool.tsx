@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { boundingElementWords, lengthText, previewRoomFromWalls, previewWallGapRepair, spaceAt, unitSystemOf, type Command, type ElementId, type ModelState, type Vec2, type ViewOnPaper, type WallGapRepairPreview } from '@permitzip/bim-kernel'
+import { boundingElementWords, lengthText, previewRoomPlacement, previewWallGapRepair, spaceAt, unitSystemOf, type Command, type ElementId, type ModelState, type Vec2, type ViewOnPaper, type WallGapRepairPreview } from '@permitzip/bim-kernel'
 import { Button, Card } from '@permitzip/bim-ui'
 import { measureIn } from '@permitzip/bim-units'
 import { newElementId } from '../placement'
@@ -22,8 +22,8 @@ export type WallsRoomHover =
   | { readonly kind: 'gap'; readonly message: string; readonly at: Vec2 | null; readonly elementId: ElementId | null }
 
 export function wallsRoomHover(model: ModelState, levelId: ElementId, seed: Vec2): WallsRoomHover {
-  const found = previewRoomFromWalls(model.elements, levelId, seed)
-  if (!found.ok) return { kind: 'gap', message: found.message, at: found.gap?.at ?? null, elementId: found.gap?.elementId ?? null }
+  const found = previewRoomPlacement(model.elements, levelId, seed)
+  if (!found.ok) return { kind: 'gap', message: found.message, at: found.gap?.at ?? null, elementId: found.gap?.elementId ?? found.inWall ?? null }
   const there = spaceAt(model.elements, levelId, seed)
   const label = there ? [there.name, there.number].filter((t) => t.trim() !== '').join(' ') : ''
   if (there && there.bounds.kind === 'bounded') return { kind: 'taken', outline: found.outline, message: `${label || 'A space'} already fills this room` }

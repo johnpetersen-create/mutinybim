@@ -52,3 +52,13 @@ test("find synchronization without knowing its name", () => {
   for (const query of ["upstream synchronization", "list tracked sources", "available model updates", "cross model sync status"])
     expect(searchReference(query, 3).map(h => h.name)).toContain("branches.reconciliationUpdates");
 });
+
+test("separates personal unlink from review, adoption and source reads", () => {
+  const unlink = { source: "survey", destination: 3, unlink: true };
+  expect(reconciliationCall("design", unlink).values).toEqual(unlink);
+  for (const bad of [{ revision: 1 }, { destination: undefined }, { name: "Review" }, { "keep.datum": true },
+    { markReviewed: true }, { includeDependencies: true }, { focus: "edits" }])
+    expect(reconciliationValuesSchema.safeParse({ ...unlink, ...bad }).success).toBe(false);
+  expect(reconciliationCall("design", { source: "survey", includeDependencies: true,
+    choices: [{ id: "door", action: "adopt" }] }).values).toEqual({ source: "survey", includeDependencies: true, "adopt.door": true });
+});

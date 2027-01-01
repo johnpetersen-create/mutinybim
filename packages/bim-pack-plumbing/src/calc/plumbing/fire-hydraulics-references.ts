@@ -4,7 +4,7 @@ import { FIRE_HYDRAULICS_CALC_ID, FIRE_HYDRAULICS_CALC_VERSION } from "./fire-hy
 
 /**
  * Four hand-worked NFPA 13 (2022) reference cases for `plumbing.fire_hydraulics`,
- * pinned to calc version 1.0.0:
+ * pinned to the calc version:
  *  1. Light Hazard (0.10 gpm/ft²) wet Sch 40 steel (C=120) — PASS
  *  2. Ordinary Hazard Grp 2 (0.20 gpm/ft²) wet Sch 10 steel with 30 ft elevation,
  *     inside/outside hose, and 12 psi RPZ backflow preventer — PASS

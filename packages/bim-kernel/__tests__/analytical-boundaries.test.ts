@@ -14,7 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { convert } from "@permitzip/bim-units";
-import { asElementId, DEFAULT_SETTINGS, type BimElement, type Ceiling, type ElementId, type Level, type ModelState, type Opening, type Slab, type Space, type SpaceSeparator, type Vec2, type Wall, type WallBodyPoint } from "../src";
+import { asElementId, DEFAULT_SETTINGS, type BimElement, type Ceiling, type ElementId, type Level, type ModelState, type Opening, type Room, type Slab, type Space, type SpaceSeparator, type Vec2, type Wall, type WallBodyPoint } from "../src";
 import {
   DEFAULT_SPACE_HEIGHT_MM,
   detectOutlineReflexVertices,
@@ -914,6 +914,107 @@ describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
         isAmbiguousDefault: false,
       });
     });
+
+    describe("single-story suspended ceilings", () => {
+      const l1 = makeLevel("L1", "Level 1", 0);
+      const rect: Vec2[] = [
+        { x: 0, y: 0 },
+        { x: 4000, y: 0 },
+        { x: 4000, y: 4000 },
+        { x: 0, y: 4000 },
+      ];
+      const roof = {
+        id: asElementId("roof"), kind: "architecture.roof", version: 1, authoredRev: {},
+        partition: { level: "Level 1", zone: "Z1", discipline: "architecture" },
+        levelId: l1.id, outline: rect, thicknessMm: 200, baseOffsetMm: 3100,
+        slope: { directionDeg: 0, rise: 0 },
+      } as unknown as BimElement;
+      const clg: Ceiling = {
+        id: asElementId("clg-1"),
+        kind: "ceiling",
+        version: 1,
+        authoredRev: {},
+        levelId: l1.id,
+        outline: rect,
+        form: "flat",
+        heightMm: 2400,
+      };
+      const room = makeOutlineSpace("room", "101", "Studio", l1.id, rect);
+
+      it("identifies the top by its category and source", () => {
+        const ceilingOnly = extractSpaceAnalyticalBoundaries(makeModel([l1, clg, room]), room.id);
+        const top = ceilingOnly?.surfaces.find((s) => s.category === "roof" || s.category === "ceiling");
+        expect(ceilingOnly?.verticalBounds).toMatchObject({
+          heightMm: 2400,
+          source: "ceiling_surface",
+          ceilingElementId: clg.id,
+          hasRoofAbove: false,
+        });
+        expect(top).toMatchObject({
+          id: "room:ceiling",
+          category: "ceiling",
+          adjacency: { kind: "outside" },
+          sourceElementId: clg.id,
+        });
+        expect(top?.verticesMm.every((v) => v[2] === 2400)).toBe(true);
+
+        const roofOnly = extractSpaceAnalyticalBoundaries(makeModel([l1, roof, room]), room.id);
+        const roofTop = roofOnly?.surfaces.find((s) => s.category === "roof" || s.category === "ceiling");
+        expect(roofTop).toMatchObject({ id: "room:roof", category: "roof", adjacency: { kind: "outside" }, sourceElementId: roof.id });
+      });
+
+      it("keeps the roof as the exterior assembly at the suspended ceiling height", () => {
+        const result = extractSpaceAnalyticalBoundaries(makeModel([l1, clg, roof, room]), room.id)!;
+        expect(result.verticalBounds).toMatchObject({
+          heightMm: 2400, source: "ceiling_surface", ceilingElementId: clg.id, hasRoofAbove: true,
+        });
+        const top = result.surfaces.find((s) => s.id === "room:roof")!;
+        expect(top).toMatchObject({ category: "roof", adjacency: { kind: "outside" }, sourceElementId: roof.id });
+        expect(top.verticesMm.every((v) => v[2] === 2400)).toBe(true);
+      });
+
+      it("leaves the exterior fallback in place for explicit room heights", () => {
+        const override = { ...room, ceilingHeightMm: 2500 };
+        const result = extractSpaceAnalyticalBoundaries(makeModel([l1, clg, override]), room.id)!;
+        expect(result.verticalBounds.source).toBe("ceiling_height");
+        expect(result.surfaces.find(s => s.category === "roof")?.verticesMm.every(v => v[2] === 2500)).toBe(true);
+      });
+
+      it("resolves a ceiling and a separate roof independently in either room order", () => {
+        const a: Room = {
+          id: asElementId("a"), kind: "room", version: 1, authoredRev: {},
+          number: "1", name: "A", outline: rect, areaSqM: 16,
+        };
+        const b: Room = {
+          ...a, id: asElementId("b"), number: "2", name: "B",
+          outline: rect.map(({ x, y }) => ({ x: x + 6000, y })),
+        };
+        const roofB = { ...roof, outline: b.outline };
+        for (const roomIds of [[a.id, b.id], [b.id, a.id]]) {
+          const suite: Space = { ...room, bounds: { kind: "rooms", roomIds } };
+          const model = makeModel([l1, a, b, clg, roofB, suite]);
+          const result = extractSpaceAnalyticalBoundaries(model, suite.id)!;
+          const ceilingTop = result.surfaces.find((s) => s.id === "room:outline:0:ceiling");
+          const roofTop = result.surfaces.find((s) => s.id === "room:outline:1:roof");
+          expect(result.verticalBounds).toMatchObject({ heightMm: 2400, ceilingElementId: clg.id });
+          expect(result.outlineBounds?.map(b => b.heightMm)).toEqual([2400, 3100]);
+          expect(ceilingTop).toMatchObject({ category: "ceiling", adjacency: { kind: "outside" }, sourceElementId: clg.id });
+          expect(roofTop).toMatchObject({ category: "roof", adjacency: { kind: "outside" }, sourceElementId: roof.id });
+          expect(ceilingTop?.verticesMm.every((v) => v[2] === 2400)).toBe(true);
+          expect(roofTop?.verticesMm.every((v) => v[2] === 3100)).toBe(true);
+          expect(result.watertight).toBe(true);
+          expect(result.volumeM3).toBeCloseTo(16 * (2.4 + 3.1), 5);
+
+          const walls = [a, b].map((r, i) => makeWall("wall-" + i, l1.id, l1.name,
+            r.outline[0]!, r.outline[1]!, { height: i === 0 ? 2600 : 3200 }));
+          const wallModel = makeModel([l1, a, b, suite, ...walls]);
+          const byWall = extractSpaceAnalyticalBoundaries(wallModel, suite.id)!;
+          expect(byWall.outlineBounds?.map(b => b.heightMm)).toEqual([2600, 3200]);
+          expect(byWall.verticalBounds).toEqual(resolveSpaceVerticalBounds(wallModel, suite));
+          expect(byWall.volumeM3).toBeCloseTo(16 * (2.6 + 3.2), 5);
+        }
+      });
+    });
   });
 
   describe("3. Sloped walls (Wall.bodyProfile) + sloped roof/ceiling polygon", () => {
@@ -966,19 +1067,20 @@ describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
 
       const eastWall = res.surfaces.find((s) => s.id === "sp-shed:wall:1")!;
       const westWall = res.surfaces.find((s) => s.id === "sp-shed:wall:3")!;
-      const roof = res.surfaces.find((s) => s.category === "roof")!;
+      const top = res.surfaces.find((s) => s.category === "ceiling")!;
 
       // Trapezoidal east & west walls: 4 m * (2.8 + 4.0) / 2 = 13.6 m²
       expect(eastWall.grossAreaM2).toBeCloseTo(13.6, 4);
       expect(westWall.grossAreaM2).toBeCloseTo(13.6, 4);
 
-      // Sloped roof: tilt = atan(0.3) ≈ 16.699°, facing South (azimuth 180°), area = 6 * hypot(4, 1.2) ≈ 25.0567 m²
+      // Sloped ceiling: tilt = atan(0.3) ≈ 16.699°, facing South (azimuth 180°), area = 6 * hypot(4, 1.2) ≈ 25.0567 m²
       const expectedTilt = (Math.atan(0.3) * 180) / Math.PI;
-      expect(roof.tiltDeg).toBeGreaterThan(0);
-      expect(roof.tiltDeg).toBeCloseTo(expectedTilt, 2);
-      expect(roof.azimuthDeg).toBeCloseTo(180, 2);
-      expect(roof.grossAreaM2).toBeCloseTo(6 * Math.hypot(4, 1.2), 4);
-      expect(roof.normal[2]).toBeGreaterThan(0);
+      expect(top.tiltDeg).toBeGreaterThan(0);
+      expect(top.tiltDeg).toBeCloseTo(expectedTilt, 2);
+      expect(top.azimuthDeg).toBeCloseTo(180, 2);
+      expect(top.grossAreaM2).toBeCloseTo(6 * Math.hypot(4, 1.2), 4);
+      expect(top.normal[2]).toBeGreaterThan(0);
+      expect(top.sourceElementId).toBe(slopedCeiling.id);
     });
 
     describe("a flat office ceiling under a gable", () => {

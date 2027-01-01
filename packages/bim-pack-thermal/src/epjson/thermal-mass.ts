@@ -234,7 +234,13 @@ export function extractMassBearingMaterialProps(mat: MaterialDef | null | undefi
 }
 
 /** What an assembly is worked out from: an analytical surface, or an element being inspected without one. */
-export type AssemblySurface = Pick<AnalyticalSurface, "id" | "category" | "sourceElementId" | "materialLayerSetId" | "uValue" | "rValue">;
+export type AssemblySurface = Pick<AnalyticalSurface, "id" | "category" | "sourceElementId" | "materialLayerSetId" | "uValue" | "rValue"> &
+  Partial<Pick<AnalyticalSurface, "adjacency">>;
+
+/** An outdoor ceiling is the thermal envelope even when no physical roof is modeled. */
+export function thermalCategory(surface: Pick<AssemblySurface, "category" | "adjacency">): AnalyticalSurface["category"] {
+  return surface.category === "ceiling" && surface.adjacency?.kind === "outside" ? "roof" : surface.category;
+}
 
 /**
  * Resolve an explicitly authored `material.id` for an analytical surface from:
@@ -503,7 +509,7 @@ export function resolveSurfaceThermalAssembly(
           : `layer set ${setId} has no layer thicker than 0 mm`;
       const fallback = targetMaterialRSi !== null ? "the authored R/U-value is used without its layers' mass" : "the category default construction is used, no resistance is made up for it";
       warnings.push(`Thermal: ${issue}; ${fallback}.`);
-      const base = targetMaterialRSi !== null ? noMassAssembly(targetMaterialRSi, warnings) : defaultAssembly(surface.category, warnings);
+      const base = targetMaterialRSi !== null ? noMassAssembly(targetMaterialRSi, warnings) : defaultAssembly(thermalCategory(surface), warnings);
       const layerSetStatus = !set ? "not-registered" : missing.length > 0 ? "incomplete" : "no-usable-layers";
       return { ...base, layerSetId: setId, layerSetMissing: missing, layerSetIssue: issue, layerSetStatus, ...(targetMaterialRSi !== null ? { authoredTarget: true } : {}) };
     }
@@ -611,7 +617,7 @@ export function resolveSurfaceThermalAssembly(
   }
 
   // 4. Category ASHRAE baseline fallback
-  return defaultAssembly(surface.category, warnings);
+  return defaultAssembly(thermalCategory(surface), warnings);
 }
 
 function noMassAssembly(targetMaterialRSi: number, warnings: string[]): ResolvedSurfaceThermalAssembly {

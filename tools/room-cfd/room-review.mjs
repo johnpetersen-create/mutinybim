@@ -26,7 +26,7 @@ const binding = z.strictObject({
   epw:z.string().min(1).optional(),
 });
 
-function load(file,limit) {
+export function load(file,limit) {
   const fd = openSync(file,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
@@ -65,12 +65,20 @@ function printable(value) {
     c => "\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
 }
 
+export function roomSummary(receipt) {
+  const {epJSON,epw,...summary} = receipt;
+  return {...summary,zone:Object.keys(epJSON.Zone),surfaces:Object.keys(epJSON["BuildingSurface:Detailed"] ?? {}),
+    weather:epw ? epw.split("\n",1)[0].slice(0,256) : "Design day",clock:epJSON.Timestep};
+}
+
 export async function terminalReview(receipt,signal) {
+  return confirmSummary(receipt,signal,roomSummary);
+}
+
+export async function confirmSummary(receipt,signal,summary) {
   const {stdin,stderr} = process;
   if (!stdin.isTTY || !stderr.isTTY) throw Error("Approval requires a local operator terminal.");
-  const {epJSON,epw,...summary} = receipt;
-  stderr.write(printable({...summary,zone:Object.keys(epJSON.Zone),surfaces:Object.keys(epJSON["BuildingSurface:Detailed"] ?? {}),
-    weather:epw ? epw.split("\n",1)[0].slice(0,256) : "Design day",clock:epJSON.Timestep})+"\n");
+  stderr.write(printable(summary(receipt))+"\n");
   stderr.write("Verify the case file, boundary mapping, weather, loads and resource limits.\n");
   const prompt = createInterface({input:stdin,output:stderr,terminal:true});
   const stop = new AbortController();

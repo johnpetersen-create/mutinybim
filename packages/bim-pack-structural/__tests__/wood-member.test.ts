@@ -205,6 +205,31 @@ describe("engineered members", () => {
   });
 });
 
+describe("glulam held sideways only at intervals", () => {
+  const values = { id: "SAMPLE-GL", family: "glulam", species: "SAMPLE", combination: "SAMPLE", fbx_pos_psi: 2400, fvx_psi: 265, fc_perp_x_psi: 650, ex_psi: 1_800_000, ex_min_psi: 950_000, southern_pine: false, source: { document: "SAMPLE", edition: "none", table: "none" } } as const;
+  const beam = { ...simple, values, nominal: undefined, plies: 1, thickness_in: 3.125, depth_in: 18, top_edge: "at_supports" } as const;
+
+  test("without Ey,min the bending check is left out and the design is incomplete", () => {
+    const o = runWoodMember(beam);
+    expect(messages(o)).toMatch(/weak_axis_emin_psi/);
+    expect(o.detail?.checks.some((c) => c.key === "bending_positive")).toBe(false);
+    expect(status(o)).toBe("incomplete");
+  });
+
+  test("CL takes Ey,min, not Ex,min", () => {
+    const pos = design({ ...beam, weak_axis_emin_psi: 830_000 }).d.spans[0]?.positive;
+    // lu/d = 6.7, under 7: le = 2.06 lu (Table 3.3.3, any other loading).
+    const fbE = (1.2 * 830_000) / ((2.06 * 120 * 18) / 3.125 ** 2);
+    const a = fbE / 2400;
+    const cl = (1 + a) / 1.9 - Math.sqrt(((1 + a) / 1.9) ** 2 - a / 0.95);
+    expect((pos?.limit ?? 0) / ((3.125 * 18 ** 2) / 6)).toBeCloseTo(2400 * cl, 6);
+  });
+
+  test("a braced edge needs no Ey,min", () => {
+    expect(messages(runWoodMember({ ...beam, top_edge: "continuously_braced" }))).not.toMatch(/weak_axis_emin_psi/);
+  });
+});
+
 describe("editions and refusals", () => {
   test("2024 gives the same strengths and its own clause numbers", () => {
     const [a, b] = [design(twoSpan), design({ ...twoSpan, nds: { ...twoSpan.nds, edition: "2024" } })];

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { unitSystemOf, wallBaseAtMm, type BimElement } from "@permitzip/bim-kernel";
-import type { RuleContext, RuleDef } from "@permitzip/bim-pack/runtime";
+import type { RuleContext } from "@permitzip/bim-pack/runtime";
 import { isCladdingSystem, isHeadFlashingSpecified } from "../envelope";
 import {
   liveOpeningWorldPoint,
@@ -14,7 +14,7 @@ import {
   wallLengthMm,
 } from "../geometry";
 import { ARCH_SHARED_PARAM, RESIDENTIAL_LINT, RESIDENTIAL_PACK_ID, RESIDENTIAL_PARAM } from "../ids";
-import { emitFinding } from "../shared";
+import { type ScreeningRule, emitFinding } from "../shared";
 
 function isCladOrExternalWall(ctx: RuleContext, wall: BimElement): boolean {
   const sys = readStringValue(ctx.model.elements, wall, RESIDENTIAL_PARAM.claddingSystem);
@@ -35,7 +35,7 @@ function exteriorOpening(ctx: RuleContext, el: BimElement) {
   return { host, span, pt, name };
 }
 
-export const EXTERIOR_OPENING_BOUNDS_RULE: RuleDef = {
+export const EXTERIOR_OPENING_BOUNDS_RULE: ScreeningRule = {
   id: RESIDENTIAL_LINT.exteriorOpeningBounds,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -44,9 +44,10 @@ export const EXTERIOR_OPENING_BOUNDS_RULE: RuleDef = {
   scope: "element",
   kinds: ["opening"],
   reads: ["wall", "level", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     const opening = exteriorOpening(ctx, el);
     if (!opening) return;
+    screened?.();
     const { host, span, pt, name } = opening;
     const boundIssues = openingExceedsWallBounds(host, span, unitSystemOf(ctx.model));
     if (boundIssues.length > 0) {
@@ -62,7 +63,7 @@ export const EXTERIOR_OPENING_BOUNDS_RULE: RuleDef = {
   },
 };
 
-export const EXTERIOR_OPENING_FLASHING_RULE: RuleDef = {
+export const EXTERIOR_OPENING_FLASHING_RULE: ScreeningRule = {
   id: RESIDENTIAL_LINT.exteriorOpeningFlashing,
   version: 2,
   pack: RESIDENTIAL_PACK_ID,
@@ -71,9 +72,10 @@ export const EXTERIOR_OPENING_FLASHING_RULE: RuleDef = {
   scope: "element",
   kinds: ["opening"],
   reads: ["wall", "level", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     const opening = exteriorOpening(ctx, el);
     if (!opening) return;
+    screened?.();
     const { host, span, pt, name } = opening;
     if (!isHeadFlashingSpecified(ctx.model.elements, span.opening)) {
       emitFinding(ctx, el, {
@@ -88,7 +90,7 @@ export const EXTERIOR_OPENING_FLASHING_RULE: RuleDef = {
   },
 };
 
-export const CLADDING_INCOMPLETE_RULE: RuleDef = {
+export const CLADDING_INCOMPLETE_RULE: ScreeningRule = {
   id: RESIDENTIAL_LINT.claddingIncomplete,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -97,12 +99,13 @@ export const CLADDING_INCOMPLETE_RULE: RuleDef = {
   scope: "element",
   kinds: ["wall"],
   reads: ["level", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (el.kind !== "wall" || !retained(el)) return;
     const elements = ctx.model.elements;
     const sys = readStringValue(elements, el, RESIDENTIAL_PARAM.claddingSystem);
     const ext = readBooleanValue(elements, el, ARCH_SHARED_PARAM.isExternal) === true;
     if (!sys && !ext) return;
+    screened?.();
 
     const midX = (el.start.x + el.end.x) / 2;
     const midY = (el.start.y + el.end.y) / 2;
@@ -149,7 +152,7 @@ export const CLADDING_INCOMPLETE_RULE: RuleDef = {
   },
 };
 
-export const ENVELOPE_LINT_RULES: readonly RuleDef[] = [
+export const ENVELOPE_LINT_RULES: readonly ScreeningRule[] = [
   EXTERIOR_OPENING_BOUNDS_RULE,
   EXTERIOR_OPENING_FLASHING_RULE,
   CLADDING_INCOMPLETE_RULE,

@@ -21,3 +21,11 @@ export function roomExchangeGrid(
   if (cells > ROOM_EXCHANGE_CELL_LIMIT) return { refused: "Refined mesh exceeds 50,000 cells. Review the proposed spacing." };
   return { counts, cells };
 }
+
+type RoomBox = { readonly originM: readonly number[]; readonly dimensionsM: readonly number[] };
+
+/** Separate opaque zones require a gap over one micrometre on at least one model axis. */
+export function roomBoxesSeparated(a: RoomBox, b: RoomBox): boolean {
+  return a.originM.some((v, i) => v + (a.dimensionsM[i] ?? NaN) < (b.originM[i] ?? NaN) - 1e-6 ||
+    (b.originM[i] ?? NaN) + (b.dimensionsM[i] ?? NaN) < v - 1e-6);
+}

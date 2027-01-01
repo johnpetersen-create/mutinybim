@@ -152,3 +152,76 @@ test("2024 cites its own clauses, with the same numbers; the worked example runs
   expect(JSON.stringify(b.o)).not.toMatch(/NDS 2018/);
   expect(a.o.values.find((v) => v.key === "status")?.value).toBe("passes");
 });
+
+describe("a solid timber", () => {
+  /** Sample values, not a real species: 5.5 x 5.5, Fc 1000, Fb 1200, Emin 580 000. */
+  const values = { id: "sample-post", family: "timber", species: "SAMPLE", grade: "No. 1, posts and timbers", fb_psi: 1200, fv_psi: 170, fc_psi: 1000, fc_perp_psi: 600, e_psi: 1_600_000, emin_psi: 580_000, source: { document: "SAMPLE", edition: "2024", table: "SAMPLE" } } as const;
+  const post: WoodBeamColumnInput = {
+    mark: "P1", nds: base.nds, method: "ASD", asce7: base.asce7, values, thickness_in: 5.5, depth_in: 5.5, length_in: 120, ke: 1,
+    weak_axis: { unbraced_length_in: 120, ke: 1 }, axial: [{ case: "D", lb: 5000 }, { case: "S", lb: 8000 }], load_source: "SAMPLE",
+    eccentricity_in: { strong: 0, weak: 0 }, bears_on: { top: "designed_elsewhere", bottom: "designed_elsewhere" },
+  };
+
+  test("takes its own values with no dimension lumber size factor on Fc", () => {
+    const c = run(post).of("D + S");
+    const star = 1000 * 1.15;
+    const fcE = (0.822 * 580_000) / (120 / 5.5) ** 2;
+    expect(c.fc).toBeCloseTo(13_000 / 30.25, 9);
+    expect(c.fcAllow).toBeCloseTo(star * cpBy(fcE, star), 6);
+  });
+
+  test("past 12 in. deep Fb takes (12/d)^(1/9)", () => {
+    const { d } = run({ ...post, depth_in: 15.5, side_load: [{ case: "W", plf: 50 }], compression_edge: "continuously_braced" });
+    expect(d.factors.cfFb).toBeCloseTo((12 / 15.5) ** (1 / 9), 9);
+    expect(d.factors.cfFc).toBe(1);
+  });
+
+  test("a sawn set is refused at 5 in. and up, and a timber set under it", () => {
+    expect(messages({ ...post, values: base.values, thickness_in: undefined, depth_in: undefined, nominal: "6x6" })).toContain('family "timber"');
+    expect(status({ ...post, thickness_in: 3.5 })).toBe("incomplete");
+    expect(status({ ...post, repetitive_member: true })).toBe("incomplete");
+  });
+});
+
+describe("a side load on the weak axis", () => {
+  test("Eq. 15.4-1's second bending term, on Sy", () => {
+    const c = run({ ...base, side_load: [], side_deflection: undefined, weak_side_load: [{ case: "W", plf: 10 }], weak_axis_fb_psi: 1100, compression_edge: "continuously_braced" }).of("D + 0.75L + 0.45W");
+    const fc = (600 + 0.75 * 900) / 8.25;
+    const star = 1300 * 1.1 * 1.6;
+    const fb2 = (((0.45 * 10) / 12) * 96 ** 2) / 8 / ((5.5 * 1.5 ** 2) / 6);
+    const fb2Allow = 1100 * 1.6;
+    expect(c.fb2).toBeCloseTo(fb2, 6);
+    expect(c.interaction).toBeCloseTo((fc / (star * cpBy(fcE1, star))) ** 2 + fb2 / fb2Allow, 9);
+  });
+
+  test("needs the weak-axis Fb and one ply", () => {
+    const pushed = { ...base, weak_side_load: [{ case: "W" as const, plf: 10 }] };
+    expect(messages(pushed)).toContain("weak_axis_fb_psi");
+    expect(messages({ ...pushed, plies: 2, weak_axis_fb_psi: 1100 })).toContain("one section");
+  });
+});
+
+describe("glulam held sideways only at intervals", () => {
+  test("CL takes the weak-axis Emin, not the strong-axis one", () => {
+    const values = { id: "sample-glulam", family: "glulam", combination: "SAMPLE", species: "SAMPLE", southern_pine: false, fbx_pos_psi: 2400, fvx_psi: 260, fc_psi: 1600, fc_perp_x_psi: 650, ex_psi: 1_800_000, ex_min_psi: 950_000, source: { document: "SAMPLE", edition: "2024", table: "SAMPLE" } } as const;
+    const girt: WoodBeamColumnInput = {
+      ...base, values, nominal: undefined, thickness_in: 3.125, depth_in: 18, length_in: 240, weak_axis: { unbraced_length_in: 120, ke: 1 },
+      compression_edge: { unbraced_length_in: 240 }, side_load: [{ case: "W", plf: 60 }], weak_axis_emin_psi: 830_000,
+    };
+    const emin = 830_000;
+    const c = run(girt).of("D + 0.75L + 0.45W");
+    const le = 1.63 * 240 + 3 * 18;
+    const fbE = (1.2 * emin) / ((le * 18) / 3.125 ** 2);
+    const lower = run({ ...girt, weak_axis_emin_psi: 600_000 }).of("D + 0.75L + 0.45W");
+    expect(lower.fb1Allow).toBeLessThan(c.fb1Allow);
+    expect(c.stability).toBeCloseTo(c.fc / ((0.822 * emin) / (120 / 3.125) ** 2) + (c.fb1 / fbE) ** 2, 9);
+  });
+});
+
+test("a tension force off the weak axis creates bending as well as tension", () => {
+  const input = { ...base, side_load: [], side_deflection: undefined, axial: [{ case: "D" as const, lb: -1200 }], weak_axis_fb_psi: 1000, ft_psi: 1500, compression_edge: "continuously_braced" as const };
+  const centered = run({ ...input, eccentricity_in: { strong: 0, weak: 0 } }).of("D");
+  const offset = run({ ...input, eccentricity_in: { strong: 0, weak: 0.5 } }).of("D");
+  expect(offset.fb2).toBeCloseTo(1200 * 0.5 / (5.5 * 1.5 ** 2 / 6), 6);
+  expect(offset.interaction).toBeGreaterThan(centered.interaction);
+});

@@ -33,6 +33,7 @@ export function applyWasteCount(rawCount: number, wastePct: number): number {
 }
 
 export class TakeoffDimensionError extends RangeError {}
+export class IncompleteTakeoffError extends Error {}
 
 // A spacing or unit error must refuse a component, never silently truncate an order.
 // Bound allocations before expanding a model dimension or count into individual pieces.
@@ -106,6 +107,11 @@ export function isBathroom(elements: Elements, room: Room): boolean {
 }
 
 const ft = (mm: number): number => to(qty("length", mm, "mm"), "ft");
+
+/** The optional observer counts actual subjects after the rule's own eligibility checks. */
+export interface ScreeningRule extends RuleDef {
+  run(ctx: RuleContext, el: BimElement, screened?: (outcome?: "unchecked") => void): void;
+}
 
 export interface FindingSpec {
   readonly rule: string;

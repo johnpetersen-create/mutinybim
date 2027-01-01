@@ -122,14 +122,14 @@ describe("a model's drawing setup", () => {
   });
 });
 
-test("a new model keeps drawing preferences but requires its own opt-in to unattended branch edits", () => {
+test.each(["none", "none_including_merges"] as const)("a new model keeps drawing preferences and clears the source model’s %s rule", (branchApprovals) => {
   const model = build([]);
-  const source: ModelState = { ...model, settings: { ...model.settings, branchApprovals: "none" } };
+  const source: ModelState = { ...model, settings: { ...model.settings, branchApprovals } };
   for (const copy of [drawingSetupOf(source, "setup"), independentFork(source, "full")]) {
     expect(branchApprovalsOf(copy.settings)).toBe("each_step");
     expect(copy.settings.unitSystem).toBe("metric");
   }
-  expect(branchApprovalsOf(source.settings)).toBe("none");
+  expect(branchApprovalsOf(source.settings)).toBe(branchApprovals);
 });
 
 test("title blocks in use come most used first, one entry per library block at its newest revision", () => {

@@ -4,10 +4,11 @@
  * By default a person approves every step. On Main a model manager may
  * enable unattended agent work for all authorized editors on all verified
  * development branches. This includes edits of any size, deletes, merges
- * into the active development branch and rebases. The preview then says
- * `lands_without_approval`. Main still requires a person’s approval.
- * Sign-offs and locks, library writes, file exports, `branches.proposeMerge`
- * and `branches.close` ask every time whatever the rule.
+ * into the active development branch and rebases. Only `none_including_merges`
+ * also permits explicit merge proposals and approvals from the current open
+ * development branch into Main. Agents still need merge access and must
+ * satisfy required reviews, protections and revision checks. The hosted
+ * preview reports `lands_without_approval`. Direct edits to Main always ask.
  *
  * Step "inspect" (the default) reports the rule. Step "set" is for the model's
  * owner, on Main: it previews setting the rule to `approvals`, a person
@@ -36,15 +37,21 @@ export default defineScript({
       type: "choice", label: "Branches", default: "each_step",
       choices: [
         { value: "each_step", label: "Ask a person at each step (default)" },
-        { value: "none", label: "Allow unattended edits, deletes, merges and rebases on all eligible development branches" },
+        { value: "none", label: "Allow unattended work on eligible development branches" },
+        { value: "none_including_merges", label: "Also allow unattended merge proposals and approvals into Main" },
       ],
     },
   },
   run(ctx, { step, approvals }) {
-    const rule = approvals === "none" ? "none" : "each_step";
+    const meanings = {
+      each_step: "Ask for approval at each step",
+      none: "Allow unattended work on eligible development branches",
+      none_including_merges: "Allow unattended development branch work and authorized merge proposals and approvals into Main",
+    };
     if (step === "set") {
+      const rule = approvals === "none" || approvals === "none_including_merges" ? approvals : "each_step";
       branches.setApprovals(ctx, { approvals: rule });
-      ctx.label(rule === "none" ? "Allow unattended work on all eligible development branches" : "Branches: ask at each step");
+      ctx.label(meanings[rule]);
       return;
     }
     const current = branches.approvals(ctx);
@@ -52,9 +59,7 @@ export default defineScript({
       approvals: current,
       on: branches.current(ctx)?.name ?? "Main",
       scope: branches.current(ctx) ? "Branch snapshot only. Inspect Main for the current rule." : "Current model policy",
-      meaning: current === "none"
-        ? "Unattended agent work is enabled on eligible development branches, including deletes, merges and rebases. Main always asks."
-        : "Every agent result on a branch asks a person, as on Main.",
+      meaning: meanings[current],
     });
   },
 });

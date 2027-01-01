@@ -10,11 +10,12 @@ export const NDS_TIMBER_COLUMN_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: NDS_TIMBER_COLUMN_CALC_ID,
     version: NDS_TIMBER_COLUMN_CALC_VERSION,
-    label: "Case 1: Sawn 6x6 (5.5x5.5 in) DF-Larch No. 1 interior post, 10 ft, 25 kip ASD snow (CD=1.15) -> PASS",
+    label: "Case 1: Sawn 6x6 (5.5x5.5 in) sample timber interior post, 10 ft, 25 kip ASD snow (CD=1.15) -> PASS",
     inputs: {
       mark: "REF-1-6X6-ASD",
       design_basis: "ASD",
-      preset: "df_larch_no1",
+      member_type: "sawn_lumber", Fc_psi: 1500, E_min_psi: 620_000, Fc_perp_psi: 625,
+      design_value_source: "Synthetic hand-check inputs for a solid timber",
       b_in: 5.5,
       d_in: 5.5,
       lx_ft: 10,
@@ -44,7 +45,7 @@ export const NDS_TIMBER_COLUMN_REFERENCES: readonly CalcReferenceCase[] = [
       kind: "hand",
       steps: [
         "Section 5.5 x 5.5 in: A = 30.25 in², le/d = (1.0 x 10 x 12) / 5.5 = 21.818 <= 50 (NDS §3.7.1.4).",
-        "DF-Larch No. 1 (sawn_lumber, c = 0.80): Fc = 1500 psi, Emin = 620,000 psi; ASD CD = 1.15 -> Fc* = 1500 x 1.15 = 1725 psi, E'min = 620,000 psi.",
+        "sample timber (sawn_lumber, c = 0.80): Fc = 1500 psi, Emin = 620,000 psi; ASD CD = 1.15 -> Fc* = 1500 x 1.15 = 1725 psi, E'min = 620,000 psi.",
         "FcE = 0.822 x 620,000 / 21.8182² = 1070.59 psi; alpha_c = 1070.59 / 1725 = 0.62063.",
         "CP = (1 + 0.62063)/1.6 - sqrt(((1 + 0.62063)/1.6)² - 0.62063/0.8) = 1.01289 - 0.50016 = 0.51273 (Eq. 3.7-1).",
         "F'c = 1725 x 0.51273 = 884.47 psi; P_cap = 884.47 x 30.25 / 1000 = 26.76 kip.",
@@ -108,11 +109,12 @@ export const NDS_TIMBER_COLUMN_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: NDS_TIMBER_COLUMN_CALC_ID,
     version: NDS_TIMBER_COLUMN_CALC_VERSION,
-    label: "Case 3: LRFD 5.5x5.5 in SP No. 2 exterior wet-service column (14 ft, 30 kip + 6 kip-ft -> Euler & axial FAIL)",
+    label: "Case 3: LRFD 5.5x5.5 in sample timber exterior wet-service column (14 ft, 30 kip + 6 kip-ft -> Euler & axial FAIL)",
     inputs: {
       mark: "REF-3-SP2-LRFD-WET",
       design_basis: "LRFD",
-      preset: "sp_no2",
+      member_type: "sawn_lumber", Fc_psi: 1120, Fb_psi: 1000, E_min_psi: 459_000,
+      design_value_source: "Synthetic timber values already adjusted for moisture",
       b_in: 5.5,
       d_in: 5.5,
       lx_ft: 14,
@@ -122,7 +124,7 @@ export const NDS_TIMBER_COLUMN_REFERENCES: readonly CalcReferenceCase[] = [
       P_kips: 30,
       Mx_kip_ft: 6,
       lambda: 0.8,
-      wet_service: true,
+      wet_service: true, CM: 1,
     },
     expect: {
       slenderness_x: { value: 30.55, unit: "1", tol: 0.02 },
@@ -141,9 +143,9 @@ export const NDS_TIMBER_COLUMN_REFERENCES: readonly CalcReferenceCase[] = [
       kind: "hand",
       steps: [
         "Section 5.5 x 5.5 in, A = 30.25 in², le/d = (14 x 12) / 5.5 = 30.545 <= 50.",
-        "SP No. 2 wet service (Table 4B): Fc = 1400 psi (CM = 0.80 since Fc > 750), Emin = 510,000 psi (CM = 0.90), Fb = 1000 psi (CM = 1.0 since Fb <= 1150).",
-        "LRFD Appendix N (lambda = 0.8): E'min = 510,000 x 0.90 x 1.76 x 0.85 = 686,664 psi; FcE = 0.822 x 686,664 / 30.5455² = 604.95 psi.",
-        "Fc* = 1400 x 0.80 x 2.40 x 0.90 x 0.80 = 1935.36 psi; alpha_c = 604.95 / 1935.36 = 0.31258 -> CP = 0.28907.",
+        "Sample adjusted wet-service values: Fc = 1120 psi, Emin = 459,000 psi, Fb = 1000 psi.",
+        "LRFD Appendix N (lambda = 0.8): E'min = 459,000 x 1.76 x 0.85 = 686,664 psi; FcE = 0.822 x 686,664 / 30.5455² = 604.95 psi.",
+        "Fc* = 1120 x 2.40 x 0.90 x 0.80 = 1935.36 psi; alpha_c = 604.95 / 1935.36 = 0.31258 -> CP = 0.28907.",
         "F'c = 1935.36 x 0.28907 = 559.46 psi; P_cap = 559.46 x 30.25 / 1000 = 16.92 kip.",
         "fc = 30,000 / 30.25 = 991.74 psi > F'c = 559.46 psi (fc/F'c = 1.773) and fc > FcE1 = 604.95 psi (1 - fc/FcE1 = -0.639 < 0) -> FAIL.",
       ],
@@ -186,11 +188,12 @@ export const NDS_TIMBER_COLUMN_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: NDS_TIMBER_COLUMN_CALC_ID,
     version: NDS_TIMBER_COLUMN_CALC_VERSION,
-    label: "Case 5: LRFD 5.5x5.5 in SP No. 2 wet-service biaxial bending (14 kip + 2.5 Mx + 1.0 My: pure axial PASS, Eq. 3.9-3 DCR > 1.0 -> FAIL)",
+    label: "Case 5: LRFD 5.5x5.5 in sample timber wet-service biaxial bending (14 kip + 2.5 Mx + 1.0 My: pure axial PASS, Eq. 3.9-3 DCR > 1.0 -> FAIL)",
     inputs: {
       mark: "REF-5-BIAXIAL-FAIL",
       design_basis: "LRFD",
-      preset: "sp_no2",
+      member_type: "sawn_lumber", Fc_psi: 1120, Fb_psi: 1000, E_min_psi: 459_000,
+      design_value_source: "Synthetic timber values already adjusted for moisture",
       b_in: 5.5,
       d_in: 5.5,
       lx_ft: 14,
@@ -201,7 +204,7 @@ export const NDS_TIMBER_COLUMN_REFERENCES: readonly CalcReferenceCase[] = [
       Mx_kip_ft: 2.5,
       My_kip_ft: 1.0,
       lambda: 0.8,
-      wet_service: true,
+      wet_service: true, CM: 1,
     },
     expect: {
       fc_stress_psi: { value: 462.8, unit: "psi", tol: 0.5 },
@@ -217,7 +220,7 @@ export const NDS_TIMBER_COLUMN_REFERENCES: readonly CalcReferenceCase[] = [
     source: {
       kind: "hand",
       steps: [
-        "Same 5.5 x 5.5 in SP No. 2 wet-service LRFD column as Case 3: F'c = 559.46 psi, FcE1 = FcE2 = 604.95 psi, Sx = Sy = 27.729 in³.",
+        "Same 5.5 x 5.5 in sample timber wet-service LRFD column as Case 3: F'c = 559.46 psi, FcE1 = FcE2 = 604.95 psi, Sx = Sy = 27.729 in³.",
         "Pure axial stress fc = 14,000 / 30.25 = 462.81 psi <= F'c = 559.46 psi (fc/F'c = 0.8272) and fc < FcE = 604.95 psi (1 - fc/FcE = 0.23496 > 0).",
         "Square section (d = b -> CL = 1.0, no LTB term): F'b1 = F'b2 = 1000 x 1.0 x 2.54 x 0.85 x 0.80 = 1727.2 psi.",
         "fb1 = (2.5 x 12,000) / 27.729 = 1081.89 psi; fb2 = (1.0 x 12,000) / 27.729 = 432.76 psi.",

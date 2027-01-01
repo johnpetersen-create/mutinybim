@@ -27,8 +27,17 @@ function calculate(model: ModelState, study: Study) {
   if (study.modelId !== model.modelId || study.revision !== model.revision)
     throw Error("STALE_STUDY Reconfirm model ID and revision");
   const algorithm = study.snapshotDigest.startsWith("sha384:") ? "sha384" : "sha512";
-  const snapshotDigest = digest(model,algorithm);
-  if (study.snapshotDigest !== snapshotDigest) throw Error("STALE_SNAPSHOT Reconfirm the complete model");
+  if (study.snapshotDigest !== digest(model,algorithm)) throw Error("STALE_SNAPSHOT Reconfirm the complete model");
+  return solvePinned(model,study);
+}
+
+/**
+ * The study behind a pin just made from this same immutable model, so its
+ * digest isn't taken again. A pin from anywhere else goes through FP_SCHEDULE.
+ */
+export function solvePinned(model: ModelState, study: Study) {
+  const { snapshotDigest } = study;
+  const algorithm = snapshotDigest.startsWith("sha384:") ? "sha384" : "sha512";
   const solved = readTree(model,study.systemId);
   const studyDigest = digest(study,algorithm);
   return { modelId:model.modelId, revision:model.revision, ...solved,

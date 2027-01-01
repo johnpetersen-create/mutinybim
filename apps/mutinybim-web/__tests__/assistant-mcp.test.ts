@@ -2119,3 +2119,67 @@ test("private estimate links the approved book to just that account and branch w
     expect(prompts).toHaveLength(before + 1);
   } finally { await client.close(); await other.close(); }
 }, 60_000);
+
+test("private estimate updates stay unattended on an editable child after its parent merges", async () => {
+  if (!app) throw new Error("Start the web app.");
+  const cookie = await signUp("study-owner@example.test", "Sam");
+  const peer = await signUp("study-editor@example.test", "Alex");
+  const owner = (await app.db.userByEmail("study-owner@example.test"))!.id;
+  const editor = (await app.db.userByEmail("study-editor@example.test"))!.id;
+  const model = await makeModel(cookie, "Sample building");
+  await app.db.share({ modelId: model, userId: editor, invitedBy: owner, role: "edit" });
+  const host = await app.models.host(model);
+  const main = host.main.sequencer;
+  const result = await main.submit({
+    idempotencyKey: randomUUID(), actor: { id: owner, name: "Sam", kind: "human" },
+    baseRevision: (await main.head()).revision,
+    command: { type: "set_branch_approvals", approvals: "none", expected: "each_step" },
+  });
+  expect(result.status).toBe("committed");
+  const fork = { baseModelId: model, createdBy: owner, baseRevision: (await main.head()).revision };
+  const parent = await host.registry.create({ ...fork, name: "Study" });
+  const child = await host.registry.createChild({ ...fork, parent, name: "Follow-up" });
+  const prompts: string[] = [];
+  const client = await connect((await signInAssistant(cookie)).access, "/mcp", message => { prompts.push(message); return "unticked"; });
+  const other = await connect((await signInAssistant(peer)).access, "/mcp");
+  try {
+    const run = async (values: object, branch = child.branchId, who = client) =>
+      JSON.parse(textOf(await who.callTool({ name: "bim_run_script", arguments: {
+        model_id: model, branch, script: { key: "host.private-estimate", version: "1" }, values,
+      } })));
+    const apply = async (args: Record<string, unknown>) =>
+      JSON.parse(textOf(await client.callTool({ name: "bim_apply_output", arguments: args })));
+    const book = (minor: number) => ({ name: "Sample", currency: "USD", effectiveDate: "2026-01-01", rates: [{
+      classId: "arch.wall", measure: "qto.length", per: "m", unitRate: { minor, currency: "USD" },
+      provenance: { ownedBy: { party: "local" }, source: "Sample", date: "2026-01-01" },
+    }] });
+    const link = { action: "set", expectedRevision: "0", part0: JSON.stringify(book(1000)) };
+    const first = await apply((await run(link)).apply_with.args);
+    expect(first).toMatchObject({ status: "saved", active: true });
+    await host.registry.markMerged(parent.modelId);
+    const replace = await run({ ...link, expectedRevision: first.revision, part0: JSON.stringify(book(1200)) });
+    expect(replace).toMatchObject({ status: "preview", lands_without_approval: true });
+    const updated = await apply(replace.apply_with.args);
+    expect(updated).toMatchObject({ status: "saved", active: true });
+    expect(await run({ action: "rates" })).toMatchObject({ revision: updated.revision, book: book(1200) });
+    expect(await run({ action: "rates" }, child.branchId, other)).toMatchObject({ book: null });
+    const peerPreview = await run(link, child.branchId, other);
+    expect(peerPreview.status).toBe("preview");
+    expect(peerPreview.lands_without_approval).toBeUndefined();
+    expect((await run(link, parent.branchId)).lands_without_approval).toBeUndefined();
+    expect((await run(link, "main")).lands_without_approval).toBeUndefined();
+    const clear = await run({ action: "clear", expectedRevision: updated.revision });
+    expect(clear.lands_without_approval).toBe(true);
+    expect(await apply(clear.apply_with.args)).toMatchObject({ status: "saved", active: false });
+    expect(prompts).toEqual([]);
+
+    const closed = await host.registry.create({ ...fork, name: "Discarded" });
+    const followUp = await host.registry.createChild({ ...fork, parent: closed, name: "Alternative" });
+    const pending = await run(link, followUp.branchId);
+    expect(pending.lands_without_approval).toBe(true);
+    await host.registry.close(closed.modelId);
+    expect(await apply(pending.apply_with.args)).toMatchObject({ status: "refused" });
+    expect(prompts).toHaveLength(1);
+    expect(await run({}, followUp.branchId)).toMatchObject({ active: false, revision: "0" });
+  } finally { await client.close(); await other.close(); }
+}, 60_000);

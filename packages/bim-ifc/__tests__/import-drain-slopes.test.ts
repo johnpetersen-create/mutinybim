@@ -22,11 +22,12 @@ import { all, importInto } from "./record-fixtures";
 import { join, material, port, segment, start, type P3, type Piece } from "./revit-mep-fixtures";
 
 /** Outside radii, mm, by nominal size. */
-const R = { 1.5: 24.13, 2: 30.1625, 3: 44.45, 4: 57.15 } as const;
+const R = { 1.5: 24.13, 2: 30.1625, 3: 44.45, 4: 57.15, 6: 84.1375, 8: 109.5375 } as const;
 type Inch = keyof typeof R;
 /** Falls, mm per mm of plan. */
 const QUARTER = 1 / 48;
 const EIGHTH = 1 / 96;
+const SIXTEENTH = 1 / 192;
 /** Half a step of the grid a drawn run is stored on, and a little for arithmetic. */
 const HALF_STEP = 0.0005 + 1e-9;
 
@@ -297,6 +298,12 @@ describe("which least slope", () => {
 
   it("leaves a steeper drain as read", () => {
     expect(forty(0.3 / 12, 2)).toMatchObject({ came: 40, marked: 0, asRead: true });
+  });
+
+  it("is 1/16 from 8 in. up, and not under it", () => {
+    expect(forty(SIXTEENTH, 8)).toMatchObject({ came: 40, marked: 0 });
+    expect(forty(0.0624 / 12, 8)).toMatchObject({ came: 40, marked: 40, asRead: true });
+    expect(forty(SIXTEENTH, 6)).toMatchObject({ came: 40, marked: 40, asRead: true });
   });
 
   it("is the project's own when it has one: 3 in. at 1/4", () => {

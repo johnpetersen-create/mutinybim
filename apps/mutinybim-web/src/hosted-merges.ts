@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  branchModelId, branchNameMatchesReviewRules, parseBranchModelId, canonicalJson, disciplineLabel, projectModelForAudience, timedWork, type ModelState, type PullRule, type PullRules, pullRuleFor, hasPullMergeRole, evaluateBranchProtection,
+  branchApprovalsOf, branchModelId, branchNameMatchesReviewRules, parseBranchModelId, canonicalJson, disciplineLabel, projectModelForAudience, timedWork, type ModelState, type PullRule, type PullRules, pullRuleFor, hasPullMergeRole, evaluateBranchProtection,
   MODEL_SETTINGS_MERGE_ID, summarizeMergeConflicts, type MergeConflictSummary,
 } from "@permitzip/bim-kernel";
 import { ProposalCheckReuse, keptProposalChecks, mergeProposalChecksAsync, proposalChecksNeverRan, type ProposalCheckRunner } from "@permitzip/bim-lint";
@@ -132,7 +132,7 @@ export interface AgentMergePlan {
   readonly left: NotDeletedView;
   readonly recordsApproval: boolean;
 }
-/** Result of executing an explicitly human-approved hosted branch merge via `approveAndMergeForAgent` (#850). */
+/** Result of executing a gated hosted branch merge via `approveAndMergeForAgent` (#850). */
 export interface AgentMergeOutcome {
   readonly proposalId: string;
   readonly branchId: string;
@@ -749,11 +749,11 @@ export class HostedMerges {
   }
 
   /**
-   * Executes an explicitly human-approved hosted branch merge (#850).
-   * MUST ONLY be invoked by the authenticated assistant host AFTER the human has explicitly
-   * approved the exact pinned plan via the approval gate. Never exposed over HTTP or agent WS.
+   * Executes a gated hosted branch merge (#850).
+   * MUST ONLY be invoked by the authenticated assistant host AFTER the gate authorizes
+   * the exact pinned plan by confirmation or the owner's explicit Main merge rule. Never exposed over HTTP or agent WS.
    */
-  async approveAndMergeForAgent(login: AgentMergeLogin, planned: unknown, note?: string): Promise<AgentMergeOutcome> {
+  async approveAndMergeForAgent(login: AgentMergeLogin, planned: unknown, note?: string, underBranchRule?: true): Promise<AgentMergeOutcome> {
     const parsed = agentMergePin.safeParse(planned);
     if (!parsed.success) throw new MergeRefusal(400, "Invalid merge approval plan.");
     const { pull, proposalId: expectedProposalId, ...expectedPin } = parsed.data;
@@ -787,6 +787,10 @@ export class HostedMerges {
         : await this.scope(branchId, person.id, false, scopes, this.requestedTarget(expectedPin.targetId));
       if (!scope?.editable || scope.targetId !== (expectedPin.targetId ?? null)) throw unavailable();
       if (!await this.currentHeads(expectedPin, scope.targetId, scope.targetBaseRevision)) throw stale();
+      if (underBranchRule) {
+        if (scope.targetId !== null || branchApprovalsOf((await session.parent.head()).settings) !== "none_including_merges") throw stale();
+        note = `Agent merge under Main’s unattended merge rule.${note ? " " + note : ""}`;
+      }
       const livePreview = await this.preview(branchId, { leads, responsibilities: [], approvals: [], rules: {} }, scope.targetId, scope.targetBaseRevision);
       if (!livePreview.parts.length) throw stale();
       if (livePreview.conflicts.length) throw new MergeRefusal(409, conflictBlocker(livePreview.conflicts));
@@ -874,6 +878,7 @@ export class HostedMerges {
           actor: { id: person.id, kind: "human", name: person.display_name },
         },
         expectedReview,
+        underBranchRule,
       );
       if (reply.type === "merge_refused") {
         this.stage(beforeRecords);
@@ -1662,6 +1667,7 @@ export class HostedMerges {
     msg: Parameters<ReturnType<InMemoryMergeSession>>[0],
     from: Parameters<ReturnType<InMemoryMergeSession>>[1],
     expected?: Reviewed,
+    underBranchRule?: true,
   ): Promise<Awaited<ReturnType<ReturnType<InMemoryMergeSession>>>> {
     const refuse = (message: string) => ({ type: "merge_refused" as const, requestId: msg.requestId, message });
     try {
@@ -1720,8 +1726,12 @@ export class HostedMerges {
             ...(resolvedSides.sibling.source.parentBranchId ? { parentBranchId: resolvedSides.sibling.source.parentBranchId } : {}),
           }
         : undefined;
+      // Permissions and receipts belong to the authenticated account. Attribute
+      // unattended changes to the actual agent in the revision and pull timeline.
+      const automatic = underBranchRule && "actorId" in login
+        ? { id: login.actorId, name: login.actorName.slice(0, 120) } : undefined;
       const lander = sequencerLander({
-        actor: { kind: "human", id: person.id, name: person.display_name },
+        actor: automatic ? { kind: "agent", ...automatic } : { kind: "human", id: person.id, name: person.display_name },
         branchModelId: session.branchModelId,
         ...(sourceFork ? { sourceFork } : {}),
         sequencer: {
@@ -1743,7 +1753,7 @@ export class HostedMerges {
                 landed: [...landed], allLanded: preview.parts.length === 0,
               };
               const pull = this.read().reviews.find(row => row.id === r.id)?.pull ?? legacy;
-              const event = pull ? changedPull(pull, { author: { id: person.id, name: person.display_name } }, preview,
+              const event = pull ? changedPull(pull, { author: { id: person.id, name: person.display_name }, ...(automatic ? { agent: automatic } : {}) }, preview,
                 receipt.allLanded ? "merged" : "landed", `Landed revision ${change.revision} on ${scope.targetName}.`) : undefined;
               this.stage(this.updated({ ...r, preview, receipts: [...r.receipts, receipt], ...(event ? { pull: event } : {}) }));
               if (receipt.allLanded) host.registry.markMergedWithCommit(session.branchModelId);

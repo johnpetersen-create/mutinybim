@@ -2699,6 +2699,14 @@ test("native reconciliation requires source retention, pins both heads and write
   const updates = async (cookie: string) => (await fetch(url + "?updates=1", { headers: { cookie } })).json();
   expect(await updates(other)).toMatchObject({ sources: [{ id: source, sync: { head: 0, reviewed: { revision: 0 }, accepted: null } }] });
   expect(await updates(owner)).toEqual({ sources: [] });
+  const unlink = { source, destination: 0, unlink: true };
+  expect((await send(other, { ...unlink, destination: 1 })).status).toBe(409);
+  expect((await send(other, { ...unlink, name: "Mixed" })).status).toBe(400);
+  expect(await (await send(other, unlink)).json()).toEqual({ unlinked: true });
+  expect(await updates(other)).toEqual({ sources: [] });
+  expect(await (await send(other, selection)).json()).toMatchObject({ sync: { tracking: "unlinked" } });
+  expect((await send(other, pin)).status).toBe(200);
+  expect(await updates(other)).toMatchObject({ sources: [{ id: source, sync: { tracking: "tracking" } }] });
   expect((await send(other, { ...selection, markReviewed: true })).status).toBe(409);
   const denied = await send(other, { ...selection, name: "Cannot keep shared records" });
   expect(denied.status).toBe(409);
@@ -2706,6 +2714,8 @@ test("native reconciliation requires source retention, pins both heads and write
   await shareByInvitation(base, dataDir, { owner, recipient: other, modelId: source, email: "writer@example.test", role: "view" });
   expect(await (await fetch(url, { headers: { cookie: other } })).json()).toEqual({ sources: [] });
   expect((await send(other, selection)).status).toBe(409);
+  expect(await (await send(other, unlink)).json()).toEqual({ unlinked: true });
+  expect((await send(other, pin)).status).toBe(409);
   expect((await send(owner, { ...selection, destination: 2 })).status).toBe(409);
   expect((await send(owner, { ...selection, revision: 2 })).status).toBe(409);
   const preview = await send(owner, selection);

@@ -173,8 +173,8 @@ export const woodMembers = {
   },
 
   /**
-   * Design one stud, post or stud pack with struct.wood_beam_column: axial load and bending on either axis together,
-   * column stability, built-up columns, net tension and end bearing. Changes nothing.
+   * Design one stud, post, solid timber or stud pack with struct.wood_beam_column: axial load and bending on either
+   * axis together, column stability, built-up columns, net tension and end bearing. Changes nothing.
    */
   checkWoodColumn(ctx: ScriptContext, spec: Readonly<Record<string, unknown>>): WoodMemberCheckInfo {
     return direct(ctx, "structural.checkWoodColumn", spec, runWoodBeamColumn);

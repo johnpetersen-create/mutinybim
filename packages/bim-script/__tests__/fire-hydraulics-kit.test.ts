@@ -106,6 +106,31 @@ describe("plumbing.fireHydraulics & plumbing.fireHydraulicsBlock script kit", ()
     expect(rendered.text).toContain("Hydraulic Status | PASS");
   });
 
+  it("answers FAIL, in the result and the placed title, when a head gets less than its design density", async () => {
+    const heads = SAMPLE_INPUT.branch_heads.map((h) => (h.id === "H3" ? { ...h, coverage_area_sqft: 180 } : h));
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["sheet"], calc: ["plumbing.fire_hydraulics"] },
+      parameters: {},
+      run(ctx) {
+        const sheet = documents.sheet(ctx, { number: "FP-101", name: "FIRE SPRINKLER HYDRAULICS" });
+        const { result } = plumbing.fireHydraulicsBlock(ctx, { sheet, at: { x: units.mm(25), y: units.mm(25) }, inputs: { ...SAMPLE_INPUT, branch_heads: heads } });
+        ctx.report("short", { status: result.status, supply: result.supply.status, marginPsi: result.pressureMarginPsi });
+      },
+    });
+    const base = freshModel();
+    const out = await runScript(script, {
+      slice: sliceModel(base, script.manifest.reads, [], [...new Set([...Object.values(PROTOCOL_FEATURES), ...serverProtocol().features])]),
+      values: {},
+      scriptHash: "sha256:fire-hydraulics-short-head",
+    });
+    if (out.kind !== "edits") throw new Error("expected edits");
+    expect(out.report?.[0]?.value).toEqual({ status: "FAIL", supply: "PASS", marginPsi: 44.374 });
+    const edits = JSON.stringify(out.batches);
+    expect(edits).toContain("NFPA 13 FIRE SPRINKLER HYDRAULICS (FAIL)");
+    expect(edits).not.toContain("(PASS)");
+  });
+
   it("refuses misspelled options upfront before calling ctx.calc or ctx.edit", () => {
     const calc = jest.fn();
     const edit = jest.fn();

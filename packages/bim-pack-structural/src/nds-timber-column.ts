@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { columnEulerPsi, compressionInteraction, timberBendingFactor } from "./wood-member/column-interaction";
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import {
@@ -236,7 +237,7 @@ const CITE_SECTION = nds2024("§3.6.3 & §3.7.1", "rectangular column cross-sect
 const CITE_SLENDERNESS = nds2024("§3.7.1.4", "maximum column slenderness ratio le/d <= 50");
 const CITE_CP = nds2024("§3.7.1.5, Eq. 3.7-1", "column stability factor CP and critical buckling stress FcE");
 const CITE_CL = nds2024("§3.3.3, Eq. 3.3-6 & Table 3.3.3", "beam stability factor CL, slenderness RB <= 50, and FbE");
-const CITE_COMBINED = nds2024("§3.9.2, Eq. 3.9-3", "combined axial compression and biaxial bending interaction");
+const CITE_COMBINED = nds2024("§3.9.2 and §15.4.1, Eq. 3.9-3 and 3.9-4", "combined axial compression and biaxial bending interaction");
 const CITE_BEARING = nds2024("§3.10.2", "bearing stress perpendicular to grain advisory");
 const CITE_ASD_CD = nds2024("Table 2.3.2", "ASD load duration factor CD");
 const CITE_LRFD_N = nds2024("Appendix N, Tables N1–N3", "LRFD format conversion KF, resistance factor phi, and time effect lambda");
@@ -321,6 +322,14 @@ export const ndsTimberColumnInputSchema = z
     const presetRow = i.preset ? NDS_TIMBER_COLUMN_PRESETS[i.preset] : null;
     const resolvedMemberType = i.member_type ?? presetRow?.member_type;
 
+    if (resolvedMemberType === "sawn_lumber" && Math.min(i.b_in, i.d_in) >= 4.5) {
+      if (presetRow) bad("preset", "This post is timber size. Omit the dimension-lumber preset and give the applicable Table 4D values with member_type sawn_lumber, or use structural.checkWoodColumn with family timber.");
+      if (i.wet_service && i.CM === undefined) bad("CM", "Give the timber-specific service adjustment. For values already adjusted for moisture, state CM = 1.");
+    }
+    if (!presetRow && resolvedMemberType === "glulam") {
+      if (i.E_min_y_psi === undefined) bad("E_min_y_psi", "Give the weak-axis glulam stability modulus for column and lateral buckling.");
+      if ((i.My_kip_ft > 0 || i.ey_in > 0) && i.Fb2_psi === undefined) bad("Fb2_psi", "Give the weak-axis glulam bending value.");
+    }
     if (!presetRow && !i.member_type) {
       bad("member_type", "Provide member_type (sawn_lumber, glulam, or scl) when preset is omitted");
     }
@@ -576,7 +585,7 @@ export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColu
   // Size / volume / wet-service / temperature / incising factors
   const isTimberSize = isSawn && Math.min(bIn, dIn) >= 4.5;
   const CF = isSawn
-    ? (i.CF ?? (isTimberSize && dIn > 12 ? Math.min((12 / dIn) ** (1 / 9), 1) : 1))
+    ? (i.CF ?? (isTimberSize ? timberBendingFactor(dIn) : 1))
     : 1;
   const CV = isGlulam
     ? (i.CV ?? glulamVolumeFactor(lxFt, dIn, bIn, southernPine))
@@ -610,14 +619,14 @@ export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColu
   const eMinYAdjustedPsi = eMinYRefPsi * cm.cmEmin * Ct * CiEmin * basisEminFactor;
 
   // Euler critical buckling stresses (NDS §3.7.1.5)
-  const fcE1Psi = (0.822 * eMinXAdjustedPsi) / (slendernessX * slendernessX);
-  const fcE2Psi = (0.822 * eMinYAdjustedPsi) / (slendernessY * slendernessY);
+  const fcE1Psi = columnEulerPsi(eMinXAdjustedPsi, slendernessX);
+  const fcE2Psi = columnEulerPsi(eMinYAdjustedPsi, slendernessY);
   const fcEGoverningPsi = Math.min(fcE1Psi, fcE2Psi);
   const governingAxis: NdsTimberColumnGoverningAxis =
     Math.abs(fcE1Psi - fcE2Psi) <= 1e-6 ? "equal" : fcE1Psi < fcE2Psi ? "X-X" : "Y-Y";
 
   // Column stability factor CP (NDS Eq. 3.7-1)
-  const fcStarPsi = fcRefPsi * basisCompressionFactor * cm.cmFc * Ct * CF * CiStrength;
+  const fcStarPsi = fcRefPsi * basisCompressionFactor * cm.cmFc * Ct * (isTimberSize ? 1 : CF) * CiStrength;
   const alphaC = fcEGoverningPsi / fcStarPsi;
   const CP = columnStabilityFactor(fcEGoverningPsi, fcStarPsi, cFactor);
   const fcPrimePsi = fcStarPsi * CP;
@@ -675,7 +684,7 @@ export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColu
 
   if (fb2RefPsi !== null) {
     // Weak-axis bending has CL = 1.0 (not subject to lateral-torsional buckling about strong axis)
-    fb2PrimePsi = fb2RefPsi * basisBendingFactor * cm.cmFb * Ct * (isSawn ? CF * CiStrength : 1);
+    fb2PrimePsi = fb2RefPsi * basisBendingFactor * cm.cmFb * Ct * (isSawn ? (isTimberSize ? 1 : CF) * CiStrength : 1);
   }
 
   // Utilizations and NDS Eq. 3.9-3 interaction
@@ -685,28 +694,14 @@ export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColu
   const bendingXUtilization = hasStrongBending && fb1PrimePsi !== null ? fb1StressPsi / fb1PrimePsi : 0;
   const bendingYUtilization = hasWeakBending && fb2PrimePsi !== null ? fb2StressPsi / fb2PrimePsi : 0;
 
-  const magnificationDenom1 = 1 - fcStressPsi / fcE1Psi;
-  const ltbTermSq = hasBending && fb1StressPsi > 0 && fbEPsi !== null ? (fb1StressPsi / fbEPsi) ** 2 : 0;
-  const magnificationDenom2 = 1 - fcStressPsi / fcE2Psi - ltbTermSq;
-
-  const eulerBucklingOk =
-    fcStressPsi < fcE1Psi &&
-    fcStressPsi < fcE2Psi &&
-    (!hasWeakBending || magnificationDenom2 > 0);
-
-  let combinedDcr: number | null = null;
-  if (!hasBending) {
-    // Pure concentric axial compression: Eq. 3.9-3 reduces to (fc / Fc')^2
-    combinedDcr = axialUtilization * axialUtilization;
-  } else if (eulerBucklingOk) {
-    const termAxial = axialUtilization * axialUtilization;
-    const termBendingX =
-      hasStrongBending && fb1PrimePsi !== null ? fb1StressPsi / (fb1PrimePsi * magnificationDenom1) : 0;
-    const termBendingY =
-      hasWeakBending && fb2PrimePsi !== null ? fb2StressPsi / (fb2PrimePsi * magnificationDenom2) : 0;
-    combinedDcr = termAxial + termBendingX + termBendingY;
-  }
-
+  const { denominatorX: magnificationDenom1, denominatorY: magnificationDenom2, interaction: combinedDcr } = compressionInteraction({
+    axialRatio: axialUtilization, eulerX: fcStressPsi / fcE1Psi, eulerY: fcStressPsi / fcE2Psi,
+    fbE: fbEPsi ?? Number.POSITIVE_INFINITY,
+    bendingX: mxInputKipFt * 12_000 / sxIn3, bendingY: myInputKipFt * 12_000 / syIn3,
+    eccentricX: pKips * 1000 * exIn / sxIn3, eccentricY: pKips * 1000 * eyIn / syIn3,
+    allowableX: fb1PrimePsi ?? Number.NaN, allowableY: fb2PrimePsi ?? Number.NaN,
+  });
+  const eulerBucklingOk = combinedDcr !== null;
   const combinedOk = combinedDcr !== null && combinedDcr <= 1.0;
   const governingUtilization =
     combinedDcr === null ? null : Math.max(axialUtilization, combinedDcr);
@@ -894,7 +889,7 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
       unit: r.fb2PrimePsi !== null ? "psi" : null,
       cite: [memberTableCite, basisCite],
     },
-    { key: "euler_buckling_ok", label: "Axial stress below Euler buckling stress (fc < FcE)", value: r.eulerBucklingOk, unit: null, cite: [CITE_COMBINED] },
+    { key: "euler_buckling_ok", label: "Positive strong and weak stability denominators (Eq. 3.9-4)", value: r.eulerBucklingOk, unit: null, cite: [CITE_COMBINED] },
     {
       key: "combined_dcr",
       label: "Combined interaction DCR (NDS Eq. 3.9-3)",
@@ -949,7 +944,7 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
       label: "Combined interaction (Eq. 3.9-3)",
       detail: r.combinedDcr !== null
         ? `1 - fc/FcE1 = ${roundTo(r.magnificationDenom1, 4)}${r.isBiaxial ? `, 1 - fc/FcE2 - (fb1/FbE)^2 = ${roundTo(r.magnificationDenom2, 4)}` : ""}; DCR = ${roundTo(r.combinedDcr, timberColumnRatioDigits(r.combinedDcr))} ${r.combinedOk ? "<= 1.000 (OK)" : "> 1.000 (FAIL)"}`
-        : `Euler buckling limit exceeded (1 - fc/FcE1 = ${roundTo(r.magnificationDenom1, 4)}, 1 - fc/FcE2 - (fb1/FbE)^2 = ${roundTo(r.magnificationDenom2, 4)}): Eq. 3.9-3 magnification unstable (FAIL)`,
+        : `Buckling or lateral instability (1 - fc/FcE1 = ${roundTo(r.magnificationDenom1, 4)}, 1 - fc/FcE2 - (fb1/FbE)^2 = ${roundTo(r.magnificationDenom2, 4)}): Eq. 3.9-3 magnification unstable (FAIL)`,
       cite: [CITE_COMBINED],
     },
   ];
@@ -972,7 +967,7 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
   if (!r.eulerBucklingOk) {
     issues.push({
       severity: "error",
-      message: `Euler buckling stress FAIL (AWC NDS-2024 §3.9.2): applied compressive stress fc = ${roundTo(r.fcStressPsi, 1)} psi meets or exceeds critical buckling stress (FcE1 = ${roundTo(r.fcE1Psi, 1)} psi, FcE2 = ${roundTo(r.fcE2Psi, 1)} psi, denom1 = ${roundTo(r.magnificationDenom1, 3)}, denom2 = ${roundTo(r.magnificationDenom2, 3)}).`,
+      message: `Column stability FAIL (AWC NDS-2024 §3.9.2): a buckling denominator is not positive. Applied compression = ${roundTo(r.fcStressPsi, 1)} psi (FcE1 = ${roundTo(r.fcE1Psi, 1)} psi, FcE2 = ${roundTo(r.fcE2Psi, 1)} psi, denom1 = ${roundTo(r.magnificationDenom1, 3)}, denom2 = ${roundTo(r.magnificationDenom2, 3)}).`,
       cite: [CITE_COMBINED, CITE_CP],
     });
   }
@@ -1019,7 +1014,8 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
 export const NDS_TIMBER_COLUMN_EXAMPLE: NdsTimberColumnInput = {
   mark: "TC-1",
   design_basis: "ASD",
-  preset: "df_larch_no1",
+  member_type: "sawn_lumber", Fc_psi: 1500, E_min_psi: 620_000, Fc_perp_psi: 625,
+  design_value_source: "Synthetic hand-check inputs for a solid timber",
   b_in: 5.5,
   d_in: 5.5,
   lx_ft: 10,
@@ -1034,7 +1030,7 @@ export const NDS_TIMBER_COLUMN_CALC = defineCalc({
   id: NDS_TIMBER_COLUMN_CALC_ID,
   version: NDS_TIMBER_COLUMN_CALC_VERSION,
   domain: "struct",
-  title: "AWC NDS-2024 timber column buckling (CP) & combined bending (Eq. 3.9-3)",
+  title: "AWC NDS-2024 column check for a stated axial force and moments",
   summary:
     "Sawn lumber, glulam, and structural composite lumber (SCL) column stability factor CP (AWC NDS-2024 §3.7, Eq. 3.7-1), dual-axis slenderness le/d <= 50 (§3.7.1.4), and combined axial compression + biaxial bending interaction (§3.9.2, Eq. 3.9-3) for ASD and LRFD (Appendix N), with built-in NDS-2024 species/grade presets and custom reference values.",
   codeFamily: null,

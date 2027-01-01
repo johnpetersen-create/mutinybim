@@ -4,7 +4,8 @@ import { FP_MINIMUM } from "../src/fp-minimum";
 import { FP_BALANCED, FP_LOSSES } from "../src/fp-balanced";
 import { fpTeeCommand } from "../src/fp-tee";
 import { fpSupplyCommand } from "../src/fp-supply";
-import { FP_PIN, readTree } from "../src/fp-schedule";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
+import { FP_PIN, FP_SCHEDULE, readTree, solvePinned } from "../src/fp-schedule";
 import { applyCommand as apply, fixture, run } from "./fp-fixture";
 
 function definition(form: FormScheduleDef) {
@@ -282,4 +283,13 @@ test("both printed forms share a study only within one complete snapshot", () =>
   } finally {
     pin.mockRestore();
   }
+});
+
+test("a live study is the same study the schedule read returns, refusals included", () => {
+  const m = fixture(0);
+  const pin = FP_PIN.run(m,{systemId:"s"},WHOLE_MODEL_READ_SCOPE);
+  if ("refused" in pin) throw Error(pin.refused);
+  expect(solvePinned(m,pin)).toEqual(FP_SCHEDULE.run(m,pin,WHOLE_MODEL_READ_SCOPE));
+  // A pin made before an edit still can't reach a result through the read.
+  expect(FP_SCHEDULE.run({...m,settings:{...m.settings,projectName:"Edited"} as ModelState["settings"]},pin,WHOLE_MODEL_READ_SCOPE)).toMatchObject({refused:expect.stringContaining("STALE_SNAPSHOT")});
 });

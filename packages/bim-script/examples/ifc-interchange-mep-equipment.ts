@@ -54,16 +54,17 @@ export default defineScript({
           typeId: "mep4.return-grille",
           definition: {
             familyName: "Synthetic return grille",
-            typeName: "Neck up (turned over for floor)",
+            typeName: "Side neck (turned over for floor)",
             category: "air_terminal",
             typeParams: [],
             typeValues: {},
             instanceParams: [],
             connectors: [
-              // Drawn with neck up (+Z) on top; turned_over flips (x, y, z) -> (x, -y, -z) so neck faces down (-Z), or west via offset.
+              // Turning over lifts the body above the floor. The side neck stays on its east face at +300 mm.
               { id: "neck", label: "Return neck", domain: "duct", systemKind: "return_air", flowDirection: "out", position: [200, 0, -300], direction: [1, 0, 0], shape: "rect", width: 300, height: 200 },
             ],
-            ...box([400, 400, 600]),
+            geometry: [{ kind: "box", center: [0, 0, -300], size: [400, 400, 600] }],
+            symbol: [{ kind: "rect", center: [0, 0], size: [400, 400] }],
             tagFields: ["mark"],
             source: { kind: "builtin", libraryVersion: "example" },
           },

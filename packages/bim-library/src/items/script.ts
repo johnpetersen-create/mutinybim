@@ -115,6 +115,8 @@ export const scriptReadsSchema = z
      * A revision is the host's: a tagged content digest, or the 64 hex digits hosted models have used.
      */
     linkedRevisions: z.array(z.string().refine((v) => /^[a-f0-9]{64}$/.test(v) || CONTENT_DIGEST_RE.test(v), "isn't a linked model revision (copy it from ctx.model.linkedModels() or a preview's linked_revisions)")).min(1).max(8).optional(),
+    /** Read current parent-relative distances for up to 16 visible branches, or specific branch ids. */
+    branchStatus: z.union([z.literal(true), z.array(text(64)).min(1).max(16)]).optional(),
     /** Hosted model pull requests. true lists visible summaries. A UUID requests one full discussion. */
     pullRequests: z.union([z.literal(true), z.string().uuid()]).optional(),
     /**

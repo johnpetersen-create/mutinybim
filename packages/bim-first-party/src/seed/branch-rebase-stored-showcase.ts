@@ -59,7 +59,7 @@ export function branchRebaseStoredShowcaseCommands(): readonly Command[] {
         paragraph(""),
         paragraph("AN OLD RECORD THE REBASE NEVER CHANGES DOES NOT BLOCK IT", true),
         paragraph(`1. The branch "${SHOWCASE_STORED_BRANCH}" stores part type ${SHOWCASE_STORED_TYPE}. Its body names the material "${SHOWCASE_STORED_MATERIAL}", a display name an older server accepted. Saving it new is refused: name a material by its id.`),
-        paragraph("2. On Main, change something unrelated, such as the branch approval rule (branches.setApprovals) or a level name."),
+        paragraph("2. On Main, rename a level. Check the branch in Versions & Groups or run branch-status (branches.status). It should now be behind Main."),
         paragraph("3. On the branch, run the branch-rebase-warnings example with step \"rebase\" (branches.rebase(ctx)). Approve the preview."),
         paragraph(`4. The result is saved with Main's change. Its warnings name ${SHOWCASE_STORED_TYPE} with the problem it already had; the part type stays exactly as stored.`),
         paragraph("5. A record the rebase changes, a conflict resolved to a stale value, or one Main's change breaks is still checked and refused as before. Fix the warned record on the branch, then propose the merge."),

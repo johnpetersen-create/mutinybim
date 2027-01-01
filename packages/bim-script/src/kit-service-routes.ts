@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  canonicalJson, convexHull2D, elementsOfKind, evaluateRoutingZones, executeCommand, fineLengthText, fittingBody, isGravity, isPumpedSegment, levelOf, linkedBodyBounds, linkedServiceKind, linksOf, orthogonalPaths, reachesPlanBox, sha256HexOf, unitSystemOf,
+  canonicalJson, convexHull2D, elementsOfKind, evaluateRoutingZones, executeCommand, fineLengthText, fittingBody, isGravity, isPumpedSegment, levelOf, linkedBodyBounds, linkedServiceKind, linksOf, nominalInOf, orthogonalPaths, pipeSlopeRule, reachesPlanBox, sha256HexOf, unitSystemOf,
   type BimElement, type Command, type LinkedSurfaceSource, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, bodiesNear, boxConvex, clearanceGap, elementShape, growAabb, isNotChecked, isTangentJoint, linkedStraightSolid, measurePair, pointsInBand, type Aabb, type Convex, type NearbyBody } from "@permitzip/bim-lint";
@@ -37,7 +37,7 @@ export interface ServiceRoutesSpec {
   readonly clearance: Measure;
   /** How far to either side, and up or down, to look. Default 4 ft. */
   readonly reach?: Measure;
-  /** A drain: the least fall allowed. The system's own slope rule applies as well, and alone when this is left out. */
+  /** A drain: the least fall allowed. The system's own slope rule applies as well. Left out, a drain of 8 in. or more isn't laid flatter than 1/8 in. per ft either, unless it is already flatter or its system's slopes are. */
   readonly minSlope?: Slope;
   /** Bends to allow, 0 to 8. Default 6: down, across and back up takes four. A limit on the search, not a code limit. */
   readonly maxBends?: number;
@@ -129,6 +129,19 @@ export function commandsFor(model: ModelState, run: Run, points: readonly P[], i
       ...(slope !== null ? { slopeInPerFt: Math.abs(slope), ...(falls ? { flow: slope > 0 ? "with_points" as const : "against_points" as const } : {}) } : {}),
     } as Command,
   ];
+}
+/** A drain a search moves is not laid flatter than this (in/ft) unless the script asks: 1/8, as a large drain is drawn. */
+const SEARCH_FLOOR_IN_PER_FT = 0.125;
+/**
+ * The least fall (in/ft) a search leaves a drain at when the script gives none. An 8 in. drain may lie at 1/16 when a
+ * person asks for it, so a search stops at what the drain would be drawn at, 1/8 or its fall now, whichever is flattest,
+ * and never under the system's own rule.
+ */
+export function searchLeastSlope(elements: ModelState["elements"], run: Run, nowInPerFt: number): { readonly rule: number; readonly floor: number } {
+  const system = elements[run.systemId];
+  if (run.size.shape !== "pipe" || system?.kind !== "mep_system") return { rule: 0, floor: 0 };
+  const { least, usual } = pipeSlopeRule((id) => elements[id], system, nominalInOf(run.size));
+  return { rule: least, floor: Math.max(least, Math.min(usual, SEARCH_FLOOR_IN_PER_FT, nowInPerFt)) };
 }
 type Built = { readonly model: ModelState; readonly ids: readonly string[] } | { readonly refused: string };
 export function build(model: ModelState, commands: readonly Command[]): Built {
@@ -337,7 +350,9 @@ export function searchRun(ctx: ScriptContext, model: ModelState, { spec, clearMm
   const local = (p: Vec2): Vec2 => ({ x: (p.x - run.start.x) * u.x + (p.y - run.start.y) * u.y, y: (p.y - run.start.y) * u.x - (p.x - run.start.x) * u.y });
   const world = (p: Vec2): Vec2 => ({ x: Math.round((run.start.x + p.x * u.x - p.y * u.y) * 10) / 10, y: Math.round((run.start.y + p.x * u.y + p.y * u.x) * 10) / 10 });
   const [z0, z1] = [run.start.z, run.end.z];
-  const least = spec.minSlope ? slopeInPerFt(spec.minSlope) : 0;
+  const own = drain ? searchLeastSlope(model.elements, run, (Math.abs(run.start.z - run.end.z) / L) * 12) : null;
+  // At its rule and no higher, `build` refuses a flatter route in the rule's own words.
+  const least = spec.minSlope ? slopeInPerFt(spec.minSlope) : own && own.floor > own.rule ? own.floor : 0;
 
   // What stands within reach: members one by one, everything else as its own solids.
   const corners = [{ x: -reach, y: -reach }, { x: L + reach, y: -reach }, { x: L + reach, y: reach }, { x: -reach, y: reach }].map(world);

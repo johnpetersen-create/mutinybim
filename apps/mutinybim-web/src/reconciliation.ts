@@ -2,15 +2,21 @@
 import { z } from "zod";
 import { reconciliationSelection } from "@permitzip/bim-script";
 import { agentOnBehalfOf } from "@permitzip/bim-sync";
-import { reconciliationBaselines, planReconciliation, projectModelForAudience, reconciliationImpact, reconciliationImpactScope, type Actor } from "@permitzip/bim-kernel";
+import { reconciliationBaselines, planReconciliationSelection, projectModelForAudience, reconciliationImpact, reconciliationImpactScope, type Actor } from "@permitzip/bim-kernel";
 import { stageReconciliation } from "@permitzip/bim-sync/import-land";
-import { forkOrigin } from "./fork-permissions";
+import { forkOrigin, type ForkOrigin } from "./fork-permissions";
 import type { Db } from "./db";
 import type { WebModels } from "./web-storage";
 
+export const unlinkRequest = z.strictObject({
+  source: reconciliationSelection.shape.source, destination: z.int().nonnegative(), unlink: z.literal(true),
+});
+
+const expectedPin = z.strictObject({ modelId: z.string(), revision: z.int().nonnegative() }).nullable().optional();
 export const reconcileRequest = reconciliationSelection.extend({
   markReviewed: z.boolean().optional(),
-  expectedOrigin: z.strictObject({ modelId: z.string(), revision: z.int().nonnegative() }).nullable().optional(),
+  expectedOrigin: expectedPin,
+  expectedForkBase: expectedPin,
 });
 
 /** A grant to read or edit a model alone does not confer permission to retain its contents. */
@@ -36,18 +42,39 @@ export async function reconcileModels(models: WebModels, db: Db, actor: Actor, d
 
 export function hostedReconciliation(models: WebModels, db: Db, allow: (user: string) => boolean) {
   return { prepare: prepareReconciliation.bind(undefined, models, db), allow,
+    prepareUnlink: prepareUnlink.bind(undefined, models, db),
     updates: reconciliationSources.bind(undefined, models, db) };
 }
 
 type Access = (id: string) => Promise<string | null>;
+/** Stopping personal updates is allowed even after the upstream is gone.
+ * Never resolve the source or change any shared mapping or fork receipt. */
+export async function prepareUnlink(models: WebModels, db: Db, reader: string, destination: string,
+  request: z.infer<typeof unlinkRequest>, access: Access) {
+  const check = async () => {
+    if (request.source === destination || !["owner", "edit"].includes(await access(destination) ?? "") ||
+        (await models.head(destination)).revision !== request.destination)
+      throw Error("Destination access or Main changed. Compare again.");
+  };
+  await check();
+  const unlinked = (await db.reconciliationReviews.unlinked(reader, destination)).has(request.source);
+  return { unlinked, save: async () => {
+    await check();
+    if (!await db.reconciliationReviews.unlink(reader, destination, request.source))
+      throw Error("Check destination access and try again.");
+    return { unlinked: true };
+  } };
+}
+
 type Marker = { revision: number; destinationRevision: number };
 type Accepted = { earliest: number; latest: number; objects: number };
 
-function syncStatus(head: number | null, main: number, reviewed?: Marker, accepted?: Accepted) {
-  const since = Math.max(reviewed?.revision ?? -1, accepted?.latest ?? -1);
-  return { head, reviewed: reviewed ?? null, accepted: accepted ?? null,
+function syncStatus(head: number | null, main: number, reviewed?: Marker, accepted?: Accepted, unlinked = false, forkRevision?: number) {
+  const since = Math.max(reviewed?.revision ?? -1, accepted?.latest ?? -1, forkRevision ?? -1);
+  const lastLocal = reviewed?.destinationRevision ?? (forkRevision === undefined ? undefined : 0);
+  return { head, ...(forkRevision !== undefined && { forkRevision }), tracking: unlinked ? "unlinked" : since >= 0 ? "tracking" : "untracked", reviewed: reviewed ?? null, accepted: accepted ?? null,
     upstreamRevisions: head === null || since < 0 || head < since ? null : head - since,
-    localRevisions: !reviewed || main < reviewed.destinationRevision ? null : main - reviewed.destinationRevision };
+    localRevisions: lastLocal === undefined || main < lastLocal ? null : main - lastLocal };
 }
 
 async function readHead(models: WebModels, source: string) {
@@ -55,27 +82,40 @@ async function readHead(models: WebModels, source: string) {
   catch { return null; }
 }
 
-/** Resolve only previously reviewed or accepted links. A private marker never authorizes a read. */
+/** Resolve reviewed links, accepted matches and live fork receipts. A private marker never authorizes a read. */
 export async function reconciliationSources(models: WebModels, db: Db, reader: string, destination: string, access: Access, updatesOnly = true) {
   const editable = async (id: string) => ["owner", "edit"].includes(await access(id) ?? "");
   if (!await editable(destination)) throw Error("Destination access changed.");
-  const [own, shared, markers, main] = await Promise.all([db.modelsOf(reader), db.sharedWith(reader),
-    db.reconciliationReviews.list(reader, destination), models.head(destination)]);
+  const [own, shared, markers, main, unlinked, receipt] = await Promise.all([db.modelsOf(reader), db.sharedWith(reader),
+    db.reconciliationReviews.list(reader, destination), models.head(destination), db.reconciliationReviews.unlinked(reader, destination),
+    forkOrigin(db, reader, destination)]);
   const options = [...own.map(({ id, name }) => ({ id, name, canStage: true })),
     ...shared.filter(m => m.role === "edit").map(({ id, name }) => ({ id, name, canStage: false }))].filter(m => m.id !== destination);
   const pins = reconciliationBaselines(projectModelForAudience(main), options.map(m => m.id));
   const sources: (typeof options[number] & { sync?: ReturnType<typeof syncStatus> })[] = [];
   for (const option of options) {
     const pin = pins.get(option.id), marker = markers.get(option.id);
-    if (!pin && !marker) {
+    const forkRevision = receipt?.modelId === option.id ? receipt.revision : undefined;
+    if (unlinked.has(option.id) || (!pin && !marker && forkRevision === undefined)) {
       if (!updatesOnly) sources.push(option);
       continue;
     }
     if (!await editable(option.id)) continue;
     const head = await readHead(models, option.id);
-    sources.push({ ...option, sync: syncStatus(head, main.revision, marker, pin) });
+    sources.push({ ...option, sync: syncStatus(head, main.revision, marker, pin, false, forkRevision) });
   }
-  const live = await Promise.all(sources.map(m => m.sync ? editable(m.id) : true));
+  // Recheck untracked and personally hidden sources too. Batch the picker
+  // refresh to avoid a separate storage round trip per unrelated model.
+  const refreshed = !updatesOnly && sources.some(m => !m.sync) ? new Set([
+    ...(await db.modelsOf(reader)).map(m => m.id),
+    ...(await db.sharedWith(reader)).filter(m => m.role === "edit").map(m => m.id),
+  ]) : null;
+  const live = await Promise.all(sources.map(m => m.sync ? editable(m.id) : refreshed?.has(m.id)));
+  if (receipt) {
+    const current = await forkOrigin(db, reader, destination);
+    if (receipt.modelId !== current?.modelId || receipt.revision !== current.revision)
+      throw Error("The upstream relationship changed. Compare again.");
+  }
   if (!await editable(destination)) throw Error("Destination access changed.");
   return { destination: main.revision, sources: sources.filter((_, i) => live[i]) };
 }
@@ -86,7 +126,7 @@ async function prepareReconciliation(models: WebModels, db: Db, actor: Actor, de
   const reader = actor.kind === "agent" ? agentOnBehalfOf(actor.id) ?? actor.id : actor.id;
   const role = await permission();
   if (!role || !models.importLandDeps || destination === request.source) throw Error("Choose different models you can edit.");
-  if (request.markReviewed && (request.name || request.choices.length || request.revision === null || request.destination === undefined))
+  if (request.markReviewed && (request.includeDependencies || request.name || request.choices.length || request.revision === null || request.destination === undefined))
     throw Error("Mark a pinned comparison separately.");
   const main = await models.head(destination);
   if (request.destination !== undefined && request.destination !== main.revision) throw Error("Main changed. Compare again.");
@@ -102,25 +142,43 @@ async function prepareReconciliation(models: WebModels, db: Db, actor: Actor, de
     const pin = await forkOrigin(db, reader, request.source);
     return pin?.modelId === destination ? null : pin;
   };
-  const upstream = await readOrigin();
-  const expected = request.expectedOrigin;
-  if (expected !== undefined && (expected?.modelId !== upstream?.modelId || expected?.revision !== upstream?.revision))
+  const same = (a: ForkOrigin | null, b: ForkOrigin | null) => a?.modelId === b?.modelId && a?.revision === b?.revision;
+  const origins = async () => {
+    const [upstream, pin] = await Promise.all([readOrigin(), forkOrigin(db, reader, destination)]);
+    // Never disclose an unrelated fork's provenance. An edited incoming copy
+    // is its own source, even when both copies originally came from one model.
+    return { upstream, forkBase: pin?.modelId === (upstream?.modelId ?? request.source) ? pin : null };
+  };
+  const { upstream, forkBase } = await origins();
+  if ((request.expectedOrigin !== undefined && !same(request.expectedOrigin, upstream)) ||
+      (request.expectedForkBase !== undefined && !same(request.expectedForkBase, forkBase)))
     throw Error("The upstream relationship changed. Compare again.");
   const recheck = async () => {
     if (await permission() !== role || (await models.head(destination)).revision !== main.revision)
       return "Access or Main changed. Compare again.";
-    const current = await readOrigin();
-    return current?.modelId !== upstream?.modelId || current?.revision !== upstream?.revision
+    const current = await origins();
+    return !same(current.upstream, upstream) || !same(current.forkBase, forkBase)
       ? "The upstream relationship changed. Compare again." : null;
   };
   if (await recheck()) throw Error("Access or Main changed. Compare again.");
   const local = projectModelForAudience(main);
-  const plan = planReconciliation(local, source, request.choices, upstream ?? undefined);
+  const readBase = async () => {
+    if (!forkBase) return undefined;
+    const initial = main.revision === 0 ? { model: main } : await models.readRevision?.(destination, null, 0, reader);
+    if (await recheck()) throw Error("Access or Main changed. Compare again.");
+    if (!initial || typeof initial === "string" || initial.model.modelId !== destination || initial.model.revision !== 0)
+      throw Error("The original destination fork revision is unavailable. Restore its history before comparing.");
+    return { ...forkBase, snapshot: projectModelForAudience(initial.model) };
+  };
+  const base = await readBase();
+  const plan = planReconciliationSelection(local, source, request, upstream ?? undefined, base);
   const tracked = upstream?.modelId ?? request.source;
   const revision = upstream?.revision ?? source.revision;
-  const marker = (await db.reconciliationReviews.list(reader, destination)).get(tracked);
+  const [markers, unlinked] = await Promise.all([
+    db.reconciliationReviews.list(reader, destination), db.reconciliationReviews.unlinked(reader, destination),
+  ]);
   const head = !upstream && request.revision === null ? source.revision : await readHead(models, tracked);
-  const sync = syncStatus(head, main.revision, marker, reconciliationBaselines(local, [tracked]).get(tracked));
+  const sync = syncStatus(head, main.revision, markers.get(tracked), reconciliationBaselines(local, [tracked]).get(tracked), unlinked.has(tracked), forkBase?.revision);
   const markReviewed = async () => {
     if (!request.markReviewed || await recheck() ||
         !await db.reconciliationReviews.save(reader, destination, tracked, revision, main.revision))
@@ -171,7 +229,7 @@ async function prepareReconciliation(models: WebModels, db: Db, actor: Actor, de
     if (open.length > branchScope.maxBranches) branches.push("Additional branches have not been checked.");
   }
   if (await recheck()) throw Error("Access or Main changed. Compare again.");
-  const review = { sync, upstream, canStage, revision: source.revision, destination: main.revision, rows: plan.rows, problems: plan.problems,
+  const review = { sync, upstream, forkBase, canStage, revision: source.revision, destination: main.revision, rows: plan.rows, problems: plan.problems,
     missing: plan.missing, removed: plan.removed, branches, branchScope, branchCheck, branchImpacts, records: plan.writes.map(w => w.record) };
   const creates = plan.writes.filter(w => !main.elements[w.elementId]).length;
   return { review, markReviewed, stage, role, connections: plan.add, changes: { creates, edits: plan.writes.length - creates, deletes: 0 } };

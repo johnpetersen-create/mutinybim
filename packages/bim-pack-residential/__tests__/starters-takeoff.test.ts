@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-pack/runtime";
 import {
   CALC_POINT,
   installedFirstPartyPacks,
@@ -542,11 +543,11 @@ describe("bim-pack-residential Slice 6 (integrated pack, starters, scope advisor
     const read = packSet.items(PACK_READ_POINT).find((r) => r.id === MASTER_TAKEOFF_READ_ID);
     expect(read).toBeDefined();
 
-    const bad = read?.run(model, { unknown_option: true });
+    const bad = read?.run(model, { unknown_option: true }, WHOLE_MODEL_READ_SCOPE);
     expect(bad).toMatchObject({ refused: expect.stringContaining("unknown_option") });
 
-    const r1 = read?.run(model, undefined) as MasterTakeoffResult;
-    const r2 = read?.run(model, undefined) as MasterTakeoffResult;
+    const r1 = read?.run(model, undefined, WHOLE_MODEL_READ_SCOPE) as MasterTakeoffResult;
+    const r2 = read?.run(model, undefined, WHOLE_MODEL_READ_SCOPE) as MasterTakeoffResult;
     expect(r1).toEqual(r2);
     expect(r1.format).toBe("residential.master-takeoff/v1");
 

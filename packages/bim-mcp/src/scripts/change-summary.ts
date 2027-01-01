@@ -80,8 +80,8 @@ export const BRANCH_MERGE_INTO_APPROVAL_REASON = "Merging one branch into anothe
 
 export const BRANCH_PROPOSAL_APPROVAL_REASON = "Saving a proposal requires approval each time. This does not approve or apply the merge.";
 
-/** #850: approving and landing a hosted branch merge into Main or its parent always asks a person. */
-export const BRANCH_APPROVE_MERGE_APPROVAL_REASON = "Approving and merging a hosted branch into Main (or its parent branch) changes the target line and requires explicit human approval every time.";
+/** #850: approving and landing a hosted branch merge asks unless the extended Main rule applies. */
+export const BRANCH_APPROVE_MERGE_APPROVAL_REASON = "Approving and merging a hosted branch into Main (or its parent branch) changes the target line and requires explicit human approval unless the owner allows unattended merges into Main.";
 /** #1488: starting a proposed reversal branch asks a person first; Main remains unchanged until the proposal passes review. */
 export const BRANCH_REVERSE_MERGE_APPROVAL_REASON = "Starting a proposed reversal branch from a historical merge requires approval. Main stays unchanged until the reversal proposal passes review.";
 

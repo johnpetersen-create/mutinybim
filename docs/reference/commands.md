@@ -1970,8 +1970,8 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## set_branch_approvals
 
-- approvals: "each_step"|"none" (each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches)
-- expected: "each_step"|"none" (The rule in force now (each_step on a model that never set it))
+- approvals: "each_step"|"none"|"none_including_merges" (each_step asks for approval. none allows unattended development branch work. none_including_merges also covers proposals and approvals into Main subject to merge protections.)
+- expected: "each_step"|"none"|"none_including_merges" (The rule in force now (each_step on a model that never set it))
 
 ## set_branch_review_rules
 

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { slabCutKinds, lengthText, unitSystemOf, wallBaseAtMm } from "@permitzip/bim-kernel";
-import type { RuleDef } from "@permitzip/bim-pack/runtime";
 import { RESIDENTIAL_PACK_ID } from "../ids";
 import { DECK_PARAM } from "../decks/parameters";
 import { readBooleanValue, readNumberValue, retained, ringCenter, wallLengthMm } from "../geometry";
-import { emitFinding, MM2_PER_FT2 } from "../shared";
+import { type ScreeningRule, emitFinding, MM2_PER_FT2 } from "../shared";
 import {
   ROOF_FOUNDATION_LINT,
   ROOF_FOUNDATION_PARAM,
@@ -19,7 +18,7 @@ import {
   slabNetAreaMm2,
 } from "./takeoff";
 
-export const CRAWLSPACE_VENTILATION_RULE: RuleDef = {
+export const CRAWLSPACE_VENTILATION_RULE: ScreeningRule = {
   id: ROOF_FOUNDATION_LINT.crawlspaceVentilation,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -27,14 +26,15 @@ export const CRAWLSPACE_VENTILATION_RULE: RuleDef = {
   title: "Crawlspace under-floor ventilation below IRC R408.1 / R408.2 requirement",
   scope: "element",
   kinds: ["slab"],
-  get reads() { return ["slab", "element_type", "component", "level", ...slabCutKinds()] as NonNullable<RuleDef["reads"]>; },
-  run(ctx, el) {
+  get reads() { return ["slab", "element_type", "component", "level", ...slabCutKinds()] as NonNullable<ScreeningRule["reads"]>; },
+  run(ctx, el, screened) {
     if (el.kind !== "slab" || !retained(el)) return;
     const elements = ctx.model.elements;
     if (readBooleanValue(elements, el, DECK_PARAM.isWoodDeck) || readFoundationSpaceKind(elements, el) !== "crawlspace") return;
 
     const areaFt2 = slabNetAreaMm2(elements, el) / MM2_PER_FT2;
     if (areaFt2 <= 0) return;
+    screened?.();
 
     const center = ringCenter(el.outline);
     const result = crawlspaceVentilation(elements, el, areaFt2);
@@ -74,7 +74,7 @@ export const CRAWLSPACE_VENTILATION_RULE: RuleDef = {
   },
 };
 
-export const SILL_ANCHOR_SPACING_RULE: RuleDef = {
+export const SILL_ANCHOR_SPACING_RULE: ScreeningRule = {
   id: ROOF_FOUNDATION_LINT.sillAnchorSpacing,
   version: 2,
   pack: RESIDENTIAL_PACK_ID,
@@ -83,12 +83,13 @@ export const SILL_ANCHOR_SPACING_RULE: RuleDef = {
   scope: "element",
   kinds: ["wall"],
   reads: ["element_type", "level"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (el.kind !== "wall" || !retained(el)) return;
     const elements = ctx.model.elements;
     const spacingMm = readNumberValue(elements, el, ROOF_FOUNDATION_PARAM.sillAnchorSpacingMm);
     const endOffsetMm = readNumberValue(elements, el, ROOF_FOUNDATION_PARAM.sillAnchorEndOffsetMm);
     if (!isFoundationWall(elements, el)) return;
+    screened?.();
     const missing = [];
     if (spacingMm === undefined || spacingMm <= 0) missing.push("anchor spacing");
     if (endOffsetMm === undefined || endOffsetMm <= 0) missing.push("end offset");
@@ -120,7 +121,7 @@ export const SILL_ANCHOR_SPACING_RULE: RuleDef = {
   },
 };
 
-export const ROOF_FOUNDATION_RULES: readonly RuleDef[] = [
+export const ROOF_FOUNDATION_RULES: readonly ScreeningRule[] = [
   CRAWLSPACE_VENTILATION_RULE,
   SILL_ANCHOR_SPACING_RULE,
 ];

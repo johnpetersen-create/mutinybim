@@ -709,7 +709,7 @@ export default defineScript({
 
 ## civil.designStorm
 
-Builds a design storm hyetograph by alternating blocks from rainfall depths by duration, so every shorter duration inside it holds its published depth (`civil.design_storm`). Give `returnPeriodYr` for the pack's synthetic table, or the site's NOAA Atlas 14 `depths`. Returns the total depth, peak intensity and every block. A peak intensity held or tapered over the whole storm rains several times too much.
+Builds a design storm hyetograph by alternating blocks from rainfall depths by duration, so every shorter duration inside it holds its published depth (`civil.design_storm`). Give `returnPeriodYr` for the pack's synthetic table, or the site's NOAA Atlas 14 `depths`. Returns the total depth, peak intensity and every block. A peak intensity held or tapered over the whole storm rains several times too much. To run the storm into a basin, give the same options to `civil.detentionRouting` as `storm`, not the total depth.
 
 ```ts
 designStorm(ctx: ScriptContext, spec: CivilDesignStormSpec): RunResult
@@ -736,13 +736,13 @@ export default defineScript({
 
 ## civil.detentionRouting
 
-Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`). Reports signed volume closure. Refuses a routing step outside modeled storage range; no emptying or overflow path is inferred.
+Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`). Give `storm` to let the rain fall over time: the options of `civil.designStorm`, or `blocks` from 0 min, all one length. `rainfallIn` drops all the rain in a single burst, so its peak reads far higher. Give an existing and a proposed site the same kind of rain, as the two peaks aren't comparable; each result says which it used. The storm's time step is the longest that divides a block evenly and is no longer than 0.133 Tc. Long blocks average out the hardest rain, so keep them short. Report `run.values` and `run.steps`, not the whole result: a timed storm's hydrograph is longer than a script report may be. Reports signed volume closure. Refuses a routing step outside modeled storage range; no emptying or overflow path is inferred.
 
 ```ts
 detentionRouting(ctx: ScriptContext, spec: CivilDetentionRoutingSpec): RunResult
 ```
 
-Topics: civil, detention, pond, chamber, tr-55, curve number, modified puls, routing, stormwater
+Topics: civil, detention, pond, chamber, design storm, hyetograph, tr-55, curve number, modified puls, routing, stormwater
 
 <details><summary>Example script</summary>
 
@@ -757,10 +757,17 @@ export default defineScript({
   reads: { calc: ["civil.detention_routing"] },
   parameters: {},
   run(ctx) {
-    ctx.label("Detention volume closure and unsupported storage range");
+    ctx.label("Detention storm timing, volume closure and unsupported storage range");
     const common = { area: 2.5, rainfallIn: 4.5, curveNumber: 86, tcMin: 15 };
     const bounded = civil.detentionRouting(ctx, {
       ...common,
+      basin: { kind: "pond", stages: [{ stage_ft: 90, area_ft2: 4000 }, { stage_ft: 92, area_ft2: 6500 }, { stage_ft: 94, area_ft2: 9500 }, { stage_ft: 96, area_ft2: 13000 }] },
+      outlets: [{ kind: "orifice_circular", invert_ft: 90, diameter_ft: 0.75 }, { kind: "weir_rectangular", crest_ft: 94.5, length_ft: 6 }],
+    });
+    // The same pond when a storm falls over a day, not in one burst. Don't compare the two peaks as before and after.
+    const timed = civil.detentionRouting(ctx, {
+      area: common.area, curveNumber: common.curveNumber, tcMin: common.tcMin,
+      storm: { durationMin: 24 * 60, returnPeriodYr: 10 },
       basin: { kind: "pond", stages: [{ stage_ft: 90, area_ft2: 4000 }, { stage_ft: 92, area_ft2: 6500 }, { stage_ft: 94, area_ft2: 9500 }, { stage_ft: 96, area_ft2: 13000 }] },
       outlets: [{ kind: "orifice_circular", invert_ft: 90, diameter_ft: 0.75 }, { kind: "weir_rectangular", crest_ft: 94.5, length_ft: 6 }],
     });
@@ -785,6 +792,9 @@ export default defineScript({
     ctx.report("Shifted chamber numerical control", shiftedChamber.ok
       ? { ok: true, values: shiftedChamber.run.values }
       : { ok: false, reason: shiftedChamber.reason });
+    ctx.report("Storm that falls over a day", timed.ok
+      ? { ok: true, values: timed.run.values.map(({ key, value, unit }) => ({ key, value, unit })), steps: timed.run.steps.map((step) => step.detail) }
+      : { ok: false, reason: timed.reason });
   },
 });
 ```

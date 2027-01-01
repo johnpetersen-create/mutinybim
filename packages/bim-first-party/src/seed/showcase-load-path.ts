@@ -13,7 +13,8 @@ import { GRAVITY_TRANSFER_IDS } from "./showcase-gravity-transfer";
  * case, wind uplift included; a stud pack under each end of GT1, designed under
  * what the path brings it with wind on the wall (struct.wood_beam_column); and
  * a floor joist of S-611 designed as the path loads it (struct.wood_member),
- * with its moment and shear envelopes. Both run under the Showcase's own NDS and
+ * with its moment and shear envelopes. S-659 designs a solid 6x6 post of
+ * S-611's ridge beam as a timber, with a push on both axes. All run under the Showcase's own NDS and
  * ASCE 7 Codes of Record. Every reaction and design value is invented.
  */
 const FT = 304.8;
@@ -57,6 +58,16 @@ export const trussType = (typeId: string, data: WoodTrussData) => {
   const made = woodTrussPartType(data);
   if (!made.ok) throw new Error(`S-624 ${data.mark}: ${made.problems.join(" ")}`);
   return { typeId, definition: made.definition };
+};
+
+/** One of the 6x6 posts under S-611's ridge beam. */
+export const S659_POST_KEY = "post:s611-roof-framing~RB1-post-2";
+export const TIMBER_POST_SHEET = "sheet-s659-timber-post";
+/** Round sample numbers, not a real species: a timber's own values are stated, never a stud's. */
+const TIMBER_VALUES = {
+  id: "s659-sample-timber", family: "timber", species: "SAMPLE", grade: "No. 1, posts and timbers",
+  fb_psi: 1200, fv_psi: 170, fc_psi: 1000, fc_perp_psi: 600, e_psi: 1_600_000, emin_psi: 580_000,
+  source: { document: "SYNTHETIC values, not a real species or grade", edition: "none", table: "none" },
 };
 
 export function showcaseLoadPath(): readonly Command[] {
@@ -110,14 +121,17 @@ export function showcaseLoadPathSheet(m: ModelState): readonly Command[] {
   const std = structuralLoadingStandardOfRecord(m);
   const edition = asce7EditionOf(std.edition);
   if (!code.ok || !edition) throw new Error(`S-624: ${code.ok ? std.message : code.reason}`);
-  const design = (transferId: string, memberKey: string, input: Record<string, unknown>): Command => {
+  const design = (transferId: string, memberKey: string, input: Record<string, unknown>, pushes?: { side_load: { case: string; plf: number }[]; weak_side_load: { case: string; plf: number }[] }): Command => {
     const transfer = m.elements[transferId];
     const g = transfer ? pathMemberGeometry(m.elements, transfer, memberKey, "imperial") : { refused: `${transferId} is gone` };
     if (isRefused(g)) throw new Error(`S-624: ${g.refused}`);
     const extra = g.kind === "beam" ? { supports: g.geometry.supports.map((s) => ({ ...s, bearing_length_in: 5.5 })) } : { side_load: ["W", "Wu"].map((c) => ({ case: c, plf: Math.round(25 * (g.sideWidthFt ?? 0) * 1000) / 1000 })) };
+    // The post is unbraced between its bearing points. Use the same measured
+    // height as the check, including when the ridge height changes.
+    const over = pushes && g.kind === "column" ? { ...pushes, weak_axis: { unbraced_length_in: g.geometry.length_in, ke: 1 } } : {};
     return commandSchema.parse(saveWoodDesignCommand({
       framingId: transferId, openingId: null, memberKey, path: true, savedAt: "2026-12-26", revision: "A",
-      input: { method: "ASD", values: SAMPLE_MEMBER_VALUES, ...input, ...g.geometry, ...extra, nds: ndsBasisOf(code.record), asce7: { edition, source_reference: std.sourceReference ?? "the project's ASCE 7 Code of Record" } },
+      input: { method: "ASD", values: SAMPLE_MEMBER_VALUES, ...input, ...g.geometry, ...extra, ...over, nds: ndsBasisOf(code.record), asce7: { edition, source_reference: std.sourceReference ?? "the project's ASCE 7 Code of Record" } },
     }));
   };
   const pack = {
@@ -129,7 +143,25 @@ export function showcaseLoadPathSheet(m: ModelState): readonly Command[] {
   const sheetId = LOAD_PATH_SHEET;
   const block = (itemId: string, x: number, y: number, subjectId: string, title: string, template: string, options?: Record<string, unknown>): Command =>
     ({ type: "add_field_block", itemId, sheetId, at: { x, y }, textSize: 1.5, block: { template: title, subjectId, title, calc: { template, ...(options ? { options } : {}) } } } as Command);
+  // The path gives the post no wind, so both pushes are stated after its own geometry.
+  const post = {
+    values: TIMBER_VALUES, ke: 1, eccentricity_in: { strong: 0, weak: 0 }, compression_edge: "continuously_braced",
+    weak_axis_fb_psi: 1200, load_source: "Gravity path of S-611, by case; synthetic wind on both faces of the post",
+    side_deflection: { limit: 180, wind_share: 0.42, source: SYN }, bears_on: { top: "designed_elsewhere", bottom: "designed_elsewhere" },
+  };
+  const pushes = { side_load: [{ case: "W", plf: 25 }], weak_side_load: [{ case: "W", plf: 15 }] };
   return [
+    design(GRAVITY_TRANSFER_IDS.transfer, S659_POST_KEY, post, pushes),
+    { type: "create_sheet", sheetId: TIMBER_POST_SHEET, number: "S-659", name: "SOLID TIMBER POST DESIGN", discipline: "structure", group: "Structural", sortOrder: 367.999998949 },
+    { type: "add_field_block", itemId: "calc-s659-post", sheetId: TIMBER_POST_SHEET, at: { x: 24, y: 24 }, textSize: 3, block: { template: "6x6 TIMBER POST UNDER THE RIDGE BEAM (SYNTHETIC)", subjectId: GRAVITY_TRANSFER_IDS.transfer, title: "6x6 TIMBER POST UNDER THE RIDGE BEAM (SYNTHETIC)", calc: { template: WOOD_DESIGN_SHEET_ID, options: { member: S659_POST_KEY } } } } as Command,
+    {
+      type: "create_text_note", itemId: "note-s659-basis", ownerId: TIMBER_POST_SHEET, at: { x: 560, y: 24 }, width: 240, textSize: 3,
+      paragraphs: [{ runs: [{ text: "A TIMBER IS NOT A STUD", bold: true }] }, ...[
+        "1. MEMBERS 5 IN. NOMINAL AND THICKER TAKE THEIR OWN DESIGN VALUES, NOT THE DIMENSION LUMBER SIZE FACTORS.",
+        "2. THE LOADS DOWN THE POST ARE THE GRAVITY PATH'S. THE WIND ON BOTH FACES IS STATED HERE.",
+        "SYNTHETIC. NOT FOR CONSTRUCTION.",
+      ].map((text) => ({ runs: [{ text }] }))],
+    } as Command,
     ...PACK_KEYS.map((k) => design(ids.transfer, k, pack)),
     design(GRAVITY_TRANSFER_IDS.transfer, joist, { repetitive_member: true, load_source: "Gravity path of S-611, by case", self_weight: "in_loads", top_edge: "continuously_braced", bottom_edge: "at_supports", live_deflection_limit: 360, total_deflection_limit: 240 }),
     { type: "create_group", groupId: LOAD_PATH_GROUP, name: "S-624 Truss Load Path", description: "One synthetic bay under supplier trusses, carried to its footings; shown only on S-624.", defaultVisibility: "hide" },

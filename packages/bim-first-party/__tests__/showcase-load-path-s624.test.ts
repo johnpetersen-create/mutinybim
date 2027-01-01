@@ -29,10 +29,11 @@ describe("Showcase S-624: truss load path", () => {
   });
   it("designs the packs and S-611's joist under it, and a truss revision makes only the packs stale", () => {
     expect(designs(model)).toEqual([...PACK_KEYS].sort().map((key) => expect.objectContaining({ key, status: "passes", stale: false })));
-    expect(designs(model, GRAVITY_TRANSFER_IDS.transfer)).toEqual([expect.objectContaining({ status: "passes", stale: false })]);
+    // The joist, and S-659's timber post.
+    expect(designs(model, GRAVITY_TRANSFER_IDS.transfer)).toEqual([expect.objectContaining({ status: "passes", stale: false }), expect.objectContaining({ status: "passes", stale: false })]);
     const revised = run(model, { type: "save_part_types", label: "GT1 revision B", types: [trussType("s624-gt1", girderTruss(3200, "B"))] } as Command);
     expect(designs(revised).map((d) => d.stale)).toEqual([true, true]);
-    expect(designs(revised, GRAVITY_TRANSFER_IDS.transfer).map((d) => d.stale)).toEqual([false]);
+    expect(designs(revised, GRAVITY_TRANSFER_IDS.transfer).map((d) => d.stale)).toEqual([false, false]);
   });
   it("prints clean on its sheet, and a guest's copy holds no reaction or design value", () => {
     expect(sheetProof(model, LOAD_PATH_SHEET, { projectName: "Showcase" }).findings.map((f) => f.message)).toEqual([]);

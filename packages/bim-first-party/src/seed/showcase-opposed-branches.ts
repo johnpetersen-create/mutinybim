@@ -48,7 +48,7 @@ export function showcaseOpposedBranchesSheet(model: ModelState): readonly Comman
     { type: "create_text_note", itemId: "note-fp612", ownerId: SHEET, at: { x: 28, y: 190 }, width: 285, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "TWO BRANCHES, OPPOSITE SIDES, ONE POINT, ONE CROSS", bold: true }] },
-        { runs: [{ text: "Left: two 2 in. branches. Right: 1-1/2 in. south and 2 in. north, routed in the other order. The first branch of each pair placed a tee. The second turned it into a cross." }] },
+        { runs: [{ text: "The left pair starts with equal sizes. The right pair starts with a smaller south branch and was routed in reverse order. Each first branch placed a tee. Its opposite turned the tee into a cross. Tags show current pipe sizes." }] },
         { runs: [{ text: "Generic crosses on synthetic pipe. Check that the product is made in these sizes. Hydraulics are not checked here." }] },
       ] },
   ];

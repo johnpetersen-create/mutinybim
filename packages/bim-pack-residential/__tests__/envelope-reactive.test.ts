@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-pack/runtime";
 import { ENVELOPE_TAKEOFF_READ } from "../src/reads";
 import { MASTER_TAKEOFF_READ } from "../src/starters-takeoff/master-takeoff";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
@@ -632,7 +633,7 @@ it("refuses excessive course, grid and cut counts before expanding an order", ()
   ]) {
     withPackSet(packSet, () => {
       expect(ENVELOPE_TAKEOFF_READ.run(model, envelope)).toMatchObject({ refused: expect.stringContaining("units") });
-      expect(MASTER_TAKEOFF_READ.run(model, { envelope })).toMatchObject({ refused: expect.stringContaining("units") });
+      expect(MASTER_TAKEOFF_READ.run(model, { envelope }, WHOLE_MODEL_READ_SCOPE)).toMatchObject({ refused: expect.stringContaining("units") });
     });
   }
 });

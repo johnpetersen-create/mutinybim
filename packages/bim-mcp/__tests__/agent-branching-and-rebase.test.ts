@@ -247,8 +247,10 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
     const fnNames = (byNamespace.functions as { name: string }[]).map((f) => f.name);
     expect(fnNames).toEqual([
       "branches.current",
+      "branches.status",
       "branches.list",
       "branches.reconcile",
+      "branches.reconciliationUpdates",
       "branches.reconcileModel",
       "branches.compareToBase",
       "branches.compareToBaseMetrics",

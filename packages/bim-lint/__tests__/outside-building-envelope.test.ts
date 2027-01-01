@@ -71,6 +71,13 @@ describe("outside-building with rooms only: the walls tell inside from outside",
     expect(findings(m)).toEqual([]);
   });
 
+  it("a device in the thickness of the building's own outer wall is still not outside", () => {
+    const m = clinic();
+    // Made for a ceiling, so only the walls round it say where it is, not the wall holding it up.
+    m.placeDiffuser("unit", { x: 40 * FT, y: 10 * FT });
+    expect(findings(m)).toEqual([]);
+  });
+
   it("a device past the exterior wall, with no walls around it, is still outside (the error)", () => {
     const m = clinic();
     at(m, 60, 10);

@@ -83,6 +83,11 @@ export interface CalcSheetCheck {
   readonly limit: DesignLimitSelector;
   /** Optional explicit upper bound override from sheet options (evaluated in the check value's unit). */
   readonly maxOverride?: { readonly value: number; readonly unit: string; readonly label?: string };
+  /**
+   * Why a pass can't be given (the value compared may be on the wrong side of the truth), in words that say what to do.
+   * A pass becomes no verdict and the sheet lists the reason with what it needs. A failure stands.
+   */
+  readonly withheld?: string;
 }
 
 /** A reference in our own words: a section label and an edition label, never the code book's text. */

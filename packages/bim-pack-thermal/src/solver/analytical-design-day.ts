@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { thermalCategory } from "../epjson/thermal-mass";
 import { designHumidity } from "../design-air";
 import {
   extractModelAnalyticalBoundaries,
@@ -269,7 +270,7 @@ function surfaceUValueSi(surface: AnalyticalSurface): number {
   if (layered !== null && layered !== undefined && layered > 0) {
     return layered;
   }
-  return DEFAULT_U_SI[surface.category] ?? 0.4;
+  return DEFAULT_U_SI[thermalCategory(surface)] ?? 0.4;
 }
 
 interface GlassArea {

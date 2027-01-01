@@ -188,6 +188,7 @@ export function rcBeamSheetSpec(request: CalcSheetBuildRequest): CalcSheetSpec |
         ? `Flanged (a <= hf, width b_eff = ${fmt(r.bEffIn, 1)} in)`
         : "Rectangular section";
 
+  const fytCapped = r.fytPsi !== null && r.fytPsi !== r.fytDesignPsi;
   const inputs: CalcSheetInput[] = [
     typed("bw", "Web width bw", "in", r.bwIn, `${sectionLabel}; h = ${fmt(r.hIn, 2)} in`),
     typed("d", "Effective depth d", "in", r.dIn, r.dtIn !== r.dIn ? `dt = ${fmt(r.dtIn, 2)} in` : "dt = d"),
@@ -198,7 +199,7 @@ export function rcBeamSheetSpec(request: CalcSheetBuildRequest): CalcSheetSpec |
     typed("mn", "Nominal moment Mn", "kip.ft", roundTo(r.mnKipFt, 2), `a = ${fmt(r.aIn, 3)} in, c = ${fmt(r.cIn, 3)} in, beta1 = ${fmt(r.beta1, 2)}`, 2),
     typed("mu", "Factored moment Mu", "kip.ft", r.muKipFt, "Typed factored demand"),
     typed("vc", "Concrete shear Vc", "kip", roundTo(r.vcKip, 2), `${r.vcEquation}, lambda = ${r.lambda}${r.lambdaSApplied ? `, lambda_s = ${fmt(r.lambdaS, 3)}` : ""}`, 2),
-    typed("vs", "Stirrup shear Vs", "kip", roundTo(r.vsKip, 2), r.stirrupsLabel ? `${r.stirrupsLabel} (Vs,max = ${fmt(r.vsMaxKip, 2)} kip)` : "No stirrups (Av = 0)", 2),
+    typed("vs", "Stirrup shear Vs", "kip", roundTo(r.vsKip, 2), r.stirrupsLabel ? `${r.stirrupsLabel} (Vs,max = ${fmt(r.vsMaxKip, 2)} kip)${fytCapped ? `, fyt ${fmt(r.fytDesignPsi ?? 0, 0)} psi used (${fmt(r.fytPsi ?? 0, 0)} given)` : ""}` : "No stirrups (Av = 0)", 2),
     typed("vu", "Factored shear Vu", "kip", r.vuKip, "Typed factored demand"),
   ];
 
@@ -226,6 +227,16 @@ export function rcBeamSheetSpec(request: CalcSheetBuildRequest): CalcSheetSpec |
     ],
   ];
 
+  const pastTrigger = r.vuKip > r.minShearTriggerKip + 1e-9;
+  const minStirrupsLimit =
+    r.minShearSteelStatus === "NOT_PROVEN" && !pastTrigger
+      ? `Counted on above phi Vc = ${fmt(r.phiVcKip, 2)} kip`
+      : r.minShearSteelStatus === "NOT_REQUIRED" && pastTrigger
+        ? `Not needed up to phi Vc = ${fmt(r.phiVcKip, 2)} kip (h <= 10 in)`
+        : `Needed above ${fmt(r.minShearTriggerKip, 2)} kip`;
+  const spacingLooked = r.spacingChecked || r.spacingCountedOn;
+  const spacingTooWide = r.spacingIn !== null && r.spacingIn > r.sMaxIn + 1e-9;
+
   const shearRows: string[][] = [
     [
       "One-way shear strength",
@@ -233,6 +244,13 @@ export function rcBeamSheetSpec(request: CalcSheetBuildRequest): CalcSheetSpec |
       `phi Vn = ${fmt(r.phiVnKip, 2)} kip (Vc ${fmt(r.vcKip, 2)} + Vs ${fmt(r.vsKip, 2)})`,
       fmt(r.shearUtilization, 3),
       r.shearOk ? "PASS" : "FAIL",
+    ],
+    [
+      "Min stirrups (9.6.3.1)",
+      `Vu = ${fmt(r.vuKip, 2)} kip; ${r.avMinIn2 !== null ? `Av = ${fmt(r.avIn2, 3)} in2` : "no stirrups"}`,
+      `${minStirrupsLimit}${r.avMinIn2 !== null ? `; Av,min = ${fmt(r.avMinIn2, 3)} in2` : ""}`,
+      r.avMinIn2 !== null ? fmt(r.avMinIn2 / r.avIn2, 3) : "n/a",
+      r.minShearSteelStatus === "NOT_REQUIRED" ? "n/a" : r.minShearSteelStatus.replace(/_/g, " "),
     ],
     [
       "Max shear steel (22.5.1.2)",
@@ -244,19 +262,26 @@ export function rcBeamSheetSpec(request: CalcSheetBuildRequest): CalcSheetSpec |
     [
       "Stirrup spacing (T9.7.6.2.2)",
       r.spacingIn !== null ? `s = ${fmt(r.spacingIn, 2)} in` : "No stirrups",
-      `s_max = ${fmt(r.sMaxIn, 2)} in${r.shearExceedsHalfPhiVc ? " (Vu > 0.5 phi Vc)" : " (Vu <= 0.5 phi Vc)"}`,
-      r.spacingChecked && r.spacingIn !== null ? fmt(r.spacingIn / r.sMaxIn, 3) : "n/a",
-      r.spacingChecked ? (r.spacingOk ? "PASS" : "FAIL") : "n/a",
+      `s_max = ${fmt(r.sMaxIn, 2)} in${r.spacingCountedOn ? ` (counted on: Vu > phi Vc = ${fmt(r.phiVcNoStirrupsKip, 2)} kip with no stirrups)` : r.shearExceedsHalfPhiVc ? " (Vu > 0.5 phi Vc)" : " (Vu <= 0.5 phi Vc)"}`,
+      spacingLooked && r.spacingIn !== null ? fmt(r.spacingIn / r.sMaxIn, 3) : "n/a",
+      !spacingLooked ? "n/a" : !spacingTooWide ? "PASS" : r.spacingChecked ? "FAIL" : "NOT PROVEN",
     ],
   ];
 
+  const statusWords = r.status === "INCOMPLETE" ? "NOT PROVEN" : r.status;
+  const notProvenText =
+    r.minShearSteelStatus !== "NOT_PROVEN"
+      ? "Stirrups are spaced wider than the maximum"
+      : r.hasStirrups
+        ? "Stirrups are below the minimum area (9.6.3.1)"
+        : "Minimum stirrups are missing (9.6.3.1)";
   const governingRows: string[][] = [
     [
       text(mark ?? "RC Beam"),
       text(sectionLabel),
       `Flexure ${fmt(r.flexureUtilization, 3)}, Shear ${fmt(r.shearUtilization, 3)}`,
-      r.failedChecks.length === 0 ? "All checks satisfied" : text(`Failed: ${r.failedChecks.join(", ")}`),
-      r.status,
+      r.status === "PASS" ? "All checks satisfied" : r.status === "INCOMPLETE" ? notProvenText : text(`Failed: ${r.failedChecks.join(", ")}`),
+      statusWords,
     ],
   ];
 
@@ -274,7 +299,7 @@ export function rcBeamSheetSpec(request: CalcSheetBuildRequest): CalcSheetSpec |
     checks: [],
     citations: [
       { section: "ACI 318-19 22.2, Table 21.2.2, 9.3.3.1, 9.6.1.2", edition: "2019", note: text("Flexural strength, stress block beta1, ductility classification, and minimum tension steel") },
-      { section: "ACI 318-19 22.5, Table 22.5.5.1, 9.6.3.4, Table 9.7.6.2.2", edition: "2019", note: text("One-way shear Vc with size effect lambda_s when Av < Av,min, Vs, Vs,max, and stirrup spacing") },
+      { section: "ACI 318-19 22.5, Table 22.5.5.1, 9.6.3.1, 9.6.3.4, Table 9.7.6.2.2, Table 20.2.2.4(a)", edition: "2019", note: text("One-way shear Vc with size effect lambda_s when Av < Av,min, Vs with fyt up to 60,000 psi, Vs,max, minimum stirrups, and stirrup spacing") },
       { section: "Basis", note: text(RC_BEAM_INPUTS_NOTE) },
       { section: "Not checked here", note: text(RC_BEAM_SCOPE_NOTE) },
     ],
@@ -295,7 +320,7 @@ export function rcBeamSheetSpec(request: CalcSheetBuildRequest): CalcSheetSpec |
         rows: governingRows.map((row) => row.map(text)),
       },
     ],
-    result: { key: "flexure_dc", label: `Governing status: ${r.status} (Flexure D/C)` },
+    result: { key: "flexure_dc", label: `Governing status: ${statusWords} (Flexure D/C)` },
   };
 }
 

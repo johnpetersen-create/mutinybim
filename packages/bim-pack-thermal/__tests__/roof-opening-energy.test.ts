@@ -233,6 +233,37 @@ describe("a roof opening in the energy model", () => {
     const ceiling = (holes: readonly (readonly Vec2[])[], outline: readonly Vec2[] = ROOM, more: Readonly<Record<string, unknown>> = {}, id = "act") => (m: Log): void => {
       m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: id, levelId: "L1", outline: [...outline], heightMm: 2400, holes: holes.map((h) => [...h]), ...more }] });
     };
+    it("keeps a roof-function slab as the assembly above a suspended ceiling", () => {
+      const model = building([], ceiling([]), { kind: "slab" });
+      const space = extractModelAnalyticalBoundaries(model).spaces[0]!;
+      expect(space.verticalBounds).toMatchObject({ hasRoofAbove: true, heightMm: 2400 });
+      expect(space.surfaces.find(s => s.category === "roof")?.sourceElementId).toBe("roof");
+    });
+
+    it("keeps outdoor ceiling defaults consistent with the roof in the export, estimate and envelope", () => {
+      const original = building([], ceiling([]));
+      const elements = { ...original.elements };
+      delete elements.roof;
+      const model = { ...original, elements };
+      const compiled = compileModelToEpJson(model);
+      const { boundaries, designConditions, spaceToZoneName } = compiled;
+      const top = boundaries.spaces[0]!.surfaces.find(s => s.category === "ceiling")!;
+      expect(top.adjacency.kind).toBe("outside");
+      expect(Object.values(compiled.epJson["BuildingSurface:Detailed"]!)).toContainEqual(expect.objectContaining({
+        surface_type: "Roof", outside_boundary_condition: "Outdoors", construction_name: "Const_Roof_Default",
+      }));
+      const loss = (input: typeof boundaries) => evaluateAnalyticalDesignDaySpaces({
+        model, boundaries: input, designConditions, spaceToZoneName,
+      }).spaces[0]!.heatingComponents.envelopeW;
+      const asRoof = boundaries.spaces.map(space => ({
+        ...space, surfaces: space.surfaces.map(s => s.id === top.id ? { ...s, category: "roof" as const } : s),
+      }));
+      expect(loss(boundaries)).toBeCloseTo(loss({ ...boundaries, spaces: asRoof }), 5);
+      expect(extractThermalEnvelopeAndAssumptions(model).assemblies).toContainEqual(expect.objectContaining({
+        category: "Roof", netAreaM2: 100, uValueSi: expect.closeTo(1 / (5.1 + 0.17), 3),
+      }));
+    });
+
     const skylight = part("sk", { x: 2000, y: 2000, w: 2100, values: GLASS });
 
     /** The glass is this much everywhere: on the roof, in the export and the envelope table, and in the estimate, which has the sun and heat loss of an opening just this size with no cut under it. */

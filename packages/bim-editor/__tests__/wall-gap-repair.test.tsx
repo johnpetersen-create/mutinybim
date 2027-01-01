@@ -76,3 +76,18 @@ it('does not present an Apply action for a gap with two valid directions', () =>
   expect(hint).toHaveBeenLastCalledWith(expect.stringMatching(/More than one/))
   expect(submit).not.toHaveBeenCalled()
 })
+
+it('a click inside a wall says so and places nothing', () => {
+  const model = modelWith()
+  const closed = [level, wall('south', 0, 0, 6000, 0), wall('east', 6000, 0, 6000, 4000), wall('north', 6000, 4000, 0, 4000), wall('west', 0, 4000, 0, 0)]
+  const across = wall('across', 3500, 0, 3500, 4000)
+  const elements = (walls: readonly BimElement[]) => Object.fromEntries(walls.map((el) => [el.id, el]))
+  const { submit, hint, rerender, tool } = open({ ...model, elements: elements([...closed, across]) })
+  pick()
+  expect(hint).toHaveBeenLastCalledWith('That point is inside wall across. Click inside the room, clear of its walls')
+  expect(screen.queryByTestId('wall-gap-repair-review')).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
+  rerender(tool({ ...model, elements: elements(closed) }))
+  pick()
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'place_space_in_walls' }), 'Room from walls')
+})

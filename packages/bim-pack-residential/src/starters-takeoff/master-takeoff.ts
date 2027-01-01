@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { unitSystemOf } from "@permitzip/bim-kernel";
+import { elementsOfKind, unitSystemOf } from "@permitzip/bim-kernel";
 import type { ModelState, PackReadDef } from "@permitzip/bim-pack/runtime";
+import {
+  FLOOR_KEYS, FRAMING_KEYS, ROOF_KEYS, isFloorFraming, isWallFraming, isWoodSet, woodTakeoffOf, type WoodTakeoff,
+} from "@permitzip/bim-pack-structural";
 import { z } from "zod";
 import { computeDeckTakeoff, type DeckTakeoffDefaults } from "../decks";
-import { TakeoffDimensionError } from "../shared";
+import { IncompleteTakeoffError, TakeoffDimensionError } from "../shared";
 import { deckTakeoffInput } from "../decks/takeoff";
+import { readStringValue, retained, stands } from "../geometry";
 import { computeRemodelScope } from "../energy-remodel";
 import { computeModelEnvelopeTakeoff, type EnvelopeDefaults } from "../envelope";
 import { computeModelInteriorTakeoff, type InteriorTakeoffDefaults } from "../interiors";
@@ -33,6 +37,10 @@ export const MASTER_TAKEOFF_READ_ID = "residential.master_takeoff" as const;
 export interface MasterTakeoffResult {
   readonly format: "residential.master-takeoff/v1";
   readonly rows: readonly MasterTakeoffRow[];
+  /** Kept separate so consumers summing residential rows never add framing twice. */
+  readonly structuralHandoff: Pick<WoodTakeoff, "lines" | "missing"> & {
+    readonly ownedSets: readonly { readonly id: string; readonly classId: string; readonly hostId: string | null }[];
+  };
   readonly hazmatNotices: readonly string[];
   readonly notes: readonly string[];
 }
@@ -65,9 +73,10 @@ function compareRows(a: MasterTakeoffRow, b: MasterTakeoffRow): number {
  * quantities into one unified takeoff manifest with zero overlap.
  */
 export function computeMasterTakeoff(
-  model: Pick<ModelState, "elements" | "connections" | "settings">,
+  model: Pick<ModelState, "elements" | "connections" | "settings" | "partialRead">,
   defaults: MasterTakeoffDefaults = {},
 ): MasterTakeoffResult {
+  if (model.partialRead) throw new IncompleteTakeoffError("This takeoff needs the whole model. Set reads: { all: true }.");
   const units = unitSystemOf(model);
   const rows: MasterTakeoffRow[] = [];
   const push = makeRowPusher(rows);
@@ -89,9 +98,24 @@ export function computeMasterTakeoff(
 
   rows.sort(compareRows);
 
+  // Structural indexes see all sets on a host. Filter their context as well as
+  // the requested IDs, leaving the remodel quantities on the original model.
+  const structuralElements = Object.fromEntries(Object.entries(model.elements).filter(([, el]) => stands(model.elements, el)));
+  const ownedSets = elementsOfKind(structuralElements, "component")
+    .flatMap((el) => {
+      if (!el.classId || !retained(el) || !isWoodSet(el)) return [];
+      const key = isWallFraming(el) ? FRAMING_KEYS.wall : isFloorFraming(el) ? FLOOR_KEYS.floor : ROOF_KEYS.roof;
+      return [{ id: el.id, classId: el.classId, hostId: readStringValue(model.elements, el, key) ?? null }];
+    })
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const { lines, missing } = ownedSets.length
+    ? woodTakeoffOf(structuralElements, ownedSets.map((set) => set.id), units)
+    : { lines: [], missing: [] };
+
   return {
     format: "residential.master-takeoff/v1",
     rows,
+    structuralHandoff: { ownedSets, lines, missing },
     hazmatNotices: remodel.hazmat.notices,
     notes: [
       ...envelope.notes,
@@ -120,7 +144,7 @@ export const MASTER_TAKEOFF_READ: PackReadDef = {
     if (!parsed.success) {
       return { refused: parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ") };
     }
-    if (scope && !scope.complete) {
+    if (!scope?.complete) {
       return { refused: "This takeoff needs the whole model. Set reads: { all: true }." };
     }
     const data = parsed.data;
@@ -134,7 +158,7 @@ export const MASTER_TAKEOFF_READ: PackReadDef = {
     try {
       return computeMasterTakeoff(model, defaults);
     } catch (error) {
-      if (error instanceof TakeoffDimensionError) return { refused: error.message };
+      if (error instanceof TakeoffDimensionError || error instanceof IncompleteTakeoffError) return { refused: error.message };
       throw error;
     }
   },

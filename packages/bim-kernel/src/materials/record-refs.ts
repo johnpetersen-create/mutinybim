@@ -1,7 +1,7 @@
 import { isRecord } from "../stored-record";
 import type { BimElement, ElementId } from "../types";
 import { MATERIAL_BOTTOM_ID_KEY, MATERIAL_EXTERIOR_ID_KEY, MATERIAL_GLAZING_ID_KEY, MATERIAL_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_LAYER_SET_KEY, MATERIAL_TOP_ID_KEY } from "./contract";
-import { partBodyMaterials } from "./part-materials";
+import { partBodyMaterials, renamePartBodyMaterials } from "./part-materials";
 import { isProjectAssetRef, PROJECT_LAYER_SET_ENTRY_TYPE, projectLayerSetRecordId, projectMaterialRecordId } from "./project";
 
 /**
@@ -43,4 +43,31 @@ export function projectAssetRecordRefs(el: BimElement): ElementId[] {
   }
   for (const ref of layerMaterials(el)) take(ref, projectMaterialRecordId);
   return [...out];
+}
+
+/** Rebind the same slots read by projectAssetRecordRefs in a single pass. An imported
+ * key can itself be a source name, so successive single-record renames are unsafe. */
+export function remapProjectAssetRefs(el: BimElement, names: ReadonlyMap<ElementId, string>): BimElement {
+  if (!names.size) return el;
+  const material = (value: string) => names.get(projectMaterialRecordId(value)) ?? value;
+  const values = <T extends Readonly<Record<string, unknown>>>(from: T): T => {
+    const result: Record<string, unknown> = { ...from };
+    for (const key of MATERIAL_VALUE_KEYS) {
+      const value = from[key];
+      if (typeof value === "string") result[key] = material(value);
+    }
+    for (const key of LAYER_SET_VALUE_KEYS) {
+      const value = from[key];
+      if (typeof value === "string") result[key] = names.get(projectLayerSetRecordId(value)) ?? value;
+    }
+    return result as T;
+  };
+  if (el.kind === "service_catalog" && el.entry.type === PROJECT_LAYER_SET_ENTRY_TYPE) {
+    return { ...el, entry: { ...el.entry, layers: el.entry.layers.map(layer => ({ ...layer, materialId: material(layer.materialId) })) } };
+  }
+  if (el.kind === "part_type") {
+    const definition = renamePartBodyMaterials(el.definition, material);
+    return { ...el, definition: definition.typeValues ? { ...definition, typeValues: values(definition.typeValues) } : definition };
+  }
+  return "values" in el && isRecord(el.values) ? { ...el, values: values(el.values) } as BimElement : el;
 }

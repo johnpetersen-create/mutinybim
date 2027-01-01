@@ -95,6 +95,25 @@ describe("structural.rcBeamCheck and structural.rcBeamBlock", () => {
     });
   });
 
+  it("returns INCOMPLETE, not PASS, when minimum stirrups are missing", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: {},
+      parameters: {},
+      run(ctx) {
+        const { stirrups: _none, ...bare } = RECT_SPEC;
+        const r = structural.rcBeamCheck(ctx, { ...bare, mu_kip_ft: 100, vu_kip: 18 });
+        ctx.report("No stirrups", { status: r.status, stirrups: r.detail.minShearSteelStatus, failed: r.detail.failedChecks.length });
+      },
+    });
+    const out = await runScript(script, {
+      slice: sliceModel(EMPTY_MODEL, script.manifest.reads, [], FEATURES),
+      values: {},
+      scriptHash: "sha256:rc-beam-no-stirrups-test",
+    });
+    expect(out.report?.find((r) => r.label === "No stirrups")?.value).toEqual({ status: "INCOMPLETE", stirrups: "NOT_PROVEN", failed: 0 });
+  });
+
   it("places a live struct.rc_beam calc block via structural.rcBeamBlock + documents.placeCalcBlock", async () => {
     const script = defineScript({
       kind: "layout",

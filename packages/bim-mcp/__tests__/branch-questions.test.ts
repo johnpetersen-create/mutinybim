@@ -142,6 +142,19 @@ describe("questions on a model's other branches", () => {
     await f.models.close();
   });
 
+  it("reports authorized branch distances through BIM Script and keeps the read separate from mutations", async () => {
+    const id = ids.get("Electrical")!.split("~")[1]!;
+    const report = 'ctx.report("read", { rows: branches.status(ctx) });';
+    const reads = JSON.stringify({ branchStatus: [id, "missing"] });
+    expect(reported(await run(script(report, reads), "main"))).toMatchObject({
+      rows: [{ branchId: id, parentBranchId: null, status: "ahead", ahead: 1, behind: 0 }],
+    });
+    expect(JSON.stringify(await run(script(report, "{}"), "main"))).toContain("reads.branchStatus");
+    const rejected = await run(script('branches.create(ctx, { name: "Unexpected" });', reads), "main");
+    expect(JSON.stringify(rejected)).toContain("Branch status supports reports only");
+    expect(rejected.apply_with).toBeUndefined();
+  });
+
   it("checks a saved sequence through the script runner and withholds a receipt after revocation", async () => {
     const electrical = ids.get("Electrical");
     if (!electrical) throw new Error("Expected the electrical copy.");

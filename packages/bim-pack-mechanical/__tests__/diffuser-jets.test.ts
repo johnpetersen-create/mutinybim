@@ -2,7 +2,7 @@
 import { diffuserJets, diffuserJetsRead, splitDischarge, type DiffuserJetsSpec } from "../src/airflow/diffuser-jets";
 import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
 import { DIFFUSER, FT, K15Model } from "../../bim-kernel/__tests__/k15-fixtures";
-import { DEFAULT_SETTINGS, asRevision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, type PartInstance } from "@permitzip/bim-kernel";
 const spec: DiffuserJetsSpec = {
   elementId: "s", connectorId: "neck", typeId: "type", manufacturer: "Test", product: "A", source: "Table 1",
   minM3s: 0.1, maxM3s: 0.4, jets: [
@@ -10,6 +10,15 @@ const spec: DiffuserJetsSpec = {
     { fraction: 0.75, effectiveAreaM2: 0.05, localDirection: [0,-1,0] },
   ],
 };
+const placedSpec: DiffuserJetsSpec = {
+  ...spec, typeId: DIFFUSER.id, minM3s: 0, maxM3s: 0.4,
+  jets: [{ fraction: 1, effectiveAreaM2: 0.05, localDirection: [0, 0, -1] }],
+};
+function placed() {
+  const model = new K15Model();
+  model.place("s", DIFFUSER, 0, 0, 8 * FT, "SD-1");
+  return model;
+}
 it("conserves volume and refuses extrapolation, unmatched parts and bad splits", () => {
   const jets = splitDischarge(spec,0.2).profile?.jets;
   expect(jets?.[0]?.localVelocityMps).toEqual([0,1,0]);
@@ -73,4 +82,51 @@ it("splits a placed diffuser's default 150 CFM despite extra fields from a newer
       ],
     },
   });
+});
+
+it("splits a placed diffuser's default 150 CFM and follows an edited 225.5 CFM value", () => {
+  const model = placed();
+  const read = diffuserJetsRead.run(model.head, placedSpec, WHOLE_MODEL_READ_SCOPE);
+  expect(read).toMatchObject({
+    profile: {
+      elementId: "s", connectorId: "neck", flowM3s: expect.closeTo(0.07079211648, 12),
+      jets: [{ flowM3s: expect.closeTo(0.07079211648, 12) }],
+    },
+  });
+  model.ok({ type: "set_parameters", id: "s", scope: "instance", values: { airflow: 225.5 } });
+  const edited = diffuserJets(model.head, placedSpec);
+  expect(edited.profile?.flowM3s).toBeCloseTo(225.5 * 0.3048 ** 3 / 60, 12);
+  expect(edited.profile?.jets[0]?.flowM3s).toBeCloseTo(225.5 * 0.3048 ** 3 / 60, 12);
+});
+
+it("refuses planned, demolished and linked diffusers with a valid profile and complete scope", () => {
+  const model = placed();
+  const part = model.part("s");
+  const linkedCopy = { linkId: "link", globalId: "other", version: "1", fingerprint: "test" };
+  const cases: readonly [string, Partial<PartInstance>, RegExp][] = [
+    ["planned", { planned: {} }, /^Place the diffuser/],
+    ["demolished", { phaseDemolished: "removal" }, /not demolished/],
+    ["linked copy", { provenance: { linkedCopy } }, /linked copy/],
+  ];
+  for (const [, patch, message] of cases) {
+    const modelWithPatch = { ...model.head, elements: { ...model.head.elements, s: { ...part, ...patch } } };
+    expect(() => diffuserJets(modelWithPatch, placedSpec)).toThrow(message);
+    const read = diffuserJetsRead.run(modelWithPatch, placedSpec, WHOLE_MODEL_READ_SCOPE);
+    expect(read).toEqual({ refused: expect.stringMatching(message) });
+    expect(read).not.toHaveProperty("profile");
+  }
+});
+
+it("keeps the complete-model scope guard and valid custom diffuser types", () => {
+  const model = placed();
+  expect(diffuserJetsRead.run(model.head, placedSpec)).toEqual({ refused: "Use reads.all on the complete model." });
+  const custom = {
+    id: "custom:diffuser-18", definition: {
+      ...DIFFUSER.definition, typeName: "Custom 18-inch", source: { kind: "script" as const },
+    },
+  };
+  const customModel = new K15Model();
+  customModel.place("s", custom, 0, 0, 8 * FT, "SD-1");
+  expect(diffuserJets(customModel.head, { ...placedSpec, typeId: custom.id }).profile?.flowM3s)
+    .toBeCloseTo(0.07079211648, 12);
 });

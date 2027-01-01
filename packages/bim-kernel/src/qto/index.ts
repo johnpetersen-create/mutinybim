@@ -48,6 +48,7 @@ export * from "../cost/report-check";
 export * from "../cost/rate-table";
 export * from "../cost/delta-report";
 export * from "../cost/integrity";
+export { phaseWorkScope, type PhaseWorkScope } from "../cost/phase-work";
 export * from "../cost/bid-packages";
 export * from "../cost/bid-package-scope";
 export * from "../cost/bid-package-changes";

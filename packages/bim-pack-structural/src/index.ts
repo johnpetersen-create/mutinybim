@@ -314,6 +314,7 @@ export {
   type RcBeamAsMinStatus,
   type RcBeamDuctilityClass,
   type RcBeamInput,
+  type RcBeamMinShearSteelStatus,
   type RcBeamOutputItem,
   type RcBeamParsed,
   type RcBeamResult,

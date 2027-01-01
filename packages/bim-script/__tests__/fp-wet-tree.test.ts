@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { builtinFormTemplate, evaluateFormSchedule, asRevision, DEFAULT_SETTINGS, gatedRecordFeatures, type ModelState } from "@permitzip/bim-kernel";
+import { builtinFormTemplate, evaluateFormSchedule, asRevision, DEFAULT_SETTINGS, gatedRecordFeatures, sliceModel as areaOf, type ModelState } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, WHOLE_MODEL_READ_SCOPE, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { FIRST_PARTY_ADDONS, fpSupplyCommand, FIRE_PROTECTION_ADDON } from "@permitzip/bim-first-party";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
@@ -51,4 +51,18 @@ test("partial snapshots refuse form, pin and schedule even when a caller declare
     expect(evaluateFormSchedule(m,form).problem).toContain("INCOMPLETE_SCOPE");
   }
   expect(evaluateFormSchedule(model,form).problem).toBeNull();
+});
+
+test("a script slice of one area doesn't call itself the whole model", () => {
+  const model = applyCommand(fixture(0),{type:"create_level",levelId:"upper",name:"Upper",elevationMm:4000});
+  const features = [...Object.values(PROTOCOL_FEATURES),...gatedRecordFeatures()];
+  const area = areaOf(model,{areas:[{level:"Deck"}]});
+  // The host names no area here: the copy it hands over says so itself.
+  const slice = sliceModel(area,{all:true},[],features);
+  expect(slice.areaOnly).toBe(true);
+  expect(sliceAsModel(slice).partialRead).toBe(true);
+  const whole = sliceModel(model,{all:true},[],features);
+  expect(whole).toMatchObject({complete:true});
+  expect(whole.areaOnly).toBeUndefined();
+  expect(sliceAsModel(whole).partialRead).toBeUndefined();
 });

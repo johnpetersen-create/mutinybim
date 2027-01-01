@@ -379,6 +379,15 @@ describe("PV, battery storage, and heat pump hourly simulation (#4250)", () => {
   });
 
   describe("BIM model integration, 3D shading, EnergyPlus CSV reuse, scenarios, optimization, and calc sheet", () => {
+    it("does not mount automatic PV arrays on a suspended ceiling without a roof", () => {
+      const m = twoLevels("ceiling-without-roof");
+      const outline = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 4000 }, { x: 0, y: 4000 }];
+      m.ok({ type: "create_space", spaces: [{ spaceId: "s", levelId: "L1", number: "1", name: "Studio", outline }] });
+      m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "act", levelId: "L1", outline, heightMm: 2400 }] });
+      const weather = resolveHourlyWeatherForModel(m.head, { weather: makeClearSummerDayWeather() });
+      expect(prepareModelPvExtraction(m.head, weather)({})).toMatchObject({ roofAreaM2: 0, arrays: [] });
+    });
+
     it("extracts roof geometry from the BIM model and reflects 3D shading from a tall south parapet", () => {
       const clearModel = buildTestBuildingModel();
       const shadedModel = buildTestBuildingModel({ southParapetHeightMm: 9000 });

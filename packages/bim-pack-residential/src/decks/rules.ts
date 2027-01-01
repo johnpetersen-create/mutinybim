@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { levelOf, pointSegmentDistanceMm, wallSpan, wallBodyProfile, lengthText, unitSystemOf, type Slab, type Vec2 } from "@permitzip/bim-kernel";
-import type { RuleDef } from "@permitzip/bim-pack/runtime";
 import { asStair } from "@permitzip/bim-pack-architecture";
 import { readBooleanValue, readNumberValue, readStringValue, retained, ringCenter, subtractIntervals, wallLengthMm, type Elements, type Interval } from "../geometry";
 import { ARCH_RAILING_KIND, ARCH_STAIR_KIND, RESIDENTIAL_PACK_ID } from "../ids";
-import { emitFinding, IN_MM } from "../shared";
+import { type ScreeningRule, emitFinding, IN_MM } from "../shared";
 import { resolveResidentialThresholds } from "../provisions/thresholds";
 import { DECK_PARAM } from "./parameters";
 import { deckIndexOf, resolveStairMetrics, slabElevationMm, stairContacts } from "./takeoff";
@@ -53,7 +52,7 @@ function slabAttachment(elements: Elements, slab: Slab): "ledger" | "freestandin
   return readStringValue(elements, slab, DECK_PARAM.deckAttachment) === "freestanding" ? "freestanding" : "ledger";
 }
 
-export const DECK_GUARD_REQUIRED_RULE: RuleDef = {
+export const DECK_GUARD_REQUIRED_RULE: ScreeningRule = {
   id: DECK_LINT.guardRequired,
   version: 2,
   pack: RESIDENTIAL_PACK_ID,
@@ -62,7 +61,7 @@ export const DECK_GUARD_REQUIRED_RULE: RuleDef = {
   scope: "element",
   kinds: ["slab"],
   reads: [ARCH_RAILING_KIND, ARCH_STAIR_KIND, "slab", "wall", "level", "element_type", "determination"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (el.kind !== "slab" || !retained(el)) return;
     const elements = ctx.model.elements;
     if (readBooleanValue(elements, el, DECK_PARAM.isWoodDeck) !== true) return;
@@ -74,8 +73,9 @@ export const DECK_GUARD_REQUIRED_RULE: RuleDef = {
       });
       return;
     }
-    if (heightMm <= GUARD_DROP_THRESHOLD_MM + 1e-6) return;
     if (el.outline.length < 3) return;
+    screened?.();
+    if (heightMm <= GUARD_DROP_THRESHOLD_MM + 1e-6) return;
 
     const guardMinHeightMm = resolveResidentialThresholds(ctx.model).guard.levelIn * IN_MM;
     const index = deckIndexOf(elements);
@@ -172,7 +172,7 @@ export const DECK_GUARD_REQUIRED_RULE: RuleDef = {
   },
 };
 
-export const DECK_LEDGER_FLASHING_RULE: RuleDef = {
+export const DECK_LEDGER_FLASHING_RULE: ScreeningRule = {
   id: DECK_LINT.ledgerFlashing,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -181,11 +181,12 @@ export const DECK_LEDGER_FLASHING_RULE: RuleDef = {
   scope: "element",
   kinds: ["slab"],
   reads: ["level", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (el.kind !== "slab" || !retained(el)) return;
     const elements = ctx.model.elements;
     if (readBooleanValue(elements, el, DECK_PARAM.isWoodDeck) !== true) return;
     if (slabAttachment(elements, el) !== "ledger") return;
+    screened?.();
     if (readBooleanValue(elements, el, DECK_PARAM.ledgerFlashingSpecified) === true) return;
 
     emitFinding(ctx, el, {
@@ -198,7 +199,7 @@ export const DECK_LEDGER_FLASHING_RULE: RuleDef = {
   },
 };
 
-export const DECK_STAIR_STRINGERS_RULE: RuleDef = {
+export const DECK_STAIR_STRINGERS_RULE: ScreeningRule = {
   id: DECK_LINT.stairStringers,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -207,7 +208,7 @@ export const DECK_STAIR_STRINGERS_RULE: RuleDef = {
   scope: "element",
   kinds: [ARCH_STAIR_KIND],
   reads: ["slab", "level", "element_type"],
-  run(ctx, el) {
+  run(ctx, el, screened) {
     if (!retained(el)) return;
     const stair = asStair(el);
     if (!stair) return;
@@ -216,6 +217,7 @@ export const DECK_STAIR_STRINGERS_RULE: RuleDef = {
     const explicitDeckStair = readBooleanValue(elements, el, DECK_PARAM.isWoodDeck) === true;
     const metrics = resolveStairMetrics(elements, stair);
     if (!metrics || (!explicitDeckStair && !metrics.attachedDeckSlabId)) return;
+    screened?.();
 
     const units = unitSystemOf(ctx.model);
     const attachedDeck = metrics.attachedDeckSlabId ? elements[metrics.attachedDeckSlabId] : undefined;
@@ -253,7 +255,7 @@ export const DECK_STAIR_STRINGERS_RULE: RuleDef = {
   },
 };
 
-export const DECK_RULES: readonly RuleDef[] = [
+export const DECK_RULES: readonly ScreeningRule[] = [
   DECK_GUARD_REQUIRED_RULE,
   DECK_LEDGER_FLASHING_RULE,
   DECK_STAIR_STRINGERS_RULE,

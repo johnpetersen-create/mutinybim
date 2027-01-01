@@ -56,3 +56,64 @@ test("hosted review pins preserve both revisions and fail closed before migratio
   expect(await list("reader", "dest")).toEqual(new Map([["source", { revision: 42, destinationRevision: 7 }]]));
   expect(rpc).toHaveBeenLastCalledWith("web_reconciliation_reviews", { p_user: "reader", p_destination: "dest" });
 });
+
+test("unlink stays personal after source loss, even without pins, and only a successful review relinks", async () => {
+  const db = openDb(":memory:");
+  try {
+    for (const id of ["owner", "editor"]) {
+      const email = id + "@example.test";
+      await db.createUser({ id, email, displayName: id, passwordHash: null });
+      await db.confirmEmail(id, email);
+    }
+    for (const id of ["source", "dest"]) await db.createModel({ id, name: id, ownerId: "owner" });
+    const { list, save, unlink, unlinked } = db.reconciliationReviews;
+    const hide = () => unlink("editor", "dest", "source");
+    const hidden = () => unlinked("editor", "dest");
+    const review = (revision: number) => save("editor", "dest", "source", revision, 2);
+    const share = (modelId: string) => db.share({ modelId, invitedBy: "owner", userId: "editor", role: "edit" });
+    expect(await hide()).toBe(false);
+    expect(await share("dest")).toBe(true);
+    expect(await unlink("editor", "dest", "dest")).toBe(false);
+    expect(await unlink("editor", "dest", "")).toBe(false);
+    expect(await hide()).toBe(true);
+    expect(await hide()).toBe(true);
+    expect(await unlink("editor", "dest", "deleted")).toBe(true);
+    expect(await hidden()).toEqual(new Set(["source", "deleted"]));
+    expect(await unlinked("owner", "dest")).toEqual(new Set());
+    expect(await review(10)).toBe(false);
+    expect(await share("source")).toBe(true);
+    expect(await review(10)).toBe(true);
+    expect(await hidden()).toEqual(new Set(["deleted"]));
+    expect(await save("owner", "dest", "source", 8, 2)).toBe(true);
+    expect(await db.unshare("source", "editor", "owner")).toBe(true);
+    expect(await hide()).toBe(true);
+    expect(await db.accessTo("editor", "source")).toBeNull();
+    expect(await review(11)).toBe(false);
+    expect(await share("source")).toBe(true);
+    expect(await list("editor", "dest")).toEqual(new Map());
+    expect((await list("owner", "dest")).get("source")?.revision).toBe(8);
+    expect(await review(9)).toBe(false);
+    expect(await hidden()).toEqual(new Set(["source", "deleted"]));
+    expect(await review(10)).toBe(true);
+    expect(await hidden()).toEqual(new Set(["deleted"]));
+    expect((await list("editor", "dest")).get("source")?.revision).toBe(10);
+    expect(await db.unshare("dest", "editor", "owner")).toBe(true);
+    expect(await db.share({ modelId: "dest", invitedBy: "owner", userId: "editor", role: "view" })).toBe(true);
+    expect(await hidden()).toEqual(new Set());
+    expect(await hide()).toBe(false);
+  } finally { await db.close(); }
+});
+
+test("hosted personal unlink sends only identifiers and refuses to claim success before migration", async () => {
+  const rpc = jest.fn(async (_name: string, _args: Record<string, unknown>): Promise<unknown> => null);
+  const { unlink, unlinked } = hostedReconciliationReviews(rpc);
+  expect(await unlinked("editor", "dest")).toEqual(new Set());
+  expect(await unlink("editor", "dest", "source")).toBe(false);
+  rpc.mockResolvedValueOnce(true).mockResolvedValueOnce(["source"]);
+  expect(await unlink("editor", "dest", "source")).toBe(true);
+  expect(rpc).toHaveBeenLastCalledWith("web_unlink_reconciliation_source", {
+    p_user: "editor", p_destination: "dest", p_source: "source",
+  });
+  expect(await unlinked("editor", "dest")).toEqual(new Set(["source"]));
+  expect(rpc).toHaveBeenLastCalledWith("web_reconciliation_unlinked", { p_user: "editor", p_destination: "dest" });
+});

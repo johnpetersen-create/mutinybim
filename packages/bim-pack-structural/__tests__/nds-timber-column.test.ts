@@ -28,7 +28,7 @@ import {
 const emptyModel: ModelState = { modelId: "nds-col-test", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 
 describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
-  it("defines struct.nds_timber_column v1.0.0 with five reference cases (one edge)", () => {
+  it("defines struct.nds_timber_column v1.1.0 with five reference cases (one edge)", () => {
     expect(NDS_TIMBER_COLUMN_CALC.info.id).toBe(NDS_TIMBER_COLUMN_CALC_ID);
     expect(NDS_TIMBER_COLUMN_CALC.info.version).toBe(NDS_TIMBER_COLUMN_CALC_VERSION);
     expect(NDS_TIMBER_COLUMN_REFERENCES).toHaveLength(5);
@@ -58,10 +58,10 @@ describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
       const parsed = ndsTimberColumnInputSchema.parse({
         design_basis: "ASD",
         preset,
-        b_in: 5.5,
+        b_in: 3.5,
         d_in: 5.5,
         lx_ft: 8,
-        P_kips: 10,
+        P_kips: 5,
         CD: 1.0,
       });
       const detail: NdsTimberColumnResult = evaluateNdsTimberColumn(parsed);
@@ -101,7 +101,7 @@ describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
   });
 
   it("distinguishes project overrides and the generic PSL benchmark from Supplement values", () => {
-    const options = { ...NDS_TIMBER_COLUMN_EXAMPLE, Fc_psi: 1_421 };
+    const options = { preset: "df_larch_no1", b_in: 3.5, d_in: 5.5, lx_ft: 8, P_kips: 5, Fc_psi: 1_421 };
     const mixed = runNdsTimberColumn(ndsTimberColumnInputSchema.parse(options));
     expect(mixed.detail.designValueSource).toContain("Fc_psi");
     expect(mixed.values.find((v) => v.key === "fc_star_psi")?.cite).toContainEqual(
@@ -109,7 +109,7 @@ describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
     );
     const supplied = runNdsTimberColumn(ndsTimberColumnInputSchema.parse({ ...options, design_value_source: "Synthetic test" }));
     expect(supplied.detail.designValueSource).toBe("Synthetic test");
-    const benchmark = runNdsTimberColumn(ndsTimberColumnInputSchema.parse({ ...NDS_TIMBER_COLUMN_EXAMPLE, preset: "psl_2_0e" }));
+    const benchmark = runNdsTimberColumn(ndsTimberColumnInputSchema.parse({ preset: "psl_2_0e", b_in: 5.5, d_in: 5.5, lx_ft: 10, P_kips: 25 }));
     expect(benchmark.values.find((v) => v.key === "fc_star_psi")?.cite).toContainEqual(
       expect.objectContaining({ source: "design_criteria", code: "Generic PSL benchmark", edition: null }),
     );
@@ -212,7 +212,7 @@ describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
     const base = evaluateNdsTimberColumn(
       ndsTimberColumnInputSchema.parse({
         preset: "df_larch_no1",
-        b_in: 5.5,
+        b_in: 3.5,
         d_in: 5.5,
         lx_ft: 10,
         P_kips: 15,
@@ -221,7 +221,7 @@ describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
     const incisedHot = evaluateNdsTimberColumn(
       ndsTimberColumnInputSchema.parse({
         preset: "df_larch_no1",
-        b_in: 5.5,
+        b_in: 3.5,
         d_in: 5.5,
         lx_ft: 10,
         P_kips: 15,
@@ -280,15 +280,15 @@ describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
 
   it("refuses invalid combinations (ASD + lambda, LRFD + CD, conflicting member_type, missing custom values, glulam + CF)", () => {
     const badInputs: readonly Record<string, unknown>[] = [
-      { preset: "df_larch_no1", design_basis: "ASD", lambda: 0.8, b_in: 5.5, d_in: 5.5, lx_ft: 10, P_kips: 10 },
-      { preset: "df_larch_no1", design_basis: "LRFD", CD: 1.15, b_in: 5.5, d_in: 5.5, lx_ft: 10, P_kips: 10 },
+      { preset: "df_larch_no1", design_basis: "ASD", lambda: 0.8, b_in: 3.5, d_in: 5.5, lx_ft: 10, P_kips: 10 },
+      { preset: "df_larch_no1", design_basis: "LRFD", CD: 1.15, b_in: 3.5, d_in: 5.5, lx_ft: 10, P_kips: 10 },
       { preset: "glulam_24f_v4_df", member_type: "sawn_lumber", b_in: 5.5, d_in: 12, lx_ft: 10, P_kips: 10 },
       { member_type: "sawn_lumber", b_in: 5.5, d_in: 5.5, lx_ft: 10, P_kips: 10 },
       { member_type: "sawn_lumber", Fc_psi: 1200, E_min_psi: 500_000, b_in: 5.5, d_in: 5.5, lx_ft: 10, P_kips: 10, Mx_kip_ft: 5 },
       { preset: "glulam_24f_v4_df", b_in: 6.75, d_in: 12, lx_ft: 12, P_kips: 20, CF: 1.0 },
-      { preset: "df_larch_no1", b_in: 5.5, d_in: 5.5, lx_ft: 10, P_kips: 20, CV: 0.95 },
+      { preset: "df_larch_no1", b_in: 3.5, d_in: 5.5, lx_ft: 10, P_kips: 20, CV: 0.95 },
       { preset: "glulam_24f_v4_df", b_in: 6.75, d_in: 12, lx_ft: 12, P_kips: 20, Ci: 0.8 },
-      { preset: "df_larch_no1", b_in: 5.5, d_in: 5.5, lx_ft: 10, P_kips: 0 },
+      { preset: "df_larch_no1", b_in: 3.5, d_in: 5.5, lx_ft: 10, P_kips: 0 },
     ];
     for (const inputs of badInputs) {
       expect(ndsTimberColumnInputSchema.safeParse(inputs).success).toBe(false);
@@ -326,4 +326,42 @@ describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
     const refusedUnknown = ndsTimberColumnInputsFromOptions({ ...built.options, badOption: 123 });
     expect("refused" in refusedUnknown).toBe(true);
   });
+});
+
+it("keeps a dimension-lumber preset off a solid timber, including old sheet options", () => {
+  const options = { preset: "df_larch_no1", b_in: 5.5, d_in: 5.5, lx_ft: 10, P_kips: 25 };
+  expect(ndsTimberColumnInputSchema.safeParse(options).success).toBe(false);
+  expect(ndsTimberColumnSheetSpec({ options })).toMatchObject({ refused: expect.stringContaining("Table 4D") });
+});
+
+it("applies the timber depth factor to bending only", () => {
+  const r = evaluateNdsTimberColumn(ndsTimberColumnInputSchema.parse({
+    ...NDS_TIMBER_COLUMN_EXAMPLE, d_in: 16, Fb_psi: 1000, Mx_kip_ft: 1, CD: 1, compression_edge_braced: true,
+  }));
+  expect(r.fcStarPsi).toBe(1500);
+  expect(r.fb1PrimePsi).toBeCloseTo(1000 * (12 / 16) ** (1 / 9), 6);
+});
+
+it("magnifies the eccentric component of the moment on the direct-load sheet", () => {
+  const r = evaluateNdsTimberColumn(ndsTimberColumnInputSchema.parse({
+    ...NDS_TIMBER_COLUMN_EXAMPLE, Fb_psi: 1200, ex_in: 0.75, P_kips: 10, CD: 1, compression_edge_braced: true,
+  }));
+  const ratio = (10_000 / 30.25) / (0.822 * 620000 / (120 / 5.5) ** 2);
+  const term = (10000 * 0.75 / (5.5 ** 3 / 6)) * (1 + 0.234 * ratio) / (1200 * (1 - ratio));
+  expect(r.combinedDcr).toBeCloseTo(r.axialUtilization ** 2 + term, 8);
+});
+
+it("checks lateral stability even without weak-axis bending", () => {
+  const inputs = {
+    member_type: "glulam", Fc_psi: 1400, Fb_psi: 2400, E_min_psi: 950000, E_min_y_psi: 800000,
+    b_in: 3.125, d_in: 18, lx_ft: 10, ly_ft: 10, lu_ft: 20, P_kips: 1, Mx_kip_ft: 20,
+    compression_edge_braced: false,
+  };
+  const r = evaluateNdsTimberColumn(ndsTimberColumnInputSchema.parse(inputs));
+  expect(r.fb2StressPsi).toBe(0);
+  expect(r.magnificationDenom1).toBeGreaterThan(0);
+  expect(r.magnificationDenom2).toBeLessThan(0);
+  expect(r.combinedDcr).toBeNull();
+  expect(r.status).toBe("FAIL");
+  expect(ndsTimberColumnInputSchema.safeParse({ ...inputs, E_min_y_psi: undefined }).success).toBe(false);
 });

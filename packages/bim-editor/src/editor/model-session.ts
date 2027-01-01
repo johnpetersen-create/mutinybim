@@ -1741,7 +1741,9 @@ export class ModelSession {
     const expected = branchApprovalsOf(reviewed.settings)
     return this.submitCommand({
       type: 'batch_edits', expectedHeadRevision: reviewed.revision,
-      label: approvals === 'none' ? 'Allow unattended agent work on development branches' : 'Require approval at each agent step',
+      label: approvals === 'none_including_merges'
+        ? 'Allow unattended agent work on development branches and merges into Main'
+        : approvals === 'none' ? 'Allow unattended agent work on development branches only' : 'Require approval at each agent step',
       commands: [{ type: 'set_branch_approvals', expected, approvals }],
     })
   }

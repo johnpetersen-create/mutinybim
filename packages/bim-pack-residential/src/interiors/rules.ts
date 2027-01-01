@@ -7,11 +7,11 @@ import {
   type Vec2,
   type Wall,
 } from "@permitzip/bim-kernel";
-import type { RuleContext, RuleDef } from "@permitzip/bim-pack/runtime";
+import type { RuleContext } from "@permitzip/bim-pack/runtime";
 import { INTERIOR_LINT, type CabinetKind, type FixtureKind } from "./parameters";
 import { EPS_MM, levelKeyOf, retained, wallUnitAxes } from "../geometry";
 import { RESIDENTIAL_PACK_ID } from "../ids";
-import { emitFinding, IN_MM } from "../shared";
+import { type ScreeningRule, emitFinding, IN_MM } from "../shared";
 import { interiorIndexOf, type FootprintRecord } from "./takeoff";
 
 const DEFAULT_SIDE_CENTERLINE_IN = 15;
@@ -131,7 +131,7 @@ function isKitchenFloorFace(fp: FootprintRecord): boolean {
   return false;
 }
 
-export const BATH_FIXTURE_CLEARANCE_RULE: RuleDef = {
+export const BATH_FIXTURE_CLEARANCE_RULE: ScreeningRule = {
   id: INTERIOR_LINT.bathFixtureClearance,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -156,11 +156,12 @@ export const BATH_FIXTURE_CLEARANCE_RULE: RuleDef = {
       description: "Minimum clear space in front of the toilet bowl.",
     },
   },
-  run(ctx, el) {
+  run(ctx, el, screened) {
     const elements = ctx.model.elements;
     const index = interiorIndexOf(elements);
     const toilet = index.footprintById.get(el.id);
     if (!toilet || toilet.fixtureKind !== "toilet") return;
+    screened?.();
 
     const minSideMm = ruleNumParam(ctx, "min_side_centerline_in", DEFAULT_SIDE_CENTERLINE_IN) * IN_MM;
     const minFrontMm = ruleNumParam(ctx, "min_front_clear_in", DEFAULT_FRONT_CLEAR_IN) * IN_MM;
@@ -229,7 +230,7 @@ export const BATH_FIXTURE_CLEARANCE_RULE: RuleDef = {
   },
 };
 
-export const KITCHEN_WORK_AISLE_RULE: RuleDef = {
+export const KITCHEN_WORK_AISLE_RULE: ScreeningRule = {
   id: INTERIOR_LINT.kitchenWorkAisle,
   version: 1,
   pack: RESIDENTIAL_PACK_ID,
@@ -247,11 +248,12 @@ export const KITCHEN_WORK_AISLE_RULE: RuleDef = {
       description: "Minimum clear work aisle between opposing parallel island and base/tall/appliance faces (42 in. typical single-cook recommendation).",
     },
   },
-  run(ctx, el) {
+  run(ctx, el, screened) {
     const elements = ctx.model.elements;
     const index = interiorIndexOf(elements);
     const island = index.footprintById.get(el.id);
     if (!island || island.cabinetKind !== "island_base") return;
+    screened?.();
 
     const minAisleMm = ruleNumParam(ctx, "min_work_aisle_in", DEFAULT_MIN_AISLE_IN) * IN_MM;
     const units = unitSystemOf(ctx.model);
@@ -289,7 +291,7 @@ export const KITCHEN_WORK_AISLE_RULE: RuleDef = {
   },
 };
 
-export const INTERIOR_RULES: readonly RuleDef[] = [
+export const INTERIOR_RULES: readonly ScreeningRule[] = [
   BATH_FIXTURE_CLEARANCE_RULE,
   KITCHEN_WORK_AISLE_RULE,
 ];

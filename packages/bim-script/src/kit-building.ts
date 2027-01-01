@@ -271,7 +271,7 @@ import {
   BOTTOM_RAIL_KEY, doorLeafSizeProblem, doorLeafSizes, encodeGlazingDividers, LEAF_SIZE_KEYS, leafDoorOf, leafSizeProblem, STILE_KEY,
   doorHandoverReview, type DoorHandoverRead, hasLeafSizes, isCurtainWall, curtainWallPanels, type CurtainWallPanels, type CurtainWallPanelsProblem, ratedOpenings, type RatedOpenings, type RatedOpeningsRow, roomFinishSchedule, type RoomFinishSchedule, mullionValues, readGlazingDividers, resolveDoorOperation, type GlazingDividers, type LeafSize, type LeafSizes, type MullionSettings,
 } from "@permitzip/bim-pack-architecture";
-import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, hasKeySide, KEY_SIDE_KEY, KEY_SIDES, type KeySide, SLAB_TYPE_KEYS, METAL_DECK_CLASS, deckOf, deckSpanCommand, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineChords, outlineCornersText, outlineProblem, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
+import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, hasKeySide, KEY_SIDE_KEY, KEY_SIDES, type KeySide, SLAB_TYPE_KEYS, METAL_DECK_CLASS, deckOf, DECK_STATEMENTS, deckSpanCommand, deckStatement, notDeckReason, type DeckStatement, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineChords, outlineCornersText, outlineProblem, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
 import { elementRatings } from "@permitzip/bim-kernel/rated-routes";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly, type AssemblySurface } from "@permitzip/bim-pack-thermal";
@@ -2337,6 +2337,12 @@ export interface ColumnAnnotationSpec {
 }
 /** Which way a structural deck runs and what its tag says, as `building.annotateDeck` takes it. */
 export interface DeckAnnotationSpec {
+  /**
+   * Say what an ordinary slab is, so its deck can be noted. `roof_deck` or `floor_deck`: bare steel deck, which changes
+   * its class. `slab_on_deck`: a concrete slab cast on metal deck, which stays the slab it is. Refused where the slab's
+   * own material, layers or bars say otherwise. Nothing is ever taken to be a deck without it.
+   */
+  readonly as?: DeckStatement;
   /** The way the deck spans, degrees: 0 left to right on the plan, 90 up it. Its supports and loads follow. */
   readonly spanDirectionDeg?: number;
   readonly profile?: string | null;
@@ -2355,7 +2361,7 @@ export interface DeckAnnotationSpec {
   readonly capacitySource?: string | null;
 }
 /** A bare steel deck over an area, as `building.metalDeck` takes it. */
-export interface MetalDeckSpec extends Omit<DeckAnnotationSpec, "spanDirectionDeg"> {
+export interface MetalDeckSpec extends Omit<DeckAnnotationSpec, "spanDirectionDeg" | "as"> {
   readonly level: string;
   readonly points: readonly PlanPoint[];
   readonly holes?: readonly (readonly PlanPoint[])[];
@@ -2386,7 +2392,7 @@ export interface SlabAnnotationSpec {
   readonly onGrade?: boolean | null;
 }
 const SLAB_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["tag", "barSize", "barSpacing", "barDirection", "barLayer", "reference", "notes", "instructions", "onGrade"]);
-const DECK_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["spanDirectionDeg", "profile", "gauge", "deckType", "reference", "instructions", "selfWeightPsf", "superimposedDeadPsf", "allowableLoadPsf", "maxSpan", "capacitySource"]);
+const DECK_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["as", "spanDirectionDeg", "profile", "gauge", "deckType", "reference", "instructions", "selfWeightPsf", "superimposedDeadPsf", "allowableLoadPsf", "maxSpan", "capacitySource"]);
 const METAL_DECK_OPTIONS = knownOptionKeys<MetalDeckSpec>({ level: true, points: true, holes: true, spanDirectionDeg: true, depth: true, occupancy: true, baseOffset: true, id: true, mark: true, profile: true, gauge: true, deckType: true, reference: true, instructions: true, selfWeightPsf: true, superimposedDeadPsf: true, allowableLoadPsf: true, maxSpan: true, capacitySource: true });
 const COLUMN_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["footing", "basePlate", "basePlateSize", "note", "gradeNote"]);
 
@@ -4234,7 +4240,7 @@ export const building = {
    * Turn structural decks and set what their tag says. `spanDirectionDeg` is the way a deck runs and spans: its plan
    * symbol's lines and the load path both follow it. `profile` (`1.5B`), `gauge` (`22`), `deckType` (`TYPE "B"`),
    * `reference` (the sheet its general notes are on) and `instructions` print as typed; null clears one. A bare deck with
-   * none of them prints no tag.
+   * none of them prints no tag. An ordinary slab is refused, because nothing says it is a deck: `as` says so.
    */
   annotateDeck(ctx: ScriptContext, deckIds: string | readonly string[], spec: DeckAnnotationSpec): void {
     const ids = typeof deckIds === "string" ? [deckIds] : [...deckIds];
@@ -4255,12 +4261,22 @@ export const building = {
       values["struct.deck_max_span"] = span;
     }
     const deg = spec.spanDirectionDeg;
-    if (deg === undefined && Object.keys(values).length === 0) throw new ScriptRunError("building.annotateDeck: give at least one of spanDirectionDeg, profile, gauge, deckType, reference, instructions, selfWeightPsf, superimposedDeadPsf, allowableLoadPsf, maxSpan, capacitySource.");
+    const as = spec.as;
+    if (as !== undefined && !DECK_STATEMENTS.includes(as)) throw new ScriptRunError(`building.annotateDeck: as is ${DECK_STATEMENTS.map((k) => `"${k}"`).join(", ")}.`);
+    if (as === undefined && deg === undefined && Object.keys(values).length === 0) throw new ScriptRunError("building.annotateDeck: give at least one of as, spanDirectionDeg, profile, gauge, deckType, reference, instructions, selfWeightPsf, superimposedDeadPsf, allowableLoadPsf, maxSpan, capacitySource.");
     if (deg !== undefined && (!Number.isFinite(deg) || Math.abs(deg) > 360)) throw new ScriptRunError("building.annotateDeck: spanDirectionDeg is a number of degrees from -360 to 360.");
     withWorkingEdits(ctx, "building.annotateDeck", () => {
       for (const id of ids) {
-        const el = ctx.model.find(id);
-        if (el && !deckOf(el)) throw new ScriptRunError(`building.annotateDeck: ${id} is not a structural deck (class struct.metal_deck, struct.roof_deck or struct.floor_deck).`);
+        if (as !== undefined) {
+          const said = onWorking(ctx, "building.annotateDeck", (model) => deckStatement(model.elements, model.elements[id], as));
+          if ("refused" in said) throw new ScriptRunError(`building.annotateDeck: ${id} ${said.refused}${/say it is a slab on deck/.test(said.refused) ? ' (as: "slab_on_deck")' : ""}.`);
+          if (said.command) ctx.edit(said.command);
+        }
+        const el = as === undefined ? ctx.model.find(id) : onWorking(ctx, "building.annotateDeck", (model) => model.elements[id]);
+        if (el && !deckOf(el)) {
+          const why = onWorking(ctx, "building.annotateDeck", (model) => notDeckReason(model.elements, model.elements[id] ?? el));
+          throw new ScriptRunError(`building.annotateDeck: ${id} ${why}.${el.kind === "slab" ? ' Say what it is and this will note it: as: "slab_on_deck" for concrete on metal deck, which stays a slab, or as: "roof_deck" or "floor_deck" for bare steel deck. For an ordinary slab, use building.annotateSlab.' : ""}`);
+        }
         if (deg === undefined) continue;
         const turn = deckSpanCommand(el, deg);
         if (!turn) throw new ScriptRunError(`building.annotateDeck: ${id} isn't in what this script read, so it can't be turned. Include slabs in the script's reads.`);

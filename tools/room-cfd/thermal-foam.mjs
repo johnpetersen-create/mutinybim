@@ -185,7 +185,7 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   }
 
   let start = 0, airK = initialK, pending, busy = false;
-  async function trial({ temperatureK, internalW, durationS, steps, hvac }) {
+  async function trial({ temperatureK, internalW, durationS, steps, hvac, transferK }) {
     if (busy) throw Error("One trial at a time.");
     pending = undefined;
     if (!Number.isSafeInteger(durationS) || durationS < 1 || durationS > 3600 ||
@@ -196,7 +196,12 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
     if (end > 172800) throw Error("Limit a study to 48 hours.");
     if (rans && !operate && hvac !== undefined) throw Error("A live flow cannot reuse fixed-flow jet observations.");
     const liveJet = operate?.(hvac);
-    const operating = liveJet?.ports ?? operatingPorts(ports,hvac);
+    let operating = liveJet?.ports ?? operatingPorts(ports,hvac);
+    if (transferK !== undefined) {
+      if (rans || hvac !== undefined || !temperature(transferK) || ports.length !== 2 ||
+          !ports.some(p => p.kind === "return")) throw Error("Check interzone transfer conditions.");
+      operating = ports.map(p => p.kind === "supply" ? {...p,temperatureK:transferK} : p);
+    }
     const bc = boundaries(p => temperatureK[p] === null ? "type zeroGradient;" :
       "type fixedValue; value uniform "+temperatureK[p]+";",operating,p => p.kind==="supply" && p.flowM3s>0
         ? "type fixedValue; value uniform "+p.temperatureK+";" : "type zeroGradient;");

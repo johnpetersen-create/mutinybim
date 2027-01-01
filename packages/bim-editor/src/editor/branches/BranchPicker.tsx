@@ -62,11 +62,14 @@ export interface BranchPickerProps {
   readonly onOpenChange?: (open: boolean) => void
 }
 
-/** Whether agents ask before their edits land. Main always asks; unknown is said as unknown. */
+/** Use the current Main rule, distinguishing direct edits from merges. */
 export function approvalRuleWords(state: BranchListState, onBranch: boolean): string | null {
   if (state.status === 'loading' || state.status === 'unavailable' || (state.status === 'ready' && state.refreshing)) return null
   const rule = state.status === 'ready' ? state.approvals : undefined
   if (!rule) return `Couldn't check whether assistants ask before each change ${onBranch ? 'here' : 'on branches'}.`
+  if (rule === 'none_including_merges') {
+    return 'Assistants can edit development branches and merge eligible changes into Main without asking. Direct edits to Main still ask.'
+  }
   if (onBranch) return rule === 'none' ? "Assistants' changes land here without asking." : 'Assistants ask before each change here.'
   return rule === 'none' ? "Main always asks. On branches, assistants' changes land without asking." : 'Main always asks. On branches, assistants ask before each change.'
 }
@@ -78,7 +81,7 @@ export function reviewRuleWords(state: BranchListState, current: BranchRef | nul
   if (!patterns || patterns.length === 0) return null
   if (current) {
     return branchNameMatchesReviewRules(current.name, state.reviewRules)
-      ? 'Reviews for this branch submit and update automatically (merge approval stays separate).'
+      ? 'Reviews for this branch submit and update automatically. Merge checks still apply.'
       : null
   }
   const shown = patterns.slice(0, 3).join(', ')

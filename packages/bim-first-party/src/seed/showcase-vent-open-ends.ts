@@ -50,16 +50,26 @@ const AT = { noRoof: 17.8, lav: 23, tub: 33, wc: 38 } as const;
 const VENT_E_TOP_FT = 8;
 /** The family name of P-119's bathtub, which P-001's plumbing legend leaves out with the rest of this study. */
 export const VENT_OPEN_ENDS_TUB_FAMILY = "Bathtub, vent at the foot";
+const TUB_VENT_X = -850;
+const TUB_VENT_HEIGHT = 600;
+const VENT_DIAMETER = 1.5 * IN;
 /** The Showcase bathtub with a vent connector at its foot. */
 const TUB_WITH_VENT: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:bathtub-alcove-vented@1",
   definition: {
     ...SHOWCASE_BATHTUB_TYPE.definition,
     familyName: VENT_OPEN_ENDS_TUB_FAMILY,
+    // The vent stands beyond the 60-inch tub. Show the stub and its neck
+    // back to the tub rather than leaving the riser floating in space.
+    geometry: [
+      ...SHOWCASE_BATHTUB_TYPE.definition.geometry,
+      { kind: "cylinder", axis: "x", center: [(TUB_VENT_X - 30 * IN) / 2, 0, VENT_DIAMETER / 2], height: -TUB_VENT_X - 30 * IN, radius: VENT_DIAMETER / 2 },
+      { kind: "cylinder", axis: "z", center: [TUB_VENT_X, 0, TUB_VENT_HEIGHT / 2], height: TUB_VENT_HEIGHT, radius: VENT_DIAMETER / 2 },
+    ],
     description: "Showcase bathtub with a vent connector, for the wet vent on the vent ends sheet.",
     connectors: [
       ...SHOWCASE_BATHTUB_TYPE.definition.connectors,
-      { id: "v", label: "Vent", domain: "pipe", systemKind: "vent", position: [-850, 0, 600], direction: [0, 0, 1], shape: "round", diameter: 1.5 * IN, flowDirection: "out" },
+      { id: "v", label: "Vent", domain: "pipe", systemKind: "vent", position: [TUB_VENT_X, 0, TUB_VENT_HEIGHT], direction: [0, 0, 1], shape: "round", diameter: VENT_DIAMETER, flowDirection: "out" },
     ],
   },
 };
@@ -128,7 +138,7 @@ function fixtureRuns(): readonly Command[] {
     drain("p119-drain-g", AT.tub - 1.5, AT.wc + 1.5),
     place(VENT_WET_TUB, TUB_WITH_VENT.id, tub, "BT-P119", TUB_WITH_VENT.definition),
     waste(VENT_WET_TUB, "w", AT.tub, 1.5, "p119-drain-g-s1"),
-    vent(VENT_WET_TUB, pt(tub.x - 850, tub.y), 15, false),
+    vent(VENT_WET_TUB, pt(tub.x + TUB_VENT_X, tub.y), 15, false),
     place(VENT_WET_WC, SHOWCASE_WC_COMMERCIAL.id, pt(X0 + AT.wc * FT, south - 305), "WC-P119"),
     waste(VENT_WET_WC, "w", AT.wc, 3, "p119-drain-g-s1"),
   ];

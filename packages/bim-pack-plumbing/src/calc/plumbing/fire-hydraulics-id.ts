@@ -5,5 +5,5 @@
  * demand calculation and its live calc sheet block.
  */
 export const FIRE_HYDRAULICS_CALC_ID = "plumbing.fire_hydraulics";
-export const FIRE_HYDRAULICS_CALC_VERSION = "1.0.0";
+export const FIRE_HYDRAULICS_CALC_VERSION = "1.1.0";
 export const FIRE_HYDRAULICS_SHEET_ID = FIRE_HYDRAULICS_CALC_ID;

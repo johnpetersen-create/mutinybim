@@ -39,7 +39,7 @@ const help = {
   instructions: [
     'Use branch "main" or the exact branch ID. Check status and use its revision, including after clearing.',
     "To replace the complete private book, send JSON.stringify(book) split into consecutive part0, part1, etc., at most 400 characters each and 128 KiB total. Use the same rate selectors and breakdowns as cost.price.",
-    "Show the preview and send apply_with.args unchanged for approval. If asked to retry after approval use the same arguments. Check status after an uncertain result.",
+    "Show the preview and send apply_with.args unchanged. When lands_without_approval is true, your own book follows the unattended branch rule even after a parent merges. Main always asks. If asked to retry after approval use the same arguments. Check status after an uncertain result.",
     "Only this account on this branch gets the book. Construction cost recalculates from live quantities. This changes no model elements. Use totals for the latest committed modelRevision, currency, minor units, hours, coverage and stages. No book means a null estimate.",
     "Only rates reads your full private book into this assistant. Use it only when you intend to share rates. For either read, pass expectedRevision from status to reject a changed book.",
   ].join(" "),

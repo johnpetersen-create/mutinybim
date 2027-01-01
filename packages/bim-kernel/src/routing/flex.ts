@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "../display-units";
+import { connectorOffBodyReason } from "../part-model/connector-placement";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { TrackedReader, requireKind, requireLivePartType } from "../model";
 import { draftElements } from "../store";
@@ -76,6 +77,8 @@ function routeFlex(model: ModelState, cmd: FlexCommand): ExecuteResult {
   const neckName = `${name}'s ${neck.connector.label.toLowerCase()}`;
   if (part.links?.[cmd.to.connectorId]) refuse("already_exists", `${neckName} is already connected`, [part.id]);
   if (neck.connector.domain !== FLEX_DOMAIN) refuse("profile_incompatible", `${neckName} isn't a duct connection`, [part.id]);
+  const offBody = connectorOffBodyReason(type.definition, part.values, cmd.to.connectorId, unitSystemOf(model));
+  if (offBody) refuse("unsupported_geometry", `${neckName} ${offBody}`, [part.id]);
   const system = working[fromEl.systemId];
   if (system?.kind !== "mep_system") refuse("element_not_found", `${runLabel(working, fromEl)} has no system`, [fromEl.id]);
   if (neck.connector.systemKind !== system.systemKind) refuse("profile_incompatible", `${neckName} is ${systemRules(neck.connector.systemKind).label.toLowerCase()}; this duct is ${system.name}`, [part.id]);

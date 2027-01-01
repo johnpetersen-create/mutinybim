@@ -4,12 +4,15 @@ import type { BimElement, Vec2 } from "../../types";
 import { boxOf } from "../space-geometry";
 import { openBoundedSpaces } from "../space-index";
 import type { Space } from "../types";
+import { boundingElementWords } from "./preview";
 import { boundingElementRow } from "./rows";
+import { wallOverRoomPoint } from "./wall-body";
 
 /**
- * "Rooms no longer closed": a bounded space whose walls opened after an
- * edit (`bounds.open`, written by `follow.ts`). It keeps its last outline;
- * the finding names the side that opened, lists the space and the element
+ * "Rooms no longer closed": a bounded space whose walls opened, or whose
+ * stored point a wall now covers, after an edit (`bounds.open`, written by
+ * `follow.ts`). It keeps its last outline; the finding names the side that
+ * opened or the wall in the way, lists the space and the element
  * that changed so Select finds both, and points at Undo.
  */
 
@@ -45,6 +48,8 @@ function roomWords(space: Space): string {
 export function notClosedWords(elements: Elements, space: Space): string | null {
   if (space.bounds.kind !== "bounded" || !space.bounds.open) return null;
   const open = space.bounds.open;
+  const over = wallOverRoomPoint(elements, space);
+  if (over) return `${roomWords(space)} is no longer closed: ${boundingElementWords(elements, over)} covers the point it was placed from. Move the wall, or delete the room and make it again`;
   return `${roomWords(space)} is no longer closed: ${nounOf(elements, open.elementId)} was moved or removed near the ${sideWords(space.bounds.outline, open.near)} side`;
 }
 

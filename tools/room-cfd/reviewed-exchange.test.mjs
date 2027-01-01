@@ -258,3 +258,31 @@ test("recheck jet evidence and the live connector before starting the reviewed j
   neck.flow = 120;
   assert.throws(() => reviewedExchange(dynamic,{current}),/Match each diffuser/);
 });
+
+test("review the host outdoor air schedule and invalidate that approval after an edit",async () => {
+  const request = {...plan,spec:{...spec,withTerminals:true,withOutdoorAir:true}};
+  const data = {...binding(),liveHVAC:{supplyNode:"Supply",returnNode:"Return",outdoorNode:"Intake"},terminals:[
+    {id:"s",kind:"supply",patch:"zMax",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s:0.01,temperatureK:294},
+    {id:"r",kind:"return",patch:"zMin",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s:0.01},
+  ]};
+  Object.assign(data.epJSON,{
+    "ZoneHVAC:IdealLoadsAirSystem":{Fan:{zone_supply_air_node_name:"Supply",
+      outdoor_air_inlet_node_name:"Intake",design_specification_outdoor_air_object_name:"Vent"}},
+    "OutdoorAir:Node":{Intake:{}},
+    "DesignSpecification:OutdoorAir":{Vent:{outdoor_air_method:"Flow/Zone",outdoor_air_flow_per_zone:0.004,
+      outdoor_air_schedule_name:"Fresh"}},
+    "Schedule:Constant":{Fresh:{hourly_value:0.5}},
+  });
+  const current = () => data;
+  assert.throws(() => reviewedExchange({...request,spec:{...spec,withTerminals:true}},{current}),/Outdoor air/);
+  assert.throws(() => reviewedExchange({...request,spec:{...request.spec,outdoorNode:"Other"}},{current}));
+  let shown;
+  const job = reviewedExchange(request,{current,review:receipt => {
+    shown = receipt.protocol.outdoorAir;
+    data.epJSON["Schedule:Constant"].Fresh.hourly_value = 0.8;
+    return receipt.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+  assert.equal(shown.schedule.hourly_value,0.5);
+  assert.equal(shown.intake,"Intake");
+});

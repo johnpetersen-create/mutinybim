@@ -1,6 +1,6 @@
-import { drawingCaps, constructionMaterialId, elementsOfKind, elevationText, paperLengthText, readableSlab, slabTop, type BimElement, type Command, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
+import { drawingCaps, constructionMaterialId, elementsOfKind, elevationText, layerSetOf, paperLengthText, readableSlab, slabTop, type BimElement, type Command, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
 import { METAL_DECK_CLASS } from "./catalog";
-import { bareDeckNote, wrapPlanNote } from "./plan-symbols";
+import { bareDeckNote, compositeDeckNote, wrapPlanNote } from "./plan-symbols";
 import { elementTypeValue, type FieldResolverDef } from "@permitzip/bim-pack/runtime";
 
 /**
@@ -41,6 +41,8 @@ export const SLAB_TYPE_KEYS = {
   reference: "struct.slab_reference",
   /** `yes` or `no`, for a slab the model can't tell is on grade. */
   onGrade: "struct.slab_on_grade",
+  /** `yes` on a concrete slab that somebody says is cast on metal deck: one element for both. It stays a slab, and its note names the deck. */
+  onDeck: "struct.slab_on_deck",
   /** How a plan tag names the slab: `note` (the full note, the default), `short` (thickness and reinforcement alone) or `mark` (type key and legend). On the type, or on one slab to override its type. */
   annotation: "struct.slab_annotation",
 } as const;
@@ -135,7 +137,7 @@ function isPieceFlange(els: Elements, slab: Slab): boolean {
  */
 function notedAsConcrete(els: Elements, slab: Slab): boolean {
   if (isPieceFlange(els, slab)) return false;
-  if (concreteMaterial(els, slab) !== null) return true;
+  if (concreteMaterial(els, slab) !== null || isSlabOnDeck(slab)) return true;
   if (slab.classId === "struct.roof_deck" || slab.classId === METAL_DECK_CLASS) return false;
   const material = text(constructionMaterialId(els, slab));
   if (text(value(els, slab, SLAB_TYPE_KEYS.rebarSize)) && !(material && TIMBER.test(material))) return true;
@@ -154,7 +156,7 @@ const STOREY_MM = 2400;
 export function slabIsOnGrade(els: Elements, slab: Slab): boolean {
   const said = text(value(els, slab, SLAB_TYPE_KEYS.onGrade))?.toLowerCase();
   if (said === "yes" || said === "no") return said === "yes";
-  if (isDeckClass(slab.classId)) return false;
+  if (isDeckClass(slab.classId) || isSlabOnDeck(slab)) return false;
   const p = slab.placement;
   const level = p?.kind === "area" ? els[p.levelId] : undefined;
   if (level?.kind !== "level") return true;
@@ -192,7 +194,7 @@ export function slabToscText(els: Elements, slab: Slab, units: UnitSystem): stri
 
 /** A roof or floor deck that is bare steel: no concrete, no layered assembly, and no other material than steel or metal. */
 export function isBareDeck(els: Elements, slab: Slab): boolean {
-  if (!isDeckClass(slab.classId)) return false;
+  if (!isDeckClass(slab.classId) || isSlabOnDeck(slab)) return false;
   if (concreteMaterial(els, slab) || text(value(els, slab, "material.layer_set"))) return false;
   const material = text(constructionMaterialId(els, slab));
   return material === null || /steel|metal/i.test(material);
@@ -204,9 +206,65 @@ const isAreaSlab = (slab: Slab): slab is AreaSlab => slab.placement?.kind === "a
 /** Whether a class is a structural deck: a metal deck, or a roof or floor deck. */
 const isDeckClass = (classId: string | undefined): boolean => classId === METAL_DECK_CLASS || classId === "struct.roof_deck" || classId === "struct.floor_deck";
 
-/** The structural deck a record is, or null: a deck placed as an area. */
+/** Whether somebody said this concrete slab is cast on metal deck. Read from the slab itself: a type can't say it for every slab. */
+export const isSlabOnDeck = (el: BimElement | undefined): boolean => el?.kind === "slab" && text(el.values?.[SLAB_TYPE_KEYS.onDeck])?.toLowerCase() === "yes";
+
+/** The structural deck a record is, or null: a deck, or a slab stated to be on one, placed as an area. */
 export function deckOf(el: BimElement | undefined): AreaSlab | null {
-  return el?.kind === "slab" && isDeckClass(el.classId) && isAreaSlab(el) ? el : null;
+  return el?.kind === "slab" && (isDeckClass(el.classId) || isSlabOnDeck(el)) && isAreaSlab(el) ? el : null;
+}
+
+/**
+ * What somebody can say a slab is, so its deck can be noted: bare steel deck on a roof or a floor, or a concrete slab on
+ * metal deck. The first two change its class. The last leaves it the slab it is.
+ */
+export const DECK_STATEMENTS = ["roof_deck", "floor_deck", "slab_on_deck"] as const;
+export type DeckStatement = (typeof DECK_STATEMENTS)[number];
+
+/** Why a slab reads as concrete, in words, or null: a stated material, a concrete layer, bars, or a thickness with no material. */
+function readsAsConcrete(els: Elements, slab: Slab): string | null {
+  const material = concreteMaterial(els, slab);
+  if (material !== null) return `its material is ${material}`;
+  if (layerSetOf(els, slab)?.layers.some((l) => /concrete/i.test(l.materialId))) return "its layers hold concrete";
+  // Somebody already said a deck is one, so its depth alone doesn't make it concrete.
+  if (isDeckClass(slab.classId) && !text(value(els, slab, SLAB_TYPE_KEYS.rebarSize)) && !isSlabOnDeck(slab)) return null;
+  const { classId: _deck, ...plain } = slab;
+  if (text(value(els, slab, "material.layer_set")) || !notedAsConcrete(els, plain as Slab)) return null;
+  return text(value(els, slab, SLAB_TYPE_KEYS.rebarSize)) ? "it has reinforcing bars" : `it has no steel material and is ${slabThicknessText(slab, "imperial")} thick, so its plan note calls it a concrete slab`;
+}
+
+/**
+ * The one command that says what a slab is, or why it can't be that. It is only ever built for a slab somebody named: no
+ * slab becomes a deck because of its thickness, what is under it, or a value somebody typed on it. The slab keeps its id,
+ * outline, thickness, material and values. Null when it is that already.
+ */
+export function deckStatement(els: Elements, el: BimElement | undefined, as: DeckStatement): { readonly command: Command | null } | { readonly refused: string } {
+  if (el?.kind !== "slab") return { refused: el ? `is a ${el.kind.replace(/_/g, " ")}, not a slab` : "isn't in the model" };
+  if (!isAreaSlab(el)) return { refused: "has no outline placed on a level, so it can't be given a span. Draw it as a floor first" };
+  if (el.classId === METAL_DECK_CLASS) return { refused: "is already a metal deck of its own. Annotate it without saying what it is" };
+  if (el.classId !== undefined && el.classId !== "arch.slab" && !isDeckClass(el.classId)) return { refused: `is a ${el.classId}, which is no floor, roof or deck` };
+  const concrete = readsAsConcrete(els, el);
+  if (as === "slab_on_deck") {
+    if (isSlabOnDeck(el)) return { command: null };
+    if (!concrete) return { refused: "holds no concrete the model knows of. Set its concrete material first, or say it is bare steel deck" };
+    return { command: { type: "set_element_values", elementIds: [el.id], values: { [SLAB_TYPE_KEYS.onDeck]: "yes" } } };
+  }
+  const classId = `struct.${as}`;
+  if (concrete) return { refused: `can't be bare steel deck: ${concrete}. For concrete on metal deck, say it is a slab on deck` };
+  if (text(value(els, el, "material.layer_set"))) return { refused: "is a layered assembly, not bare steel deck" };
+  const material = text(constructionMaterialId(els, el));
+  if (material !== null && !/steel|metal/i.test(material)) return { refused: `can't be bare steel deck: its material is ${material}` };
+  // Existing floor/roof deck classes can carry concrete. A matching class
+  // makes the edit a no-op only after confirming the bare deck statement.
+  if (el.classId === classId) return { command: null };
+  return { command: { type: "set_element_class", elementIds: [el.id], classId } };
+}
+
+/** Why the deck note won't go on an element, and what to do: what a refusal and the panel both say. */
+export function notDeckReason(els: Elements, el: BimElement | undefined): string {
+  if (el?.kind !== "slab") return el ? `is a ${el.kind.replace(/_/g, " ")}, not a deck` : "isn't in the model";
+  const concrete = readsAsConcrete(els, el);
+  return concrete ? `is a concrete slab, not a structural deck (${concrete})` : `is not a structural deck: nothing says so, and its class is ${el.classId ?? "not set"}`;
 }
 
 /**
@@ -234,6 +292,18 @@ export function deckNoteText(els: Elements, deck: BimElement): string {
   return bareDeckNote({ profile: described ? v("profile") : NOT_ENTERED, gauge: v("gauge"), deckType: v("type"), reference: v("reference"), instructions: v("instructions") });
 }
 
+/**
+ * `CONC SLAB REINF WITH #4 AT 12" OC EW TOP ON 1.5B 22 GA MTL DECK REF GENERAL NOTES ON SHT S0.02 (TOTAL SLAB THICKNESS = 5")`.
+ * One element stands for the slab and its deck, so its thickness is the total. What nobody entered prints as a blank.
+ */
+function slabOnDeckNote(els: Elements, slab: Slab, units: UnitSystem): string {
+  const v = (k: string): string | undefined => text(value(els, slab, `struct.deck_${k}`)) ?? undefined;
+  const named = v("profile") ?? v("type") ?? v("gauge");
+  const reinf = slabReinforcementText(els, slab, units, "note") ?? NOT_ENTERED;
+  const deck = compositeDeckNote({ profile: named ? v("profile") : NOT_ENTERED, gauge: v("gauge"), deckType: v("type"), reference: v("reference"), instructions: v("instructions"), total: slabThicknessText(slab, units) });
+  return `CONC SLAB REINF WITH ${reinf} ${deck}`;
+}
+
 /** Where the engineer writes the bars or the deck profile, until entered: a note never leaves them out or makes them up. */
 const NOT_ENTERED = "________";
 const SUBGRADE = "THE GEOTECHNICAL REPORT FOR SUBGRADE PREPARATION AND SLAB CONSTRUCTION NOTES. (PROVIDE VAPOR RETARDER PER SPECS IMMEDIATELY BELOW THE SLAB)";
@@ -249,6 +319,7 @@ const SUBGRADE = "THE GEOTECHNICAL REPORT FOR SUBGRADE PREPARATION AND SLAB CONS
 export function slabNoteText(els: Elements, slab: Slab, units: UnitSystem, style: "note" | "short" = "note"): string {
   if (isBareDeck(els, slab)) return deckNoteText(els, slab);
   if (!notedAsConcrete(els, slab)) return "";
+  if (isSlabOnDeck(slab)) return slabOnDeckNote(els, slab, units);
   const grade = slabIsOnGrade(els, slab);
   const thick = slabThicknessText(slab, units);
   const reinf = slabReinforcementText(els, slab, units, "note") ?? NOT_ENTERED;
@@ -267,7 +338,7 @@ const NOTE_LINE_MM = { note: 59.4, short: 51, deck: 44.8 } as const;
 
 /** A note as its box prints it, line by line. */
 export function slabNoteLines(els: Elements, slab: Slab, note: string, style: SlabAnnotationStyle): string[] {
-  return wrapPlanNote(note, 400, NOTE_TEXT_MM, isBareDeck(els, slab) ? NOTE_LINE_MM.deck : style === "short" ? NOTE_LINE_MM.short : NOTE_LINE_MM.note);
+  return wrapPlanNote(note, 400, NOTE_TEXT_MM, isBareDeck(els, slab) || isSlabOnDeck(slab) ? NOTE_LINE_MM.deck : style === "short" ? NOTE_LINE_MM.short : NOTE_LINE_MM.note);
 }
 
 /** How this slab's plan tag reads: its own choice, else its type's, else the full note. */

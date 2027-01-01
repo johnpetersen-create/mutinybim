@@ -51,7 +51,8 @@ const HEAT_EXCHANGER: PartTypeDefinition = {
     { id: "cw", label: "Cold in", domain: "pipe", systemKind: "domestic_cold_water", position: [100, 200, 450], direction: [0, 1, 0], shape: "round", diameter: 1 * IN, flowDirection: "in" },
     { id: "hw", label: "Hot out", domain: "pipe", systemKind: "domestic_hot_water", position: [-100, 200, 450], direction: [0, 1, 0], shape: "round", diameter: 1 * IN, flowDirection: "out" },
   ],
-  ...BOX,
+  geometry: [{ kind: "box", center: [0, 0, 300], size: [300, 400, 600] }],
+  symbol: [{ kind: "rect", center: [0, 0], size: [300, 400] }],
   tagFields: ["mark"],
   source: BUILTIN,
 };

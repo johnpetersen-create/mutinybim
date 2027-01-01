@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from 'react'
 import { z } from 'zod'
-import type { BimElement, ReconcileChoice } from '@permitzip/bim-kernel'
+import { type BimElement, type ReconcileChoice, reconciliationDependencies } from '@permitzip/bim-kernel'
 import { readAnswer } from '@permitzip/bim-editor/contracts/read-answer'
 import { Button, Dialog, DialogHeader, DialogTitle, DialogDescription, DialogContent, NativeSelect, Input, Badge } from '@permitzip/bim-ui'
 import type { ReviewComparisonSession } from './Reviews'
 
 const words = z.string()
+const origin = z.object({ modelId: words, revision: z.number() }).nullish()
 const sync = z.object({
+  tracking: z.enum(['unlinked', 'tracking', 'untracked']).optional(),
   head: z.number().nullable(), reviewed: z.object({ revision: z.number(), destinationRevision: z.number() }).nullable(),
   accepted: z.object({ earliest: z.number(), latest: z.number(), objects: z.number() }).nullable(),
   upstreamRevisions: z.number().nullable(), localRevisions: z.number().nullable(),
@@ -16,14 +18,14 @@ const sources = z.looseObject({ sources: z.array(z.looseObject({ id: words, name
 const row = z.looseObject({
   id: words, label: words, kind: words, state: words, target: words.optional(), baseline: z.number().optional(),
   differences: z.array(z.looseObject({ path: words, before: words, after: words })),
-  candidates: z.array(words), impacts: z.array(words), dependencies: z.array(words), blocked: z.boolean(), caution: words.optional(),
+  candidates: z.array(words), impacts: z.array(words), dependencies: z.array(words), blocked: z.boolean(), keepOnly: z.boolean().optional(), inherited: z.boolean().optional(), warning: words.optional(), caution: words.optional(),
 })
 const record = z.custom<BimElement>(v => z.looseObject({ id: words, kind: words, version: z.number() }).safeParse(v).success)
 const impact = z.object({
   branchId: words, total: z.number(), truncated: z.boolean(),
   sample: z.array(z.object({ id: words, kind: words, nearby: z.boolean() })),
 })
-const preview = z.looseObject({ sync, upstream: z.object({ modelId: words, revision: z.number() }).nullish(), canStage: z.boolean(), revision: z.number(), destination: z.number(), rows: z.array(row), missing: z.array(words),
+const preview = z.looseObject({ sync, upstream: origin, forkBase: origin, canStage: z.boolean(), revision: z.number(), destination: z.number(), rows: z.array(row), missing: z.array(words),
   branchScope: z.object({ kind: z.enum(['mapped', 'adopted']), objects: z.number(), maxBranches: z.number(), sampleLimit: z.number() }).optional(),
   branchCheck: words.optional(), branchImpacts: z.array(impact).optional(),
   problems: z.array(words), removed: z.array(words), branches: z.array(words), records: z.array(record) })
@@ -78,7 +80,7 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
     setError('')
     try {
       const response = fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ source, revision: revision === '' ? null : Number(revision), destination: data?.destination, expectedOrigin: data?.upstream,
+        body: JSON.stringify({ source, revision: revision === '' ? null : Number(revision), destination: data?.destination, expectedOrigin: data?.upstream, expectedForkBase: data?.forkBase,
           choices: [...choices.values()], name: stage ? name : undefined }) })
       if (stage) {
         const result = await readAnswer(response, z.looseObject({ branch: words }), 'create the branch')
@@ -96,13 +98,25 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
     setError('')
     try {
       await readAnswer(fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ source, revision: p.revision, destination: p.destination, expectedOrigin: p.upstream,
+        body: JSON.stringify({ source, revision: p.revision, destination: p.destination, expectedOrigin: p.upstream, expectedForkBase: p.forkBase,
           markReviewed: true, choices: [] }) }), z.object({ reviewed: z.literal(true) }), 'save the review marker')
       const reviewed = { revision: p.upstream?.revision ?? p.revision, destinationRevision: p.destination }
-      const status = { ...p.sync, reviewed, localRevisions: 0,
+      const status = { ...p.sync, tracking: "tracking" as const, reviewed, localRevisions: 0,
         upstreamRevisions: p.sync.head == null ? null : Math.max(0, p.sync.head - Math.max(reviewed.revision, p.sync.accepted?.latest ?? 0)) }
       setData({ ...p, sync: status })
       if (options) setOptions({ sources: options.sources.map(m => m.id === (p.upstream?.modelId ?? source) ? { ...m, sync: status } : m) })
+    } catch (e) { setError(message(e)); setReady(false) } finally { setBusy(false) }
+  }
+  async function stopTracking(p: Preview) {
+    setBusy(true)
+    setError('')
+    try {
+      const tracked = p.upstream?.modelId ?? source
+      await readAnswer(fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ source: tracked, destination: p.destination, unlink: true }) }),
+        z.object({ unlinked: z.literal(true) }), 'stop tracking this source')
+      setData({ ...p, sync: { ...p.sync, tracking: 'unlinked', reviewed: null, upstreamRevisions: null, localRevisions: null } })
+      if (options) setOptions({ sources: options.sources.map(m => m.id === tracked ? { ...m, sync: undefined } : m) })
     } catch (e) { setError(message(e)); setReady(false) } finally { setBusy(false) }
   }
   function choose(c: ReconcileChoice) {
@@ -111,17 +125,12 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
   }
   function dependencies() {
     if (!data) return
-    const byId = new Map(data.rows.map(r => [r.id, r]))
-    const next = new Map(choices)
-    const queue = new Set([...next.values()].filter(c => c.action === 'adopt').map(c => c.id))
-    for (const id of queue) for (const dep of byId.get(id)?.dependencies ?? []) {
-      const r = byId.get(dep)
-      if (!r || r.state === 'accepted' || r.state === 'local edits' || next.has(dep) || r.blocked || r.state === 'ambiguous' || r.state === 'conflict') continue
-      next.set(dep, { id: dep, action: r.target ? 'keep' : 'adopt' })
-      if (!r.target) queue.add(dep)
-    }
-    setChoices(next)
-    setReady(false)
+    try {
+      const expanded = reconciliationDependencies(data.rows, [...choices.values()])
+      setChoices(new Map(expanded.map(c => [c.id, c])))
+      setError('')
+      setReady(false)
+    } catch (e) { setError(message(e)) }
   }
   function compare(p: Preview) {
     setShowing(true)
@@ -156,12 +165,15 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
         {data && <>
           <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
             <b>{data.sync.head == null ? 'Upstream unavailable' : 'Upstream r' + data.sync.head}</b>
+            {data.forkBase && <span>Forked from r{data.forkBase.revision} · inherited matches use the original snapshot{!data.sync.reviewed && data.sync.localRevisions != null && ' · ' + data.sync.localRevisions + ' local revisions since fork'}</span>}
             {data.sync.reviewed && <span>Reviewed r{data.sync.reviewed.revision} against Main r{data.sync.reviewed.destinationRevision} · {data.sync.localRevisions ?? 'Unknown'} local revisions since</span>}
             {data.sync.accepted && <span>{data.sync.accepted.objects} accepted matches on Main · r{data.sync.accepted.earliest}–{data.sync.accepted.latest}</span>}
             {!!data.sync.upstreamRevisions && <Badge>{data.sync.upstreamRevisions} newer upstream</Badge>}
             {(!data.sync.reviewed || (data.upstream?.revision ?? data.revision) >= data.sync.reviewed.revision &&
               ((data.upstream?.revision ?? data.revision) !== data.sync.reviewed.revision || data.destination !== data.sync.reviewed.destinationRevision)) &&
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => void markReviewed(data)}>Mark reviewed for me</Button>}
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => void markReviewed(data)}>{data.sync.tracking === 'unlinked' ? 'Resume tracking and mark reviewed' : 'Mark reviewed for me'}</Button>}
+            {data.sync.tracking === 'tracking' && <Button variant="outline" size="sm" onClick={() => void stopTracking(data)}>Stop tracking for me</Button>}
+            {data.sync.tracking === 'unlinked' && <span>Updates hidden for you. Accepted matches and access are unchanged.</span>}
             <span>Marking reviewed leaves object decisions open.</span>
           </div>
           {data.upstream && <p role="status">Fork snapshot r0 tracks upstream r{data.upstream.revision}. Later snapshots of the same source reuse reviewed matches.</p>}
@@ -175,11 +187,11 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
             {rows.slice(page * 25, page * 25 + 25).map(r => {
               const c = choices.get(r.id) ?? { id: r.id, action: 'defer' }
               return <div key={r.id} className="flex flex-wrap items-start gap-3 py-2">
-                <div className="min-w-48 flex-1 break-words"><b>{r.kind} · {r.label}</b> <Badge variant="outline">{r.state}</Badge>
-                  <p>{r.caution}{r.blocked && ' Reference only. Resolve in the source or defer.'}</p>
-                  <details><summary>{r.differences.length} differences · {r.dependencies.length} dependencies · {r.impacts.length} affected</summary>
+                <div className="min-w-48 flex-1 break-words"><b>{r.kind} · {r.label}</b> <Badge variant="outline">{r.inherited && r.state === 'accepted' ? 'inherited' : r.state}</Badge>
+                  <p>{r.warning} {r.caution}{r.blocked && !r.keepOnly && ' Reference only. Resolve in the source or defer.'}</p>
+                  <details><summary>{r.differences.length} {r.differences.length === 1 ? 'difference' : 'differences'} · {r.dependencies.length} {r.dependencies.length === 1 ? 'dependency' : 'dependencies'} · {r.impacts.length} affected</summary>
                     {r.differences.map(f => <p key={f.path}>{f.path} · {f.before} → {f.after}</p>)}
-                    <p>Source {r.id} {r.baseline !== undefined && '· last reviewed r' + r.baseline}</p>
+                    <p>Source {r.id} {r.baseline !== undefined && (r.inherited ? '· forked at r' : '· last reviewed r') + r.baseline}</p>
                     <p>Requires {r.dependencies.join(', ') || 'none'}</p><p>Check {r.impacts.join(', ') || 'layout and clearances'}</p>
                   </details>
                 </div>
@@ -189,16 +201,16 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
                   {r.state === 'ambiguous' && <option disabled value="">Choose a match</option>}
                   {r.candidates.map(id => <option key={id} value={id}>{id}</option>)}<option value="+">New object</option>
                 </NativeSelect>}</div>
-                <div className="w-36"><NativeSelect aria-label={'Decision ' + r.id} disabled={r.blocked || r.state === 'accepted' || r.state === 'local edits'} value={c.action}
+                <div className="w-36"><NativeSelect aria-label={'Decision ' + r.id} disabled={(r.blocked && !r.keepOnly) || r.state === 'accepted' || r.state === 'local edits'} value={c.action}
                   onChange={e => choose({ ...c, action: e.target.value === 'adopt' ? 'adopt' : e.target.value === 'keep' ? 'keep' : 'defer' })}>
-                  <option value="defer">Defer</option><option value="keep" disabled={c.target === null || !(c.target || r.target)}>Keep local</option><option value="adopt">Adopt</option>
+                  <option value="defer">Defer</option><option value="keep" disabled={c.target === null || !(c.target || r.target)}>Keep local</option><option value="adopt" disabled={r.keepOnly}>Adopt</option>
                 </NativeSelect></div>
               </div>
             })}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Button variant="outline" onClick={dependencies}>Include dependencies</Button>
-            <span>Keep matched dependencies and adopt new ones. Resolve conflicts separately.</span>
+            <span>Keep matches and adopt new dependencies. Review updated, ambiguous and conflicting dependencies separately.</span>
           </div>
           {ready && <div className="text-sm" role="status">{data.records.length} {data.records.length === 1 ? 'object' : 'objects'} {canStage ? 'to stage' : 'in selection'}
             {!!data.missing.length && <p>Resolve dependencies first · {data.missing.join(', ')}</p>}

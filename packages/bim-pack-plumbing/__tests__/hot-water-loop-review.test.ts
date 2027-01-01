@@ -24,16 +24,16 @@ const COLD = { id: "sys-cold", kind: "domestic_cold_water", name: "Cold" };
 const DROP_FT = (TOP - 900) / FT;
 const RISE_FT = 1500 / FT;
 
-function type(name: string, connectors: readonly (readonly [string, string, readonly [number, number, number], readonly [number, number, number], "in" | "out"])[]): PartTypeDefinition {
+function type(name: string, connectors: readonly (readonly [string, string, readonly [number, number, number], readonly [number, number, number], "in" | "out"])[], height = 900): PartTypeDefinition {
   return {
     familyName: name, typeName: "Test", category: "mechanical_equipment", description: "Drawn for this test.",
     typeParams: [], typeValues: {}, instanceParams: [], tagFields: ["mark"],
     connectors: connectors.map(([id, systemKind, position, direction, flowDirection]) => ({ id, label: id, domain: "pipe", systemKind, position, direction, shape: "round", diameter: 19.05, flowDirection })),
-    geometry: [{ kind: "box", center: [0, 0, 450], size: [300, 300, 900] }], symbol: [{ kind: "rect", center: [0, 0], size: [300, 300] }],
+    geometry: [{ kind: "box", center: [0, 0, height / 2], size: [300, 300, height] }], symbol: [{ kind: "rect", center: [0, 0], size: [300, 300] }],
     source: { kind: "builtin", libraryVersion: "test" },
   } as unknown as PartTypeDefinition;
 }
-const HEATER = type("Water heater", [["hw", "domestic_hot_water", [0, 0, 1500], [0, 0, 1], "out"], ["hwr", "domestic_hot_water_return", [0, -150, 500], [0, -1, 0], "in"], ["cw", COLD.kind, [0, -150, 900], [0, -1, 0], "in"]]);
+const HEATER = type("Water heater", [["hw", "domestic_hot_water", [0, 0, 1500], [0, 0, 1], "out"], ["hwr", "domestic_hot_water_return", [0, -150, 500], [0, -1, 0], "in"], ["cw", COLD.kind, [0, -150, 900], [0, -1, 0], "in"]], 1500);
 const TAP = type("Tap", [["hw", "domestic_hot_water", [0, 0, 900], [0, 0, 1], "in"]]);
 
 class House {

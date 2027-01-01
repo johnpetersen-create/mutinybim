@@ -10,7 +10,8 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { asElementId, DEFAULT_SETTINGS, executeCommand, modelSetupOf, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, buildSheetSceneFor, DEFAULT_SETTINGS, elementsOfKind, executeCommand, modelSetupOf, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { installedFirstPartyPacks, PackSet, withPackSet } from "@permitzip/bim-pack";
 import { OPT_IN_ADDONS_ENV } from "@permitzip/bim-kernel/packs";
 import { createAddOnPreviewModel } from "@permitzip/bim-first-party/add-on-preview";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
@@ -130,6 +131,7 @@ describe("a tool server started with MUTINYBIM_OPT_IN_ADDONS=bim-pack-residentia
     );
     expect(await ready).toEqual({ ok: true });
     await models.seed(level("pinned", [PIN]));
+    await models.seed(level("live-cottage", [PIN]));
     await models.seed(createAddOnPreviewModel("ua-cottage", { optIn: [addOnPack] }));
     await models.seed(level("unpinned", []));
     await models.seed(createShowcaseDemoModel(MODEL_SHOWCASE, { optIn: [addOnPack] }));
@@ -163,13 +165,13 @@ describe("a tool server started with MUTINYBIM_OPT_IN_ADDONS=bim-pack-residentia
     if (!model) throw new Error("Expected seeded Showcase model");
     expect(modelSetupOf(model).pins).toContainEqual(PIN);
     expect(model.elements[asElementId("res-sheet")]).toMatchObject({ number: RESIDENTIAL_SHOWCASE_SHEET.number });
-    const marks = Object.values(model.elements).map((el) => ("mark" in el ? el.mark : undefined));
+    const marks = elementsOfKind(model.elements, "opening").map((el) => el.mark);
     for (const mark of Object.keys(RESIDENTIAL_SHOWCASE_MARKS)) expect(marks).toContain(mark);
 
     const plain = createShowcaseDemoModel("residential-not-selected");
     expect(modelSetupOf(plain).pins).toEqual([]);
     expect(plain.elements[asElementId("res-sheet")]).toBeUndefined();
-    expect(Object.keys(plain.elements).some((id) => id.startsWith("res-"))).toBe(false);
+    expect(elementsOfKind(plain.elements, "sheet").some((s) => s.id.startsWith("res-"))).toBe(false);
   });
 
   it("keeps the MCP server within the 10-tool budget and lists residential reads under target_add_ons", async () => {
@@ -184,6 +186,8 @@ describe("a tool server started with MUTINYBIM_OPT_IN_ADDONS=bim-pack-residentia
 
   it("discovers residential reads via natural queries only when target_add_ons includes residential", async () => {
     for (const [search, expected] of [
+      ["residential live sheets", "residential.showcase_commands"],
+      ["residential energy screening", "residential.showcase_commands"],
       ["envelope takeoff", "residential.envelope_takeoff"],
       ["master residential takeoff", "residential.master_takeoff"],
       ["remodel", "residential.remodel_scope"],
@@ -243,6 +247,42 @@ export default defineScript({
     expect(after?.revision).toBe((before?.revision ?? -1) + 1);
     expect(after?.elements[asElementId("res-win-1")]).toMatchObject({
       values: { [RESIDENTIAL_PARAM.headFlashingSpecified]: true },
+    });
+  }, 120_000);
+
+  it("discovers, checks and previews both live sheets, then reads them back without duplicating the cottage", async () => {
+    const source = OPT_IN_EXAMPLE_SOURCES["residential-live-sheets"];
+    if (!source) throw new Error("Generate the live sheets example");
+    expect(await reference({ target_add_ons: ["residential"], topic: "residential.showcase_commands" })).toMatchObject({ example: source });
+    const script = { reads: declaredReads(source), source };
+    const request = { model_id: "live-cottage", script };
+    const before = await models.head(request.model_id);
+    expect(await call("bim_check_output", request)).toMatchObject({ status: "ok", findings: [] });
+    const preview = await call("bim_run_script", request);
+    expect(preview).toMatchObject({ status: "previewed", apply_with: { args: expect.any(Object) } });
+    expect(await models.head(request.model_id)).toBe(before);
+    const summary = {
+      sheetId: "res-sheet",
+      blocks: [
+        { id: "res-takeoff", template: "residential.takeoff_sheet" },
+        { id: "res-screening", template: "residential.screening_sheet" },
+      ],
+      proof: { collision: 0, tight: 0, unit_leak: 0, note_overhang: 0, viewport_overhang: 0, viewport_overlap: 0, value_mismatch: 0 },
+    };
+    expect(preview.report?.[0]?.value).toMatchObject({ ...summary, added: true, energy: { fingerprint: "not recorded" } });
+    expect(await call("bim_apply_output", preview.apply_with?.args ?? {})).toMatchObject({ status: "saved" });
+    const again = await call("bim_run_script", request);
+    expect(again.status).toBe("reported");
+    expect(again.report?.[0]?.value).toMatchObject({ ...summary, added: false });
+    const full = await models.head(MODEL_SHOWCASE);
+    if (!full) throw new Error("Missing Showcase");
+    withPackSet(PackSet.create([...installedFirstPartyPacks(), addOnPack]), () => {
+      const svg = sceneToSvg(buildSheetSceneFor(full, "res-sheet", { projectName: "Showcase" }));
+      expect(svg).toMatch(/Lap siding planks/i);
+      expect(svg).toMatch(/SHA-384 fingerprint/i);
+      expect(sheetProof(full, "res-sheet").counts).toMatchObject(summary.proof);
+      expect(sheetProof({ ...full, settings: { ...full.settings, unitSystem: "metric" } }, "res-sheet").counts)
+        .toMatchObject(summary.proof);
     });
   }, 120_000);
 

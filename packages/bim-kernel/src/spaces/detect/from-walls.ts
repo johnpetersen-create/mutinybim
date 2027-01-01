@@ -1,8 +1,8 @@
-import { lineJoinsOf } from "../../joins/solve";
 import type { BimElement, ElementId, Vec2 } from "../../types";
 import { boundarySegmentsOfLevel } from "../boundaries/boundary-index";
 import { faceAround, regionsOf, type WalkSegment } from "../boundaries/face-walk";
 import { roomAt } from "../boundaries/room-at";
+import { inElementBody, wallsOverPoint } from "../boundaries/wall-body";
 import { boxOf, containsPoint, outlineAreaMm2, outlineProblem, MM2_PER_M2 } from "../space-geometry";
 import { spaceAt } from "../space-index";
 import type { BoundaryRef } from "../types";
@@ -51,15 +51,6 @@ function keyOf(p: Vec2): string {
   return `${Math.round(p.x / 10) * 10},${Math.round(p.y / 10) * 10}`;
 }
 
-/** Inside the body of a line-placed element around it (between a wall's two faces): wall, not floor. */
-function inElementBody(elements: Elements, at: Vec2, ids: Iterable<ElementId>): boolean {
-  for (const id of ids) {
-    const outline = lineJoinsOf(elements, id)?.outline;
-    if (outline && outline.length >= 3 && containsPoint(outline, at)) return true;
-  }
-  return false;
-}
-
 /** The rooms the walls on a level close that no space covers yet, west to east then south to north. */
 export function detectRoomsFromWalls(elements: Elements, levelId: ElementId, linked?: LinkedRoomBounds): WallRoomProposal[] {
   const extra = linked ? linkedBoundarySegments(linked.index, linked.zMm) : [];
@@ -68,11 +59,12 @@ export function detectRoomsFromWalls(elements: Elements, levelId: ElementId, lin
   const out = new Map<string, WallRoomProposal>();
   for (const r of regions) {
     if (outlineProblem(r.outline) !== null) continue;
-    if (inElementBody(elements, r.inside, new Set(r.boundary.map((b) => b.elementId)))) continue;
+    if (r.boundary.some((b) => inElementBody(elements, b.elementId, r.inside))) continue;
     const area = outlineAreaMm2(r.outline);
     // A loop around other rooms (a building's outer ring) is not itself a room: the room at its inside point is smaller.
     const traced = roomAt(elements, levelId, r.inside);
     if (!traced.ok || Math.abs(outlineAreaMm2(traced.outline) - area) > SAME_AREA * area) continue;
+    if (wallsOverPoint(elements, levelId, traced.outline, r.inside, (p) => roomAt(elements, levelId, p)).length > 0) continue;
     if (spaceAt(elements, levelId, r.inside)) continue;
     const key = keyOf(r.inside);
     if (out.has(key)) continue;
@@ -93,12 +85,13 @@ function detectWithLinked(elements: Elements, levelId: ElementId, extra: readonl
   const out = new Map<string, WallRoomProposal>();
   for (const r of regionsOf(all)) {
     if (outlineProblem(r.outline) !== null) continue;
-    const native = r.boundary.filter((b) => parseLinkedElementKey(b.elementId) === null).map((b) => b.elementId);
-    if (inElementBody(elements, r.inside, new Set(native))) continue;
+    if (r.boundary.some((b) => parseLinkedElementKey(b.elementId) === null && inElementBody(elements, b.elementId, r.inside))) continue;
     if (linkedBodies.some((o) => o.length >= 3 && containsPoint(o, r.inside))) continue;
     const area = outlineAreaMm2(r.outline);
-    const traced = faceAround(near(boxOf(r.outline)), r.inside);
+    const segments = near(boxOf(r.outline));
+    const traced = faceAround(segments, r.inside);
     if (!traced.ok || Math.abs(outlineAreaMm2(traced.outline) - area) > SAME_AREA * area) continue;
+    if (wallsOverPoint(elements, levelId, traced.outline, r.inside, (p) => faceAround(segments, p, false)).length > 0) continue;
     if (spaceAt(elements, levelId, r.inside)) continue;
     const key = keyOf(r.inside);
     if (out.has(key)) continue;

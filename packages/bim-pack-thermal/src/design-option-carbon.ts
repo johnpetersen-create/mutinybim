@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   affectedTakeoffIds,
+  elementValues,
   layerTakeoff,
   lengthText,
   materialIn,
+  phaseWorkScope,
   takeoffElementLines,
   takeoffTotals,
   unitSystemOf,
@@ -24,6 +26,10 @@ import { convert, unitCandidates, type UnitCode } from "@permitzip/bim-units";
  *   solid volumes, and `MaterialDef.densityKgPerM3` for mass-declared factors),
  * - or QTO takeoff lines (`typeId`, `classId`, and/or `classification` with a
  *   `qto.*` `measure`, reading kernel `takeoffTotals`).
+ *
+ * Only what the job builds is counted, as in the cost column beside it
+ * (`phaseWorkScope`): what is in the Existing phase, or an earlier one, was not
+ * made for the job, so it adds nothing whether it stays or is demolished.
  *
  * Nothing is guessed: missing density, framed/cavity layers for volume/mass
  * factors, layer thickness mismatches, unreadable layer sets, unit mismatches,
@@ -115,6 +121,8 @@ export interface DesignOptionCarbon {
   readonly missingCount: number;
   /** Unmatched / unfactored lines in words, sorted. */
   readonly unfactored: readonly string[];
+  /** Elements the source has a factor for that were there before the job: they add no carbon, and are in no other figure here. Absent when there are none. */
+  readonly existingElementCount?: number;
   /** Factored breakdown lines, sorted deterministically. */
   readonly lines: readonly DesignOptionCarbonLine[];
 }
@@ -318,6 +326,45 @@ interface CarbonSide {
   readonly scope: ReadonlyMap<string, string>;
   readonly geometryProblems: ReadonlyMap<string, string>;
   readonly doubleCountedIds: readonly string[];
+  /** Touched elements the source can't factor in full, and every element with unreadable layers. */
+  readonly gapIds: ReadonlySet<string>;
+}
+
+interface NewWork {
+  /** What the job builds; undefined when that is everything. */
+  readonly only?: ReadonlySet<string>;
+  /** Elements left out, though the source has a factor for them, because they were there before the job. */
+  readonly leftOut: ReadonlySet<string>;
+}
+
+function newWorkOf(model: ModelState, layerFactors: readonly DesignOptionCarbonFactor[], takeoffFactors: readonly DesignOptionCarbonFactor[]): NewWork {
+  const only = phaseWorkScope(model)?.built;
+  if (!only) return { leftOut: new Set() };
+  const elementIds = elementValues(model.elements).filter((el) => !only.has(el.id)).map((el) => el.id);
+  const materials = new Set(layerFactors.map((f) => f.materialId));
+  const leftOut = new Set(materials.size > 0 ? layerTakeoff(model.elements, { elementIds }).lines.filter((l) => l.space !== "cavity" && materials.has(l.materialId)).flatMap((l) => l.elementIds) : []);
+  for (const system of new Set(takeoffFactors.map((f) => f.classification?.system))) {
+    const factors = takeoffFactors.filter((f) => f.classification?.system === system);
+    for (const id of elementIds) {
+      if (takeoffElementLines(model.elements, id, system ? { system } : {}).some((l) => bestTakeoffFactor(factors, { ...l, elementCount: 1 }))) leftOut.add(id);
+    }
+  }
+  return { only, leftOut };
+}
+
+/** Elements on both sides that the job builds on one and finds already there on the other. */
+function movedByPhase(base: ModelState, baseOnly: NewWork["only"], after: ModelState, afterOnly: NewWork["only"]): ReadonlySet<string> {
+  const moved = new Set<string>();
+  if (!baseOnly && !afterOnly) return moved;
+  for (const { id } of elementValues(base.elements)) {
+    if (Object.hasOwn(after.elements, id) && (baseOnly?.has(id) ?? true) !== (afterOnly?.has(id) ?? true)) moved.add(id);
+  }
+  return moved;
+}
+
+/** What the job builds, less the elements whose phase differs between the sides. */
+function withoutMoved(model: ModelState, only: NewWork["only"], moved: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set([...(only ?? elementValues(model.elements).map((el) => el.id))].filter((id) => !moved.has(id)));
 }
 
 function evaluateCarbonSide(
@@ -325,8 +372,10 @@ function evaluateCarbonSide(
   source: DesignOptionCarbonSource,
   layerFactors: readonly DesignOptionCarbonFactor[],
   takeoffFactors: readonly DesignOptionCarbonFactor[],
-  touched: ReadonlySet<string>,
+  affected: ReadonlySet<string>,
+  only: NewWork["only"],
 ): CarbonSide {
+  const touched = only ? new Set([...affected].filter((id) => only.has(id))) : affected;
   const defaultModule = source.module ?? DEFAULT_MODULE;
   const lines: DesignOptionCarbonLine[] = [];
   const unfactored = new Map<string, string>();
@@ -342,6 +391,11 @@ function evaluateCarbonSide(
     if (!set) scopeEntries.set(id, (set = new Set()));
     set.add(token);
   };
+  const gapIds = new Set<string>();
+  const addGap = (id: string, token: string) => {
+    addScope(id, token);
+    gapIds.add(id);
+  };
 
   // Track A: Material layers on walls, slabs and roofs via kernel `layerTakeoff`.
   if (layerFactors.length > 0) {
@@ -350,8 +404,9 @@ function evaluateCarbonSide(
       if (f.materialId) byMaterial.set(f.materialId, f);
     }
     const units = unitSystemOf(model);
-    const lt = layerTakeoff(model.elements);
+    const lt = layerTakeoff(model.elements, only ? { elementIds: [...only] } : {});
     for (const mm of lt.thicknessMismatch) {
+      gapIds.add(mm.elementId);
       geometryProblems.set(
         `mismatch|${mm.elementId}|${mm.layerSet}`,
         `element ${mm.elementId} (${mm.layerSet}): layer thicknesses (${lengthText(mm.layersMm, units)}) do not match body thickness (${lengthText(mm.bodyMm, units)})`,
@@ -359,6 +414,7 @@ function evaluateCarbonSide(
     }
     for (const nm of lt.notMeasured) {
       if (nm.reason === "unknown_layer_set" || nm.reason === "no_area" || nm.reason === "no_thickness") {
+        gapIds.add(nm.elementId);
         geometryProblems.set(`not_measured|${nm.elementId}|${nm.reason}`, `element ${nm.elementId}: unreadable layer geometry (${nm.reason})`);
       }
     }
@@ -372,7 +428,7 @@ function evaluateCarbonSide(
           `layer|${line.materialId}|${line.kind}|${line.thicknessMm}|${line.elementIds.length}`,
           `${matLabel} (${line.kind}, ${line.elementIds.length}, no carbon factor)`,
         );
-        for (const id of line.elementIds) if (touched.has(id)) addScope(id, `layer:unfactored:${line.materialId}`);
+        for (const id of line.elementIds) if (touched.has(id)) addGap(id, `layer:unfactored:${line.materialId}`);
         continue;
       }
 
@@ -405,7 +461,7 @@ function evaluateCarbonSide(
 
       if (quantity === null) {
         unfactored.set(`layer_err|${line.materialId}|${line.kind}|${problem}`, `${matLabel} (${line.kind}, ${problem})`);
-        for (const id of line.elementIds) if (touched.has(id)) addScope(id, `layer:err:${line.materialId}:${problem}`);
+        for (const id of line.elementIds) if (touched.has(id)) addGap(id, `layer:err:${line.materialId}:${problem}`);
         continue;
       }
 
@@ -442,7 +498,7 @@ function evaluateCarbonSide(
 
     for (const system of systems) {
       const systemFactors = takeoffFactors.filter((f) => (f.classification?.system ?? undefined) === system);
-      const totals = takeoffTotals(model.elements, system ? { system } : {});
+      const totals = takeoffTotals(model.elements, { ...(system ? { system } : {}), ...(only ? { only } : {}) });
       for (const line of totals) {
         const dedupeKey = `${system ?? ""}\u0000${line.key}`;
         if (seenLineKeys.has(dedupeKey)) continue;
@@ -502,7 +558,7 @@ function evaluateCarbonSide(
           takeoffFactoredElements.add(id);
           for (const token of matchedMeasures) addScope(id, token);
         } else {
-          for (const token of unmatchedTokens) addScope(id, token);
+          for (const token of unmatchedTokens) addGap(id, token);
         }
       }
     }
@@ -533,6 +589,7 @@ function evaluateCarbonSide(
     scope,
     geometryProblems,
     doubleCountedIds,
+    gapIds,
   };
 }
 
@@ -585,17 +642,34 @@ export function compareCarbonOptions(
     for (const id of affectedTakeoffIds(model.elements, a.afterElements, a.changedIds)) touched.add(id);
     for (const id of a.changedIds) touched.add(id);
   }
+  const baseWork = newWorkOf(model, layerFactors, takeoffFactors);
+  const options = applied.map((a) => {
+    const work = newWorkOf(a.after, layerFactors, takeoffFactors);
+    // A change to the list of phases can move an element whose own record is the same.
+    const phaseMoved = movedByPhase(model, baseWork.only, a.after, work.only);
+    for (const id of phaseMoved) touched.add(id);
+    return { a, only: work.only, existingCount: work.leftOut.size, phaseMoved };
+  });
 
-  const base = evaluateCarbonSide(model, input.source, layerFactors, takeoffFactors, touched);
-  if (base.coverage.status === "unfactored" || base.lines.length === 0) {
+  const evaluate = (side: ModelState, only: NewWork["only"]) => evaluateCarbonSide(side, input.source, layerFactors, takeoffFactors, touched, only);
+  const base = evaluate(model, baseWork.only);
+  // Keeping all the rated work is a known zero when an alternative builds
+  // some of it. A missing factor or an unreadable quantity is never a zero.
+  const keepsAll = (side: CarbonSide) =>
+    side.lines.length === 0 && side.unfactored.size === 0 && side.geometryProblems.size === 0;
+  const rebuilds = keepsAll(base) && options.some(({ phaseMoved }) =>
+    [...phaseMoved].some((id) => baseWork.leftOut.has(id)));
+  if (base.lines.length === 0 && !rebuilds) {
     const geom = [...base.geometryProblems.values()];
     const detail = geom.length > 0 ? ` Unreadable geometry: ${geom.sort().join("; ")}.` : "";
-    skipAll(`The carbon source "${input.source.id}" has no factor matching anything this model measures.${detail}`);
+    skipAll(baseWork.leftOut.size > 0
+      ? `Everything the carbon source "${input.source.id}" has a factor for was there before the job, so it adds no carbon to compare.${detail}`
+      : `The carbon source "${input.source.id}" has no factor matching anything this model measures.${detail}`);
     return out;
   }
 
   const moduleLabel = input.source.module ?? DEFAULT_MODULE;
-  const toRow = (side: CarbonSide): DesignOptionCarbon => {
+  const toRow = (side: CarbonSide, existingElementCount: number): DesignOptionCarbon => {
     const deltaKgCo2e = round3(side.totalKgCo2e - base.totalKgCo2e);
     return {
       sourceId: input.source.id,
@@ -604,9 +678,11 @@ export function compareCarbonOptions(
       totalTCo2e: round3(side.totalKgCo2e / 1000),
       deltaKgCo2e,
       deltaTCo2e: round3(deltaKgCo2e / 1000),
-      coverage: side.coverage,
+      // An option that keeps everything the source factors builds none of it: a known zero, not a gap.
+      coverage: keepsAll(side) ? { ...side.coverage, status: "complete" } : side.coverage,
       missingCount: side.coverage.unfactoredCount,
       unfactored: [...side.unfactored.values()].sort(),
+      ...(existingElementCount > 0 ? { existingElementCount } : {}),
       lines: side.lines,
     };
   };
@@ -615,10 +691,10 @@ export function compareCarbonOptions(
     warnings.push(`Embodied carbon: ${base.doubleCountedIds.length} element(s) matched both a material-layer factor and a takeoff factor; check for overlap.`);
   }
 
-  out.set(BASELINE_ID, toRow(base));
+  out.set(BASELINE_ID, toRow(base, baseWork.leftOut.size));
 
-  for (const a of applied) {
-    const side = evaluateCarbonSide(a.after, input.source, layerFactors, takeoffFactors, touched);
+  for (const { a, only, existingCount, phaseMoved } of options) {
+    const side = evaluate(a.after, only);
 
     // 1. Unreadable layer geometry introduced or changed by this option.
     const newGeom = [...side.geometryProblems.entries()]
@@ -638,15 +714,25 @@ export function compareCarbonOptions(
       continue;
     }
 
+    // An element this option keeps instead of building, or the reverse, changes the total on purpose. The source
+    // has to factor all of it, or the difference leaves something out. Checks 3 and 4 then compare the rest.
+    const unread = [...phaseMoved].filter((id) => base.gapIds.has(id) || side.gapIds.has(id)).sort();
+    if (unread.length > 0) {
+      skip(a.scenario.id, `The option changes whether the job builds ${unread.length} element(s) the carbon source can't factor in full (${unread.join(", ")}). Give the source a factor for them.`);
+      continue;
+    }
+    const baseLike = phaseMoved.size > 0 ? evaluate(model, withoutMoved(model, baseWork.only, phaseMoved)) : base;
+    const sideLike = phaseMoved.size > 0 ? evaluate(a.after, withoutMoved(a.after, only, phaseMoved)) : side;
+
     // 3. Elements moved in or out of factored scope.
-    const moved = countsDiffer(base.factoredCounts, side.factoredCounts);
+    const moved = countsDiffer(baseLike.factoredCounts, sideLike.factoredCounts);
     if (moved.length > 0) {
       skip(a.scenario.id, `The option moves elements in or out of what the carbon source factors (${moved.join("; ")}). Give the source a factor for the option's types or materials.`);
       continue;
     }
 
     // 4. Like-for-like per-element contributor scope check.
-    const different = [...new Set([...base.scope.keys(), ...side.scope.keys()])].filter((id) => base.scope.get(id) !== side.scope.get(id));
+    const different = [...new Set([...baseLike.scope.keys(), ...sideLike.scope.keys()])].filter((id) => baseLike.scope.get(id) !== sideLike.scope.get(id));
     if (different.length > 0) {
       skip(a.scenario.id, `The option changes which elements are factored or changes unfactored work (${different.length} affected). Supply carbon factors for both sides.`);
       continue;
@@ -656,7 +742,14 @@ export function compareCarbonOptions(
       warnings.push(`Option "${a.scenario.id}" embodied carbon: ${side.doubleCountedIds.length} element(s) matched both a material-layer factor and a takeoff factor.`);
     }
 
-    out.set(a.scenario.id, toRow(side));
+    out.set(a.scenario.id, toRow(side, existingCount));
+  }
+
+  const leftOut = [...out.values()].map((row) => row.existingElementCount ?? 0);
+  const most = Math.max(...leftOut);
+  if (most > 0) {
+    const upTo = leftOut.every((n) => n === most) ? "" : "up to ";
+    warnings.push(`Embodied carbon leaves out ${upTo}${most} element${most === 1 ? "" : "s"} that ${most === 1 ? "was" : "were"} there before the job.`);
   }
 
   return out;

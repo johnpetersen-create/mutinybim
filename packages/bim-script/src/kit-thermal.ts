@@ -24,7 +24,7 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   BUILT_IN_WEATHER_STATIONS,
-  ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid,
+  ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid, roomBoxesSeparated,
   mapRoomBoundaries, type MapRoomBoundariesSpec, type MapRoomBoundariesResult,
   EPJSON_VERSION,
   motorHeatBalance, type MotorHeatBalanceSpec, type MotorHeatBalanceResult,
@@ -261,9 +261,27 @@ const MAX_REPORTED_DESIGN_OUTDOOR_AIR = 100;
 
 export type CompileEpJsonHvacMode = "ideal_loads" | "auto" | "detailed";
 
+export interface InterzoneSpec {
+  readonly rooms: readonly { readonly spaceId: string; readonly caseId: string }[];
+  readonly maxCellM: number;
+  readonly start: number;
+  readonly intervals: number;
+  readonly substeps: number;
+}
+export type InterzonePlan = { readonly refused: string } | {
+  readonly status: "review";
+  readonly plans: readonly Exclude<RoomExchangePlan, { readonly refused: string }>[];
+};
+
+const interzoneOptions = knownOptionKeys<InterzoneSpec>({
+  rooms: true, maxCellM: true, start: true, intervals: true, substeps: true,
+});
+const interzoneRoom = knownOptionKeys<InterzoneSpec["rooms"][number]>({ spaceId: true, caseId: true });
+
 export interface RoomExchangeSpec {
   readonly withTerminals?: boolean;
   readonly withRadiation?: boolean;
+  readonly withOutdoorAir?: boolean;
   readonly withLiveJets?: boolean;
   readonly spaceId: string;
   readonly caseId: string;
@@ -284,7 +302,7 @@ export type RoomExchangePlan = { readonly refused: string } | {
 };
 
 const roomExchangeOptions = knownOptionKeys<RoomExchangeSpec>({
-  withTerminals: true, withRadiation: true, withLiveJets: true,
+  withTerminals: true, withRadiation: true, withOutdoorAir: true, withLiveJets: true,
   spaceId: true, caseId: true, maxCellM: true, start: true, intervals: true, substeps: true,
 });
 
@@ -1029,10 +1047,37 @@ export const thermal = {
     });
   },
 
-  /** Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. Use withLiveJets with terminals for variable-flow diffuser studies. */
+  /** Plan multi-zone CFD for two to four separated rooms. Each return feeds the next supply in a closed loop. The host checks weather, flow and export identity before one human review of the full route. */
+  planInterzoneExchange(ctx: ScriptContext, spec: InterzoneSpec): InterzonePlan {
+    assertKnownOptions(spec, interzoneOptions, "thermal.planInterzoneExchange");
+    const { rooms, start, intervals, substeps, maxCellM } = spec;
+    if (!Array.isArray(rooms) || rooms.length < 2 || rooms.length > 4) {
+      return { refused: "Select two to four distinct rooms in return-to-supply order." };
+    }
+    const plans: Exclude<RoomExchangePlan, { readonly refused: string }>[] = [];
+    for (const room of spec.rooms) {
+      if (!room || plans.some(p => p.spec.spaceId === room.spaceId)) return { refused: "Select distinct rooms." };
+      assertKnownOptions(room, interzoneRoom, "thermal.planInterzoneExchange.rooms");
+      const next = thermal.planRoomExchange(ctx, { spaceId: room.spaceId, caseId: room.caseId,
+        start, intervals, substeps, maxCellM, withTerminals: true });
+      if ("refused" in next) return next;
+      for (const previous of plans) {
+        if (!roomBoxesSeparated(previous, next)) {
+          return { refused: "Separate the rooms without shared partitions." };
+        }
+      }
+      plans.push({ ...next, review: [...next.review, "Confirm the directed loop. Each return feeds the next supply and the last feeds the first."] });
+    }
+    return { status: "review", plans };
+  },
+
+  /** Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. Use withLiveJets with terminals for variable-flow diffuser studies. Set withOutdoorAir with terminals for a live outdoor-air system. */
   planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan {
     assertKnownOptions(spec, roomExchangeOptions, "thermal.planRoomExchange");
-    const { spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals, withRadiation, withLiveJets } = spec;
+    const { spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals, withRadiation, withOutdoorAir, withLiveJets } = spec;
+    if (withOutdoorAir !== undefined && (typeof withOutdoorAir !== "boolean" || (withOutdoorAir && withTerminals !== true))) {
+      return { refused: "Request mixed outdoor air only with a live terminal case." };
+    }
     if (withLiveJets !== undefined && (typeof withLiveJets !== "boolean" || (withLiveJets && withTerminals !== true))) {
       return { refused: "Request live diffuser jets only with a terminal case." };
     }
@@ -1058,7 +1103,7 @@ export const thermal = {
     const grid = roomExchangeGrid(dimensionsM, mesh.counts, 6);
     if ("refused" in grid) return grid;
     const { counts, cells } = grid;
-    return { status: "review", spec: { spaceId, caseId, maxCellM, start, intervals, substeps, ...(withTerminals && { withTerminals }), ...(withRadiation && { withRadiation }), ...(withLiveJets && { withLiveJets }) },
+    return { status: "review", spec: { spaceId, caseId, maxCellM, start, intervals, substeps, ...(withTerminals && { withTerminals }), ...(withRadiation && { withRadiation }), ...(withOutdoorAir && { withOutdoorAir }), ...(withLiveJets && { withLiveJets }) },
       revision: ctx.model.revision, originM, dimensionsM, counts, cells,
       review: ["Counts include six layers per wall. Compare four layers, six layers and twice the air steps.",
         "Match all six opaque faces and the zone clock to the selected thermal case.",
@@ -1068,6 +1113,7 @@ export const thermal = {
         withRadiation
           ? "Review grid or seat locations, six opaque face temperatures and clothing surface temperature. Exclude direct sun and obstructions."
           : "Check the occupied-zone grid or seat locations with the operator. Samples report air temperature and velocity only.",
+        ...(withOutdoorAir ? ["Review the outdoor node, outdoor air schedule, mixed supply and relief path. Count outdoor air only once."] : []),
         ...(withLiveJets ? ["Review the HVAC node pair, diffuser connector, measured operating points and allowed flow range."] : []),
         "Review the host limits and case fingerprint before starting. Keep failed trials out of design results."],
     };

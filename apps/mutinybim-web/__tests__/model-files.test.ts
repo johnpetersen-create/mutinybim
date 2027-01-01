@@ -38,7 +38,7 @@ import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, isB
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
 import { prepareStarterTemplates } from "../src/models";
 import type { Fetch } from "../src/oauth";
-import { dataDir, base, SETS_FAMILY, BUILDING, onDisk, start, stop, post, get, signUp, makeModel, seedExistingModel, rows, write, userId, connectAssistant, answerOf, sha, pdf, setsDir, storePrint, storeIssue, useModelFilesHost } from "../__fixtures__/model-files";
+import { dataDir, base, createDrawing, SETS_FAMILY, BUILDING, onDisk, start, stop, post, get, signUp, makeModel, seedExistingModel, rows, write, userId, connectAssistant, answerOf, sha, pdf, setsDir, storePrint, storeIssue, useModelFilesHost } from "../__fixtures__/model-files";
 
 useModelFilesHost();
 
@@ -403,9 +403,10 @@ async function checkIssueRecovery(store: ObjectStore) {
     },
   });
   const owner = await signUp("owner@example.com", "Olive Owner");
-  const modelId = await makeModel(owner, "Studio", "sample");
+  const modelId = await makeModel(owner, "Studio", "blank");
+  await createDrawing(modelId, owner);
   const assistant = await connectAssistant(owner, SETS_FAMILY);
-  const args = { project_id: HOSTED_PROJECT_ID, model_id: modelId, sheets: ["M-501"] };
+  const args = { project_id: HOSTED_PROJECT_ID, model_id: modelId, sheets: ["A-101"] };
   const rowsForIssue = () => rows("SELECT created_at, sha256 FROM model_files WHERE model_id = ? AND kind = 'issued_set'", modelId);
   const issueAndRetry = async () => {
     const printed = answerOf(await assistant.callTool({ name: "bim_print_set_pdf", arguments: args }));

@@ -5,7 +5,7 @@ import { footingPlanFootprint, footingPlanOutline, footingTopMm, pedestalOutline
 import { columnKeyLines } from "./foundation-annotation";
 import { foundationDisplayMark } from "./foundation-types";
 import { frameSupportsOf, pedestalHeightMm, sectionNameOf } from "./frame";
-import { isBareDeck, slabNoteLines, slabAnnotationStyle, slabCustomNote, slabNoteText, slabToscText, slabTypeMark } from "./slab-types";
+import { isBareDeck, isSlabOnDeck, slabNoteLines, slabAnnotationStyle, slabCustomNote, slabNoteText, slabToscText, slabTypeMark } from "./slab-types";
 import { KEY_SIDE_KEY, KEY_SIDES, type KeySide } from "./key-side";
 import { beamCamberInches, camberInchesText, kipsText } from "./tag-fields";
 import { DECK_COMPOSITE_SYMBOL } from "./plan-symbols";
@@ -519,8 +519,8 @@ function slabNoteOf(el: Slab, ctx: PlanGraphicsContext) {
   const w = (Math.max(width([...lines, head ?? ""]), 8) + 2 * NOTE_PAD_MM) * s;
   const headH = head ? (LINE_MM + NOTE_PAD_MM * 1.2) * s : 0;
   const boxH = headH + (lines.length * LINE_MM - (LINE_MM - TEXT_MM) + 2 * NOTE_PAD_MM) * s;
-  // The ribs of a steel deck. A concrete slab has none to show.
-  const span = isBareDeck(ctx.elements, el) && el.placement?.kind === "area" ? el.placement.spanDirectionDeg : undefined;
+  // The ribs of a steel deck. A concrete slab has none to show unless it is stated to be on one.
+  const span = (isBareDeck(ctx.elements, el) || isSlabOnDeck(el)) && el.placement?.kind === "area" ? el.placement.spanDirectionDeg : undefined;
   return { head, lines, w, headH, boxH, span, markerH: span === undefined ? 0 : (DECK_WEDGE_MM + DECK_CIRCLE_MM) * s };
 }
 type SlabNote = NonNullable<ReturnType<typeof slabNoteOf>>;

@@ -797,6 +797,19 @@ describe("extractRoomShell", () => {
         }
       });
 
+      it("recognizes a governing soffit in the second room in either order", () => {
+        const soffit = { ...ceilingB, role: "soffit" as const, heightMm: 2400 };
+        for (const result of bothOrders([ceilingA, soffit])) {
+          expect(result.usable).toBe(false);
+          expect(result.shell!.verticalBounds.governingCeilingIds).toEqual(["clg-a", "clg-b"]);
+          expect(result.shell!.verticalBounds.solidCeilingIds).toEqual(["clg-a"]);
+          expect(result.issues).toContainEqual(expect.objectContaining({
+            code: "ambiguous_multi_outline_height", severity: "error", elementIds: ["suite", "clg-a", "clg-b"],
+          }));
+          expect(result.issues.some(i => i.code === "ceiling_plenum_included")).toBe(false);
+        }
+      });
+
       it("treats a secondary soffit consistently with explicit heights and flags divergent automatic heights", () => {
         const soffit = makeCeiling("soffit", level.id, rect(1500, 1500, 2500, 2500), 2400, { role: "soffit" });
         for (const overrides of [{ ceilingHeightMm: 3500 }, { slabToSlabMm: 3500 }]) {
@@ -1085,6 +1098,21 @@ describe("extractRoomShell", () => {
           elementIds: [spA.id, wMid.id, intHole.id],
         }),
       ]);
+    });
+
+    it("reports a roof opening spanning the room through a smaller ceiling cut exactly once", () => {
+      const model = roofModel([rect(500, 500, 9500, 9500)], {
+        ceiling: m => m.ok({ type: "create_ceiling", ceilings: [{
+          ceilingId: "act", levelId: "L1", outline: rect(1000, 1000, 9000, 9000),
+          heightMm: 2400, holes: [rect(2000, 2000, 3000, 3000)],
+        }] }),
+      });
+      const room = makeOutlineSpace("inner", "102", "Studio", asElementId("L1"), rect(1000, 1000, 9000, 9000));
+      const result = extractRoomShell({ ...model, elements: { ...model.elements, inner: room } }, room.id);
+      expect(result.issues.filter(i => i.code === "unfilled_exterior_opening")).toEqual([
+        expect.objectContaining({ surfaceId: "inner:ceiling", elementIds: ["inner", "act", "roof"] }),
+      ]);
+      expect(result.issues.some(i => i.code === "unfilled_interior_opening")).toBe(false);
     });
 
     it("reports empty roof openings once, unstated roofed openings, and skips ceiling-isolated roof openings", () => {

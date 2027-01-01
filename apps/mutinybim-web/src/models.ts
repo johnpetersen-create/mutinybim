@@ -717,7 +717,7 @@ export class ModelStore {
   }
 
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
-  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly state: Lineage["state"]; readonly openProposalLine?: boolean } | null> {
+  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly state: Lineage["state"]; readonly openProposalLine?: boolean; readonly openProposalWithMergedAncestor?: boolean } | null> {
     const opened = await this.served(baseModelId);
     const chain = await opened.host.chainOf(modelId);
     const here = chain?.[0];
@@ -728,14 +728,25 @@ export class ModelStore {
     const rights = rightsOf(chain);
     const mine = rightsOn(rights, here.lineage.id);
     const branch = parseBranchModelId(modelId);
-    // Every copy from this one up to Main is an open proposal, each made from the next. A proposal
-    // of a proposal reaches Main's linked models the way a direct one does, never around a private or closed copy.
     const root = chain[chain.length - 1]?.lineage;
-    const openProposalLine = branch?.baseModelId === baseModelId && branch.branchId === here.lineage.id &&
+    // Lineage calls both a merge and a manual closure "closed". Only the registry
+    // can confirm a merge, and only a proposal above the open target may have merged.
+    const proposalLine = (allowMergedAncestors: boolean) =>
+      branch?.baseModelId === baseModelId && branch.branchId === here.lineage.id &&
       chain.length >= 2 && root?.parent === null && root.state === "open" &&
-      chain.slice(0, -1).every(({ lineage }, i) => lineage.state === "open" && lineage.role === "proposal" &&
-        lineage.parent?.lineageId === chain[i + 1]?.lineage.id);
-    return mine.has("read") ? { ...(openProposalLine ? { openProposalLine } : {}), lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name, state: here.lineage.state } : null;
+      chain.slice(0, -1).every(({ lineage }, i) => lineage.role === "proposal" &&
+        lineage.parent?.lineageId === chain[i + 1]?.lineage.id &&
+        (lineage.state === "open" || (allowMergedAncestors && i > 0 && lineage.state === "closed" &&
+          opened.host.registry.stateOf(lineageModelId(baseModelId, lineage)) === "merged")));
+    // Linked models and merge approvals still require every proposal to be open.
+    const openProposalLine = proposalLine(false);
+    const openProposalWithMergedAncestor = !openProposalLine && proposalLine(true);
+    return mine.has("read") ? {
+      ...(openProposalLine ? { openProposalLine } : {}),
+      ...(openProposalWithMergedAncestor ? { openProposalWithMergedAncestor } : {}),
+      lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"),
+      role: here.lineage.role, name: here.lineage.name, state: here.lineage.state,
+    } : null;
   }
 
   /** Copy access settings are visible only to each private working copy's creator. */

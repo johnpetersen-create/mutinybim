@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { RuleDef } from "@permitzip/bim-pack/runtime";
+import type { ScreeningRule } from "../shared";
 import { ENVELOPE_THERMAL_CHECK_RULE } from "./energy";
 import { IRC_EXTRA_LINT_RULES } from "./irc-extra-rules";
 import { REMODEL_BEARING_CUT_IN_RULE } from "./remodel";
@@ -68,7 +68,7 @@ export {
   type WallAbutmentTieIn,
 } from "./remodel";
 
-export const ENERGY_REMODEL_RULES: readonly RuleDef[] = [
+export const ENERGY_REMODEL_RULES: readonly ScreeningRule[] = [
   ENVELOPE_THERMAL_CHECK_RULE,
   ...IRC_EXTRA_LINT_RULES,
   REMODEL_BEARING_CUT_IN_RULE,

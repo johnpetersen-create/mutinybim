@@ -13,6 +13,7 @@ import {
   type SpaceAnalyticalBoundaries,
   type Vec3,
 } from "@permitzip/bim-kernel";
+import { thermalCategory } from "./thermal-mass";
 import { RETURN_AIR_PATH_PARAM, sharedReturnReview } from "../internal-loads";
 
 /**
@@ -161,25 +162,28 @@ export function plenumGeometry(model: ModelState, boundaries: ModelAnalyticalBou
   const withCeilings = spaces.map((room) => {
     if (isPlenum.has(room.spaceId)) return room;
     let undrawn = false;
-    const adjacent = new Set<ElementId>();
+    const adjacent = new Map<ElementId, number>();
     const surfaces = room.surfaces.map((s) => {
       if (s.category === "floor_interior" && s.adjacency.kind === "surface") tops.get(s.adjacency.adjacentSpaceId)?.push(mirrored(s, s.adjacency.adjacentSpaceId, room.spaceId));
       if (s.category !== "ceiling" || s.adjacency.kind !== "surface") return s;
       const above = s.adjacency.adjacentSpaceId;
       const floor = floors.get(above);
-      if (!floor) return s;
+      const plenum = byId.get(above);
+      if (!floor || !plenum) return s;
       const ceiling = ceilingOnly(s, model);
       undrawn ||= ceiling.sourceElementId === undefined && ceiling.uValue === undefined;
       floor.push(mirrored(ceiling, above, room.spaceId));
-      adjacent.add(above);
+      const floorZ = plenum.verticalBounds.baseElevationMm;
+      let gap = adjacent.get(above) ?? 0;
+      for (const [, , z] of s.verticesMm) {
+        if (Math.abs(floorZ - z) > Math.abs(gap)) gap = floorZ - z;
+      }
+      adjacent.set(above, gap);
       return ceiling;
     });
     if (adjacent.size === 0) return room;
     if (undrawn) warnings.push(`No ceiling is drawn between ${label(room)} and the return plenum above it: the default interior ceiling is used.`);
-    for (const above of adjacent) {
-      const plenum = byId.get(above);
-      if (!plenum) continue;
-      const gap = plenum.verticalBounds.baseElevationMm - room.verticalBounds.topElevationMm;
+    for (const [above, gap] of adjacent) {
       if (Math.abs(gap) > SAME_CEILING_MM) {
         warnings.push(`The ceiling of ${label(room)} is ${lengthText(Math.abs(gap), unitSystemOf(model))} ${gap > 0 ? "below" : "above"} the floor of the return plenum over it. Its air returns straight to the unit in a ducted model. Check the ceiling height and return path.`);
       } else {
@@ -202,7 +206,7 @@ export function plenumGeometry(model: ModelState, boundaries: ModelAnalyticalBou
       warnings.push(`${round1(open)} m² of the ${round1(plenum.floorAreaM2)} m² floor of return plenum ${label(plenum)} has no room under it. No heat crosses that part.`);
     }
     const top = tops.get(plenum.spaceId) ?? [];
-    const underRoof = plenum.surfaces.some((s) => s.category === "roof");
+    const underRoof = plenum.surfaces.some((s) => thermalCategory(s) === "roof");
     const uncovered = plenum.floorAreaM2 - top.reduce((sum, s) => sum + s.grossAreaM2, 0);
     if (top.length > 0 && (underRoof || uncovered > plenum.floorAreaM2 * REPORTED_UNCOVERED_SHARE)) {
       warnings.push(`Return plenum ${label(plenum)} is only partly under the rooms of the level above. Draw one plenum under them and one under the rest, so each has its own top.`);

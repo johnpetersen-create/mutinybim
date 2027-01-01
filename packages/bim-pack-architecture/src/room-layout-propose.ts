@@ -241,7 +241,8 @@ export function proposeRoomLayout(model: ModelState, query: LayoutProposalQuery)
         const body = reader.bodyOf(piece);
         if ("refused" in body) return body;
         const zone = zoneOf(item, first, place.at, place.rotationDeg);
-        const got = examine([body], [...standing, body]), open = examine([zone], [...standing, zone]);
+        // bodyOf checked that this id isn't in the model. Only the standing pieces can block either footprint.
+        const got = examine([body], standing), open = examine([zone], standing);
         tried++;
         // A place that can't be compared with the room is passed over. The others still can be.
         if ("refused" in got || "refused" in open) {

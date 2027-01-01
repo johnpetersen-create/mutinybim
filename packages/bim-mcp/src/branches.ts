@@ -181,7 +181,7 @@ export interface CallerBranchActions {
     readonly userId: string;
   }): Promise<BranchMergePlanResult>;
   /**
-   * #850: execute an explicitly human-approved hosted branch merge through the host's authorized
+   * #850: execute a gated hosted branch merge through the host's authorized
    * merge handler, re-verifying actor identity, merge permissions, policy, zero conflicts, and
    * exact pinned revisions under lock before recording the approval and landing onto Main/parent.
    */
@@ -189,6 +189,8 @@ export interface CallerBranchActions {
     readonly session: AgentSession;
     readonly plan: BranchMergePlan;
     readonly userId: string;
+    /** Set only by the server gate, never accepted from a script. */
+    readonly underBranchRule?: true;
     readonly note?: string;
   }): Promise<AgentBranchResult>;
   /**
@@ -283,6 +285,8 @@ export interface BranchMergeExecutor {
     readonly baseModelId: string;
     readonly plan: BranchMergePlan;
     readonly userId: string;
+    /** Set only by the server gate, never accepted from a script. */
+    readonly underBranchRule?: true;
     readonly note?: string;
   }): Promise<AgentBranchResult>;
 }
@@ -1307,10 +1311,10 @@ export function sessionBranchActions(
               if (!session.mergeAvailable()) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
               return mergeExecutor.planMerge({ baseModelId: baseModelIdOf(session), branchId, userId, ...(proposalId ? { proposalId } : {}) });
             },
-            async approveMerge({ session, plan, userId, note }) {
+            async approveMerge({ session, plan, userId, note, underBranchRule }) {
               if (!session.branchesAvailable()) return { status: "refused", message: NO_BRANCHES_MESSAGE };
               if (!session.mergeAvailable()) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
-              const result = await mergeExecutor.approveMerge({ baseModelId: baseModelIdOf(session), plan, userId, ...(note ? { note } : {}) });
+              const result = await mergeExecutor.approveMerge({ baseModelId: baseModelIdOf(session), plan, userId, ...(underBranchRule ? { underBranchRule } : {}), ...(note ? { note } : {}) });
               if (result.status === "merged" && result.allLanded && store && store.get(key, baseModelIdOf(session)) === plan.branchId) {
                 store.set(key, baseModelIdOf(session), null);
               }

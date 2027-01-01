@@ -18,7 +18,7 @@
  */
 import type { ModelState, PackReadDef, PackRefusal } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
-import { ARCH_ROOF_KIND, ARCH_SHARED_PARAM, RESIDENTIAL_PARAM } from "./ids";
+import { ARCH_ROOF_KIND, ARCH_SHARED_PARAM, RESIDENTIAL_PARAM, RESIDENTIAL_SCREENING_SHEET_ID, RESIDENTIAL_TAKEOFF_SHEET_ID } from "./ids";
 import { DECK_PARAM } from "./decks/parameters";
 import { INTERIOR_PARAM } from "./interiors/parameters";
 import { ROOF_FOUNDATION_PARAM } from "./roofing-foundation/parameters";
@@ -241,6 +241,20 @@ export function residentialShowcaseCommands(
       center: { x: 460, y: 300 },
     },
     {
+      type: "add_field_block", itemId: `${p}-takeoff`, sheetId, at: { x: 24, y: 84 }, textSize: 1.7,
+      block: {
+        title: "RESIDENTIAL MATERIAL AND REMODEL TAKEOFF", template: "Residential takeoff",
+        calc: { template: RESIDENTIAL_TAKEOFF_SHEET_ID }, graphics: { maxWidthMm: 320, cellPaddingMm: 0.6 },
+      },
+    },
+    {
+      type: "add_field_block", itemId: `${p}-screening`, sheetId, at: { x: 574, y: 24 }, textSize: 1.7,
+      block: {
+        title: "ENERGY AND IRC SCREENING", template: "Residential screening",
+        calc: { template: RESIDENTIAL_SCREENING_SHEET_ID }, graphics: { maxWidthMm: 216, cellPaddingMm: 0.6 },
+      },
+    },
+    {
       type: "create_text_note",
       itemId: `${p}-showcase-note`,
       ownerId: sheetId,
@@ -249,7 +263,7 @@ export function residentialShowcaseCommands(
       textSize: 4,
       paragraphs: [
         { runs: [{ text: "RESIDENTIAL SHOWCASE — SYNTHETIC EXAMPLE", bold: true }] },
-        { runs: [{ text: "RES-W1 omits head flashing and the 34 in. south ledger deck omits a guard and ledger flashing so screening rules surface both." }] },
+        { runs: [{ text: "RES-W1 omits head flashing and the raised south ledger deck omits a guard and ledger flashing so screening rules surface both." }] },
         { runs: [{ text: "RES-W2 satisfies the at-grade sleeping-room egress threshold. Run residential.master_takeoff to inspect live envelope, roof, deck, and interior quantities." }] },
       ],
     },
@@ -266,7 +280,7 @@ const refuse = (refused: string): PackRefusal => ({ refused });
 
 export const RESIDENTIAL_SHOWCASE_READ: PackReadDef = {
   id: RESIDENTIAL_SHOWCASE_READ_ID,
-  label: "Residential: the commands that add the synthetic RES-101 cottage and deck Showcase sheet on a level",
+  label: "Residential live sheets for material takeoff and energy IRC screening on RES-101, with cottage and deck Showcase commands",
   run(model: ModelState, input: unknown) {
     const parsed = showcaseInputSchema.safeParse(input);
     if (!parsed.success) {

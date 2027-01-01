@@ -94,13 +94,16 @@ export function independentFork(source: ModelState, modelId: string): ModelState
   }
   // Permission for unattended branch edits or automatic review submissions belongs to the original model alone.
   let settings: ModelState["settings"] = source.settings;
-  if (settings.branchApprovals === "none") {
+  if (settings.branchApprovals !== undefined && settings.branchApprovals !== DEFAULT_BRANCH_APPROVALS) {
     settings = { ...settings, branchApprovals: DEFAULT_BRANCH_APPROVALS };
   }
   if ((settings.branchReviewRules?.autoSubmitBranches.length ?? 0) > 0) {
     settings = { ...settings, branchReviewRules: DEFAULT_BRANCH_REVIEW_RULES };
   }
-  return { modelId, revision: asRevision(0), elements, connections: source.connections, settings };
+  return {
+    modelId, revision: asRevision(0), elements, connections: source.connections, settings,
+    ...(source.partialRead ? { partialRead: true as const } : {}),
+  };
 }
 
 // A comparison names a changed field in "key", a merge conflict in "path".

@@ -7,16 +7,24 @@
  * open below Level 2 (reported), a lavatory's own vent is capped (an error) and
  * a bathtub's vent wet vents a water closet (not reported).
  */
-import { validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { placedConnectorProblems, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { analyzeVentLayout } from "@permitzip/bim-pack-plumbing";
 import { createShowcaseDemoModel } from "../src/seed";
-import { VENT_CAPPED_LAV, VENT_END_ATTIC, VENT_END_NO_ROOF, VENT_END_ROOM, VENT_OPEN_ENDS_ELEVATION, VENT_OPEN_ENDS_SHEET, VENT_OPEN_ENDS_SYSTEM, ventLinkedRoofRows } from "../src/seed/showcase-vent-open-ends";
+import { VENT_WET_TUB, VENT_CAPPED_LAV, VENT_END_ATTIC, VENT_END_NO_ROOF, VENT_END_ROOM, VENT_OPEN_ENDS_ELEVATION, VENT_OPEN_ENDS_SHEET, VENT_OPEN_ENDS_SYSTEM, ventLinkedRoofRows } from "../src/seed/showcase-vent-open-ends";
 
 describe("Showcase P-119: vents that end open below the roof", () => {
   let m: ModelState;
   beforeAll(() => {
     m = createShowcaseDemoModel();
+  });
+
+  it("connects the tub vent to the modeled stub at its foot", () => {
+    const tub = m.elements[VENT_WET_TUB];
+    const type = tub?.kind === "part" ? m.elements[tub.typeId] : undefined;
+    if (tub?.kind !== "part" || type?.kind !== "part_type") throw new Error("Missing the vented tub.");
+    expect(tub.links?.v?.elementId).toEqual(`${VENT_WET_TUB}-v-s1`);
+    expect(placedConnectorProblems(type.definition, tub.values)).toEqual([]);
   });
 
   it("reports the three open vents and the capped one, and nothing else in the Showcase", () => {

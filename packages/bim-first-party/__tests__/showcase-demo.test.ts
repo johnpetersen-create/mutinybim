@@ -591,6 +591,12 @@ describe("createShowcaseDemoModel", () => {
     expect(branch.s + branch.half).toBeCloseTo(layout.hi, 1);
     expect(hostedSlidePlan(layout)).toEqual({ ok: true, slides: [] });
 
+    // The 8" drain falls 1/16" per ft (4.427 mm over 850 mm), which is accepted.
+    const large = model.elements["p001-dwv-large-s1"];
+    if (large?.kind !== "run_segment") throw new Error("Missing the P-001 8 in. drain");
+    expect(large.start.z - large.end.z).toBeCloseTo(4.427, 2);
+    expect(validateModel(model).filter((i) => i.elementIds.includes(large.id))).toEqual([]);
+
     const viewport = model.elements["vp-p001-dwv-rules"];
     expect(viewport?.kind === "viewport" && viewport.sheetId).toBe("sheet-p001");
     const proof = sheetProof(model, "sheet-p001", { projectName: "MutinyBIM Showcase" });
@@ -1952,6 +1958,7 @@ describe("createShowcaseDemoModel", () => {
       "FP-609",
       "FP-611",
       "FP-612",
+      "FP-614",
       "G-011",
       "G-012",
       "G-019",
@@ -2223,6 +2230,7 @@ describe("createShowcaseDemoModel", () => {
       "P-157",
       "P-158",
       "P-160",
+      "P-161",
       "P-162",
       "P-163",
       "P-164",
@@ -2334,10 +2342,12 @@ describe("createShowcaseDemoModel", () => {
       "S-656",
       "S-657",
       "S-658",
+      "S-659",
       "S-660",
       "S-701",
       "S-702",
       "S-703",
+      "S-704",
       "S-705",
       sweepPrecisionSheet,
       doorHoleSheet,
@@ -2351,6 +2361,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1125",
       "A-1130",
       "A-1140",
+      "S-552",
       wetAreaSheet,
       wallOpeningSheet,
       regionSheet,
@@ -2409,6 +2420,18 @@ describe("createShowcaseDemoModel", () => {
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
       } else if (sh.number === "FP-612") {
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+        const metric = { ...model, settings: { ...model.settings, unitSystem: "metric" as const } };
+        const svg = sceneToSvg(buildSheetSceneFor(metric, sh.id, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+        for (const label of ["DN40", "DN50"]) expect(svg).toContain(label);
+        expect(sheetProof(metric, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+      } else if (sh.number === "FP-614") {
+        const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const label of ["PRESSURE MARGIN (PASS)", "PRESSURE MARGIN (FAIL)", "H3 (16.61 OF 18.00 gpm)"]) expect(plan).toContain(label);
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+        const metric = { ...model, settings: { ...model.settings, unitSystem: "metric" as const } };
+        const svg = sceneToSvg(buildSheetSceneFor(metric, sh.id, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+        for (const label of ["DN25", "H3 (62.87 OF 68.14 L/min)", "PRESSURE MARGIN (PASS)", "PRESSURE MARGIN (FAIL)"]) expect(svg).toContain(label);
+        expect(sheetProof(metric, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
       } else if (sh.number === "FP-604") {
         const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const label of ["FP604-A", "FP604-B", "35.632 gpm at 14.761 psi", "MAIN", "BRANCH", "K = 0.35", "K = 1.25", "No supply or compliance assessment"])
@@ -3175,7 +3198,7 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("LAYERS KEPT FROM THE IFC FILE");
       } else if (sh.number === "G-919") {
-        // One small plan (three pipes) beside each pipe's choice read from the model and the note.
+        // One small plan (five pipes and an elbow) beside each pipe's choice read from the model and the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("WHAT EACH PIPE CAME IN AS");
       } else if (sh.number === "A-106") {
@@ -3258,6 +3281,10 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "P-151") {
         // Four short synthetic drains and one note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p151-angles")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "P-161") {
+        // One small section and its note: a sparse sheet on purpose.
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-p161-equipment-connectors")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-163") {
         // Two tanks, their drains and a note: a sparse sheet on purpose.
@@ -3788,6 +3815,12 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["DIAPHRAGM SHEAR (SYNTHETIC CASE)", "SHEAR WALL UNIT SHEAR (SYNTHETIC CASE)", "0.800", "3.80"]) expect(printed.toUpperCase()).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-s703-diaphragm-shear-wall")).toBe(true);
+      } else if (sh.number === "S-704") {
+        // A live concrete beam block with no stirrups, and its note (showcase-rc-beam.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["CONCRETE BEAM CHECK (SYNTHETIC CASE)", "NOT PROVEN"]) expect(printed.toUpperCase()).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-s704-concrete-beam")).toBe(true);
       } else if (sh.number === "S-705") {
         // A live concrete beam torsion block with a thin flange, and its note (showcase-rc-beam-torsion.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -4306,6 +4339,8 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("DESIGN STORM (ALTERNATING BLOCKS)");
         expect(plainSvg.split("0.51 / 1.90 / 2.30 / 4.44 in")).toHaveLength(3);
         expect(plainSvg).toContain("24-hr P = 4.44 in");
+        // The storm falls over its 24 hours. Dropped in one burst, it would peak at 26.15 cfs.
+        expect(plainSvg).toContain("INFLOW PEAK (STORM TIMED IN 5 MIN BLOCKS): 5.67 cfs");
         expect(plainSvg).toContain("OUTFALL RIPRAP APRON");
         // Depths given in place of the built-in table change the flow, and the sheet says both are made up.
         expect(plainSvg).toContain("10-YR FLOW AT OF-1: 0.55 cfs FROM THE BUILT-IN RAINFALL TABLE");

@@ -13,6 +13,7 @@ import {
   type BranchApprovals,
   type BranchBase,
   type BranchRef,
+  type BranchRevisionStatus,
   type BranchReviewRules,
   type Changeset,
   type CoordinationAssignment,
@@ -182,6 +183,8 @@ export const branchClientMessageSchemas = [
     requestId,
     limit: z.number().int().min(1).max(200).optional(),
     includeBranches: z.boolean().optional(),
+    /** Read current heads for explicit lanes and their immediate parents, independent of history pagination. */
+    includeStatus: z.boolean().optional(),
     /** A page narrows the caller's readable branches. Omit for legacy all-branch clients. */
     lanes: z.array(z.object({ branchId: z.string().min(1).max(64), before: revision.optional() })).max(16).optional(),
     mainBefore: revision.optional(),
@@ -400,6 +403,8 @@ export type BranchServerMessage =
       readonly requestId: string;
       readonly mainHead: number;
       readonly hasOlder?: boolean;
+      readonly branchStatus?: readonly BranchRevisionStatus[];
+      readonly rebaseReparents?: true;
       readonly mainCommits: readonly HistoryCommitSummary[];
       readonly branchCommits: Readonly<Record<string, readonly HistoryCommitSummary[]>>;
     }

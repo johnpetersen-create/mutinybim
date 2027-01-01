@@ -27,6 +27,7 @@ import {
   unitSystemOf,
   wallBaseAtMm,
   wallBodyProfile,
+  wallOverRoomPoint,
   wallPointTopMm,
   zoneBoundsOf,
   zoneSpaceIds,
@@ -604,7 +605,7 @@ export const envelopeRules: readonly RuleDef[] = [
           elementIds: ids,
           at: { level, x_ft: feet(near.x), y_ft: feet(near.y), z_ft: zFt },
           message: clip(notClosedWords(ctx.model.elements, el) ?? `${spaceLabel(el)} has an open wall boundary and is no longer closed`),
-          fix: { tool: "bim_run_script", hint: "close the bounding walls around the space or add a space_separator" },
+          fix: { tool: "bim_run_script", hint: wallOverRoomPoint(ctx.model.elements, el) ? "move the wall off the room's point, or delete the room and make it again" : "close the bounding walls around the space or add a space_separator" },
         });
         return;
       }

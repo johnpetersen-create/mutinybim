@@ -103,7 +103,8 @@ export type NetworkService = "air" | "water" | "sprinkler" | "power" | (string &
 
 export interface ModelElementBase {
   /** Accepted independent design comparisons, carried with the reviewed object through undo and partial merges. */
-  readonly reconciliation?: readonly { readonly source: string; readonly object: string; readonly revision: number; readonly incoming: string; readonly local: string }[];
+  readonly reconciliation?: readonly { readonly source: string; readonly object: string; readonly revision: number; readonly incoming: string; readonly local: string;
+    readonly incomingLinks?: string; readonly localLinks?: string }[];
   /** Attribution and usage notice supplied by the source of an imported element. */
   readonly sourceNotice?: string;
   readonly id: ElementId;
@@ -971,7 +972,11 @@ export interface ModelState {
    * saved or sent. Absent: the copy holds the whole model.
    */
   readonly storedFlows?: ReadonlySet<string>;
-  /** Working copy only. The host did not supply every element and connection, even if run flow inputs are complete. */
+  /**
+   * This copy was not given every element and connection (a script's reads, or
+   * the areas one session loaded), even if run flow inputs are complete. Every
+   * copy made from it keeps the mark; only a fresh whole copy is without it.
+   */
   readonly partialRead?: true;
 }
 
@@ -1013,14 +1018,14 @@ export interface ModelSettings {
    * Whether an agent's script results on this model's branches wait for a
    * person's approval at each step (`branchApprovalsOf`). Read from Main
    * only, set on Main by a model manager (its owner) with
-   * `set_branch_approvals`; Main itself always asks. Absent: "each_step".
+   * `set_branch_approvals`. Direct Main edits always ask. Absent: "each_step".
    */
   readonly branchApprovals?: BranchApprovals;
   /**
    * Independent rule on Main for which open development branches may submit
    * and update merge reviews automatically by branch name or pattern
    * (`branchReviewRulesOf`, #4417). Set on Main by a model manager with
-   * `set_branch_review_rules`. Absent: every submission asks.
+   * `set_branch_review_rules`. Absent: no automatic submissions by name.
    */
   readonly branchReviewRules?: BranchReviewRules;
   /**
@@ -1082,13 +1087,17 @@ export function coordinationPolicyWords(policy: CoordinationPolicy): string {
 }
 
 /**
- * The branch approval rule (#1402): "none" lets an agent's ordinary model
- * edits on a verified development branch land without a per-step approval, for anyone who may edit
- * that branch; "each_step" asks a person for every result, as on Main.
- * Sign-offs and locks, writes outside the model, file exports, proposing a
- * merge to Main and closing a branch always ask.
+ * "none" lets authorized agents work unattended on verified development
+ * branches. "none_including_merges" also permits explicit merge proposals
+ * and approvals from those branches into Main, subject to merge protections.
+ * Direct edits to Main and changes to this rule always require confirmation.
  */
-export type BranchApprovals = "each_step" | "none";
+export const BRANCH_APPROVALS = ["each_step", "none", "none_including_merges"] as const;
+export type BranchApprovals = (typeof BRANCH_APPROVALS)[number];
+
+export function isBranchApprovals(value: unknown): value is BranchApprovals {
+  return BRANCH_APPROVALS.some((rule) => rule === value);
+}
 
 /** Existing and new models require approval until the owner opts in on Main. */
 export const DEFAULT_BRANCH_APPROVALS: BranchApprovals = "each_step";
@@ -1137,7 +1146,7 @@ export function readModelSettings(raw: unknown): ModelSettings {
   const requirementsSources = readRequirementsSourcePins(rawRequirementsSources);
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
   const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
-  const branchApprovals = rawBranchApprovals === "each_step" || rawBranchApprovals === "none" ? rawBranchApprovals : undefined;
+  const branchApprovals = isBranchApprovals(rawBranchApprovals) ? rawBranchApprovals : undefined;
   const branchReviewRules = readBranchReviewRules(rawBranchReviewRules);
   const coordinationPolicy = readCoordinationPolicy(rawCoordinationPolicy);
   return {

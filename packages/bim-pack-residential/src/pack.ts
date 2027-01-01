@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import {
+  BLOCK_DEPENDENCY_POINT,
   CALC_POINT,
   contribute,
   definePack,
@@ -11,18 +13,17 @@ import {
 } from "@permitzip/bim-pack/runtime";
 import { CLADDING_ORDER_CALC } from "./calcs/cladding-order";
 import { DECK_LEDGER_CALC } from "./calcs/deck-ledger";
-import { DECK_CALCS, DECK_PARAMETER_SETS, DECK_READS, DECK_RULES, DECK_TAKEOFF_READ_ID } from "./decks";
+import { DECK_CALCS, DECK_PARAMETER_SETS, DECK_READS, DECK_TAKEOFF_READ_ID } from "./decks";
 import {
   ENERGY_REMODEL_CALCS,
   ENERGY_REMODEL_PARAMETER_SETS,
   ENERGY_REMODEL_PROVISIONS,
   ENERGY_REMODEL_READ_ID,
   ENERGY_REMODEL_READS,
-  ENERGY_REMODEL_RULES,
   ENERGY_UA_AUDIT_READ_ID,
 } from "./energy-remodel";
 import { RESIDENTIAL_MANIFEST, RESIDENTIAL_READ } from "./ids";
-import { INTERIOR_CALCS, INTERIOR_PARAMETER_SETS, INTERIOR_READ_ID, INTERIOR_READS, INTERIOR_RULES } from "./interiors";
+import { INTERIOR_CALCS, INTERIOR_PARAMETER_SETS, INTERIOR_READ_ID, INTERIOR_READS } from "./interiors";
 import { RESIDENTIAL_PARAMETER_SETS } from "./parameters";
 import { RESIDENTIAL_PROVISION_SETS } from "./provisions/irc-2021";
 import { RESIDENTIAL_PACK_READS } from "./reads";
@@ -31,10 +32,9 @@ import {
   ROOF_FOUNDATION_PARAMETER_SETS,
   ROOF_FOUNDATION_READ,
   ROOF_FOUNDATION_READS,
-  ROOF_FOUNDATION_RULES,
 } from "./roofing-foundation";
-import { ENVELOPE_LINT_RULES } from "./rules/envelope-rules";
-import { IRC_LINT_RULES } from "./rules/irc-rules";
+import { RESIDENTIAL_RULES, RESIDENTIAL_SCREENING_BLOCK_DEPENDENCY, RESIDENTIAL_SCREENING_SHEET } from "./screening-sheet";
+import { RESIDENTIAL_TAKEOFF_BLOCK_DEPENDENCY, RESIDENTIAL_TAKEOFF_SHEET } from "./takeoff-sheet";
 import { RESIDENTIAL_SHOWCASE_READ_ID } from "./showcase";
 import {
   MASTER_TAKEOFF_READ_ID,
@@ -90,12 +90,7 @@ export const RESIDENTIAL_PACK: Pack = definePack(RESIDENTIAL_MANIFEST, [
     ...ENERGY_REMODEL_CALCS,
     ...STARTERS_TAKEOFF_CALCS,
   ]),
-  contribute(LINT_RULE_POINT, [
-    ...ENVELOPE_LINT_RULES,
-    ...IRC_LINT_RULES,
-    ...DECK_RULES,
-    ...INTERIOR_RULES,
-    ...ROOF_FOUNDATION_RULES,
-    ...ENERGY_REMODEL_RULES,
-  ]),
+  contribute(LINT_RULE_POINT, RESIDENTIAL_RULES),
+  contribute(CALC_SHEET_POINT, [RESIDENTIAL_TAKEOFF_SHEET, RESIDENTIAL_SCREENING_SHEET]),
+  contribute(BLOCK_DEPENDENCY_POINT, [RESIDENTIAL_TAKEOFF_BLOCK_DEPENDENCY, RESIDENTIAL_SCREENING_BLOCK_DEPENDENCY]),
 ]);

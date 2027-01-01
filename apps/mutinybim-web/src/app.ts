@@ -18,7 +18,7 @@ import { GuestLinks, guestClosing, type Admission } from "./guest-links";
 import { GUEST_CLOSED, GUEST_LINE, personAsked, shapeAsked } from "./walk-contract";
 import { folderChange } from "./upload-folders";
 import { z } from "zod";
-import { reconciliationSources, hostedReconciliation, reconcileModels, reconcileRequest, reconciliationRole } from "./reconciliation";
+import { reconciliationSources, hostedReconciliation, reconcileModels, reconcileRequest, reconciliationRole, prepareUnlink, unlinkRequest } from "./reconciliation";
 import { byteRange, canReadUpload, mediaType, uploadAudienceChange, uploadInput } from "./uploads";
 import { copyMeshFiles, GUEST_FILE_READS, hasMeshFile, importMeshFiles, MESH_FILE_READS, meshFilesToCopy, MeshFileReads, namedMeshFile, type ModelMeshFiles } from "./model-mesh-files";
 import { showcaseMeshFile } from "@permitzip/bim-first-party/seed";
@@ -2043,6 +2043,13 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (!proposalStarts.allow(user.id)) throw new Refusal(429, "Wait a minute before comparing again.");
       let body: unknown;
       try { body = JSON.parse(await readBody(req, 512 * 1024)); } catch { throw new Refusal(400, "Check the selection."); }
+      const unlink = unlinkRequest.safeParse(body);
+      if (unlink.success) {
+        try {
+          const prepared = await prepareUnlink(models, db, user.id, destination, unlink.data, async () => (await grant())?.access ?? null);
+          return json(res, 200, await prepared.save());
+        } catch { throw new Refusal(409, "Check destination access and Main revision."); }
+      }
       const parsed = reconcileRequest.safeParse(body);
       if (!parsed.success) throw new Refusal(400, "Check the source revision and selection.");
       const actor = { id: user.id, name: user.display_name, kind: "human" as const };

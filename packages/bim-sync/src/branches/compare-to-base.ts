@@ -118,6 +118,7 @@ export function sanitizeModelSnapshot(model: ModelState, revision: number): Mode
     elements,
     connections: model.connections,
     settings: model.settings,
+    ...(model.partialRead ? { partialRead: true as const } : {}),
   };
 }
 

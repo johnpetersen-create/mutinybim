@@ -133,6 +133,8 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
 
   // A pass this report can't stand behind is left empty with its reason; a failure stands.
   const unverified = outcome?.kind === "not_calculated" ? [outcome.reason] : report && report.pass !== false ? (report.unverified ?? []) : [];
+  // The limit checks read numbers that can be too low even when the system fails its pressure.
+  const withheld = (reasons: readonly string[] | undefined) => (reasons && reasons.length > 0 ? { withheld: reasons.join(" ") } : {});
   // A changed level can move the critical fixture and a changed project
   // flow test or demand curve can alter the residual without a pipe edit.
   const members = [...(outcome?.memberIds ?? []), ...(report?.otherRuns ?? []).flatMap((run) => run.memberIds)];
@@ -211,7 +213,7 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
     steps: [
       { key: "available", label: "Residual at critical fixture", formula: "{supply} - {fixed} - {elevation} - {friction}", unit: "psi" },
       { key: "spare", label: "Margin above minimum", formula: "{available} - {needed}", unit: "psi" },
-      { key: "passes", label: "Pressure adequate (1=yes, 0=no)", formula: `{spare} >= -${PRESSURE_TOLERANCE_PSI.toFixed(9)}`, unit: "1", ...(unverified.length > 0 ? { withheld: unverified.join(" ") } : {}) },
+      { key: "passes", label: "Pressure adequate (1=yes, 0=no)", formula: `{spare} >= -${PRESSURE_TOLERANCE_PSI.toFixed(9)}`, unit: "1", ...withheld(unverified) },
     ],
     checks: [
       {
@@ -220,6 +222,7 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
         value: "velocity",
         limit: { quantity: "velocity", system: system.systemKind },
         ...(maxVelOverride !== null ? { maxOverride: { value: maxVelOverride, unit: "ft/s", label: `configured limit ${maxVelOverride} ft/s` } } : {}),
+        ...withheld(report?.tooLow?.velocity),
       },
       {
         key: "friction_check",
@@ -227,6 +230,7 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
         value: "friction",
         limit: { quantity: "pressure", system: system.systemKind },
         ...(maxFricOverride !== null ? { maxOverride: { value: maxFricOverride, unit: "psi", label: `configured limit ${maxFricOverride} psi` } } : {}),
+        ...withheld(report?.tooLow?.friction),
       },
     ],
     citations,

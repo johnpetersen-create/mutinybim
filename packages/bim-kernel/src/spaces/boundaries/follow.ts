@@ -7,6 +7,7 @@ import type { BoundedOpen, Space } from "../types";
 import { boundaryExtent, boundingInstancesOfType, withBoundaryIndexAt } from "./boundary-index";
 import { roomAt } from "./room-at";
 import { boundingElementRow, boundsRooms, type BoundarySegment } from "./rows";
+import { sameOutline, wallOverRoomPoint, wallsOverPoint } from "./wall-body";
 
 /**
  * Bounded spaces follow their walls. After any edit that changes a bounding
@@ -14,8 +15,8 @@ import { boundingElementRow, boundsRooms, type BoundarySegment } from "./rows";
  * space whose outline box meets that element's old or new segments is
  * re-traced from its seed, inside the edit: the new outline and boundary are
  * derived values of the same revision, so one undo restores both. A seed
- * left in no closed region keeps its last outline and is marked open, which
- * the "rooms no longer closed" findings read.
+ * left in no closed region, or inside a wall, keeps its last outline and is
+ * marked open, which the "rooms no longer closed" findings read.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -37,7 +38,7 @@ function grow(box: Box | null, segs: readonly BoundarySegment[]): Box | null {
 const REACH_MM = 1000;
 const pad = (b: Box): Box => ({ minX: b.minX - REACH_MM, minY: b.minY - REACH_MM, maxX: b.maxX + REACH_MM, maxY: b.maxY + REACH_MM });
 
-const samePoints = (a: readonly Vec2[], b: readonly Vec2[]): boolean => a.length === b.length && a.every((p, i) => p.x === b[i]?.x && p.y === b[i]?.y);
+const round3 = (p: Vec2): Vec2 => ({ x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000 });
 
 function midOf(segs: readonly BoundarySegment[]): Vec2 | null {
   const s = segs[0];
@@ -66,19 +67,30 @@ function changedBounding(base: ModelState, working: Elements, touchedIds: readon
   return [...out];
 }
 
-function retraced(space: Space & { readonly bounds: Extract<Space["bounds"], { kind: "bounded" }> }, working: Elements, changed: readonly ElementId[], segsAfter: ReadonlyMap<ElementId, readonly BoundarySegment[]>): Space | null {
+function retraced(space: Space & { readonly bounds: Extract<Space["bounds"], { kind: "bounded" }> }, base: Elements, working: Elements, changed: readonly ElementId[], segsAfter: ReadonlyMap<ElementId, readonly BoundarySegment[]>): Space | null {
   const b = space.bounds;
-  const found = roomAt(working, b.levelId, b.seed, separatorsInside(working, space.id));
-  if (found.ok) {
+  const inside = separatorsInside(working, space.id);
+  const trace = (p: Vec2) => roomAt(working, b.levelId, p, inside);
+  const found = trace(b.seed);
+  const over = found.ok ? wallsOverPoint(working, b.levelId, found.outline, b.seed, trace) : [];
+  if (found.ok && over.length === 0) {
     const sameBoundary = found.boundary.length === b.boundary.length && found.boundary.every((r, i) => r.elementId === b.boundary[i]?.elementId);
-    if (!b.open && sameBoundary && samePoints(found.outline, b.outline)) return null;
+    if (!b.open && sameBoundary && sameOutline(found.outline, b.outline)) return null;
     const { open: _closed, ...kept } = b;
     return { ...space, bounds: { ...kept, outline: found.outline, boundary: found.boundary } };
   }
-  if (b.open) return null;
-  const culprit = changed.find((id) => b.boundary.some((r) => r.elementId === id)) ?? changed[0];
-  const near = found.gap?.at ?? (culprit ? midOf(segsAfter.get(culprit) ?? []) : null) ?? b.seed;
-  const open: BoundedOpen = { near: { x: Math.round(near.x * 1000) / 1000, y: Math.round(near.y * 1000) / 1000 }, ...(culprit ? { elementId: culprit } : found.gap ? { elementId: found.gap.elementId } : {}) };
+  if (over.length > 0) {
+    if (b.open?.elementId && over.includes(b.open.elementId)) return null;
+    return { ...space, bounds: { ...b, open: { near: round3(b.seed), elementId: changed.find((id) => over.includes(id)) ?? (over[0] as ElementId) } } };
+  }
+  // Already open keeps its reason, unless that was a wall over the point which this edit took away.
+  const wasOver = wallOverRoomPoint(base, space);
+  if (b.open && !wasOver) return null;
+  const gap = found.ok ? undefined : found.gap;
+  const others = changed.filter((id) => id !== wasOver);
+  const culprit = others.find((id) => b.boundary.some((r) => r.elementId === id)) ?? others[0];
+  const near = gap?.at ?? (culprit ? midOf(segsAfter.get(culprit) ?? []) : null) ?? b.seed;
+  const open: BoundedOpen = { near: round3(near), ...(culprit ? { elementId: culprit } : gap ? { elementId: gap.elementId } : {}) };
   return { ...space, bounds: { ...b, open } };
 }
 
@@ -131,7 +143,7 @@ export function followBoundingEdits(base: ModelState, working: Record<string, Bi
         if (splitRooms && !nestedUnder(working, space.id, splitRooms)) continue;
         const now = working[space.id];
         if (now?.kind !== "space" || now.bounds.kind !== "bounded") continue;
-        const next = retraced({ ...now, bounds: now.bounds }, working, changed, segsAfter);
+        const next = retraced({ ...now, bounds: now.bounds }, base.elements, working, changed, segsAfter);
         if (!next) continue;
         working[space.id] = next;
         rewritten.push(space.id);

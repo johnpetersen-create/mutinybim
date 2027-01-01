@@ -317,6 +317,15 @@ describe("envelope-unclosed-space", () => {
     expect(hits[0]?.message).toMatch(/no longer closed/i);
   });
 
+  it("names the wall standing on the room's point, and says to move it", () => {
+    const { walls, space } = boundedBoxRoom("r1", 0, 0, 6000, 4000);
+    if (space.bounds.kind !== "bounded") throw new Error("not bounded");
+    const covered: Space = { ...space, bounds: { ...space.bounds, seed: { x: 6000, y: 2000 }, open: { near: { x: 6000, y: 2000 }, elementId: eid("r1-e") } } };
+    const [hit] = byRule(checkEnvelope(makeModel({ ...walls, [covered.id]: covered })), "envelope-unclosed-space");
+    expect(hit?.message).toMatch(/wall r1-e covers the point it was placed from\. Move the wall/);
+    expect(hit?.fix?.hint).toMatch(/move the wall off the room's point/);
+  });
+
   it("fires a warning for a space with bounds.kind === 'none'", () => {
     const sp = makeSpace("sp-none", { bounds: { kind: "none" }, origin: { kind: "typed" } });
     const hits = byRule(checkEnvelope(makeModel({ "sp-none": sp })), "envelope-unclosed-space");

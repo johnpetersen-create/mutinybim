@@ -226,7 +226,10 @@ the person on every apply, whatever `approval` says), `host_decides` (your
 host's own approval step) or `not_asked` (`--approve auto`, a local demo).
 On a branch, `lands_without_approval: true` means the model's branch rule
 lets it land without asking, whatever `approval_asks` says (the owner sets it on Main with
-`branches.setApprovals`). Main always asks.
+`branches.setApprovals`). Direct Main edits always ask. Only the separate
+`none_including_merges` option allows authorized agents to submit and land
+merges into Main from an eligible development branch without another prompt.
+The host rechecks the plan and merge permissions on apply.
 
 Saving to the firm library always asks. Never change `approval` in
 `apply_with.args`. A saved script version may be run by other agents only

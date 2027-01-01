@@ -8,17 +8,16 @@
  */
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import type { Command } from "@permitzip/bim-kernel";
 import { toolFamily } from "@permitzip/bim-mcp";
 import type { ObjectStore } from "@permitzip/bim-object-store";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
-import { AgentSession } from "@permitzip/bim-sync";
-import WebSocket from "ws";
 import { shareByInvitation } from "../__fixtures__/invitation";
 import {
   answerOf,
+  createDrawing,
+  openOwner,
   base,
   connectAssistant,
   dataDir,
@@ -94,46 +93,6 @@ function createMockS3Bucket() {
     },
   };
   return { store, backing, signedUrls };
-}
-
-function openOwner(modelId: string, cookie: string, email: string) {
-  return AgentSession.open({
-    url: `${base.replace(/^http/, "ws")}/sync`,
-    token: "local",
-    modelId,
-    actor: { id: userId(email), kind: "human", name: "Owner" },
-    timeoutMs: 5_000,
-    socketFactory: (url, handles) => {
-      const ws = new WebSocket(url, { headers: { cookie } });
-      ws.on("open", handles.onOpen);
-      ws.on("message", (data) => handles.onMessage(data.toString()));
-      ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
-      ws.on("error", (error) => handles.onClose(error.message));
-      return ws;
-    },
-  });
-}
-
-// Exercise real sheet and view exports without tying the Files lifecycle to
-// the size or order of the campus sample. Use the same model on both stores.
-async function createDrawing(modelId: string, cookie: string): Promise<void> {
-  const session = await openOwner(modelId, cookie, "owner@example.com");
-  const commands: Command[] = [
-    { type: "create_element", elementId: "wall-1", kind: "wall", levelId: "level-1",
-      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4200, y: 0 } },
-      size: { heightMm: 2700, thicknessMm: 150 } },
-    { type: "create_view", viewId: "v-plan", name: "Level 1 plan", viewType: "floor_plan", props: { level: "Level 1" } },
-    { type: "set_view_crop", viewId: "v-plan", crop: { min: { x: -1000, y: -1500 }, max: { x: 5500, y: 1500 } } },
-    { type: "create_sheet", sheetId: "s-plan", number: "A-101", name: "Level 1 plan" },
-    { type: "place_viewport", viewportId: "vp-plan", sheetId: "s-plan", viewId: "v-plan", center: { x: 400, y: 300 }, scale: 48 },
-  ];
-  try {
-    for (const command of commands) {
-      expect(await session.edit(command, { idempotencyKey: command.type })).toMatchObject({ status: "saved" });
-    }
-  } finally {
-    session.close();
-  }
 }
 
 async function createPrivateBranch(modelId: string, cookie: string, email: string): Promise<string> {

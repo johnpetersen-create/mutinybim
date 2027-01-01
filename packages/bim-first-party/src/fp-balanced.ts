@@ -1,6 +1,6 @@
 import { drawingCaps, elementsOfKind, isLiveElement, formScheduleSupport as forms, type ModelState, type FormScheduleDefinition, type FormScheduleDef } from "@permitzip/bim-kernel";
 import { activePackSet, WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
-import { FP_PIN, FP_SCHEDULE } from "./fp-schedule";
+import { FP_PIN, solvePinned } from "./fp-schedule";
 import { formUnits } from "./fp-form-units";
 
 function liveBalance(model: Pick<ModelState,"elements"> & Partial<ModelState>, def: FormScheduleDefinition) {
@@ -26,9 +26,7 @@ function liveBalance(model: Pick<ModelState,"elements"> & Partial<ModelState>, d
 function runStudy(model: ModelState, systemId: string) {
   const pin = FP_PIN.run(model,{systemId},WHOLE_MODEL_READ_SCOPE);
   if ("refused" in pin) throw Error(pin.refused);
-  const report = FP_SCHEDULE.run(model,pin,WHOLE_MODEL_READ_SCOPE);
-  if ("refused" in report) throw Error(report.refused);
-  return report;
+  return solvePinned(model,pin);
 }
 
 function requireColumns(def: FormScheduleDefinition, keys: string[]) {

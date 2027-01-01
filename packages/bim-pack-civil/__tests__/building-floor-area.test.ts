@@ -130,6 +130,12 @@ describe("the building area of a site plan", () => {
     expect(sitePlan(inside).masks).toBe(2);
   });
 
+  it("still counts a small slab as walled in when its middle is inside a wall", () => {
+    const across = { type: "create_element", elementId: "across", levelId: "L1", kind: "wall", placement: { kind: "line", start: { x: 4500, y: -1600 }, end: { x: 4500, y: -100 } }, size: { heightMm: 3500, thicknessMm: 200 } } as Command;
+    const m = build(FLOOR, slab("base", [4400, -700], [4600, -500]), ...SHELL, ...walls("bay", [3500, -1600], [5500, -100], 3500), across);
+    expect(withPackSet(SET, () => buildingSlabs(m)).floors.map((s) => s.id)).toContain("base");
+  });
+
   it("leaves out a roof deck on a level of its own, even with a parapet around it", () => {
     const deck = slab("deck", [0, 0], [10000, 5000], { levelId: "L2" });
     expect(areas(build(FLOOR, ...SHELL, deck)).floor).toBe(50);

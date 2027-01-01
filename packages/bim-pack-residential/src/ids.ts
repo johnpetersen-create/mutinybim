@@ -122,3 +122,7 @@ export const RESIDENTIAL_LINT = {
   safetyGlazing: "residential.safety_glazing",
   habitableGlazing: "residential.habitable_glazing",
 } as const;
+
+export const RESIDENTIAL_SCREENING_SHEET_ID = "residential.screening_sheet";
+
+export const RESIDENTIAL_TAKEOFF_SHEET_ID = "residential.takeoff_sheet";

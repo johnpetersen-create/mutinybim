@@ -6,6 +6,7 @@ import {
   type BarSize,
   type RcBeamAsMinStatus,
   type RcBeamDuctilityClass,
+  type RcBeamMinShearSteelStatus,
   type RcBeamOutputItem,
   type RcBeamResult,
   type RcBeamSectionBehavior,
@@ -17,6 +18,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 export type {
   RcBeamAsMinStatus,
   RcBeamDuctilityClass,
+  RcBeamMinShearSteelStatus,
   RcBeamOutputItem,
   RcBeamResult,
   RcBeamSectionBehavior,
@@ -120,7 +122,7 @@ function assertRcBeamSpec(spec: RcBeamCheckSpec, label: string): void {
  * Check a reinforced concrete rectangular or flanged (T-beam) section per ACI 318-19
  * (`struct.rc_beam`): flexure, ductility (§9.3.3.1), minimum flexural reinforcement
  * (§9.6.1.2 / §9.6.1.3), one-way shear (Table 22.5.5.1 with λs size effect), Vs,max,
- * and stirrup spacing (Table 9.7.6.2.2). Read-only.
+ * minimum stirrups (§9.6.3.1) and stirrup spacing (Table 9.7.6.2.2). Read-only.
  */
 function rcBeamCheck(ctx: ScriptContext, spec: RcBeamCheckSpec): RcBeamCheckResult {
   assertRcBeamSpec(spec, "structural.rcBeamCheck");

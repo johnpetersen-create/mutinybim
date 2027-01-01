@@ -31,13 +31,16 @@ it("says Main's rule as it is now on Main, on a branch and on a branch of that b
   await settle();
   // The branches keep the settings they started with. What counts is Main's.
   expect(await all()).toEqual(["none", "none", "none"]);
-  main.client.submit({ type: "set_branch_approvals", approvals: "each_step", expected: "none" });
+  main.client.submit({ type: "set_branch_approvals", approvals: "none_including_merges", expected: "none" });
+  await settle();
+  expect(await all()).toEqual(["none_including_merges", "none_including_merges", "none_including_merges"]);
+  main.client.submit({ type: "set_branch_approvals", approvals: "each_step", expected: "none_including_merges" });
   await settle();
   expect(await all()).toEqual(["each_step", "each_step", "each_step"]);
 });
 
 describe("where it can't simply repeat the rule", () => {
-  const allowed = { settings: { branchApprovals: "none" } } as unknown as Awaited<ReturnType<NonNullable<ConstructorParameters<typeof BranchService>[0]["mainHead"]>>>;
+  const allowed = { settings: { branchApprovals: "none_including_merges" } } as unknown as Awaited<ReturnType<NonNullable<ConstructorParameters<typeof BranchService>[0]["mainHead"]>>>;
   const history = { headRevision: async () => 1, elementsAt: async () => ({}), changesBetween: async () => [] };
   const reads = (readable: (id: string) => boolean): PrincipalLineage => ({ lineageId: "main", rights: new Map(),
     rightsOf: ((chain: readonly { readonly lineage: { readonly id: string } }[]) => new Map(chain.filter((r) => readable(r.lineage.id)).map((r) => [r.lineage.id, new Set(["read"])]))) as PrincipalLineage["rightsOf"] });
@@ -53,7 +56,7 @@ describe("where it can't simply repeat the rule", () => {
   }
 
   it("says the rule to somebody who only reads", async () => {
-    expect(await rule(async () => allowed, { lineage: reads(() => true) })).toBe("none");
+    expect(await rule(async () => allowed, { lineage: reads(() => true) })).toBe("none_including_merges");
   });
 
   it.each(["private_option", "shop"] as const)("a %s copy always asks, and says that much without reading Main", async (role) => {
